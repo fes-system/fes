@@ -42,6 +42,22 @@ FESOS_CORES, FESOS_CATALOG, FESOS_MENU = 'fes/coresel.jsn', 'fes/ui.json', 'fes/
 FESOS_START_FILES = (FESOS_CORES, FESOS_CATALOG, FESOS_MENU)
 FESOS_START_MAX_BYTES = 8192
 FESOS_MENU_SCOPE = 'nano-selected-menu-program-v1'
+FESOS_MENU_MAX_BYTES = 16384
+# The maps in MENU.JSN with every field that FesOS insists on
+# (programPlatform, hpsControlMap, menuMemoryMap and menuReadMap in nativefabric).
+FESOS_MENU_MAPS = {
+    'platform': {'format', 'scope', 'platform', 'device', 'programming_profile', 'abi', 'abi_major', 'abi_minor',
+                 'control_abi', 'hps_io_hash', 'pfg_identity', 'hps_parameters_sha256', 'hps_configuration_sha256',
+                 'master_inventory_sha256'},
+    'control': {'format', 'scope', 'architectural_lw_base', 'bridge_base', 'peripheral_offset', 'span', 'cpu_base',
+                'handoff_sha256', 'package_id', 'build_id'},
+    'memory': {'format', 'scope', 'package_id', 'build_id', 'cpu_base', 'bus_base', 'bytes', 'arena_base',
+               'arena_bytes', 'cpu_attributes', 'lifetime', 'fpga_addressing', 'row_bytes', 'stride', 'rows',
+               'frame_bytes', 'pixel_format', 'slots', 'slot_bytes'},
+    'access': {'format', 'scope', 'package_id', 'build_id', 'reader_memory_sha256', 'control_map_sha256',
+               'adapter_source_sha256', 'adapter_generated_sha256', 'arcache', 'arprot', 'aruser', 'read_bytes',
+               'open_mask', 'close_mask'},
+}
 PACKAGE_READER = Path(__file__).resolve().parents[1] / 'sources/misteross/boards/de25nano/package/core_package.py'
 # Matched against the raw image, so a deleted file is found too. A long value is
 # a credential anywhere. The agent accepts a token of any length, so next to its
@@ -155,8 +171,8 @@ def _load_dualboot_assembler():
     return module
 
 
-def package_id(content):
-    """Return the ID that the repository's own package reader calculates."""
+def inspect_package(content):
+    """Return the ID and manifest that the repository's own package reader finds."""
     with tempfile.TemporaryDirectory(prefix='fes-card-package-') as temporary:
         path = Path(temporary) / 'package.fcore'
         path.write_bytes(content)
@@ -164,7 +180,35 @@ def package_id(content):
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if result.returncode:
         raise ValueError('not a valid package: ' + result.stderr.strip())
-    return json.loads(result.stdout)['package_id']
+    return json.loads(result.stdout)
+
+
+def canonical(value):
+    """Encode a record as FesOS does before it compares or hashes it."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode() + b'\n'
+
+
+def menu_record_matches(content, package):
+    """Whether FesOS's selectedMenuProgramRecord is complete and bound to its package."""
+    try:
+        menu = json.loads(content) if len(content) <= FESOS_MENU_MAX_BYTES else None
+        if canonical(menu) != content or set(menu) != {'format', 'scope', 'package_id', 'build_id', *FESOS_MENU_MAPS}:
+            return False
+        if any(set(menu[name]) - {'fabric_stop'} != fields for name, fields in FESOS_MENU_MAPS.items()):
+            return False
+        manifest = package['manifest']
+        target, abi = manifest['target'], manifest['abi']
+        return (type(menu['format']) is int and menu['format'] == 1 and menu['scope'] == FESOS_MENU_SCOPE
+                and all((part['package_id'], part['build_id']) == (package['package_id'], manifest['build']['id'])
+                        for part in (menu, menu['control'], menu['memory'], menu['access']))
+                and all(menu['platform'][key] == value for key, value in (
+                    ('platform', target['platform']), ('device', target['device']),
+                    ('programming_profile', target['programming_profile']),
+                    ('abi', abi['id']), ('abi_major', abi['major']), ('abi_minor', abi['minor'])))
+                and menu['access']['control_map_sha256'] == hashlib.sha256(canonical(menu['control'])).hexdigest()
+                and menu['access']['reader_memory_sha256'] == hashlib.sha256(canonical(menu['memory'])).hexdigest())
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def fesos_record(name, content, scope, key, limit):
@@ -180,8 +224,26 @@ def fesos_record(name, content, scope, key, limit):
     return record[key]
 
 
+def menu_hardware(record):
+    """Return a menu's maps without the IDs and digests that bind them to one package."""
+    bound = {'package_id', 'build_id', 'handoff_sha256', 'control_map_sha256', 'reader_memory_sha256'}
+    return {name: {key: value for key, value in record[name].items() if key not in bound} for name in FESOS_MENU_MAPS}
+
+
+def check_menu_fits_build(menu, build):
+    """Refuse a menu that this FesOS build would reject (preflightMenu in nativefabric)."""
+    try:
+        compiled = json.loads((build / 'result.json').read_bytes())
+        compiled = compiled['native_handoff']['cold_boot_profile']['hps_menu_program']
+        expected = menu_hardware({**compiled, 'platform': compiled['platform']['platform']})
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError('the FesOS build does not record its compiled menu') from error
+    if menu_hardware(menu) != expected:
+        raise ValueError('the staged menu does not fit this FesOS build')
+
+
 def check_fesos_start(names, read):
-    """Refuse a card on which FesOS would stop before its menu.
+    """Refuse a card on which FesOS would stop before its menu; return the menu's record.
 
     names holds the card's lower-case paths; read returns the content of one.
     """
@@ -208,15 +270,21 @@ def check_fesos_start(names, read):
                 files[key] = read(path.lower())
             if hashlib.sha256(files['metadata_path']).hexdigest() != program.get('metadata_sha256'):
                 raise ValueError(f'{program["metadata_path"]} differs from the digest in {name}')
-            if package_id(files['path']) != program.get('package_id'):
+            package = inspect_package(files['path'])
+            if package['package_id'] != program.get('package_id'):
                 raise ValueError(f'{program["path"]} is not the package that {name} chooses')
-            try:
-                metadata = json.loads(files['metadata_path'])
-            except ValueError:
-                metadata = None
-            if (not isinstance(metadata, dict) or metadata.get('package_id') != program['package_id']
-                    or name == FESOS_MENU and metadata.get('scope') != FESOS_MENU_SCOPE):
+            if name == FESOS_MENU:
+                matches = menu_record_matches(files['metadata_path'], package)
+            else:
+                try:
+                    matches = json.loads(files['metadata_path'])['package_id'] == package['package_id']
+                except (ValueError, KeyError, TypeError):
+                    matches = False
+            if not matches:
                 raise ValueError(f'{program["metadata_path"]} does not describe {program["path"]}')
+            if name == FESOS_MENU:
+                menu = json.loads(files['metadata_path'])
+    return menu
 
 
 def check_fat(image, start):
@@ -247,8 +315,9 @@ def check_fat(image, start):
         missing = sorted(DUALBOOT_REQUIRED_FILES - names.keys())
         if missing:
             raise ValueError('incomplete dual-boot card: missing ' + ', '.join(missing))
-        dualboot = {'default_os': parse_dualboot_cfg(boot_cfg)}
-        check_fesos_start(names, lambda name: mtools('mcopy', '-i', fat, '::/' + names[name], '-'))
+        default_os = parse_dualboot_cfg(boot_cfg)
+        menu = check_fesos_start(names, lambda name: mtools('mcopy', '-i', fat, '::/' + names[name], '-'))
+        dualboot = {'default_os': default_os, 'menu': menu}
     return files, dualboot
 
 
@@ -330,6 +399,7 @@ def pack(image, board, version, revision, output, *, level=6,
             )
             source_image = dualboot_dir / assembler.IMAGE_NAME
             files, dualboot_info = check_image(source_image, board)
+            check_menu_fits_build(dualboot_info['menu'], Path(fesos_uboot_build))
             dualboot_record = {
                 'default_os': manifest['default_os'],
                 'selector_uboot_fit_sha256': manifest['inputs']['selector_uboot_fit_sha256'],

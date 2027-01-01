@@ -61,13 +61,27 @@ toolchain = "test"
         archive += info.tobuf(format=tarfile.USTAR_FORMAT) + data + bytes(-len(data) % 512)
     identity = hashlib.sha256(b'FES-CORE-PACKAGE-2\n' + struct.pack('<Q', len(manifest)) + manifest
                               + struct.pack('<Q', len(payload)) + payload).hexdigest()
-    metadata = record({'format': 1, 'scope': 'nano-selected-menu-program-v1', 'package_id': identity})
+    ids = {'package_id': identity, 'build_id': 'ab' * 16}
+    maps = {name: dict.fromkeys(fields, 1) for name, fields in download.FESOS_MENU_MAPS.items()}
+    maps['platform'].update(platform='de25_nano', device='A5EB013BB23BE4SCS', abi='fes.test-menu', abi_major=1,
+                            abi_minor=0, programming_profile='de25-embedded-hps-first-menu-prototype-v1')
+    for name in ('control', 'memory', 'access'):
+        maps[name].update(ids)
+    maps['access'].update(control_map_sha256=hashlib.sha256(record(maps['control'])).hexdigest(),
+                          reader_memory_sha256=hashlib.sha256(record(maps['memory'])).hexdigest())
+    metadata = record({'format': 1, 'scope': 'nano-selected-menu-program-v1', **ids, **maps})
     choice = {'path': 'FES/MENU.FCP', 'package_id': identity, 'metadata_path': 'FES/MENU.JSN',
               'metadata_sha256': hashlib.sha256(metadata).hexdigest()}
     return {'FES/CORESEL.JSN': record({'format': 1, 'scope': 'nano-program-selection-v1', 'programs': []}),
             'FES/UI.JSON': record({'format': 1, 'scope': 'nano-tenfoot-catalog-v1', 'entries': []}),
             'FES/MENUSEL.JSN': record({'format': 1, 'scope': 'nano-program-selection-v1', 'programs': [choice]}),
             'FES/MENU.FCP': archive + bytes(1024), 'FES/MENU.JSN': metadata}
+
+
+def compiled_menu():
+    """What a FesOS build records for the menu hardware of fesos_start_files."""
+    menu = json.loads(fesos_start_files(b'paired' * 64)['FES/MENU.JSN'])
+    return {**menu, 'platform': {'platform': menu['platform']}}
 
 
 @unittest.skipUnless(all(shutil.which(n) for n in ('mformat', 'mmd', 'mcopy', 'mdel', 'mdir')), 'mtools required')
@@ -226,7 +240,7 @@ class CardDownloadTest(unittest.TestCase):
                 self.put(path, good[path])
         menu = json.loads(good['FES/MENUSEL.JSN'])
         choice = menu['programs'][0]
-        other_metadata = record({'format': 1, 'scope': 'another', 'package_id': choice['package_id']})
+        metadata = json.loads(good['FES/MENU.JSN'])
         for message, path, content in (
                 ('not a valid FesOS start file', 'FES/UI.JSON', b'{'),
                 ('not a valid FesOS start file', 'FES/CORESEL.JSN', good['FES/UI.JSON']),
@@ -244,10 +258,19 @@ class CardDownloadTest(unittest.TestCase):
                 self.put(path, content)
                 self.refused(message)
                 self.put(path, good[path])
-        self.put('FES/MENU.JSN', other_metadata)
-        self.put('FES/MENUSEL.JSN', record({**menu, 'programs': [
-            {**choice, 'metadata_sha256': hashlib.sha256(other_metadata).hexdigest()}]}))
-        self.refused('does not describe')
+        for reason, content in (
+                ('another scope', record({**metadata, 'scope': 'another'})),
+                ('no maps', record({key: metadata[key] for key in ('format', 'scope', 'package_id')})),
+                ('another build', record({**metadata, 'build_id': '12' * 16})),
+                ('another platform', record({**metadata, 'platform': {**metadata['platform'], 'device': 'other'}})),
+                ('incomplete map', record({**metadata, 'platform': {'format': 1}})),
+                ('access bound to another map', record({**metadata, 'control': {**metadata['control'], 'span': 2}})),
+                ('not canonical', json.dumps(metadata).encode())):
+            with self.subTest(reason):
+                self.put('FES/MENU.JSN', content)
+                self.put('FES/MENUSEL.JSN', record({**menu, 'programs': [
+                    {**choice, 'metadata_sha256': hashlib.sha256(content).hexdigest()}]}))
+                self.refused('does not describe')
         for path, content in good.items():
             self.put(path, content)
         self.pack()
@@ -340,7 +363,8 @@ class CardDownloadTest(unittest.TestCase):
         fes_dir.mkdir()
         (fes_dir / 'u-boot.itb').write_bytes(fesos_fit)
         (fes_dir / 'result.json').write_text(json.dumps({
-            'native_handoff': {'startup': {'mode': 'autoboot'}},
+            'native_handoff': {'startup': {'mode': 'autoboot'},
+                               'cold_boot_profile': {'hps_menu_program': compiled_menu()}},
             'bl31_sha256': atf_hex,
             'fit_sha256': hashlib.sha256(fesos_fit).hexdigest(),
             'fit_size': len(fesos_fit),
@@ -393,6 +417,20 @@ class CardDownloadTest(unittest.TestCase):
         packed_img.write_bytes(gzip.decompress((out_fesos / rel['download']['file']).read_bytes()))
         cfg = download.mtools('mcopy', '-i', f'{packed_img}@@{p1_start * 512}', '::/FES/BOOT.CFG', '-')
         self.assertEqual(cfg, b'format=1\ndefault=fesos\nnext=\n')
+
+        # A menu made for other hardware than this FesOS build stops FesOS too.
+        result = json.loads((fes_dir / 'result.json').read_text())
+        for message, change in (('does not fit this FesOS build', lambda menu: menu['memory'].update(rows=2)),
+                                ('does not record its compiled menu', lambda menu: menu.pop('access'))):
+            other = json.loads(json.dumps(result))
+            change(other['native_handoff']['cold_boot_profile']['hps_menu_program'])
+            (fes_dir / 'result.json').write_text(json.dumps(other))
+            with self.assertRaisesRegex(ValueError, message):
+                download.pack(
+                    linux_sd, 'de25-nano', '0.3.0', REVISION, self.root / 'out-other', level=1,
+                    selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, fesos_staging=staging, no_boot_splash=True,
+                )
+        (fes_dir / 'result.json').write_text(json.dumps(result))
 
         # Explicit --default-os linux override is honored.
         out_linux = self.root / 'out-linux'

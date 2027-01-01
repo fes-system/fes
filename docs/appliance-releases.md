@@ -270,8 +270,9 @@ to override), supports optional `--boot-splash` and `--no-boot-splash`, records
 assembly, and re-checks the assembled card afterward.
 
 `--fesos-staging` is required. FesOS stops before its menu if one of these files
-is missing, so the tool refuses a card without them, and checks the digests and
-package IDs they hold:
+is missing, so the tool refuses a card without them. It checks the digests and
+package IDs they hold, and that the menu fits the hardware the FesOS build was
+compiled for:
 
 | File in the staging directory | What it is |
 | --- | --- |
