@@ -75,6 +75,15 @@ func TestPlayMenuRowsFollowTheMachine(t *testing.T) {
 // The next disk's row comes in when the library answers. It names the disk in
 // the drive, leaves the cursor alone, and puts the disk in and returns to play.
 func TestPlayMenuPutsInTheNextDisk(t *testing.T) {
+	for name, put := range map[string]func(*testing.T, *App){
+		"row":       func(t *testing.T, app *App) { choosePlayMenuRow(t, app, playMenuNext) },
+		"Shift+F12": func(_ *testing.T, app *App) { app.HandleCommand(CmdNextDisk, time.Now()) },
+	} {
+		t.Run(name, func(t *testing.T) { testPlayMenuNextDisk(t, put) })
+	}
+}
+
+func testPlayMenuNextDisk(t *testing.T, put func(*testing.T, *App)) {
 	h, app := startTapeSet(t, hostclient.SetMedia{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"})
 	app.Press(CmdHome, time.Now())
 	app.HandleCommand(CmdDown, time.Now())
@@ -88,7 +97,7 @@ func TestPlayMenuPutsInTheNextDisk(t *testing.T) {
 			t.Fatalf("row %+v", row)
 		}
 	}
-	choosePlayMenuRow(t, app, playMenuNext)
+	put(t, app)
 	waitFor(t, app, "play with tape 2", func(s Snapshot) bool { return !s.Session.ControlsOpen && s.Session.State == "active" })
 	app.mu.Lock()
 	notice := app.diskNotice

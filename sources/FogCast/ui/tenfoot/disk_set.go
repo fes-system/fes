@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/storage"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -70,10 +70,19 @@ func (a *App) setDiskNoticeLocked(text string) {
 // nextSessionDiskLocked is Shift+F12 during play: the first drive whose title
 // has a disk set takes the disk after the one in it, after the last one the
 // first again. The machine keeps the screen and its input. With no set to step
-// through it opens the menu as F12 does. It reports whether it took the key;
-// without a machine that can change its media, or with the
-// launcher open, the key is a plain F12.
+// through it opens the menu as F12 does. On the open menu it is the row that
+// names it. It reports whether it took the key; without a machine that can
+// change its media, or elsewhere in the launcher, the key is a plain F12.
 func (a *App) nextSessionDiskLocked(down bool) bool {
+	if a.playMenuOpenLocked() && a.stopPhase != "stopping" && !a.retryStopLock {
+		if !slices.ContainsFunc(a.playMenuRowsLocked(), func(r PlayMenuRow) bool { return r.ID == playMenuNext }) {
+			return false
+		}
+		if down {
+			a.choosePlayMenuLocked(playMenuNext)
+		}
+		return true
+	}
 	if !a.sessionLiveMediaOfferedLocked() || a.client == nil || a.stopPhase == "stopping" || a.retryStopLock ||
 		a.roomDuringPlay || a.sessionDisplayBusy || a.sessionDisplayUncertain || a.tapePickerOpen || a.firmwarePickerOpen {
 		return false
