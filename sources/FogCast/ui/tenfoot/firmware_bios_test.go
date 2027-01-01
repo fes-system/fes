@@ -465,4 +465,9 @@ func TestSettingsFirmwarePicksABIOSFolder(t *testing.T) {
 		}
 	}
 	saveSettingsShot(t, app.Snapshot(), "firmware-page-folder")
+	// No system waits for a file here; the row still follows the folder.
+	host.mu.Lock()
+	host.folders = []hostclient.BIOSFolder{{Path: kitShareMountDir + "/7d044195452cdb0f/BIOS", Chosen: true, State: "read"}}
+	host.mu.Unlock()
+	row("Games on 192.168.10.5 /BIOS")
 }

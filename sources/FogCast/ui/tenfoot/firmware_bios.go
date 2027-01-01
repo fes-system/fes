@@ -108,7 +108,8 @@ func (a *App) refreshBIOSFilesLocked() {
 					a.firmwareCard.Focus = a.firmwareCard.Content.firstFocus()
 				}
 			}
-			again := err == nil && list.Reading && (a.settingsOpen || a.firmwareCard.Open)
+			reading := err == nil && list.Reading || slices.ContainsFunc(shared.Folders, func(f hostclient.BIOSFolder) bool { return f.State == "reading" })
+			again := reading && (a.settingsOpen || a.firmwareCard.Open)
 			a.mu.Unlock()
 			if !again {
 				return
