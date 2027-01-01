@@ -189,3 +189,16 @@ class ToolchainPickTests(unittest.TestCase):
             self.assertEqual(result.returncode == 0, want_ok, f"stdout={result.stdout!r} stderr={result.stderr!r}")
             if want_err:
                 self.assertIn(want_err, result.stderr)
+
+    def test_remote_script_forwards_gpu_router_override(self):
+        kwargs = dict(
+            commit="a" * 40, host="chip-30x0-ai-dev", home="/home/deano",
+            edition="lite", label="pc386", origin="https://example.invalid/repo",
+            stamp="20270101T173000Z", command=["true"],
+        )
+        with mock.patch.dict(jobs.os.environ, {"FES_GPU_ROUTER": "OFF"}, clear=False):
+            script, _ = jobs.remote_script(**kwargs)
+        self.assertIn("export FES_GPU_ROUTER=OFF", script)
+        with mock.patch.dict(jobs.os.environ, {"FES_GPU_ROUTER": ""}, clear=False):
+            script, _ = jobs.remote_script(**kwargs)
+        self.assertNotIn("export FES_GPU_ROUTER=", script)

@@ -2868,6 +2868,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
         *[f"export {name}={q(os.environ[name])}" for name in
           (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
+        *([f"export FES_GPU_ROUTER={q(os.environ['FES_GPU_ROUTER'].strip())}"]
+          if os.environ.get("FES_GPU_ROUTER", "").strip() else []),
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         # Feature-detect flags and the claim env on the checked-out commit.
         # Older heads reject unknown flags, and ignore an unknown env var, so
