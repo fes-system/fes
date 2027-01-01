@@ -328,6 +328,15 @@ class ReplayFitTests(unittest.TestCase):
                   review([sync, request, request + "~DUPLICATE", byte24])[0]["groups"]}
         for name in ("guest-bar-request", "guest-bar-status", "guest-cache-byte-24"):
             self.assertEqual(counts[name], 1)
+        adder = "processor|add_6~16hyper_reg"
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync, adder, "processor|add_6~16" + placed])[0]["groups"]}
+        self.assertEqual(counts["guest-adder-copy"], 1)
+        self.assertEqual(counts["guest-datapath"], 1)
+        for node in ("processor|add_6~17hyper_reg", "processor|add_5~16hyper_reg",
+                     "processor|cache|add_6~16hyper_reg", adder + "~DUPLICATE"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
@@ -352,7 +361,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-write-port"], len(gpr))
         self.assertEqual(counts["guest-access-check"], len(access))
         self.assertEqual(sum(counts.values()), 1 + len(copies + gpr + access))
-        for node in [sync, "stage.START", "link|done", request, byte24, "processor|bar_read~DUPLICATE",
+        for node in [sync, "stage.START", "link|done", request, byte24, adder, "processor|bar_read~DUPLICATE",
                      "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
                      "processor|fpu|rounding|valid[2]", *slow]:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):

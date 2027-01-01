@@ -190,6 +190,10 @@ BASES = (
        'match': {0: GUEST + re.escape(node)}}
       for name, node, reason in (
           ('acknowledged', 'link|done', 'The cache acknowledgement follows the second answer synchronizer.'),
+          # In 87158f7c2 the Hyper-Register and the input mux for add_6~16
+          # each have 21 loads, sink centre (52, 36) and spread 6333.
+          ('adder-copy', 'processor|add_6~16hyper_reg',
+           'This retimed copy of the processor adder feeds the same datapath as the fitted input mux.'),
           ('bar-request', 'processor|bar_read', 'The CPU holds a status read until the link acknowledges it.'),
           ('bar-status', 'processor|bar_read~DUPLICATE', 'The status request selects the CPU result of the link.'),
           ('cache-byte-24', 'processor|cache|strobe[24]~DUPLICATEENA_dff',
