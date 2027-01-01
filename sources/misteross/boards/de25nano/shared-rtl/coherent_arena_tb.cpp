@@ -232,6 +232,7 @@ int main(int argc, char** argv) {
         }
     }
     assert(saw_aw && beats == 2 && saw_db);
+    top->m_bvalid = 0;
     ticks(top, 6);
     assert(csr_read(top, kRegDoorbell) == 1);
 
