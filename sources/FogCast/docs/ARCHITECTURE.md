@@ -5347,7 +5347,8 @@ the budget, Home blocks that family instead of choosing an incomplete machine
 list while reporting its machine-admission state. A family with an installed kit
 core that boots a cartridge image also counts the scanned games of the systems
 that core plays, as its system view lists them: the total of one
-`library.window` read, sent once `kit.cores` has answered. Its count stays
+`library.window` read, sent once `kit.cores` has answered. Each edition of a
+title counts in both, as the system view lists it as its own row. The count stays
 unknown until then and after a failed read, and no family says "No games yet"
 before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
@@ -5361,8 +5362,8 @@ per frame and checks scheduled retries once the queue drains.
 `extra_cores` lists change, so Home rebuilds its wall only then and reads
 readiness and counts when it draws. A family without embedded art gets its
 ground colour from a hash of its id when it is first drawn.
-Home and setup request `count_only`. The query worker counts matching title
-rows without passing games or editions to Lua or the game cache. At most four
+Home and setup request `count_only`. The query worker counts matching titles
+and their editions without passing games or editions to Lua or the game cache. At most four
 counts reach Lua per Step. Family queries requesting rows still convert at
 most 128 rows or editions per Step.
 Machine admission remains independent in `hardware.computers`; catalog rows,
