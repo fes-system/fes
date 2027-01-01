@@ -268,7 +268,7 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		return roomTextHas(s, "FES FOUND 12 GAMES") && strings.HasPrefix(s.Room.Destination.LauncherAction, "setup_")
 	})
 	// There is no BIOS folder to pick: setup says where FES reads one.
-	if !roomTextHas(found, "a folder named BIOS beside your games") {
+	if !roomTextHas(found, "a folder named BIOS on the same share or drive") {
 		t.Error("the Found screen does not say where FES reads BIOS files")
 	}
 	writeHomeScreenshot(t, found, "setup-folders-found")
