@@ -98,7 +98,7 @@ func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string
 			}); ok {
 				_ = recorder.RecordPlay(owner.scoped(ctx), id)
 			}
-			owner.loadMedia(owner.scoped(ctx), id)
+			owner.loadMedia(owner.scoped(ctx), id, response.Status)
 		}
 		return result, err
 	}

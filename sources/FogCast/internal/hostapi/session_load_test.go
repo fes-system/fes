@@ -18,12 +18,16 @@ import (
 
 type loadKeysService struct {
 	fakeService
+	resolve chan struct{} // when set, the plan waits for it
 	plan    fogcast.LoadKeys
 	planned chan string
 }
 
 func (s *loadKeysService) LoadKeys(_ context.Context, gameID string) (fogcast.LoadKeys, error) {
 	s.planned <- gameID
+	if s.resolve != nil {
+		<-s.resolve
+	}
 	return s.plan, nil
 }
 
@@ -109,5 +113,39 @@ func TestLaunchTypesTheLoadCommandForTheMenu(t *testing.T) {
 				time.Sleep(5 * time.Millisecond)
 			}
 		})
+	}
+}
+
+// A game started while the load command is looked up gets none of its keys.
+func TestLoadCommandStaysWithItsLaunch(t *testing.T) {
+	rig := newStreamRig(t)
+	game, status := "zx81-maze", tapHIDStatus()
+	status.GameID = &game
+	service := &loadKeysService{planned: make(chan string, 1), resolve: make(chan struct{}), fakeService: fakeService{status: status,
+		game: catalog.Game{ID: game, Kind: catalog.SourceKindCorePackage}, launch: protocol.CachedLaunchResponse{Status: status},
+		connection: fogcast.TargetConnection{State: "active"}},
+		plan: fogcast.LoadKeys{Keys: []fogcast.LoadKey{{Usage: 0x0d}}}}
+	handler := hostapi.New(service, hostapi.WithRemoteInput(rig.input))
+	for _, load := range []string{`,"load":true`, ``} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/session/launch", strings.NewReader(`{"game_id":"`+game+`"`+load+`}`))
+		request.Host = "127.0.0.1"
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("launch: %d %s", response.Code, response.Body)
+		}
+		if load != "" {
+			<-service.planned
+		}
+	}
+	close(service.resolve)
+	time.Sleep(100 * time.Millisecond)
+	rig.sink.mu.Lock()
+	defer rig.sink.mu.Unlock()
+	for _, event := range rig.sink.events {
+		if event.Action != 0 {
+			t.Fatalf("the second launch was typed %x", event.Code)
+		}
 	}
 }

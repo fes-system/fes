@@ -8,6 +8,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
@@ -64,13 +65,16 @@ func (s *sessionCoordinator) loadTypist() (*sessionCoordinator, error) {
 // loadMedia types the keys that load the started title's tape or disk, if the
 // launch asked for it. It works behind the launch's answer, and gives up when
 // the session ends or the player types.
-func (s *sessionCoordinator) loadMedia(ctx context.Context, gameID string) {
+func (s *sessionCoordinator) loadMedia(ctx context.Context, gameID string, launched protocol.Status) {
 	planner, ok := s.service.(interface {
 		LoadKeys(context.Context, string) (fogcast.LoadKeys, error)
 	})
 	if asked, _ := ctx.Value(mediaLoadKey{}).(bool); !asked || !ok {
 		return
 	}
+	// Both name this launch, so its keys can't reach a game started after it.
+	play := inputBindingForStatus(launched)
+	input, _ := s.inputStatus()
 	started, typed := time.Now(), s.playerKeys.Load()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mediaLoadLimit)
 	s.mu.Lock()
@@ -84,12 +88,6 @@ func (s *sessionCoordinator) loadMedia(ctx context.Context, gameID string) {
 		defer cancel()
 		s.load.mu.Lock()
 		defer s.load.mu.Unlock()
-		status, err := s.service.Status(ctx)
-		if err != nil {
-			slog.Warn("load command was not typed", "game", gameID, "error", err)
-			return
-		}
-		play := inputBindingForStatus(status)
 		plan, err := planner.LoadKeys(ctx, gameID)
 		if err != nil {
 			slog.Warn("load command is unknown", "game", gameID, "error", err)
@@ -123,9 +121,9 @@ func (s *sessionCoordinator) loadMedia(ctx context.Context, gameID string) {
 					slog.Warn("load keyboard was not detached", "game", gameID, "error", err)
 				}
 			}()
+			input, _ = typist.inputStatus()
 			wait = 0
 		}
-		input, _ := typist.inputStatus()
 		for _, key := range plan.Keys {
 			select {
 			case <-ctx.Done():
