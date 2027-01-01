@@ -162,6 +162,34 @@ func TestRemoteDiscSurroundBoundToLoad(t *testing.T) {
 	}
 }
 
+func TestCartridgeSurround(t *testing.T) {
+	for _, machine := range []string{"megadrive", "n64", "neogeo"} {
+		s := programmingSession("console")
+		s.CorePackage.CoreID = "mister." + machine
+		s.GameID = machine + "-title"
+		a := &App{session: s, nativeSessionDisplay: true, gpuParked: true, sessionDisplay: protocol.SessionDisplayShown}
+		check := func(want string) {
+			t.Helper()
+			got := a.surroundSnapshotLocked()
+			if got.Machine != machine || got.Drives[0].medium != want || a.guestKeyboardMachineLocked() != "" || a.sessionLiveMediaOfferedLocked() {
+				t.Fatalf("%s: want %q got %+v", machine, want, got)
+			}
+		}
+		check("")
+		a.session.CorePackage.CartridgeLoaded = true
+		check(machine + "-cart")
+		a.session.CorePackage.CartridgeLoaded = false
+		a.session.CorePackage.PackageID = "test"
+		a.session.CorePackage.Generation = 7
+		a.directMedia = sessiondisplayipc.DirectMedia{PackageID: "test", Generation: 6, System: protocol.System(machine)}
+		check("")
+		a.directMedia.Generation = 7
+		check(machine + "-cart")
+		a.session.MediaEjected = true
+		check("")
+	}
+}
+
 func TestSessionMediaSystemSurroundAnd32XIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		core    string

@@ -47,6 +47,10 @@ var canonicalButtonMap = []struct {
 	{controllers.ButtonNorth, remoteinput.ButtonY, "b3"},
 	{controllers.ButtonL1, remoteinput.ButtonL, "b4"},
 	{controllers.ButtonR1, remoteinput.ButtonR, "b5"},
+	{controllers.ButtonL2, remoteinput.ButtonL2, "b6"},
+	{controllers.ButtonR2, remoteinput.ButtonR2, "b7"},
+	{controllers.ButtonL3, remoteinput.ButtonL3, "b10"},
+	{controllers.ButtonR3, remoteinput.ButtonR3, "b11"},
 	{controllers.ButtonSelect, remoteinput.ButtonSelect, "b8"},
 	{controllers.ButtonStart, remoteinput.ButtonStart, "b9"},
 	{controllers.ButtonDPadUp, remoteinput.ButtonDPadUp, "h0.1"},
@@ -537,13 +541,22 @@ func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usb
 			if tracked != nil {
 				prof = tracked.profile
 			}
-			if p.dreamcast && (prof == nil || !prof.hasMapping) {
+			if (p.dreamcast || p.analogShell) && (prof == nil || !prof.hasMapping) {
 				// Send the analog stick separately. Do not synthesize d-pad
 				// presses from tilt unless explicitly remapped by the user.
 				st.LeftX, st.LeftY = 0, 0
 				st.RawAxes[0], st.RawAxes[1] = 0, 0
 			}
-			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
+			controls := remappedControls(st, prof)
+			mask := computerMask12FromControls(controls)
+			if p.analogShell {
+				for i, c := range []remoteinput.Code{remoteinput.ButtonL2, remoteinput.ButtonR2, remoteinput.ButtonL3, remoteinput.ButtonR3} {
+					if controls[c] {
+						mask |= 1 << (12 + i)
+					}
+				}
+			}
+			ports[st.Player-1] = mask
 			continue
 		}
 		if tracked == nil || tracked.profile == nil {

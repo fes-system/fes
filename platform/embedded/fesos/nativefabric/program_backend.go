@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -80,6 +80,7 @@ func (b *ProgramBackend) activePlay(v ProgramServiceStatus) programPlay {
 // normal package-admission profile. The service still preflights every load.
 // No filesystem access is needed to read the cached catalog while SD is held.
 type ProgramBackend struct {
+	cartridgeUpload sync.Mutex // bound staging memory before taking operation
 	operation       sync.Mutex
 	pollMu          sync.Mutex
 	pollDone        chan struct{}
@@ -107,13 +108,13 @@ type ProgramBackend struct {
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
-	gameCovers      map[string]string
-	artwork         map[string]ProgramArtworkAsset
-	pendingMu       sync.Mutex
-	pendingLaunch   *pendingMenuLaunch
-	devModeMu       sync.RWMutex
-	getDevMode      func(context.Context) (ProgramDevModeState, error)
-	setDevMode      func(context.Context, bool, bool) (ProgramDevModeState, error)
+	gameCovers    map[string]string
+	artwork       map[string]ProgramArtworkAsset
+	pendingMu     sync.Mutex
+	pendingLaunch *pendingMenuLaunch
+	devModeMu     sync.RWMutex
+	getDevMode    func(context.Context) (ProgramDevModeState, error)
+	setDevMode    func(context.Context, bool, bool) (ProgramDevModeState, error)
 }
 
 // SetBIOSSizes stores the latest scanned BIOS file sizes per system for
@@ -424,6 +425,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			pkg.CartridgeLoaded = cps.CartridgeLoaded
 			for _, iface := range cps.ActiveInterfaces {
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
 					ID:    iface.ID,

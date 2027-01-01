@@ -16,6 +16,9 @@ func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
 	defer dev.Close()
 	frame := dev.Framebuffer().Bounds()
 	for _, s := range []SurroundSnapshot{
+		{Machine: "megadrive", Drives: [3]desktopDrive{{"megadrive-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
+		{Machine: "n64", Drives: [3]desktopDrive{{"n64-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
+		{Machine: "neogeo", Drives: [3]desktopDrive{{"neogeo-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "psx", Drives: [3]desktopDrive{{"psx-disc", "CD-ROM"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "segacd", Drives: [3]desktopDrive{{"segacd-disc", "MEGA-CD"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "cdi", Drives: [3]desktopDrive{2: {"cdi-disc", "CD-i"}}, Picture: image.Rect(135, 0, 1145, 720)},
@@ -113,6 +116,38 @@ func TestMachineSurroundCachesArtUntilMediaChanges(t *testing.T) {
 		}
 		if rgba(dev.Framebuffer(), tc.x, tc.y) == tc.ink {
 			t.Fatalf("%s stayed visible on eject", tc.medium)
+		}
+	}
+}
+
+func TestCartridgeFitsWideVideo(t *testing.T) {
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	for _, m := range []string{"megadrive", "n64", "neogeo"} {
+		for _, side := range []int{64, 92, 126, 160} {
+			s := Snapshot{Surround: SurroundSnapshot{Active: true, Machine: m, Picture: image.Rect(side, 0, 1280-side, 720)}, Session: SessionSnapshot{HardwareRoom: true}}
+			drawSurround(dev, s, nil)
+			img := dev.Framebuffer()
+			empty := append([]byte(nil), img.Pix...)
+			s.Surround.Drives[0] = desktopDrive{m + "-cart", "CART"}
+			drawSurround(dev, s, nil)
+			changed := 0
+			for y := 0; y < 720; y++ {
+				for x := 0; x < 1280; x++ {
+					if image.Pt(x, y).In(s.Surround.Picture) && rgba(img, x, y) != [4]uint8{} {
+						t.Fatalf("%s width %d covers the picture at %d,%d", m, side, x, y)
+					}
+					if x >= 1280-side && img.Pix[img.PixOffset(x, y)] != empty[img.PixOffset(x, y)] {
+						changed++
+					}
+				}
+			}
+			if changed < 300 {
+				t.Fatalf("%s width %d missing cartridge (%d pixels)", m, side, changed)
+			}
 		}
 	}
 }

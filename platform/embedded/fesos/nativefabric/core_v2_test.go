@@ -14,28 +14,28 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/de25runtime/computer"
-	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type fakeCoreV2Endpoint struct {
-	caps      uint64
-	build     [16]byte
-	gpo, gpi  uint32
-	holds     int
-	runs      int
-	pads      int
-	lastPad   uint16
+	caps     uint64
+	build    [16]byte
+	gpo, gpi uint32
+	holds    int
+	runs     int
+	pads     int
+	lastPad  uint16
 
 	media0State     uint16
 	media0Data      []byte
@@ -374,11 +374,11 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 
 	payload := bytes.Repeat([]byte{0x5a, 0xa5, 0x3c, 0xc3}, 128)
 	desc := corepackage.Descriptor{
-		Format: 6,
-		Core:   corepackage.Core{ID: "fes.test-v2-svc", Name: "Core V2 Test", Description: "test", Version: "1.0.0"},
-		Target: corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		Format:  6,
+		Core:    corepackage.Core{ID: "fes.test-v2-svc", Name: "Core V2 Test", Description: "test", Version: "1.0.0"},
+		Target:  corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
 		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: fmtSum256(payload)},
-		ABI:    corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
+		ABI:     corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
 		Interfaces: []corepackage.Interface{
 			{ID: cg.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
@@ -660,10 +660,10 @@ func TestProgramServiceSetWatchdogKick(t *testing.T) {
 
 type coreV2ScopedBatchCPU struct {
 	*coreV2CPU
-	batches    int
-	bridgeGen  uint64
-	macGen     uint64
-	owner      uint64
+	batches   int
+	bridgeGen uint64
+	macGen    uint64
+	owner     uint64
 }
 
 func (c *coreV2ScopedBatchCPU) Invoke(req [7]uint64) ([4]uint64, error) {
@@ -834,11 +834,11 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := &fakeCoreV2Endpoint{
-		caps:         runtimeadmission.DE25CoreV2Capabilities(desc),
-		build:        build,
-		gpi:          cg.FesCoreSignature,
-		kbdMode:      3,
-		persistWords: []uint16{0x1111, 0x2222},
+		caps:          runtimeadmission.DE25CoreV2Capabilities(desc),
+		build:         build,
+		gpi:           cg.FesCoreSignature,
+		kbdMode:       3,
+		persistWords:  []uint16{0x1111, 0x2222},
 		persistTag:    0x7777,
 		overlayState:  8,
 		unit0Writable: true,
@@ -888,7 +888,7 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 	if err := r.f.s.MouseRelative(ctx, sess, 10, -4, 1); err != nil || ep.ptrRelCount != 1 {
 		t.Fatalf("MouseRelative err=%v count=%d", err, ep.ptrRelCount)
 	}
-	if err := r.f.s.controllerInput(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA), [2]int8{40, -20}); err != nil {
+	if err := r.f.s.controllerInput(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA), [2]int8{40, -20}, [4]int16{}); err != nil {
 		t.Fatalf("controllerInput(analog) err=%v", err)
 	}
 	wantY := int16(-20) * 256

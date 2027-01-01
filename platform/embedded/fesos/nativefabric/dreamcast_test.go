@@ -17,9 +17,9 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -337,7 +337,7 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	if err = s.Keyboard(ctx, session, [9]uint16{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.controllerInput(ctx, session, 0, 0x3b1, [2]int8{-128, 127}); err != nil || cpu.pad.Load() != 0x5aa5061e {
+	if err = s.controllerInput(ctx, session, 0, 0x3b1, [2]int8{-128, 127}, [4]int16{}); err != nil || cpu.pad.Load() != 0x5aa5061e {
 		t.Fatalf("Maple %#x %v", cpu.pad.Load(), err)
 	}
 	if err = s.ControllerButtons(ctx, session, 1, 0); err != nil || cpu.pad.Load() == 0 {

@@ -357,8 +357,13 @@ func TestLoadNeoGeo(t *testing.T) {
 	}
 
 	container := buildTestNeoGeo(NeoGeoMVS, 1<<20, 128<<10, 128<<10, 0, 0, 256<<10, 0x052, "Super Sidekicks")
+	progress := 0
+	d.SetMediaProgress(func() { progress++ })
 	if err := d.LoadNeoGeo(context.Background(), container); err != nil {
 		t.Fatalf("LoadNeoGeo: %v", err)
+	}
+	if progress < 2 {
+		t.Fatal("missing Neo Geo transfer heartbeats")
 	}
 	var sawMemSz, sawMVSReset, sawRelease bool
 	for _, cmd := range io.userCmds {

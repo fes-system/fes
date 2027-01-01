@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -15,9 +16,9 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -120,6 +121,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 
 	cps := &protocol.CorePackageStatus{
 		ROMLink:            romLinkCopy,
+		CartridgeLoaded:    protocol.CartridgeSystem(id.CoreID) != "" && mediaUnits[0].mounted,
 		MediaUnits:         units,
 		CoreID:             id.CoreID,
 		PackageID:          id.PackageID,
@@ -135,6 +137,9 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		maxBytes := uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes)
 		if id.CoreID == protocol.MisterPsxCore || id.CoreID == protocol.MisterMegaCDCore {
 			maxBytes = uint32(protocol.PceCDMaxBytes)
+		}
+		if id.CoreID == protocol.MisterNeoGeoCore {
+			maxBytes = mistershell.NeoGeoMaximumBytes
 		}
 		cps.MediaStream = &protocol.MediaStreamCapability{
 			Interface:  protocol.MediaStreamInterface(),
@@ -1195,6 +1200,14 @@ func (t controllableProgramTarget) loadStreamedN64(ctx context.Context, size int
 	return t.Status(), nil
 }
 
+// The DE25 has 256 MiB of Go RAM including the image and runtime. Leave
+// room for display capture, network buffers and the return to MENU even when
+// the cartridge meets the separate container and FPGA SDRAM limits.
+func cartridgeFitsHeap(inUse uint64, size int64) bool {
+	const budget = 160 << 20
+	return size > 0 && size <= budget && inUse <= budget-uint64(size)
+}
+
 func (t controllableProgramTarget) loadStreamedNeoGeo(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
 	if size <= 0 || size > mistershell.NeoGeoMaximumBytes {
 		return t.Status(), &protocol.APIError{
@@ -1203,7 +1216,32 @@ func (t controllableProgramTarget) loadStreamedNeoGeo(ctx context.Context, size 
 			Phase:   "request",
 		}
 	}
-	data, err := readExactMedia(ctx, size, r)
+	if !t.backend.cartridgeUpload.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "cartridge upload in progress", Phase: "request"}
+	}
+	defer t.backend.cartridgeUpload.Unlock()
+	runtime.GC()
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	if !cartridgeFitsHeap(mem.HeapInuse, size) {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeCacheFull, Message: "insufficient RAM to stage cartridge", Phase: "request"}
+	}
+	defer runtime.GC()
+	return t.deliverNeoGeo(ctx, size, r, binding)
+}
+
+func (t controllableProgramTarget) deliverNeoGeo(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	data := make([]byte, size)
+	_, err := io.ReadFull(r, data)
+	if err == nil {
+		var extra [1]byte
+		if _, tail := io.ReadFull(r, extra[:]); tail != io.EOF {
+			err = errors.New("Neo Geo payload exceeds declared length")
+		} else {
+			err = ctx.Err()
+		}
+	}
+
 	if err != nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 	}

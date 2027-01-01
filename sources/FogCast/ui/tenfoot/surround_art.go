@@ -37,7 +37,13 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 	if p.Empty() || !p.In(frame) || p == frame {
 		return false
 	}
-	const trim = 23
+	trim := 23
+	cart := s.Machine == "megadrive" || s.Machine == "n64" || s.Machine == "neogeo"
+	// The Neo Geo raster leaves 126 pixels on each side. Use the
+	// recessed lip without its outer shadow to fit the complete panel.
+	if cart && min(p.Min.X, w-p.Max.X) < 112+trim {
+		trim = 12
+	}
 	if !drawMachineCase(dev, p, s.Machine, trim) {
 		return false
 	}
@@ -49,10 +55,13 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		if right {
 			x0, x1 = p.Max.X+trim, w
 		}
+		cx := (x0 + x1) / 2
 		if x1-x0 < 112 {
+			if cart && x1-x0 >= 52 {
+				drawSlimCartridgePanel(dev, s, cx, x1-x0, right, s.Active && snap.Session.HardwareRoom && !snap.Session.ControlsOpen)
+			}
 			continue
 		}
-		cx := (x0 + x1) / 2
 		drawBadges := snap.GuestKeyboard.Machine == ""
 		switch s.Machine {
 		case "c64":

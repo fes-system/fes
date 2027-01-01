@@ -562,6 +562,15 @@ func TestDE25MisterShellContract(t *testing.T) {
 	}
 
 	// Reject wrong Core.ID prefix, non-empty system, half media pair, missing window on 1.3, required capture, and extra interface.
+	analog := misterShellDescriptor(3, true, true)
+	analog.Interfaces = append(analog.Interfaces, corepackage.Interface{ID: protocol.GamepadAnalogInterfaceID, Major: 1, Required: true})
+	if err := compat.checkDescriptor(analog); err != nil {
+		t.Fatal(err)
+	}
+	analog.Interfaces[len(analog.Interfaces)-1].Minor = 1
+	if ErrorCode(CheckDE25MisterShellContract(analog)) != "unsupported_interface" {
+		t.Fatal("accepted unknown analog version")
+	}
 	badPrefix := misterShellDescriptor(3, true, true)
 	badPrefix.Core.ID = "fes.nes"
 	if got := ErrorCode(CheckDE25MisterShellContract(badPrefix)); got != "unsupported_abi" {
@@ -637,11 +646,11 @@ func TestDE25MisterShellContract(t *testing.T) {
 func TestCoreV2ContractAdmissionAndRejections(t *testing.T) {
 	baseV2 := func(profile, platform, device string, ifaces []corepackage.Interface) corepackage.Descriptor {
 		return corepackage.Descriptor{
-			Format: 2,
-			Core:   corepackage.Core{ID: "fes.test-v2", Name: "Test V2", Version: "1.0.0", Description: "core v2 test"},
-			Target: corepackage.Target{Platform: platform, Device: device, ProgrammingProfile: profile},
-			Payload: corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
-			ABI:    corepackage.Contract{ID: DE25CoreV2ABIID, Major: int64(DE25CoreV2ABIMajor), Minor: int64(DE25CoreV2ABIMinor)},
+			Format:     2,
+			Core:       corepackage.Core{ID: "fes.test-v2", Name: "Test V2", Version: "1.0.0", Description: "core v2 test"},
+			Target:     corepackage.Target{Platform: platform, Device: device, ProgrammingProfile: profile},
+			Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+			ABI:        corepackage.Contract{ID: DE25CoreV2ABIID, Major: int64(DE25CoreV2ABIMajor), Minor: int64(DE25CoreV2ABIMinor)},
 			Interfaces: ifaces,
 			Build: corepackage.Build{
 				ID:           "0123456789abcdef0123456789abcdef",

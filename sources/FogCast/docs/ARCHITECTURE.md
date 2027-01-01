@@ -6645,6 +6645,11 @@ precedence over the catalog family for these cases. Amiga and PC share a
 floppy interface. The Amiga shows two 3½-inch drives as DF0: and DF1:,
 while the PC shows A: and B: with 3½-inch and 5¼-inch media respectively.
 The XT has one 5¼-inch drive. An inserted PC CD-ROM has its own icon.
+Mega Drive, N64 and Neo Geo AES surrounds show a cartridge after the
+runtime accepts media for that package generation. Linux publishes
+`cartridge_loaded` after delivery and FesOS derives it from the shell's
+mounted slot zero. A local display transition carries the same system
+until the next status poll. A library title alone never lights the slot.
 CD-i and CD32 each show their own disc on a ready ATAPI drive.
 PlayStation and Mega-CD use the active library game's system prefix
 (`psx-` or `segacd-`) retained by the host for direct disc launches.

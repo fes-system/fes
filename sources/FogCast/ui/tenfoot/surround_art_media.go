@@ -33,6 +33,48 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 	}
 
 	switch medium {
+	case "megadrive-cart", "neogeo-cart", "n64-cart":
+		shell, rim, black := gfx.RGB(39, 40, 47), gfx.RGB(131, 133, 141), gfx.RGB(11, 12, 16)
+		switch medium {
+		case "megadrive-cart":
+			box(8, 33, 232, 92, 27, rim)
+			box(11, 36, 226, 86, 24, shell)
+			box(19, 90, 210, 90, 9, rim)
+			box(22, 90, 204, 86, 7, shell)
+			box(40, 47, 168, 91, 8, black)
+			box(45, 52, 158, 81, 5, gfx.RGB(49, 83, 151))
+			box(45, 52, 23, 81, 3, gfx.RGB(198, 45, 43))
+			caseLegend(dev, left+scale(135), top+scale(106), "16-BIT", scale(31), cartGold)
+			for i := 0; i < 3; i++ {
+				box(53, 145+8*i, 142, 4, 2, black)
+			}
+		case "n64-cart":
+			shell = gfx.RGB(175, 177, 177)
+			box(17, 44, 214, 131, 10, shell)
+			box(51, 25, 146, 142, 18, shell)
+			box(57, 26, 134, 6, 3, gfx.RGB(220, 221, 215))
+			box(56, 42, 136, 104, 8, rim)
+			box(61, 47, 126, 94, 5, gfx.RGB(38, 51, 75))
+			for i, c := range cartColors {
+				box(71+i*27, 60, 26, 10, 2, c)
+			}
+			caseLegend(dev, left+scale(124), top+scale(125), "64", scale(54), gfx.RGB(248, 246, 233))
+			for _, x := range []int{28, 204} {
+				box(x, 58, 16, 101, 6, rim)
+			}
+		case "neogeo-cart":
+			box(5, 9, 238, 183, 12, cartGold)
+			box(8, 12, 232, 177, 10, shell)
+			for i := 0; i < 4; i++ {
+				box(18, 21+i*9, 212, 5, 2, black)
+			}
+			box(20, 66, 208, 72, 5, black)
+			caseLegend(dev, left+scale(124), top+scale(113), "NEO GEO", scale(32), cartGold)
+			for i := 0; i < 15; i++ {
+				box(22+i*14, 148, 7, 30, 3, black)
+			}
+		}
+
 	case "st-floppy", "amiga-floppy", "pc-35":
 		shell, band, name := gfx.RGB(44, 55, 80), gfx.RGB(41, 141, 188), "PC"
 		switch medium {

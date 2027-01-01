@@ -8,9 +8,9 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
-	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -133,6 +133,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 		p.nativeControllers = false
 		p.misterShell = false
+		p.analogShell = false
+		clear(p.axes[:])
 		p.dreamcast = false
 		p.stick = [2]int8{}
 		p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
@@ -208,6 +210,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		p.nativeControllers = b.service.GamepadCapable(b.session)
 		p.misterShell = b.service.IsMisterShell(b.session)
+		if boundNew {
+			p.analogShell = p.misterShell && protocol.GamepadAnalog(buildCorePackageStatus(b.service, v))
+		}
 		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
 		p.nativeMouse = b.service.PointerCapable(b.session)
 		p.multiMedia = b.c64Disks != nil || b.service.HasMultiMedia(b.session)

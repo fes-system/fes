@@ -68,6 +68,7 @@ type Driver struct {
 	statusWords               [8]uint16
 	statusBaseline            [8]uint16
 	fileSent                  bool
+	mediaProgress             func()
 	running                   bool
 	arcadeTurn                uint8
 	audioCapOverflowRemaining int
@@ -534,6 +535,14 @@ func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
 	return nil
 }
 
+// SetMediaProgress registers a watchdog callback for successful transfer chunks.
+// The callback runs under the driver lock and must not call the driver.
+func (d *Driver) SetMediaProgress(progress func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.mediaProgress = progress
+}
+
 // LoadNeoGeo validates an FESNEO1 container, latches MVS/128MB SDRAM state
 // while holding reset, streams each section in order (always closing 0x53/0
 // even after a failed word), writes NeoGeoConfigRecord, and releases reset.
@@ -615,6 +624,9 @@ func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
 			words[0] = 0x54
 			copy(words[1:], chunk)
 			secErr = d.exchangeNoReply(ctx, targetFileIO, words, deadline)
+			if secErr == nil && d.mediaProgress != nil {
+				d.mediaProgress()
+			}
 		}
 		// End the download even after a failed word, so the core leaves it.
 		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)

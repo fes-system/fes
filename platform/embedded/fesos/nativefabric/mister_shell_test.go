@@ -18,18 +18,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
-	cg "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
-	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -654,6 +655,19 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		backend:       backend,
 	}
 	mediaBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation, Stream: true}
+	large := int64(45_682_720)
+	bound := mediaBind
+	bound.GameID, bound.BaseMediaID = "mslug2", strings.Repeat("a", 64)
+	if bound.AcceptsSize(st, large) {
+		t.Fatal("NES accepted a large cartridge")
+	}
+	view := r.f.s.Status()
+	view.Identity.CoreID = protocol.MisterNeoGeoCore
+	neo := st
+	neo.CorePackage = buildCorePackageStatus(r.f.s, view)
+	if !bound.AcceptsSize(neo, large) || bound.AcceptsSize(neo, 160<<20+1) || mediaBind.AcceptsSize(neo, large) {
+		t.Fatalf("unexpected Neo Geo stream limits: %+v", neo.CorePackage.MediaStream)
+	}
 	mediaDone := make(chan *protocol.APIError, 1)
 	go func() {
 		_, apiErr := target.LoadDevelopmentMedia(ctx, int64(len(rom)), br, mediaBind)
@@ -727,10 +741,10 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	if err := r.f.s.ControllerButtons(ctx, sess, 4, mistershell.PadDown); err != nil {
 		t.Fatalf("ControllerButtons(port 4): %v", err)
 	}
-	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}); err != nil {
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}, [4]int16{}); err != nil {
 		t.Fatalf("controllerInput(analog): %v", err)
 	}
-	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}); err != nil {
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}, [4]int16{}); err != nil {
 		t.Fatalf("controllerInput(analog duplicate): %v", err)
 	}
 	var kbRows [9]uint16
@@ -904,7 +918,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		if err := r.f.s.LoadMisterShellMedia(ctx, stream, data); err != nil {
 			t.Fatal(err)
 		}
-		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2<<6}[i] {
+		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2 << 6}[i] {
 			t.Fatalf("wrong selection on stream %d: %x", i, got)
 		}
 		if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != "media-"+sha256HexBytes(data) {
@@ -983,5 +997,29 @@ func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
 	}
 	if fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: HPSFirstMenuProfile}); ok || fn != nil {
 		t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (nil, false)", HPSFirstMenuProfile, fn != nil, ok)
+	}
+}
+
+func TestCartridgeSessionSnapshot(t *testing.T) {
+	p := &programService{}
+	p.view.State = ProgramRunning
+	p.view.Generation = 7
+	p.view.Identity.CoreID = protocol.MisterMegaDriveCore
+	p.view.Identity.PackageID = "cart"
+	b := &ProgramBackend{service: &ProgramService{state: p}, play: programPlay{Generation: 7, PackageID: "cart"}}
+	for _, loaded := range []bool{false, true, false} {
+		p.mediaUnits[0].mounted = loaded
+		b.publish()
+		pkg := b.cached()["core_package"].(*hostclient.SessionCorePackage)
+		if pkg.CartridgeLoaded != loaded {
+			t.Fatalf("local cartridge state = %t, want %t", pkg.CartridgeLoaded, loaded)
+		}
+	}
+}
+
+func TestCartridgeHeapBudget(t *testing.T) {
+	if !cartridgeFitsHeap(64<<20, 96<<20) || cartridgeFitsHeap(64<<20, 96<<20+1) ||
+		cartridgeFitsHeap(161<<20, 1) || cartridgeFitsHeap(0, 161<<20) {
+		t.Fatal("cartridge staging did not preserve MENU and capture headroom")
 	}
 }

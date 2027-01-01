@@ -16,8 +16,8 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 )
 
 type sessionDisplayEndpoint interface {
@@ -97,22 +97,22 @@ func checkedComputerMapFor(source HPSBootContext, control, raw []byte) (computer
 // access is bracketed by fresh secure snapshots. Closing retires it before the
 // bridge mutation and waits for an in-flight ordered access to finish.
 type computerIO struct {
-	mu               sync.Mutex
-	cpu              CPUTransport
-	bridges          *FirmwareBridges
-	want             BridgeSnapshot
-	base             uint64
-	retired          bool
-	standardCore     bool
-	standardScanout  bool
-	dataMask         uint32
-	misterShell      bool
-	coreV2           bool
-	c64MACGeneration uint64
-	c64GrantPending  bool
-	closing          bool
-	clock            func() time.Time
-	lastTiming       computer.AccessTiming
+	mu                  sync.Mutex
+	cpu                 CPUTransport
+	bridges             *FirmwareBridges
+	want                BridgeSnapshot
+	base                uint64
+	retired             bool
+	standardCore        bool
+	standardScanout     bool
+	dataMask            uint32
+	misterShell         bool
+	coreV2              bool
+	c64MACGeneration    uint64
+	c64GrantPending     bool
+	closing             bool
+	clock               func() time.Time
+	lastTiming          computer.AccessTiming
 	romBatch            spectrumROMBatchPlatform
 	mediaBatch          heldMediaBatchPlatform
 	liveMediaBatch      liveMediaBatchPlatform
@@ -157,6 +157,11 @@ type sessionDisplayBatchPlatform interface {
 
 type misterShellBatchPlatform interface {
 	WithMisterShellBatch(uint64, func(computer.IO) error) error
+}
+
+func (c *computerIO) liveMisterFileIO() bool {
+	active, retired := c.scopedState()
+	return active && !retired && c.misterShell && c.misterShellBatch != nil
 }
 
 func (c *computerIO) WithMisterShellBatch(send func(computer.IO) error) error {
@@ -397,16 +402,16 @@ type ComputerObservation struct {
 // release or BootHandoffVerifier. Close must be called
 // on success and failure; retaining Control after Close confers no MMIO access.
 type ComputerSession struct {
-	mu      sync.Mutex
-	control *computer.Computer
-	coreV2  *computer.CoreV2
-	mister  *mistershell.Driver
+	mu        sync.Mutex
+	control   *computer.Computer
+	coreV2    *computer.CoreV2
+	mister    *mistershell.Driver
 	dreamcast *dreamcastSession
-	port    *computerIO
-	v       *HPSContextVerifier
-	source  HPSBootObservation
-	mapSHA  [32]byte
-	closed  bool
+	port      *computerIO
+	v         *HPSContextVerifier
+	source    HPSBootObservation
+	mapSHA    [32]byte
+	closed    bool
 }
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }

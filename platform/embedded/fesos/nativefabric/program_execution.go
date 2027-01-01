@@ -10,8 +10,8 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 )
 
@@ -365,9 +365,10 @@ func (p *programService) startMisterShellExecution(
 	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
-	p.misterLastAnalog = [4][2]int8{}
+	p.misterLastAnalog = [4][4]int8{}
 	p.misterKeyboard.Reset()
 	p.misterKeyboardPending.Store(false)
+	m.SetMediaProgress(p.kickWatchdog)
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
