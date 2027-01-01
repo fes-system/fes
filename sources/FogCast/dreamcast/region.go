@@ -108,13 +108,16 @@ func ReadFirmware(source io.ReaderAt, size, want int64) ([]byte, error) {
 
 var errFirmware = errors.New("Dreamcast requires a 2 MiB BIOS and optional 128 KiB flash")
 
+// ErrJapanOnlyBIOS is text for the player.
+var ErrJapanOnlyBIOS = errors.New("your Dreamcast BIOS starts Japanese discs only, and this disc is from another region: add a US or European BIOS, such as version 1.01d")
+
 // FitRegion gives firmware, a BIOS and the flash behind it, the region of the
-// disc whose first high-density sector is sector. It fails when that BIOS can't
-// start the disc.
+// disc whose first high-density sector is sector. It fails with
+// ErrJapanOnlyBIOS when that BIOS can't start the disc.
 func FitRegion(firmware, sector []byte) error {
 	areas := DiscAreas(sector)
 	if areas != "" && !strings.Contains(areas, "J") && BIOSRank(firmware[:BIOSSize]) == BIOSJapanOnly {
-		return errors.New("your Dreamcast BIOS starts Japanese discs only, and this disc is from another region: add a US or European BIOS, such as version 1.01d")
+		return ErrJapanOnlyBIOS
 	}
 	setFlashRegion(firmware[BIOSSize:], areas)
 	return nil
