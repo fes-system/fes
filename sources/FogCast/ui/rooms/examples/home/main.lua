@@ -734,8 +734,6 @@ local function rebuild_tiles()
     local ids = {}
     for _, v in ipairs(f.variants) do ids[#ids + 1] = v.id end
     local maker, class = maker_of(ids)
-    -- Every listed family shows, as on the cover Home: the default
-    -- families stay on the wall (Unavailable) until a model is installed.
     tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
@@ -767,7 +765,8 @@ local function rebuild_tiles()
 end
 
 -- split_tiles gives each model of a family with two or more installed a tile
--- of its own, where the family's tile was.
+-- of its own, where the family's tile was, and leaves out a family whose
+-- cores were all removed.
 local function split_tiles()
   tiles, counts = {}, {}
   for _, t in ipairs(grouped) do
@@ -776,11 +775,11 @@ local function split_tiles()
       for _, m in ipairs(models) do
         tiles[#tiles + 1] = { family = m, group = t.label, label = m.label, maker = t.maker, class = t.class, models = 1 }
       end
-    else
+    elseif not (t.family and F.removed(t.family)) then
       tiles[#tiles + 1] = t
     end
-    counts[t.class] = (counts[t.class] or 0) + (models and #models or 1)
   end
+  for _, t in ipairs(tiles) do counts[t.class] = (counts[t.class] or 0) + 1 end
 end
 
 local function refresh_shown()

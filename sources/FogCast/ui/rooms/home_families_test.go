@@ -1119,3 +1119,33 @@ func TestHomeGivesEachInstalledModelATile(t *testing.T) {
 	set(installed("fes.amiga-1200"))
 	shows("fes.amiga-1200", "Amiga")
 }
+
+// A removed core keeps its catalog entry, and its games stay in the library,
+// but its tile leaves the systems wall. A read that fails changes nothing.
+func TestHomeDropsARemovedCoresTile(t *testing.T) {
+	zx81 := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "none", Launchable: true}
+	st := localcores.Core{CoreID: "fes.atari-st", PackageID: strings.Repeat("b", 64), Name: "Atari ST", ABI: "fes.computer", Needs: "none", Launchable: true}
+	local := &fakeLocalCores{cores: []localcores.Core{zx81, st}}
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{titleEntry("st-game", "fes.atari-st")}}}
+	r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: local, CorePresentations: coreinfotest.Cores, Width: 1280, Height: 720, ReducedMotion: true})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	r.Input("filter_next")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Atari ST") && frameHas(f, "Computers  2") })
+	shelf := func(cores []localcores.Core, err error) {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		local.cores, local.listErr = cores, err
+	}
+	shelf([]localcores.Core{zx81}, nil)
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Atari ST") && frameHas(f, "Computers  1") })
+	shelf(nil, errors.New("shelf away"))
+	r.Resume()
+	f := stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`require("families").settled()`) == nil })
+	if frameHas(f, "Atari ST") || !frameHas(f, "Computers  1") {
+		t.Fatalf("a failed read changed the wall:\n%s", frameText(f))
+	}
+}

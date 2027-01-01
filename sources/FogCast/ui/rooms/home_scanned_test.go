@@ -224,7 +224,7 @@ func TestHomeTileShowsItsWholeCount(t *testing.T) {
 			}
 			svc := &scannedServices{}
 			svc.setGames(games...)
-			r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: presentationsWithGameBoy, Width: 1280, Height: 720, ReducedMotion: true})
+			r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore, {CoreID: "fes.apple2", PackageID: coreZXID, Name: "Apple II", ABI: "fes.computer", Launchable: true}}}, CorePresentations: presentationsWithGameBoy, Width: 1280, Height: 720, ReducedMotion: true})
 			if err := r.Load(); err != nil {
 				t.Fatal(err)
 			}
