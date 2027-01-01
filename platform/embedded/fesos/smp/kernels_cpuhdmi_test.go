@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"slices"
 	"testing"
 	"unsafe"
 )
@@ -120,6 +121,7 @@ func makeCpuHdmiFakePool(t *testing.T, workers []uint64) (*Pool, *fakeBackend) {
 		uint64(KernelCpuHdmiCompositeBand().Entry):      KernelCpuHdmiCompositeBand(),
 		uint64(KernelCpuHdmiScaleBand().Entry):          KernelCpuHdmiScaleBand(),
 		uint64(KernelCpuHdmiCompositeFullFrame().Entry): KernelCpuHdmiCompositeFullFrame(),
+		uint64(KernelCpuHdmiCopy().Entry):               KernelCpuHdmiCopy(),
 	}
 	slots := len(workers)
 	if slots == 0 {
@@ -550,4 +552,39 @@ func TestCompositeFullFrameBandsOnWorkers(t *testing.T) {
 	}
 	defer sess.Stop()
 	check(sess.CompositeFullFrameBands)
+}
+
+// Like the full picture, a copy never runs on CPU 0, and it changes no bit.
+func TestCopyBandsOnWorkers(t *testing.T) {
+	var a CpuHdmiCopyArgs
+	if unsafe.Offsetof(a.Dst) != 0x00 || unsafe.Offsetof(a.Src) != 0x08 || unsafe.Offsetof(a.Words) != 0x10 {
+		t.Fatal("CpuHdmiCopyArgs layout mismatch")
+	}
+	src, dst := make([]uint32, 1001), make([]uint32, 1002)
+	for i := range src {
+		src[i] = uint32(i) * 2654435761
+	}
+	srcAddr, dstAddr := pinSlice(t, src), pinSlice(t, dst)
+	pool, backend := makeCpuHdmiFakePool(t, []uint64{0x100, 0x200, 0x300})
+	check := func(run func(a, b *CpuHdmiCopyArgs) error) {
+		t.Helper()
+		clear(dst)
+		if err := run(&CpuHdmiCopyArgs{Dst: dstAddr, Src: srcAddr, Words: 500},
+			&CpuHdmiCopyArgs{Dst: dstAddr + 2000, Src: srcAddr + 2000, Words: 501}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(dst[:1001], src) || dst[1001] != 0 {
+			t.Fatal("the copy differs")
+		}
+		if backend.localCalls != 0 {
+			t.Fatal("CPU 0 made the copy")
+		}
+	}
+	check(pool.CopyCpuHdmiBands)
+	sess, err := pool.AcquireSlotSession(DefaultTopologyConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Stop()
+	check(sess.CopyCpuHdmiBands)
 }

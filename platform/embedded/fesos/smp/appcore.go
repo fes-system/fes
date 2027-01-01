@@ -71,6 +71,7 @@ const (
 	cpuHdmiOpCompositeBand  uint64 = 1
 	cpuHdmiOpOverlayConvert uint64 = 2
 	cpuHdmiOpFullFrame      uint64 = 3
+	cpuHdmiOpCopy           uint64 = 4
 
 	// AppCore custom routine prefix & SGI force-park interrupt number.
 	CustomRoutinePrefix = "custom:"
@@ -1613,6 +1614,11 @@ func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) erro
 // each band is a full-width part of the picture.
 func (s *SlotSession) CompositeFullFrameBands(bandA, bandB *CpuHdmiCompositeFullFrameArgs) error {
 	return s.runCpuHdmiBands(KernelCpuHdmiCompositeFullFrame(), cpuHdmiOpFullFrame, unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
+// CopyCpuHdmiBands is ScaleCpuHdmiBands for KernelCpuHdmiCopy.
+func (s *SlotSession) CopyCpuHdmiBands(bandA, bandB *CpuHdmiCopyArgs) error {
+	return s.runCpuHdmiBands(KernelCpuHdmiCopy(), cpuHdmiOpCopy, unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
 }
 
 func (s *SlotSession) runCpuHdmiBands(k Kernel, op uint64, bandA, bandB unsafe.Pointer, argBytes uintptr) error {
