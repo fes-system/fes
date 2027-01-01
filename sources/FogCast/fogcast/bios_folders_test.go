@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -106,5 +107,35 @@ func TestABIOSPlaceFromBeforeBecomesABIOSFolder(t *testing.T) {
 	p.mu.Unlock()
 	if slices.Contains(state.Places, bios) || !slices.Equal(state.BIOS, []string{bios}) {
 		t.Fatalf("state = %+v", state)
+	}
+}
+
+// The BIOS screen asks only for this list, so an old listing of the shares
+// is read again from here, or a BIOS folder made on a share later never shows.
+func TestTheBIOSListReadsOldShareListingsAgain(t *testing.T) {
+	s := &Service{roots: []catalog.Root{{ID: "psx", System: protocol.PsxPlatform, Path: catalog.NetworkShareMountDir + "/list-again-test/Games/PlayStation"}},
+		gamesPlaces: &gamesPlaces{dir: t.TempDir()}}
+	_, far := s.biosPlaces()
+	if far.empty() {
+		t.Fatal("no places on the share")
+	}
+	old := time.Now().Add(-2 * sharedBIOSMaxAge)
+	c := &s.shareBIOSFolders
+	c.key, c.at = far.key(), old
+	if _, err := s.ListBIOSFolders(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		at := c.at
+		c.mu.Unlock()
+		if at.After(old) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the old listing was not read again")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
