@@ -35,6 +35,8 @@ foreach {label source expected head second} {
     texture_reply {sdram|ack} 1 {sdram|ack_sync[0]} {sdram|ack_sync[1]}
     feed_request {feed_tag} 1 {feed_request_sync[0]} {feed_request_sync[1]}
     feed_reply {feed_ack} 1 {feed_reply_sync[0]} {feed_reply_sync[1]}
+    row_first {replay|display|first_row} 1
+        {replay|display|first_sync[0]} {replay|display|first_sync[1]}
     row_request {replay|display|request} 1
         {replay|display|request_sync[0]} {replay|display|request_sync[1]}
     row_complete {replay|display|ack} 1
@@ -89,20 +91,6 @@ foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {
     set_data_delay 7.000 -from $launches -to $captures
     set_max_skew 7.000 -from $launches -to $captures
 }
-
-# LPDDR4 B calibration and the controller both use machine_clk.
-# The row number is held from the request until the fill is acknowledged,
-# covering both request synchronizer stages and the following capture.
-set row_launch [get_registers "${base}|replay|display|request_y\[*\]"]
-set row_latch [get_registers "${base}|replay|display|line_y\[*\]"]
-if {[get_collection_size $row_launch] != 9 || [get_collection_size $row_latch] != 9} {
-    error "DE25 SST-1 held row endpoints changed"
-}
-set_net_delay -max 10.000 -from $row_launch -to $row_latch
-set_data_delay 10.000 -from $row_launch -to $row_latch
-set_max_skew 10.000 -from $row_launch -to $row_latch
-set_max_delay 10.000 -from $row_launch -to $row_latch
-set_min_delay 0.000 -from $row_launch -to $row_latch
 
 # Held display CDC bundles (machine_clk <-> clk_sys).
 foreach {label source sink expected} {

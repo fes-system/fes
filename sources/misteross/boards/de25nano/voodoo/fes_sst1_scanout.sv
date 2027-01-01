@@ -21,16 +21,18 @@ module fes_sst1_scanout #(
     output logic [127:0] line_data,
     output logic frame_done
 );
-    // request_y is held from the request until the returned toggle crosses
-    // both pixel registers. A new request always names the opposite bank
-    // from the visible row. Do not clear the toggles on a one-sided reset.
-    (* preserve, dont_merge *) logic request = 0, ack = 0;
-    (* preserve, dont_merge *) logic [8:0] request_y = 0;
+    // Exactly one of first_row and request toggles per fill. Neither
+    // changes again until the acknowledgement returns to the pixel clock.
+    // This lets the reader identify row zero even after an underrun.
+    // Do not clear the toggles on a one-sided reset.
+    (* preserve, dont_merge *) logic first_row = 0, request = 0, ack = 0;
     (* preserve, dont_merge *) logic ready_source = 0, error_source = 0, vs_source = 0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    logic [1:0] request_sync = 0, ack_sync = 0, ready_sync = 0, error_sync = 0, vs_sync = 0;
+    logic [1:0] first_sync = 0, request_sync = 0, ack_sync = 0, ready_sync = 0, error_sync = 0, vs_sync = 0;
+    wire token = first_sync[1] ^ request_sync[1];
     always_ff @(posedge clk) begin
         vs_sync <= {vs_sync[0],vs_source};
+        first_sync <= {first_sync[0],first_row};
         request_sync <= {request_sync[0],request};
         ready_source <= enable && !reset && !fault;
         error_source <= !reset && (failed || fault);
@@ -56,21 +58,34 @@ module fes_sst1_scanout #(
                      (state == UPPER || (state == LOWER && rvalid && !bad_read));
     assign frame_done = line_we && line_y == 479 && line_beat == 79;
 
+    // Count each request once on admission. A hold can drain a burst and
+    // return to IDLE with the same unacknowledged row still pending.
+    logic seen_first, seen_request;
+    always_ff @(posedge clk) begin
+        if (reset || state == IDLE) begin
+            seen_first <= first_sync[1];
+            seen_request <= request_sync[1];
+        end
+        if (reset) line_y <= 0;
+        else if (state == IDLE) begin
+            if (first_sync[1] != seen_first) line_y <= 0;
+            else if (request_sync[1] != seen_request) line_y <= line_y + 1'b1;
+        end
+    end
+
     // Only the shared port reset can abandon a transfer. Execution hold
     // drains the offered burst through RLAST before releasing ownership.
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
-            ack <= request_sync[1];
+            ack <= token;
             fault <= 0;
             araddr <= 0;
-            line_y <= 0;
             line_beat <= 0;
         end else case (state)
             IDLE: begin
-                if (!enable || fault) ack <= request_sync[1];
-                else if (request_sync[1] != ack) begin
-                    line_y <= request_y;
+                if (!enable || fault) ack <= token;
+                else if (token != ack) begin
                     line_beat <= 0;
                     state <= ADDRESS;
                 end
@@ -94,7 +109,7 @@ module fes_sst1_scanout #(
             UPPER: begin
                 line_beat <= line_beat + 1'b1;
                 if (line_beat == 79) begin
-                    ack <= request_sync[1];
+                    ack <= token;
                     state <= IDLE;
                 end else if (last_beat) begin
                     araddr <= araddr + 30'd256;
@@ -117,9 +132,27 @@ module fes_sst1_scanout #(
     logic [1:0] x_phase, y_phase;
     logic showing, prev_hs;
     assign de = h < 1280 && v < 720;
-    wire returned = ack_sync[1] == request;
+    wire returned = ack_sync[1] == (first_row ^ request);
     wire first_pixel = h == 0 && v < 720 && y_phase != 1;
     wire prefetch = h >= 159 && h < 1119 && v < 720;
+
+    // synthesis translate_off
+    // Compare every fill, including retries, to the pixel raster.
+    logic [8:0] expected_y = 0;
+    always_ff @(posedge pixel_clk) begin
+        if (pixel_reset_n && ready_sync[1] && returned) begin
+            if (vs_source && !pixel_vs) expected_y <= 0;
+            else if (first_pixel && showing && y != 479) expected_y <= y + 1'b1;
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (!reset && state == ADDRESS) begin
+            assert (line_y == expected_y && line_y < 480);
+            assert (token != ack);
+        end
+    end
+    // synthesis translate_on
+
     always_ff @(posedge pixel_clk) begin
         prev_hs <= pixel_hs;
         if (!pixel_reset_n || (vs_source && !pixel_vs)) begin
@@ -131,10 +164,7 @@ module fes_sst1_scanout #(
             y_phase <= 0;
             underflow <= 0;
             showing <= pixel_reset_n && ready_sync[1] && returned;
-            if (pixel_reset_n && ready_sync[1] && returned) begin
-                request_y <= 0;
-                request <= !request;
-            end
+            if (pixel_reset_n && ready_sync[1] && returned) first_row <= !first_row;
         end else begin
             if (!ready_sync[1]) showing <= 0;
             if (first_pixel && showing && ready_sync[1]) begin
@@ -143,10 +173,7 @@ module fes_sst1_scanout #(
                     // frame boundary after the outstanding request drains.
                     underflow <= 1;
                     showing <= 0;
-                end else if (y != 479) begin
-                    request_y <= y + 1'b1;
-                    request <= !request;
-                end
+                end else if (y != 479) request <= !request;
             end
             if (h == 1649) begin
                 h <= 0;

@@ -3,7 +3,7 @@ import re
 
 from boards.de25nano.core_pilot import signoff_bases as pilot
 from boards.de25nano.pcxt import signoff_bases as window
-from boards.de25nano.scanout.machine_findings import E, PIXEL, advisory, nodes
+from boards.de25nano.scanout.machine_findings import E, advisory, nodes
 
 TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
@@ -57,12 +57,11 @@ SOURCES = {
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
     window.TABLE: '2540a9d0d4c868ef7df0372fe5bb212918ae0ae8423fe01a13a83c37ea3cbd24',
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
-        '77d4aa22c4289f943536f7b2fe34e34d1cd0b8c3e41c2cd43b46446a0b1afe56',
+        '0310a32e629745149f1b29f36376844b767799143dbafd54a72db705fe88ef20',
     'boards/de25nano/mister_shell/fpga_ddr.py':
         '0ae171608a14a6e4cc73f4a27614c027667675434f6935585d1b8aa0ca639815',
 }
 TOGGLE_ASSIGNMENT = ()
-DISPLAY = E + re.escape('replay|display|')
 RAM = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk0'
 CPU = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk2'
 # TMC-20602 reports the placement spread of a register's loads. With
@@ -416,18 +415,6 @@ BASES = (
      'match': {0: E + re.escape('guest|processor|fpu|arithmetic|fast|s1.meta.value')}},
     *(dict(b, sdc=tuple(line.replace('PC/XT', 'SST-1') for line in b['sdc']))
       for b in window.BASES if b['name'] in ('window-base', 'window-fault-record')),
-    {'rule': 'CDC-50001', 'name': 'held-scanline-request', 'count': 9,
-     'qualifier': ('The 9-bit request_y stays fixed until the response to the next toggle. '
-                   'Two machine-clock synchronizer stages precede the line_y capture. '
-                   'Net, data, skew and maximum delay are bounded below one cycle of either clock.'),
-     'sdc': ('    row_request {replay|display|request} 1', '    row_complete {replay|display|ack} 1',
-             'set_net_delay -max 10.000 -from $row_launch -to $row_latch',
-             'set_data_delay 10.000 -from $row_launch -to $row_latch',
-             'set_max_skew 10.000 -from $row_launch -to $row_latch',
-             'set_max_delay 10.000 -from $row_launch -to $row_latch',
-             'set_min_delay 0.000 -from $row_launch -to $row_latch'),
-     'match': {0: nodes(DISPLAY + r'request_y\[\d+\]'), 1: nodes(DISPLAY + r'line_y\[\d+\]'),
-               2: re.escape(PIXEL), 3: re.escape(pilot.MACHINE)}},
     # Quartus singles out the direction bit because the machine side also
     # uses it to qualify read completion. It is part of the held command.
     {'rule': 'CDC-50001', 'name': 'held-texture-direction', 'count': 1,

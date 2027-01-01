@@ -751,6 +751,17 @@ class ReplayFitTests(unittest.TestCase):
         for collection in ("launches", "captures", "heads"):
             self.assertIn("[get_collection_size $" + collection + "] != 11", sdc)
 
+    def test_scanout_uses_three_single_bit_handshakes(self):
+        sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
+        for label, source, sync in (("first", "first_row", "first_sync"),
+                                    ("request", "request", "request_sync"),
+                                    ("complete", "ack", "ack_sync")):
+            path = "replay|display|"
+            self.assertIn(f"row_{label} {{{path}{source}}} 1\n"
+                          f"        {{{path}{sync}[0]}} {{{path}{sync}[1]}}", sdc)
+        self.assertNotIn("request_y", sdc)
+        self.assertNotIn("held-scanline-request", {b["name"] for b in signoff_bases.BASES})
+
     def test_machine_record_and_optional_media_contract(self):
         tools = {name: "fixture" for name in producer.MACHINE.tool_set(build)}
         record = producer.create_build_record(common.ROOT, common.SOURCE_REPOSITORY, "a" * 40, tools,

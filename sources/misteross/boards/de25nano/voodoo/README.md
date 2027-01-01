@@ -476,6 +476,15 @@ swaps (swap command bit 0 set). The display has priority at AXI address issue.
 A stalled address keeps its grant. One display burst can be outstanding
 alongside the four card reads. Responses follow address order on ID zero.
 Each reader owns its response through RLAST.
+
+The display fetches one source row ahead. A falling VS requests row zero.
+For each new visible source row except the last, the pixel clock requests
+the next row. Each request changes one of two toggles, then waits for
+the returned parity before either can change again. The reader counts
+rows in the memory clock domain, including each retried request just
+once. If a row misses its deadline the display stops reading the line
+store and waits for a new frame and a completed fill before restarting.
+
 Writes to the back surface proceed independently. Hold stops admission
 and discards staged records, then drains outstanding memory traffic before
 reset. A release plays the boot scene again. Discard the producer on a
