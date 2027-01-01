@@ -235,5 +235,10 @@ func (c *contentPageShares) BrowseSMBFolder(ctx context.Context, relPath string)
 	if fsys == nil {
 		return nil, nativefabric.ErrShareNotMounted
 	}
+	if ctxReader, ok := fsys.(interface {
+		ReadDirContext(context.Context, string) ([]fs.DirEntry, error)
+	}); ok {
+		return ctxReader.ReadDirContext(ctx, relPath)
+	}
 	return fsys.ReadDir(relPath)
 }

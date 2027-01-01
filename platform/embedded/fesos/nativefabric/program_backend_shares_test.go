@@ -5,20 +5,23 @@ package nativefabric
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 type fakeNetworkShares struct {
-	mounted bool
-	shares  []hostclient.NetworkShare
-	tree    fstest.MapFS
-	addErr  error
+	mounted        bool
+	shares         []hostclient.NetworkShare
+	tree           fstest.MapFS
+	addErr         error
+	sawChildDeadln bool
 }
 
 func (f *fakeNetworkShares) ListNetworkShares(context.Context) hostclient.NetworkShares {
@@ -54,9 +57,14 @@ func (f *fakeNetworkShares) RemoveNetworkShare(_ context.Context, id string) err
 	return nil
 }
 
-func (f *fakeNetworkShares) BrowseSMBFolder(_ context.Context, relPath string) ([]fs.DirEntry, error) {
+func (f *fakeNetworkShares) BrowseSMBFolder(ctx context.Context, relPath string) ([]fs.DirEntry, error) {
 	if !f.mounted {
 		return nil, ErrShareNotMounted
+	}
+	if relPath != "" {
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= browseCountTimeBudget+time.Second {
+			f.sawChildDeadln = true
+		}
 	}
 	p := relPath
 	if p == "" {
@@ -195,5 +203,39 @@ func TestProgramBackendNetworkSharesAndBrowse(t *testing.T) {
 	}
 	if r := doBackendReq(t, b, http.MethodGet, "/api/v1/library/browse?path=/smb0", ""); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET browse after DELETE status = %d, want 404", r.StatusCode)
+	}
+}
+
+func TestProgramBackendBrowseKeepsFoldersBeyondCountLimit(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	tree := fstest.MapFS{}
+	for i := range maxBrowseFolders + 5 {
+		tree[fmt.Sprintf("Many/d%03d/rom.p", i)] = &fstest.MapFile{Data: []byte("r")}
+	}
+	fake := &fakeNetworkShares{mounted: true, tree: tree}
+	b.SetNetworkShares(fake)
+
+	resp := doBackendReq(t, b, http.MethodGet, "/api/v1/library/browse?path=/smb0/Many", "")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET browse(/smb0/Many) status = %d, want 200", resp.StatusCode)
+	}
+	var listing hostclient.GamesFolderListing
+	if err := json.NewDecoder(resp.Body).Decode(&listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Folders) != maxBrowseFolders+5 {
+		t.Fatalf("got %d folders, want %d (must not truncate)", len(listing.Folders), maxBrowseFolders+5)
+	}
+	if listing.Folders[maxBrowseFolders-1].Uncounted || listing.Folders[maxBrowseFolders-1].Usable != 1 {
+		t.Fatalf("folder %d should be counted: %+v", maxBrowseFolders-1, listing.Folders[maxBrowseFolders-1])
+	}
+	for i := maxBrowseFolders; i < len(listing.Folders); i++ {
+		if !listing.Folders[i].Uncounted {
+			t.Fatalf("folder %d beyond limit should be Uncounted: %+v", i, listing.Folders[i])
+		}
+	}
+	if !fake.sawChildDeadln {
+		t.Fatal("expected child BrowseSMBFolder to receive bounded counting deadline")
 	}
 }

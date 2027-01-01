@@ -251,13 +251,11 @@ func (b *ProgramBackend) handleBrowseGamesFolder(r *http.Request) (*http.Respons
 		}
 	}
 	sort.Slice(subdirs, func(i, j int) bool { return strings.ToLower(subdirs[i]) < strings.ToLower(subdirs[j]) })
-	if len(subdirs) > maxBrowseFolders {
-		subdirs = subdirs[:maxBrowseFolders]
-	}
 
-	deadline := time.Now().Add(browseCountTimeBudget)
+	countCtx, cancel := context.WithTimeout(r.Context(), browseCountTimeBudget)
+	defer cancel()
 	folders := make([]hostclient.GamesFolder, 0, len(subdirs))
-	for _, name := range subdirs {
+	for i, name := range subdirs {
 		subAbs := cleanAbs + "/" + name
 		subRel := name
 		if rel != "" {
@@ -267,12 +265,12 @@ func (b *ProgramBackend) handleBrowseGamesFolder(r *http.Request) (*http.Respons
 			Name: name,
 			Path: subAbs,
 		}
-		if time.Now().After(deadline) || r.Context().Err() != nil {
+		if i >= maxBrowseFolders || countCtx.Err() != nil {
 			gf.Uncounted = true
 			folders = append(folders, gf)
 			continue
 		}
-		children, childErr := p.BrowseSMBFolder(r.Context(), subRel)
+		children, childErr := p.BrowseSMBFolder(countCtx, subRel)
 		if childErr != nil {
 			gf.Uncounted = true
 			folders = append(folders, gf)
