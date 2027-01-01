@@ -48,6 +48,12 @@ end
 local carts, carts_at, carts_waiting, carts_changed = nil, nil, nil, false
 local CARTS_EVERY = 30
 
+-- system_name is what a player calls a system no installed core names.
+local function system_name(id)
+  local label = id ~= "" and room.system_label(id) or ""
+  return label ~= "" and label or id
+end
+
 local function row_for(game, core, system)
   -- A scanned cartridge on a kit plays on its system's installed core when
   -- that core boots a cartridge image.
@@ -57,7 +63,7 @@ local function row_for(game, core, system)
     game = game,
     core_id = core and core.id or (game.core_id or ""),
     system = system,
-    label = core and (core.family_label or core.label) or (game.system or ""),
+    label = core and (core.family_label or core.label) or system_name(game.system or ""),
     model = core and (core.model or core.label) or "",
     origin = origin,
     origin_name = core and core.origin_name or "",
