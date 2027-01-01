@@ -1035,10 +1035,12 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
-  if known and hardware.has_settings(selected_core) then
+  local own = game and game.core_id == selected_core and game or {}
+  -- A family core's settings belong to one library entry. Turn on and folder
+  -- games have none: they start on the model of the tab.
+  if known and hardware.has_settings(selected_core) and (not lst.model() or (own.package_id or "") ~= "") then
     out[#out + 1] = {id = "core_settings", label = "Core settings", enabled = play_state() == "idle", fn = function()
       menu = nil
-      local own = game and game.core_id == selected_core and game or {}
       hardware.core_settings({core_id = selected_core, game_id = own.id, title = own.title})
     end}
   end
