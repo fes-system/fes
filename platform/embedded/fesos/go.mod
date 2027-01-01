@@ -7,7 +7,7 @@ require (
 	github.com/fes-system/fes/sources/software v0.0.0
 	github.com/google/uuid v1.6.0
 	github.com/hirochachacha/go-smb2 v1.1.0
-	github.com/soypat/lneto v0.3.2
+	github.com/soypat/lneto v0.3.3-0.20260824224105-c879d0497c05
 	github.com/usbarmory/tamago v1.26.5
 	golang.org/x/crypto v0.53.0
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261204221139-988db5b9fb6e
