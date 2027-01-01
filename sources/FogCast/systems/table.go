@@ -32,7 +32,7 @@ type Row struct {
 	Capability   Capability
 	CoverSlugs   map[string]CoverSpec
 	// PlayedBy names another system whose cores play this one's games too,
-	// if they take its file types. See Played.
+	// if they take its file types or the host streams its discs. See Played.
 	PlayedBy protocol.System
 	// Tags classify the hardware ("cpu:z80", "vdp:tms9918-family") so
 	// curated views can group systems across vendors.
@@ -100,7 +100,7 @@ var table = []Row{
 		Extensions: []string{".pce"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "turbografx16--1", Name: "TurboGrafx-16/PC Engine"}},
 	},
-	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
+	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog, PlayedBy: protocol.SystemPCE},
 	{FolderAlias: "Sega CD", PlatformID: protocol.MegaCDPlatform, Label: "Sega CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
 	{FolderAlias: "NeoGeo", PlatformID: protocol.NeoGeoPlatform, Label: "Neo Geo", Extensions: []string{".neo"}, Capability: CapabilityCatalog},
 	{PlatformID: protocol.Sega32XPlatform, Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
@@ -220,7 +220,9 @@ func Lookup(id protocol.System) (Row, bool) {
 // Played lists the systems whose games a core plays: its own, then each system
 // that names it in PlayedBy and whose file types are all among extensions, the
 // ones the core's catalog entry lists. A Game Boy core that takes .gbc files
-// plays Game Boy Color games too. A core that takes another system's files and
+// plays Game Boy Color games too. A disc the host streams is no file the core
+// opens, so its types need not be listed: a PC Engine core plays PC Engine CD
+// games too. A core that takes another system's files and
 // none of its own system's plays only the other: a CD32 is an Amiga without a
 // floppy drive.
 func Played(system protocol.System, extensions []string) []protocol.System {
@@ -239,6 +241,10 @@ func Played(system protocol.System, extensions []string) []protocol.System {
 			}
 		}
 		if row.PlayedBy != system || len(row.Extensions) == 0 {
+			continue
+		}
+		if protocol.IsDirectCDPlatform(row.PlatformID) {
+			played, own = append(played, row.PlatformID), true
 			continue
 		}
 		all := true

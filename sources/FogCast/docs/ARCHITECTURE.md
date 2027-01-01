@@ -4538,8 +4538,11 @@ as the Atari ST's `.st` or the C64's `.d64`, or a disc: `protocol.StartsFromCD`
 and `protocol.DeclaresDreamcast`) and which plays the game's system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
-core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
-same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
+core that takes `.gbc` files plays the Game Boy Color folder too. A disc that
+the host streams (`protocol.IsDirectCDPlatform`) needs no file type there: a
+`pce` core plays the PC Engine CD folder. Rooms read the same list as `systems`
+in `room.core_presentations()` and in the core rows of `catalog.snapshot`, by
+which the setup steps match the games found to a core. When no installed core matches, tenfoot refreshes its inventory at most
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
