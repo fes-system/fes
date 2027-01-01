@@ -7429,7 +7429,9 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
-`update_channel` in `tenfoot.json` still accepts it). **Experimental cores** on
+`update_channel` in `tenfoot.json` still accepts it). Setup's Update step
+switches it with its Lane button, which names the new lane itself, so that press
+leaves no status line (one would cover the step's buttons). **Experimental cores** on
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came
