@@ -994,7 +994,11 @@ from the disk whose name says so (`protocol.CompareDiskNames`), and the entry
 keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
 IPF disk needs an Amiga package with `fes.media.pc-floppy-tracks`; an older one
 refuses it with a message that says so. A
-zip with several files of any other type is not used. A package whose machine
+zip with several files of any other type is not used. A zip with no file its
+system reads (a manual, a game for a hard disk) keeps its catalog row, so that
+the next scan need not open it, but is not listed; a system page whose folders
+hold files and no game says so. A disk image of a size the drive does not read
+is refused with both sizes in the message. A package whose machine
 needs firmware takes it from the BIOS
 folder of the game's system (the first plain file of the firmware's exact size,
 where the games page puts it). Most Amiga Kickstarts have one size, so there a
