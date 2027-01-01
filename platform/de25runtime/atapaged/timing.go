@@ -41,8 +41,9 @@ type timing struct {
 }
 
 func newTiming() *timing {
+	startMemTiming()
 	now := time.Now()
-	return &timing{phaseStart: now, held: now, lastPoll: now}
+	return &timing{phase: 2, phaseStart: now, held: now, lastPoll: now}
 }
 
 // polled is called right after each look at the mailbox.
@@ -102,5 +103,5 @@ func (d *timing) report() {
 	}
 	loads, loadTime, maxLoad = 0, 0, 0
 	now = time.Now()
-	*d = timing{phase: (d.phase + 1) % 3, phaseStart: now, held: now, lastPoll: now}
+	*d = timing{phase: 2, phaseStart: now, held: now, lastPoll: now}
 }
