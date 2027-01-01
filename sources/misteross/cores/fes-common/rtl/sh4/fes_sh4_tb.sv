@@ -158,6 +158,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0),
         .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
+        .mem_dcache_ready(ready),
         .mem_sq_ready(ready), .mem_addr(addr), .mem_io_page, .mem_wstrb(wstrb), .mem_wdata(wdata),
         .mem_rvalid(rvalid), .mem_rdata(rdata), .mem_r_last(1'b1), .mem_read_line(unused_core_read_line),
         .retired, .retired_pc, .fault, .fault_pc

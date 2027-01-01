@@ -25,7 +25,7 @@ module fes_sh4 #(
     output logic        mem_lock,
     output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
-    input  logic        mem_ready, mem_sq_ready,
+    input  logic        mem_ready, mem_dcache_ready, mem_sq_ready,
     input  logic        sq_draining, sq_bus_edge,
     input  logic [3:0]  sq_tap_index,
     output logic [31:0] sq_tap_data,
@@ -2918,7 +2918,11 @@ gapc_cpu_roles gapc_roles (
         {mem_read_line && !bus_fetch && !bus_sq, 14'd0} : dc_preview;
     assign bus_reply_last = !mem_read_line || mem_r_last;
     assign mem_valid = !reset && bus_state == BUS_SEND;
-    assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
+    assign data_bus_ready = mem_valid && mem_dcache_ready && !bus_fetch && !bus_sq;
+`ifdef VERILATOR
+    always @(posedge clk)
+        assert (data_bus_ready == (mem_valid && mem_ready && !bus_fetch && !bus_sq));
+`endif
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
     assign fetch_read_ready = bus_state == BUS_IDLE && !data_bus_request && !(in_stage(stage, SQ_WORD) || in_stage(stage, SQ_SEND)) && !mem_lock;
     assign fetch_response = bus_state == BUS_REPLY && mem_rvalid && bus_fetch;

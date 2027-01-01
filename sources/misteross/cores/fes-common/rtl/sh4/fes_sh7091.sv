@@ -104,6 +104,7 @@ module fes_sh7091 #(
     logic [11:0] cpu_irq_event;
     logic cpu_irq_ack, tmu_select, tmu_rvalid, intc_select, intc_rvalid, local_select;
     logic bsc_select, bsc_rvalid, dmac_select, dmac_rvalid, cpu_ext_ready, cpu_store_ready, cpu_ext_rvalid;
+    logic cpu_dcache_ready;
     logic cpu_lock, cpu_sq, cpu_read_line, cpu_line_intent, dma_valid, dma_burst, dma_ready, dma_rvalid, capture_accept;
     logic [3:0] cpu_rmask, cpu_wstrb, dma_rmask, dma_wstrb;
     logic [4:0] dma_irq;
@@ -304,6 +305,7 @@ module fes_sh7091 #(
         .sleeping, .standby, .standby_wake(core_events[0]), .standby_ready,
         .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
         .mem_valid(core_valid), .mem_ready(bus_edge && (local_ready || cpu_ext_ready)),
+        .mem_dcache_ready(bus_edge && (local_ready || cpu_dcache_ready)),
         .sq_tap_index, .sq_tap_data, .sq_draining(sq_posted), .sq_bus_edge(bus_edge),
         .mem_sq_ready(bus_edge && cpu_store_ready), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
         .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_io_page(cpu_io_page), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata), .mem_victim, .mem_preview,
@@ -564,7 +566,8 @@ module fes_sh7091 #(
         .clk, .reset, .abort(peripheral_reset), .sq_posted, .sq_tap_index, .sq_tap_data,
         .cpu_valid(cpu_valid && !local_select), .cpu_nonlocal_valid(packet_offer),
         .cpu_lock, .cpu_sq, .cpu_read_line, .cpu_line_store(mem_line_store),
-        .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready), .cpu_store_ready, .cpu_rvalid(cpu_ext_rvalid),
+        .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready),
+        .cpu_dcache_ready, .cpu_store_ready, .cpu_rvalid(cpu_ext_rvalid),
 `ifdef FES_DC_STUB_SERIAL
         .dma_valid, .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
 `else

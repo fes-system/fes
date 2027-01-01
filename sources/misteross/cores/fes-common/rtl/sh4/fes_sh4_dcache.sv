@@ -264,7 +264,12 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                          !write_access && !bus_r_last && match_word;
 `ifdef VERILATOR
     always @(posedge clk) if (!reset && !invalidate_all) begin
-        if (state == CHECK) assert (line_word == 0);
+        if (state == CHECK) begin
+            assert (line_word == 0);
+            if (STREAM_WRAM_REFILL && gather_line)
+                assert (!saved_array && line_maintenance == 0 && !hit &&
+                        (write_back == (line_valid_q && line_dirty_q)));
+        end
         if (state == REQUEST && fills_line) assert (!write_access || copyback);
         if (bus_writeback && line_victim)
             assert (line_word == 7 && (bus_wstrb == 4'hf) && !saved_array && !alias_hit);
@@ -481,6 +486,11 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                         state <= CHECK;
                 end
                 CHECK: begin
+                    // CHECK enters at word zero. A gathered victim is
+                    // necessarily a non-aliasing cache miss, so only its
+                    // valid and dirty bits remain to qualify the first pair.
+                    line_word <= STREAM_WRAM_REFILL && gather_line && line_valid_q && line_dirty_q ?
+                                 3'd2 : 3'd0;
                     if (saved_array) begin
                         if (!write_access) begin
                             rdata <= saved_data_array ? prepared_word : {3'b0, tag_q[18:0], 8'b0,
@@ -510,8 +520,6 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                     end else if (use_cache && hit && copyback) begin
                         state <= UPDATE;
                     end else if (write_back) begin
-                        if (STREAM_WRAM_REFILL && gather_line)
-                            line_word <= 3'd2;
                         state <= WB_READ;
                     end else begin
                         if (discard_line) begin

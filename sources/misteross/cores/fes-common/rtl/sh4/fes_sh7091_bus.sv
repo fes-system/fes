@@ -7,7 +7,7 @@ module fes_sh7091_bus #(
     input  logic        cpu_valid, cpu_lock, cpu_sq, cpu_read_line, cpu_line_store,
     input  logic [31:0] cpu_addr, cpu_wdata,
     input  logic [3:0]  cpu_rmask, cpu_wstrb,
-    output logic        cpu_ready, cpu_store_ready, cpu_rvalid, sq_posted,
+    output logic        cpu_ready, cpu_dcache_ready, cpu_store_ready, cpu_rvalid, sq_posted,
     output logic [3:0]  sq_tap_index,
     input  logic [31:0] sq_tap_data,
     input  logic        dma_valid, dma_burst, dma_line,
@@ -117,7 +117,7 @@ module fes_sh7091_bus #(
     // The following seven taps and the outbound drain are autonomous.
     // The TA windows are outside the on-chip register page. Resolve
     // arbitration for this CPU offer without the peripheral decoders.
-    wire packet_grant = !burst_priority && (!dma_eligible || last_dma);
+    wire packet_grant = !dma_valid || cpu_lock || queue_active || (last_dma && !dma_burst);
     // A packet can be offered during board reset. Isolate that
     // combinational decision from both the reset-qualified push and
     // the CPU acknowledgment. Abort still lets an older packet drain.
@@ -139,6 +139,11 @@ module fes_sh7091_bus #(
     (* keep = "true" *) wire accept_cpu =
         (mem_early && !cpu_line_store) || packet_selected || (state == SEND && !dma_owner && mem_send_ready);
     assign cpu_ready = !reset && !abort && accept_cpu;
+    // The D-cache cannot own a posted TA packet. Route the read
+    // reservation and the SEND handshake to it without waiting for
+    // arbitration of a new packet. The shared bus keeps the full grant.
+    assign cpu_dcache_ready = !reset && !abort &&
+        ((mem_early && !cpu_line_store) || (state == SEND && !dma_owner && mem_send_ready));
 `ifdef VERILATOR
     always @(posedge clk) if (!bus_reset && state==SEND && !dma_owner)
         assert (mem_ready==mem_send_ready);
@@ -148,6 +153,8 @@ module fes_sh7091_bus #(
         (packet_selected || (state == SEND && !dma_owner && mem_post_ready));
 `ifdef VERILATOR
     always @(posedge clk) begin
+        assert (packet_grant == (!burst_priority && (!dma_eligible || last_dma)));
+        if (!cpu_sq) assert (cpu_dcache_ready == cpu_ready);
         assert (cpu_ready == (!reset && !abort &&
             ((mem_early && !cpu_line_store) || commit_packet || (state == SEND && !dma_owner && mem_send_ready))));
         assert (cpu_store_ready == (!reset && !abort &&
