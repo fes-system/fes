@@ -24,9 +24,8 @@ const (
 	// being picked, over the firmware card.
 	biosFileMode = "bios-file"
 	// biosPollEvery is how often the list is read again while the host still
-	// reads network folders, at most biosPolls times.
+	// reads network folders, which can take minutes on a busy server.
 	biosPollEvery = 3 * time.Second
-	biosPolls     = 40
 )
 
 // NativeBIOSStore lets a FesOS launcher use the card without a host or LAN
@@ -76,7 +75,7 @@ func (a *App) refreshBIOSFilesLocked() {
 		parent = context.Background()
 	}
 	go func() {
-		for range biosPolls {
+		for {
 			ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 			list, err := read(ctx)
 			cancel()
