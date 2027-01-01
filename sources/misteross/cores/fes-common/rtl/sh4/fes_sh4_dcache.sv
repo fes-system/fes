@@ -54,9 +54,14 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic metadata_write, finish_store;
     logic forward_dirty, forward_word;
     assign metadata_write = !reset && !invalidate_all && !finish_store && (write_valid || write_dirty);
+    // Capture the lane with the lookup. The live group and the
+    // valid RAM still decide whether the selected line can be reused.
+    // Encode lane zero with a cleared register just like saved_index.
+    (* preserve *) logic [15:0] saved_lane_bits;
+    wire [15:0] saved_lane = saved_lane_bits ^ 16'h0001;
     assign metadata_group_next = (metadata_group_live_q ? metadata_group_q : '0) |
-                                 (16'b1 << saved_index[8:5]);
-    assign metadata_present_q = metadata_group_live_q && metadata_group_q[saved_index[8:5]];
+                                 saved_lane;
+    assign metadata_present_q = metadata_group_live_q && |(metadata_group_q & saved_lane);
     (* ramstyle = "M20K, no_rw_check" *) logic valid_lines [0:511];
     (* ramstyle = "M20K, no_rw_check" *) logic dirty_lines [0:511];
     logic metadata_present_q, line_valid_raw, line_dirty_raw;
@@ -106,6 +111,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign prepared_match = may_reuse && tag_upper && tag_lower;
 `ifdef VERILATOR
     always @(posedge clk) if (!reset) begin
+        assert (saved_lane == (16'b1 << saved_index[8:5]));
+        assert (metadata_present_q == (metadata_group_live_q && metadata_group_q[saved_index[8:5]]));
         assert (prepared_match == (prepared && line_valid_q && tag_q == address[31:10]));
         assert (lookup == (lookup_without_hit || (lookup_if_hit && prepared_match)));
     end
@@ -433,6 +440,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
         prepared <= !reset && !invalidate_all && lookup && use_prep;
         if (lookup) begin
             saved_index <= lookup_index;
+            saved_lane_bits <= (16'b1 << lookup_index[8:5]) ^ 16'h0001;
             tag_q <= tags[lookup_index[13:5]];
             metadata_group_q <= metadata_groups[lookup_index[13:9]];
             metadata_group_live_q <= metadata_group_live[lookup_index[13:9]];
