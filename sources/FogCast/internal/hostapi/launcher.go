@@ -352,6 +352,11 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			a.routes.ServeHTTP(w, r)
 			return
 		}
+		if r.Method == http.MethodPut && launcherHiddenGamePath(r.URL.Path) {
+			// The library's own choice for a core: it belongs to no target.
+			a.routes.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodPut && launcherCoreMediaSelectionPath(r.URL.Path) {
 			// The body stays the caller's exact next-start media selection. This
 			// does not rewrite a target or move the foreground host selection.

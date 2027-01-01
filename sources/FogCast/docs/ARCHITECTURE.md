@@ -7837,7 +7837,8 @@ The response's `hidden` counts them, and `show_hidden=1` lists them with
 `hidden_why`. `PUT /api/v1/library/hidden-games/{id}` takes the player's word
 (`{"core_id", "hidden"}`) and keeps it in the user library's `hidden_game`
 table; `hidden: false` lists a game whatever FES knows of it. Other lists (Home,
-search, collections) are not filtered. FesOS's own host does not hide games.
+search, collections) are not filtered. FesOS's own host does not hide games yet
+(#2004).
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
