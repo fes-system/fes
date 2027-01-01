@@ -174,10 +174,11 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-DE25 Linux supports separate JTFRAME packages for CPS-1, CPS-1.5,
-CPS-2 and Sega System 16B. FogCast also recognises System 16A and 18
-games. The distribution pins and nightly qualification determine when
-the new packages appear in the catalog.
+DE25 Linux has six experimental JTFRAME packages in the v2 nightly
+catalog. Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
+**Sega System 16B** for Golden Axe or **Sega System 18** for Shadow
+Dancer (World). The Capcom packages cover CPS-1, CPS-1.5 and CPS-2.
+See the [gameplay checks and package IDs](https://github.com/fes-system/fes-distribution/pull/105#issuecomment-8269148158).
 
 Use your own arcade ROM sets. FogCast can launch the built-in sets by
 zip alone. For other sets supply the matching JTCPS1, JTCPS15, JTCPS2,
@@ -210,7 +211,9 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16` | Sega System 16A | v2 |
 | `mister.jts16b` | Sega System 16B | v2 |
+| `mister.jts18` | Sega System 18 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
