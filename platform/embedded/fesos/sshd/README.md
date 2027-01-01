@@ -3,6 +3,12 @@
 Lightweight, pure-Go SSH server built on `golang.org/x/crypto/ssh` over
 `network.Link.ListenTCP` for bare-metal FesOS.
 
+- **When it runs:** Whenever a login is saved in `FES/SSH.JSON`, with developer
+  mode on or off. A new card has no login and no default password, so SSH stays
+  off until someone at the board runs `ssh password <new-password>` in the
+  System Shell (user `fes`). That starts it at once, and it starts with FesOS
+  from then on. `ssh disable` turns it off and deletes the login. Any change to
+  the login closes the SSH sessions that are open.
 - **Auth:** Password and/or authorized public keys (`FES/SSH.JSON`), with
   constant-time checks, brute-force failure delay, and value-free parsing errors.
 - **Hardware RNG gate:** Requires a hardware entropy backend
