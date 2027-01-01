@@ -96,6 +96,7 @@ module fes_holly_vram_window #(
     logic         last_beat;
 
     wire [31:0] vram_base = grant_base + VRAM_OFFSET;
+    wire unused_ok = &{1'b0, pvr_mem_address[0]};
 
     assign drained = (state == ST_IDLE);
 
