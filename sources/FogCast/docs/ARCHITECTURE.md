@@ -1808,6 +1808,18 @@ interface and hardware admission still run before launch.
 from the same pinned read for identity-reporting consumers such as
 `core-inspect`; the smaller `Inspect` wrapper returns only the descriptor.
 
+In `corepackage.Store`, `readOpened` verifies that an installed archive's
+computed `packageIdentity` matches its content-addressed filename before
+decoding the manifest. Decode failures on intact, identity-matching archives
+(for example, a newer manifest field after a software downgrade) wrap
+`corepackage.ErrUnsupportedManifest`. `Store.List` omits those entries so the
+remaining installed cores stay usable, while `Store.ListWithUnsupported` returns
+both the usable inspections and `[]UnsupportedPackage{PackageID, Reason}` for
+diagnostics. `Store.Inspect` and `Store.Read` still return the wrapped
+`ErrUnsupportedManifest` error, and `Store.Remove` continues to remove
+unsupported archives. Damaged archives, wrong identities, bad permissions,
+symlinks, and unexpected store entries keep failing closed.
+
 `corepackage.Stage` accepts a caller-bounded archive stream and publishes only
 validated `manifest.toml`, `core.rbf` and format-specific members (`rom-map.json`
 for format 3 or 4, `persona.rbf` for format 5, and `appcore.elf` for format 6
