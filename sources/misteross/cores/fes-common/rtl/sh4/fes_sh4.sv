@@ -3249,8 +3249,11 @@ gapc_cpu_roles gapc_roles (
     // fetch, interrupt and translation eligibility for both matrix cases.
     // The final decode enable still vetoes every piped capture on reset.
     wire rows_present = &(fp_matrix_rows_done | (fp_matrix_first_done & fp_dot_presented));
+    wire presented_error = fp_retire_causes[5] ||
+        (fp_dot_presented[0] && fp_dot_causes[5]) ||
+        (fp_dot_presented[1] && fp_dot_high_causes[5]);
     wire vector_decode = in_stage(stage, FP_WAIT) && masked_matrix &&
-        (rows_present ? (!matrix_error && !fr_source && !fetch_fp_system)
+        (rows_present ? (!presented_error && !fr_source && !fetch_fp_system)
                       : (!in_slot && matrix_next_ok));
     (* keep *) wire decode_candidate = issue_window && (other_class || vector_decode);
     // Check both late replies in parallel. Neither a tag lookup nor
@@ -3289,6 +3292,7 @@ gapc_cpu_roles gapc_roles (
     always @(posedge clk) begin
         if (!core_reset) begin
             assert (fp_dot_presented == {fp_dot_high_done,fp_dot_low_done});
+            assert (presented_error == matrix_error);
             assert (decode_candidate == other_candidate);
         end
         assert (decode_edge == (in_stage(stage, DECODE) || instruction_capture));
@@ -3304,8 +3308,12 @@ gapc_cpu_roles gapc_roles (
     // The prepared tag selects a write enable only. Resolve reset, fault,
     // branch and sequential target in parallel with that RAM read.
     wire vector_target = in_stage(stage, EXCEPTION) && !(in_stage(stage, COMMIT) && !ubc_trap);
+    // The address register already has an unconditional restart path.
+    // Use the pre-reset vector offer from decode for its enable only.
+    // Keep the accepted reply on consume, issue and every row write.
+    wire advance_from_decode = (decode_candidate && other_ready) || issue_plain;
     (* keep *) wire update_without_tag = core_reset || vector_target || redirect || branch_restart ||
-                                       serial_consume || issue_other || issue_scalar;
+                                       serial_consume || advance_from_decode || issue_scalar;
     wire update_fetch = update_without_tag || (issue_resident && prepared_match);
     wire [31:0] fetch_target = core_reset ? RESET_PC : vector_target ? vector_pc :
                                redirect ? next_pc :

@@ -649,12 +649,15 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     // Compare sectors on the first stalled victim beat. The bridge holds
     // this command until its reply or withdrawal. In WAIT_R the speculative
     // tag cannot change, including across simultaneous tail beats.
-    logic independent_checked;
-    always_ff @(posedge clk)
-        // A stalled bundle keeps its address until it is withdrawn.
-        // Check the final lane together with the sector on that edge.
-        independent_checked <= !reset && sys_bundle && victim_request &&
-            sys_address[4:2] == 3'd7 && !sys_ready && fill == WAIT_R && preview && other_sector;
+    // Sample the final aligned word beside the transaction qualification.
+    // A held request must still be a full bundle at the time of grant.
+    logic independent_armed, independent_lane;
+    always_ff @(posedge clk) begin
+        independent_lane <= sys_address[4:0] == 5'd28;
+        independent_armed <= !reset && sys_bundle && sys_valid && full_aligned &&
+            sys_ram && !sys_ready && fill == WAIT_R && preview && other_sector;
+    end
+    wire independent_checked = independent_armed && independent_lane;
     // An already-issued speculative AR cannot observe this store. Keep
     // both address sets disjoint for all eight possible response beats.
     // Invalidate only in an empty R slot, then carry AW/W and B exactly
@@ -666,6 +669,13 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
         !sys_narrow && independent_checked;
     wire independent_line = sys_valid && independent_slot;
 `ifdef VERILATOR
+    logic original_independent;
+    always_ff @(posedge clk)
+        // A stalled bundle keeps its address until it is withdrawn.
+        // Check the final lane together with the sector on that edge.
+        original_independent <= !reset && sys_bundle && victim_request &&
+            sys_address[4:2] == 3'd7 && !sys_ready && fill == WAIT_R && preview && other_sector;
+    always @(posedge clk) assert (original_independent == independent_checked);
     logic check_independent;
     always_ff @(posedge clk) begin
         check_independent <= !reset && sys_bundle && victim_request &&
@@ -2193,8 +2203,44 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     // The snoop advances within a group of 32. Only a split response
     // can carry from that group into the next page.
     wire row_load = begin_pack || (start_pvr && row_grant);
+    // Lanes and row_group are one address. They sample on the same
+    // renderer grants. Only row_group steps within a packet.
     wire row_step = state == WRITE_BEAT && send_next && burst && (&send_beat);
     wire row_split_step = state == WRITE_REPLY && axi_bvalid && burst && split_row;
+    wire [4:0] start_first_lane = row_split_step ? 5'b0 :
+        begin_pack ? {pack_first,3'b0} : address[5:1];
+    wire [4:0] start_last_lane = begin_pack ? {pack_last,3'b0} :
+        !row_split_step && row_split ? 5'd31 : framebuffer_last_lane;
+    always_ff @(posedge clk)
+        if (!reset && (row_load || row_split_step)) begin
+            first_lane <= start_first_lane;
+            last_lane <= start_last_lane;
+        end
+`ifdef VERILATOR
+    wire previous_lane_grant = state == IDLE && !start_pro && !take_fill &&
+        allow_main && !(draining_line && loader_valid) &&
+        !(memory_ready && drain_prefix) && main_request;
+    wire previous_row = previous_lane_grant && row_grant;
+    wire previous_pack = previous_lane_grant && !row_grant &&
+        !(flash_target && selected_write) && !(flash_target && flash_id) &&
+        !bad_address && !gather_word && selected_write && pack_grant;
+    always @(posedge clk) if (!reset) begin
+        assert (begin_pack == (join_pack || previous_pack));
+        assert (row_load == (join_pack || previous_pack || previous_row));
+        if (previous_row)
+            assert ({start_first_lane,start_last_lane} ==
+                {address[5:1],row_split ? 5'd31 : framebuffer_last_lane});
+        if (previous_pack)
+            assert ({start_first_lane,start_last_lane} ==
+                {pack_first,3'b0,address[5:4],3'b0});
+        if (join_pack)
+            assert ({start_first_lane,start_last_lane} ==
+                {pack_first,3'b0,wdata[5:4],3'b0});
+        if (row_split_step)
+            assert ({start_first_lane,start_last_lane} ==
+                {5'd0,framebuffer_last_lane});
+    end
+`endif
     wire [22:6] step_group = row_group + 1'b1;
     wire [22:6] next_group = state == IDLE ? address[22:6] :
                              state == READ_REPLY ? wdata[22:6] : step_group;
@@ -2267,8 +2313,6 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
                 aw_pending <= 1;
                 w_pending <= 1;
                 prefix_payload <= 0;
-                first_lane <= {pack_first,3'b0};
-                last_lane <= {wdata[5:4],3'b0};
             end else if (alongside) begin
                 if (axi_awready) aw_pending <= 0;
                 if (axi_wready && w_pending && axi_wlast) w_pending <= 0;
@@ -2316,9 +2360,7 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
                     if (row_grant) begin
                         captured_address[24:23] <= 0;
                         {trim_end,trim_start} <= mask[1:0];
-                        first_lane <= address[5:1];
                         split_row <= row_split;
-                        last_lane <= row_split ? 5'd31 : framebuffer_last_lane;
                         state <= ROW_START;
                     end else if (flash_target && selected_write) begin
                         // Align the erase address while checking the opcode and
@@ -2353,8 +2395,6 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
                         end else if (selected_write) begin
                             if (pack_grant) begin
                                 isp_active <= 1;
-                                first_lane <= {pack_first,3'b0};
-                                last_lane <= {address[5:4],3'b0};
                                 captured_address <= {2'b0,address[21:6],pack_first,3'b0};
                             end
                             aw_pending <= 1;
@@ -2399,9 +2439,7 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
                     if (burst) begin
                         burst <= 0;
                         if (split_row) begin
-                            first_lane <= 0;
                             trim_start <= 0;
-                            last_lane <= framebuffer_last_lane;
                             split_row <= 0;
                             state <= ROW_START;
                         end else state <= DONE;
