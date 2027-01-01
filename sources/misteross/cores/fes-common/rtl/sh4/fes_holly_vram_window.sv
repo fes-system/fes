@@ -81,10 +81,9 @@ module fes_holly_vram_window #(
     logic [127:0] rd_buf_data;
 
     // Active scalar / texture request registers.
-    logic [22:0]  req_addr;
+    logic [22:4]  req_line;
     logic [1:0]   req_lane;
     logic [2:0]   req_tex_word;
-    logic         req_is_tex;
 
     // Framebuffer row capture & beat-walker registers.
     logic [2:0]   cap_idx;
@@ -112,10 +111,9 @@ module fes_holly_vram_window #(
             rd_buf_valid          <= 1'b0;
             rd_buf_line           <= 19'd0;
             rd_buf_data           <= 128'd0;
-            req_addr              <= 23'd0;
+            req_line              <= 19'd0;
             req_lane              <= 2'd0;
             req_tex_word          <= 3'd0;
-            req_is_tex            <= 1'b0;
             pvr_mem_ready         <= 1'b0;
             pvr_mem_rdata         <= 32'd0;
             texture_line          <= 256'd0;
@@ -179,9 +177,8 @@ module fes_holly_vram_window #(
                             win_writedata  <= {4{pvr_mem_wdata}};
                             state          <= ST_WR_SEND;
                         end else if (pvr_mem_address[28:23] == 6'h08) begin
-                            req_addr       <= pvr_mem_address[22:0];
+                            req_line       <= pvr_mem_address[22:4];
                             req_tex_word   <= pvr_mem_address[4:2];
-                            req_is_tex     <= 1'b1;
                             win_address    <= vram_base + {9'd0, pvr_mem_address[22:5], 5'd0};
                             win_read       <= 1'b1;
                             win_burstcount <= 7'd1;
@@ -193,9 +190,8 @@ module fes_holly_vram_window #(
                             cache_hits    <= cache_hits + 32'd1;
                             state         <= ST_RESP;
                         end else begin
-                            req_addr       <= pvr_mem_address[22:0];
+                            req_line       <= pvr_mem_address[22:4];
                             req_lane       <= pvr_mem_address[3:2];
-                            req_is_tex     <= 1'b0;
                             win_address    <= vram_base + {9'd0, pvr_mem_address[22:4], 4'd0};
                             win_read       <= 1'b1;
                             win_burstcount <= 7'd1;
@@ -215,7 +211,7 @@ module fes_holly_vram_window #(
                 ST_RD_WAIT: begin
                     if (win_readdatavalid) begin
                         rd_buf_valid  <= 1'b1;
-                        rd_buf_line   <= req_addr[22:4];
+                        rd_buf_line   <= req_line;
                         rd_buf_data   <= win_readdata;
                         pvr_mem_rdata <= win_readdata[{req_lane, 5'b00000} +: 32];
                         pvr_mem_ready <= 1'b1;
@@ -243,7 +239,7 @@ module fes_holly_vram_window #(
                 ST_TEX_LO_WAIT: begin
                     if (win_readdatavalid) begin
                         texture_line[127:0] <= win_readdata;
-                        win_address         <= vram_base + {9'd0, req_addr[22:5], 5'b10000};
+                        win_address         <= vram_base + {9'd0, req_line[22:5], 5'b10000};
                         win_read            <= 1'b1;
                         win_burstcount      <= 7'd1;
                         win_byteenable      <= 16'hFFFF;
