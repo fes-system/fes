@@ -21,6 +21,9 @@ import (
 const (
 	dreamcastBIOSPath  = FESData3MountPrefix + "/firmware/dc/dc_boot.bin"
 	dreamcastFlashPath = FESData3MountPrefix + "/firmware/dc/dc_flash.bin"
+
+	// maxBootSectorEnd bounds the read for the disc's region.
+	maxBootSectorEnd = 1 << 20
 )
 
 // Only the descriptor, geometry and firmware cross storage containment.
@@ -60,25 +63,32 @@ func (p *programService) prepareDreamcast(ctx context.Context, program *selected
 		}
 		disc.tracks = tracks
 	}
-	biosPath, err := findDreamcastFirmwarePath(ctx, p.store, dc.BIOSSize, dreamcastBIOSPath)
+	bios, err := readDreamcastFirmware(ctx, p.store, dc.BIOSSize, dreamcastBIOSPath, dc.BIOSRank)
 	if err != nil {
 		return errors.Join(fmt.Errorf("Dreamcast needs a %d-byte %s", dc.BIOSSize, dreamcastBIOSPath), err)
 	}
-	bios, err := p.store.ReadDataFile(ctx, biosPath, dc.BIOSSize)
-	if err != nil || len(bios) != dc.BIOSSize {
-		return errors.Join(fmt.Errorf("Dreamcast needs a %d-byte %s", dc.BIOSSize, biosPath), err)
-	}
-	flashPath, err := findDreamcastFirmwarePath(ctx, p.store, dc.FlashSize, dreamcastFlashPath)
-	if err != nil {
-		return errors.Join(fmt.Errorf("Dreamcast expects a %d-byte %s when present", dc.FlashSize, dreamcastFlashPath), err)
-	}
-	flash, err := p.store.ReadDataFile(ctx, flashPath, dc.FlashSize)
+	flash, err := readDreamcastFirmware(ctx, p.store, dc.FlashSize, dreamcastFlashPath, func([]byte) int { return 0 })
 	if errors.Is(err, fs.ErrNotExist) {
 		flash = bytes.Repeat([]byte{0xff}, dc.FlashSize)
-	} else if err != nil || len(flash) != dc.FlashSize {
-		return errors.Join(fmt.Errorf("Dreamcast expects a %d-byte %s when present", dc.FlashSize, flashPath), err)
+	} else if err != nil {
+		return err
 	}
-	program.firmware = append(bios, flash...)
+	firmware := append(bios, flash...)
+	// The disc's first high-density sector says which regions it is for. It is
+	// at the start of its track file, except in a GDI whose tracks share one.
+	if len(disc.tracks) > 2 {
+		track := disc.tracks[2]
+		if end := track.Offset + int64(track.Stride); end <= maxBootSectorEnd {
+			head, err := p.store.ReadDataPrefix(ctx, path.Join(disc.dir, track.Name), end)
+			if err != nil || int64(len(head)) != end {
+				return errors.Join(errors.New("cannot read the Dreamcast disc"), err)
+			}
+			if err := dc.FitRegion(firmware, head[track.Offset:]); err != nil {
+				return err
+			}
+		}
+	}
+	program.firmware = firmware
 	program.disc = disc
 	return nil
 }

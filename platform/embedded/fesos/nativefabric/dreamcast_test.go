@@ -279,6 +279,7 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	for name, size := range map[string]int{"a.bin": 2048, "b.raw": 2352, "c.bin": 2048} {
 		files[base+name] = &fstest.MapFile{Data: make([]byte, size)}
 	}
+	copy(files[base+"c.bin"].Data, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
 	files[base+"hidden/game.gdi"] = files[base+"disc.gdi"]
 	entries, err := ReadFESData3CoreLibrary(ctx, s.state.store, nil)
 	if err != nil || len(entries) != 1 {
@@ -315,7 +316,12 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 			_, _ = s.Return(context.Background(), session)
 		}
 	})
-	if !s.GamepadCapable(session) || cpu.runs != 1 || !bytes.Equal(cpu.firmware[:dc.BIOSSize], bios) || !bytes.Equal(cpu.firmware[dc.BIOSSize:], bytes.Repeat([]byte{0xff}, dc.FlashSize)) {
+	// No flash file: the disc gets a flash of its region.
+	flash := cpu.firmware[dc.BIOSSize:]
+	if string(flash[0x1a000:0x1a010]) != "00110Dreamcast  " {
+		t.Fatalf("flash record %q", flash[0x1a000:0x1a010])
+	}
+	if !s.GamepadCapable(session) || cpu.runs != 1 || !bytes.Equal(cpu.firmware[:dc.BIOSSize], bios) || !bytes.Equal(flash[:0x1a000], bytes.Repeat([]byte{0xff}, 0x1a000)) {
 		t.Fatal("boot handshake or firmware differs")
 	}
 	if _, ok := s.FetchObservation(); ok {
