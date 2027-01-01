@@ -4,7 +4,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        reset,
     input  logic        invalidate_all,
     input  logic        prepare,
-    input  logic [13:2] prep_index,
+    input  logic [13:2] step_index,
     input  logic        allow_early_load,
     output logic        early_load,
     input  logic        allow_early_store,
@@ -92,7 +92,11 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // successor. On a miss keep the old victim, tag and metadata until
     // completion. The first request without a preparation owns the port.
     wire use_prep = prepare && (!request || prepared);
-    wire [13:2] lookup_index = use_prep ? prep_index : index;
+    // A preparation outside an active request uses the normal index.
+    // Only a prepared request can select the stepped successor.
+    wire [13:2] prep_index = request ? step_index : index;
+    (* keep *) wire step_lookup = request && prepare && prepared;
+    wire [13:2] lookup_index = step_lookup ? step_index : index;
     // Check permission for the next preparation in parallel with
     // the tag. A miss must retain the saved index of the older request.
     (* keep *) wire lookup_without_hit = ready &&
@@ -142,6 +146,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [13:2] store_index;
     logic [31:0] retired_data;
     logic retired_dirty;
+    logic [3:0] retired_match;
+    logic retired_store, held_dirty, held_forward;
     // A prepared store hit consumes saved_index. If prepare is set,
     // the same edge also installs prep_index. Otherwise the saved
     // address holds. Compare the two addresses on that edge so the
@@ -166,20 +172,36 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
         finish_store <= !reset && !invalidate_all && early_store;
         if (early_store)
             store_index <= saved_index;
-        // The collision flags belong to this RAM lookup. A failed
-        // successor holds them through CHECK. A more recent retire
-        // on the same line may set dirty independently of the word.
+        // Capture each three-bit equality at the RAM read. Combine the
+        // four groups when using the data, the upper three for dirty.
+        // On a stall keep the previous read and add any newer conflict.
         if (lookup) begin
-            retired_dirty <= finish_store && store_index[13:5] == lookup_index[13:5];
-            forward_word <= finish_store && store_index == lookup_index;
-        end else begin
-            if (pending_line)
-                retired_dirty <= 1'b1;
-            if (pending_word)
-                forward_word <= 1'b1;
+            retired_store <= finish_store;
+            retired_match[3] <= store_index[13:11] == lookup_index[13:11];
+            retired_match[2] <= store_index[10:8] == lookup_index[10:8];
+            retired_match[1] <= store_index[7:5] == lookup_index[7:5];
+            retired_match[0] <= store_index[4:2] == lookup_index[4:2];
         end
+        held_dirty <= !lookup && (pending_line || held_dirty);
+        held_forward <= !lookup && (pending_word || held_forward);
     end
+    assign retired_dirty = held_dirty || (retired_store && &retired_match[3:1]);
+    assign forward_word = held_forward || (retired_store && &retired_match);
     assign forward_dirty = pending_line || retired_dirty;
+`ifdef VERILATOR
+    logic check_dirty, check_forward, check_valid;
+    always @(posedge clk) begin
+        if (check_valid) begin
+            assert (forward_word == check_forward);
+            assert (retired_dirty == check_dirty);
+        end
+        check_dirty <= lookup ? finish_store && store_index[13:5] == lookup_index[13:5] :
+                                pending_line || check_dirty;
+        check_forward <= lookup ? finish_store && store_index == lookup_index :
+                                  pending_word || check_forward;
+        check_valid <= !reset && !invalidate_all && (lookup || check_valid);
+    end
+`endif
 
     // A prepared hit can open the port for the next lookup late in
     // this cycle. Sample the data unconditionally and let only one
@@ -324,7 +346,15 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // idle read port can collect the first victim group. Only a
     // qualified full-line writeback advances past that group.
     wire read_victim = state == WB_READ || state == CHECK;
-    assign ram_read_addr = read_victim ? {saved_index[13:5], line_word} : lookup_index;
+    (* keep *) wire read_normal = !read_victim && !step_lookup;
+    wire [13:2] alternate_addr = read_victim ? {saved_index[13:5], line_word} : step_index;
+    assign ram_read_addr = read_normal ? index : alternate_addr;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (lookup_index == (use_prep ? prep_index : index));
+        assert (ram_read_addr == (read_victim ? {saved_index[13:5], line_word} : lookup_index));
+    end
+`endif
 `ifdef VERILATOR
     logic [13:2] prepared_index;
     always @(posedge clk) begin

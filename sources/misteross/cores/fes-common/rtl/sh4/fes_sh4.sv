@@ -1555,9 +1555,11 @@ module fes_sh4 #(
     // Compare the source pair in parallel with decoding its selector.
     // FTRV reads the upper pair, FIPR the lower pair. Other subop D
     // instructions use Rn, and the remaining instructions use Rm.
-    wire matrix_hits_n = fetch_instruction[11:10] == matrix_target &&
-                         (fetch_instruction[9:0] == 10'h1fd ||
-                          (fetch_instruction[7:0] != 8'hed && fetch_instruction[9]));
+    // With subop D already selected, ED reads the lower pair and
+    // 1FD always reads the upper one. Otherwise bit 9 selects it.
+    (* keep *) wire matrix_n_upper = fetch_instruction[9] ?
+            fetch_instruction[7:4] != 4'he : &fetch_instruction[8:4];
+    wire matrix_hits_n = fetch_instruction[11:10] == matrix_target && matrix_n_upper;
     wire matrix_hits_m = fetch_instruction[7:5] == {matrix_target, 1'b1};
     wire matrix_hits = fetch_instruction[3:0] == 4'hd ? matrix_hits_n : matrix_hits_m;
     wire matrix_handoff = matrix_high && fetch_instruction[15:12] == 4'hf && !matrix_hits;
@@ -2454,10 +2456,11 @@ gapc_cpu_roles gapc_roles (
     // During a verified load tail only an ordinary computation or
     // its exact streamed successor can issue. PREF has a separate
     // interlock for the already buffered independent FTRV.
-    wire serial_consume = fetch_valid && !ubc_trap && !ubc_wait && !matrix_block &&
+    (* keep *) wire serial_offer = fetch_valid && !ubc_trap && !ubc_wait &&
         ((in_stage(stage, ISSUE) && (data_ready || refill_issue) && !fetch_issue_fault && !interrupt_pending) ||
          (in_stage(stage, COMMIT) && (data_ready || refill_issue || op == PREF) && !ubc_enabled &&
           !redirect && !serialize_fetch && !irq_ready && !nmi_ready));
+    wire serial_consume = serial_offer && !matrix_block;
     assign fetch_consume = pipe_issue || serial_consume;
     // Each 32-byte victim or gathered SQ packet targets one I-cache
     // index. Cover words 0/1, 2/3, 4/5 and 6 on four held clocks.
@@ -2950,11 +2953,11 @@ gapc_cpu_roles gapc_roles (
     wire dc_offer = issuing_operand && !ic_array && !refill_chain;
     // The existing scalar issuer chains only adjacent loads or stores.
     // The cache checks the data and tag of dc_lookup_index independently.
-    wire [13:2] dc_prep_index = dc_offer ?
-        {dc_address[13:5], dc_address[4:2] + (op == STORE ? 3'd7 : 3'd1)} : dc_lookup_index;
+    wire [13:2] dc_step_index =
+        {dc_address[13:5], dc_address[4:2] + (op == STORE ? 3'd7 : 3'd1)};
     fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(dc_offer), .ready(data_ready),
-        .prep_index(dc_prep_index),
+        .step_index(dc_step_index),
         .allow_early_load(op == LOAD && !ubc_enabled && !sys_load && !control_transfer),
         .allow_early_store(op == STORE && !ubc_enabled && !data_pair_pending),
         .early_load, .early_store, .prepared_match, .prepared_word(dc_prepared_word),
@@ -3345,10 +3348,16 @@ gapc_cpu_roles gapc_roles (
     // The address register already has an unconditional restart path.
     // Use the pre-reset vector offer from decode for its enable only.
     // Keep the accepted reply on consume, issue and every row write.
-    wire advance_from_decode = (decode_candidate || plain_candidate) && other_ready;
-    (* keep *) wire update_without_tag = core_reset || vector_target || redirect || branch_restart ||
-                                       serial_consume || advance_from_decode || issue_scalar;
-    wire update_fetch = update_without_tag || (issue_resident && prepared_match);
+    // Every sequential path waits for the same matrix interlock.
+    // Collect the non-matrix permissions before applying that veto.
+    (* keep *) wire step_ready = !execute_fpu_disabled && !fetch_serial && fr_available;
+    wire step_decode = (decode_candidate || plain_candidate) && (normal_ready || refill_next);
+    wire step_scalar = scalar_wait && issue_window && background_ready && fp_arith_done;
+    (* keep *) wire advance_untagged = serial_offer || (step_ready && (step_decode || step_scalar));
+    (* keep *) wire advance_resident = resident_candidate && step_ready;
+    wire restart_fetch = core_reset || vector_target || redirect || branch_restart;
+    wire update_fetch = restart_fetch ||
+        (!matrix_block && (advance_untagged || (advance_resident && prepared_match)));
     wire [31:0] fetch_target = core_reset ? RESET_PC : vector_target ? vector_pc :
                                redirect ? next_pc :
                                (branch_restart || (pipe_branch && taken)) ? branch_fetch_pc :
