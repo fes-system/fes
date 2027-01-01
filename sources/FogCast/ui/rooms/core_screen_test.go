@@ -1589,6 +1589,9 @@ func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
 	empty.CoreEntryKind, empty.PackageID, empty.Media = "machine", coreZXID, nil
 	full := empty
 	full.Media = []hostclient.SlotMedia{{Role: "hard-disk", MediaID: strings.Repeat("e", 64), Name: "aros.hdf"}}
+	title := full
+	title.ID, title.Title, title.CoreEntryKind = "next-work", "Work disk", "title"
+	floppy := hostclient.Game{ID: "amiga-alpha", Title: "Alpha Rally", System: "amiga", RootOnline: true, State: "available"}
 	open := func(games ...hostclient.Game) (*Instance, Frame) {
 		t.Helper()
 		svc := &homeServices{fakeServices: fakeServices{games: games}, builtIn: []string{core.CoreID}}
@@ -1599,9 +1602,13 @@ func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
 		name  string
 		games []hostclient.Game
 		kind  ActionKind
-	}{{"nothing set up", nil, ActionHardwareSetup}, {"an entry with no disk", []hostclient.Game{empty}, ActionHardwareMedia}} {
+	}{
+		{"nothing set up", nil, ActionHardwareSetup},
+		{"an entry with no disk", []hostclient.Game{empty}, ActionHardwareMedia},
+		{"floppy games in its folder", []hostclient.Game{floppy}, ActionHardwareSetup},
+	} {
 		r, f := open(tc.games...)
-		if !frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") != (len(tc.games) > 0) {
+		if !frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") != (tc.kind == ActionHardwareMedia) {
 			t.Fatalf("%s:\n%s", tc.name, frameText(f))
 		}
 		r.Activate("hard_disk")
@@ -1622,13 +1629,15 @@ func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
 			t.Fatalf("%s: from the pad = %+v", tc.name, acts)
 		}
 	}
-	r, f := open(full)
-	if frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") {
-		t.Fatalf("a machine with its disk still asks for one:\n%s", frameText(f))
-	}
-	r.Input("select")
-	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != full.ID {
-		t.Fatalf("its row = %+v", acts)
+	for _, set := range []hostclient.Game{full, title} {
+		r, f := open(set)
+		if frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") {
+			t.Fatalf("%s: a machine with its disk still asks for one:\n%s", set.Title, frameText(f))
+		}
+		r.Input("select")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != set.ID {
+			t.Fatalf("its row = %+v", acts)
+		}
 	}
 }
 

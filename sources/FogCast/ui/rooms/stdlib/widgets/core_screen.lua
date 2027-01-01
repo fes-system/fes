@@ -223,19 +223,25 @@ lst.short_name = function(name, row)
   end
   return string.match(name, "^%((.+)%)$") or name
 end
--- empty_disk is true for a model with a hard disk while no entry of its list
--- holds an image for it; the second value is the entry to choose one for.
+-- holds_disk is true for an entry with an image for its hard disk.
+lst.holds_disk = function(g)
+  for _, slot in ipairs(g.media or {}) do
+    if slot.role == "hard-disk" and (slot.media_id or "") ~= "" then return true end
+  end
+  return false
+end
+-- empty_disk is true for a model with a hard disk while no entry read so far
+-- holds an image for it (titles: lst.disk_title); the second value is the
+-- entry to choose one for. Games from folders have floppies.
 lst.has_disk = function()
   local k = lst.kit_cores and lst.kit_cores[selected_core]
   return k and k.hard_disk == true
 end
 lst.empty_disk = function()
-  if not lst.has_disk() or lst.has_titles() then return false end
+  if not lst.has_disk() or lst.disk_title then return false end
   local row
   for _, g in ipairs(lst.machine_rows[selected_core] or {}) do
-    for _, slot in ipairs(g.media or {}) do
-      if slot.role == "hard-disk" and (slot.media_id or "") ~= "" then return false end
-    end
+    if lst.holds_disk(g) then return false end
     row = row or g
   end
   return true, row
@@ -1981,12 +1987,18 @@ read_window = function(p, seek)
       p = math.floor((page.offset or 0) / lst.PAGE)
     end
     lst.pages[p] = room.time
-    local base = machine_count() + p * lst.PAGE
+    local base, row_at = machine_count() + p * lst.PAGE, lst.row_at
     for k, g in ipairs(page.games or {}) do
       g.core_entry_kind = "title"
       -- A scanned cartridge starts on this model through the kit host.
       if cart and not g.launchable and g.kit_cartridge then g.launchable, g.cartridge_core = true, core end
-      games[base + k], lst.row_at[g.id] = g, base + k
+      games[base + k], row_at[g.id] = g, base + k
+    end
+    local kit_core = lst.kit_cores and lst.kit_cores[core]
+    if kit_core and kit_core.hard_disk then
+      for _, g in ipairs(page.games or {}) do
+        if g.media and lst.holds_disk(g) then lst.disk_title = true break end
+      end
     end
     -- A move meanwhile took the cursor: seek is no longer the list's.
     if seek and lst.seek == seek then
@@ -2029,7 +2041,7 @@ open_list = function(choice, find)
   -- The rows before the reread name the game a start pressed meanwhile is for.
   lst.prev_games = games
   games, lst.row_at, lst.pages, lst.letters, lst.title_total = {}, {}, {}, {}, nil
-  library_loaded = false
+  library_loaded, lst.disk_title = false, nil
   local m = machine_count()
   local at = choice and tonumber(choice.at)
   lst.seek = find
