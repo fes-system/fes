@@ -145,18 +145,18 @@ struct Lpddr {
             check(writes.size() <= 8, "too many outstanding writes");
         }
         if (d.fpga_ddr_arvalid && d.fpga_ddr_arready) {
-            check(reads.size() < 3 && (old_len == 7 || old_len == 0) && !(old_ar & 31) &&
+            check(reads.size() < 5 && (old_len == 7 || old_len == 0) && !(old_ar & 31) &&
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
             bool scanning = old_len == 7;
             check(old_ar < (4<<20), "TMU read escaped to LPDDR");
-            // The card may use both credits for distinct depth beats,
+            // The card may use all four credits for distinct depth beats,
             // or share them with the single destination colour reader.
             unsigned card_reads = 0;
             for (const auto& r : reads) {
                 if (scanning) check(!r.scanning, "two scan bursts");
                 else if (!r.scanning) {
-                    check(++card_reads < 2, "third card read");
+                    check(++card_reads < 4, "fifth card read");
                     check(r.address != old_ar, "duplicate card read");
                     check(r.address >= 4*640*480 || old_ar >= 4*640*480, "two colour reads");
                 }

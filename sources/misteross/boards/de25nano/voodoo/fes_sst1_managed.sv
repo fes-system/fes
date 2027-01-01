@@ -123,11 +123,11 @@ module fes_sst1_managed #(
     logic [29:0] card_araddr, scan_araddr;
     logic [7:0] card_arlen;
     // Priority applies at AR only. Preserve an offered card address
-    // across stalls. At most two card reads and one display burst can
+    // across stalls. At most four card reads and one display burst can
     // be in flight, with responses in AR order on the shared AXI ID.
     logic card_stalled;
-    logic [3:0] display_owner;
-    logic [1:0] put, get;
+    logic [7:0] display_owner;
+    logic [2:0] put, get;
     wire reading = scan_arvalid && !card_stalled;
     wire returning_scan = display_owner[get];
     always_ff @(posedge clk) begin
@@ -144,6 +144,13 @@ module fes_sst1_managed #(
             if (rready && rvalid && rlast) get <= get + 1'b1;
         end
     end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset) begin
+        assert (put - get <= 3'd5);
+        if (arvalid && arready) assert (put - get < 3'd5);
+        if (rready) assert (put != get);
+    end
+    // synthesis translate_on
     assign scan_conflict = reading && card_arvalid;
     assign arvalid = reading ? scan_arvalid : card_arvalid;
     assign araddr = reading ? scan_araddr : card_araddr;

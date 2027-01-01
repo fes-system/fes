@@ -135,19 +135,23 @@ module fes_sst1_raster (
     logic span_valid, prepared;
     logic [9:0] span_x, span_end, span_y, ready_x, ready_end, ready_y;
     logic [15:0] ready_line;
-    // Walk the covered beats from the span solver independently of
-    // pixel progress. The interpolators may hold the following span,
-    // but no later span can overtake this walk. Empty rows issue nothing.
+    // The Z walker takes spans from the solver. Store their two
+    // endpoints for interpolation in the same order, including empty
+    // rows. Keeping every row lets us reconstruct Y with one counter.
+    logic [9:0] walk_x, walk_end, walk_y;
+    wire [9:0] walk_row = bottom_origin ? 10'd479-walk_y : walk_y;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [19:0] limits [16];
+    logic [3:0] tail, head;
     logic [5:0] walk_left;
     logic [15:0] probe_addr;
     logic lookup_valid;
     wire walking = |walk_left;
-    wire [5:0] end_beat = span_end[9:4] + {5'b0,|span_end[3:0]};
+    wire [5:0] end_beat = walk_end[9:4] + {5'b0,|walk_end[3:0]};
     wire room = put + 5'd1 != get;
     wire returned = mem_rvalid && mem_rdepth;
-    logic [4:0] pending_slot [2];
-    logic issue_slot, return_slot;
-    logic [1:0] in_flight;
+    logic [4:0] pending_slot [4];
+    logic [1:0] issue_slot, return_slot;
+    logic [2:0] in_flight;
     // One bit per 32-byte Z beat. A full clear establishes every bit
     // before the next triangle can start. Later depth writes dirty the
     // affected beat, even for one lane. Invalidate on external uploads
@@ -226,7 +230,7 @@ module fes_sst1_raster (
                     (state == DRAIN && (fast_busy || retire));
     wire read_slot = !held && !wr_valid && read_ready;
     wire fast_read = fast_request && !held && !wr_valid && texture_ready;
-    wire z_read = lookup_valid && room && !local_z && in_flight < 2 &&
+    wire z_read = lookup_valid && room && !local_z && in_flight < 4 &&
                   !fast_request && !texture_read && read_slot;
     // A returning DDR beat owns the single write port. Hold a local
     // hit for another cycle if necessary. Misses only reserve a slot.
@@ -271,11 +275,29 @@ module fes_sst1_raster (
     wire last_y = y + 1'b1 >= end_y;
     wire load_span = prepared && advance && pixel_ready &&
                      (state == WAIT_SPAN || (state == SCAN && last_x && !last_y));
-    wire prepare = span_valid && !prepared && !walking;
+    wire dispatch = span_valid && !walking && tail + 4'd1 != head;
+    wire prepare = head != tail && !prepared;
+    assign {span_x,span_end} = limits[head];
+    always_ff @(posedge clk) begin
+        if (reset || start) begin
+            head <= 0;
+            tail <= 0;
+            span_y <= y0;
+        end else begin
+            if (dispatch) begin
+                limits[tail] <= {walk_x,walk_end};
+                tail <= tail + 1'b1;
+            end
+            if (prepare) begin
+                head <= head + 1'b1;
+                span_y <= span_y + 1'b1;
+            end
+        end
+    end
     fes_sst1_spans spans (
-        .clk, .reset, .start(state == MULTIPLY), .negative, .take(prepare),
+        .clk, .reset, .start(state == MULTIPLY), .negative, .take(dispatch),
         .x0, .x1, .y0, .y1, .vx, .vy, .valid(span_valid),
-        .left(span_x), .right(span_end), .row(span_y)
+        .left(walk_x), .right(walk_end), .row(walk_y)
     );
     wire [9:0] physical_y = bottom_origin ? 10'd479 - span_y : span_y;
     always_ff @(posedge clk) begin
@@ -305,15 +327,15 @@ module fes_sst1_raster (
         // while blocked and discard the duplicate on cursor advance.
         lookup_valid <= !reset && walking && !reserve;
         if (reset || start) walk_left <= 0;
-        else if (prepare && z_test && span_x < span_end) begin
-            probe_addr <= z_base + {6'b0,physical_y} * 16'd40 + {10'd0,span_x[9:4]};
-            walk_left <= end_beat - span_x[9:4];
+        else if (dispatch && z_test && walk_x < walk_end) begin
+            probe_addr <= z_base + {6'b0,walk_row} * 16'd40 + {10'd0,walk_x[9:4]};
+            walk_left <= end_beat - walk_x[9:4];
         end else if (reserve) begin
             probe_addr <= probe_addr + 1'b1;
             walk_left <= walk_left - 1'b1;
         end
 
-        // Two in-order AXI reads can be in flight. Local hits between
+        // Four in-order AXI reads can be in flight. Local hits between
         // them write their own slots without waiting for either reply.
         if (reset || start) begin
             put <= 0;
@@ -326,9 +348,9 @@ module fes_sst1_raster (
             if (reserve) put <= put + 1'b1;
             if (z_read) begin
                 pending_slot[issue_slot] <= put;
-                issue_slot <= !issue_slot;
+                issue_slot <= issue_slot + 1'b1;
             end
-            if (returned) return_slot <= !return_slot;
+            if (returned) return_slot <= return_slot + 1'b1;
             if (z_read != returned)
                 in_flight <= z_read ? in_flight + 1'b1 : in_flight - 1'b1;
             if (leave_z) begin
@@ -449,15 +471,22 @@ module fes_sst1_raster (
         for (int i=0; i<16; i++) modified[i] <= aux && with_z_enable[2*i];
     end
     // synthesis translate_off
+    logic [9:0] queued_y [16];
     logic [15:0] reserved_addr [32];
     always_ff @(posedge clk) if (!reset) begin
+        if (dispatch) begin
+            assert (!walking && tail + 4'd1 != head && walk_y < y1);
+            queued_y[tail] <= walk_y;
+        end
+        if (prepare) assert (head != tail && queued_y[head] == span_y);
+        if (state == DRAIN) assert (!span_valid && head == tail && !prepared);
         if (reserve) begin
             assert (walking && room && probe_addr >= z_base && probe_addr < z_base + SURFACE);
             reserved_addr[put] <= probe_addr;
         end
         if (returned || z_local) assert (!filled[deposit]);
         if (returned) assert (in_flight != 0);
-        assert (in_flight <= 2);
+        assert (in_flight <= 4);
         if (serial && retire)
             assert (!tex.enable && tex.blend && !out_pixel.flush && out_pixel.beat == beat && advance);
         if (scan && z_test)

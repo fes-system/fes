@@ -131,9 +131,14 @@ struct Axi {
         if (ar && d.arready) {
             ar = false;
             if (!reads.empty()) {
-                bool a = is_z(active.addr), b = is_z(reads.front().addr);
-                check(reads.size() == 1 && (a || b), "duplicate outstanding sampler read");
-                if (a && b) ++paired_z;
+                bool a = is_z(active.addr);
+                check(reads.size() < 4, "too many outstanding card reads");
+                bool all_z = true;
+                for (const auto& earlier : reads) {
+                    check(a || is_z(earlier.addr), "duplicate outstanding sampler read");
+                    all_z &= is_z(earlier.addr);
+                }
+                if (a && all_z) ++paired_z;
                 else ++paired;
             }
             active.due = cycle+1+latency;
@@ -181,7 +186,7 @@ struct Axi {
             (request.addr < bank && request.addr >= fb.size()*2))
             throw std::runtime_error("invalid memory request");
         if (request.read) {
-            if (request.mask != 0xffffffff || ar || reads.size() >= 2) throw std::runtime_error("invalid read");
+            if (request.mask != 0xffffffff || ar || reads.size() >= 4) throw std::runtime_error("invalid read");
             for (const auto& read : reads)
                 check(read.addr != request.addr, "duplicate outstanding card read");
             auto conflict = [&](const auto& queue) {

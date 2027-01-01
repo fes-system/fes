@@ -58,7 +58,7 @@ module fes_sst1_de25 #(
     logic [2:0] left;
     logic [3:0] writes;
     logic aw_pending, w_pending, ar_pending;
-    logic [1:0] outstanding;
+    logic [2:0] outstanding;
     wire response_pending = outstanding != 0;
     assign arlen = 0;
     assign wlast = left == 0;
@@ -72,11 +72,11 @@ module fes_sst1_de25 #(
     assign arvalid = ar_pending && !bus_reset;
     assign rready = response_pending && !bus_reset;
 
-    // The two credits allow two Z beats or a sampler and a Z beat.
+    // Four credits cover distinct Z beats or one sampler and up to three Z beats.
     // Keep AR registered and track destinations in ID 0 issue order.
     // Only RLAST frees a credit, even when draining a malformed burst.
-    logic [1:0] depth_owner;
-    logic read_put, read_get;
+    logic [3:0] depth_owner;
+    logic [1:0] read_put, read_get;
     wire read_busy = ar_pending || response_pending;
     wire depth = !mem_addr[22] && mem_addr[21:5] >= 17'd38400;
     wire buffered = |collecting || |queued;
@@ -106,7 +106,7 @@ module fes_sst1_de25 #(
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
     assign write_ready = memory_ready && !mem_fault && (texture ? tmu_ready : space[depth]);
-    assign read_ready = memory_ready && !mem_fault && !ar_pending && outstanding < 2;
+    assign read_ready = memory_ready && !mem_fault && !ar_pending && outstanding < 4;
     assign mem_ready = mem_read ? (texture ? texture_ready : read_ready) : write_ready;
     wire push = !texture && mem_valid && mem_ready && !mem_read;
     always_ff @(posedge clk)
@@ -185,9 +185,9 @@ module fes_sst1_de25 #(
         end else begin
             if (accept_read) begin
                 depth_owner[read_put] <= depth;
-                read_put <= !read_put;
+                read_put <= read_put + 1'b1;
             end
-            if (finish_read) read_get <= !read_get;
+            if (finish_read) read_get <= read_get + 1'b1;
             if (issue_read != finish_read)
                 outstanding <= issue_read ? outstanding + 1'b1 : outstanding - 1'b1;
         end
@@ -208,8 +208,10 @@ module fes_sst1_de25 #(
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
         assert (writes <= 8);
-        assert (outstanding <= 2 && !(ar_pending && outstanding == 2));
-        if (accept_read && response_pending) assert (depth || depth_owner[read_get]);
+        assert (outstanding <= 4 && !(ar_pending && outstanding == 4));
+        if (accept_read && !depth) for (int i=0; i<4; i++)
+            if (i < outstanding) assert (depth_owner[read_get + i[1:0]]);
+        if (!ar_pending) assert ((read_put - read_get) == outstanding[1:0]);
         assert (idle_ok == (drained && !mem_fault));
     end
     always_ff @(posedge clk) if (reset) assert (!mem_valid);

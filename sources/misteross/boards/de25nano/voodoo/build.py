@@ -147,7 +147,8 @@ def record_parameters(root):
             "posting_ring_light_cycles": 18 << 16, "posting_ring_heavy_cycles": 27 << 16,
             "posting_ring_light_draws": 2,
             "command_offset": 0x04000000, "command_bytes": 64 << 20, "command_burst_beats": 32,
-            "render_memory": "fpga-lpddr4-b",
+            "render_memory": "fpga-lpddr4-b", "card_read_credits": 4,
+            "span_queue_entries": 16, "span_queue_usable": 15,
             "texture_memory": "board-sdram", "tmu_hz": 100000000, "tmu_cas": 3,
             "frame_format": "FV56", "frame_width": 640, "frame_height": 480,
             "replay_words": 8192, "feed_offset": FEED_OFFSET, "feed_words": 2048}

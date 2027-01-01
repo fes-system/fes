@@ -481,22 +481,43 @@ static void depth_prefetch_test() {
         check(b.ram.dst_reads == 8 && b.z_ahead == 7, "missing or excessive Z prefetch");
         if (!stress) check(b.z_early == 7, "Z data did not arrive before beat transition");
     }
+    // One beat per row. Hold the first response until four distinct
+    // rows are on the bus, then wrap both queues through empty tail
+    // rows. Check both memory directions and the last empty span.
+    for (bool bottom : {false,true}) {
+        Stream thin = {{0x118,640}, {0x11c,480}, {0x21c,479u<<22},
+                       {0x110,bottom ? 0x24631u : 0x4631u}, {0x2c,100<<12},
+                       {8,0}, {12,0}, {16,7*16}, {20,0}, {24,0}, {28,128*16}, {0x80,0}};
+        Bench narrow;
+        narrow.rng = 0x700;
+        while (narrow.ram.reads.size() < 4 && narrow.cycles < 1000)
+            narrow.tick(thin, true, true, true, 80);
+        check(narrow.ram.reads.size()==4 && narrow.ram.dst_reads==4, "Z walk waited for an earlier span");
+        for (unsigned j=0; j<4; ++j) {
+            unsigned row = bottom ? 479-j : j;
+            check(narrow.ram.reads[j].addr == 4*surface + 2*width*row, "wrong prefetched Z row");
+        }
+        narrow.run(thin);
+        narrow.require_success(thin);
+        verify_pixels(thin,narrow);
+        check(narrow.ram.dst_reads==119, "Z walk read an empty span");
+    }
     // Cover 35 + 25 + 15 + 5 beats so the span and retirement cursors
-    // wrap twice. Delay the head past the second address handshake.
+    // wrap twice. Delay the head past the fourth address handshake.
     s = {{0x118,640}, {0x11c,480}, {0x110,0x4631}, {0x2c,100<<12},
          {8,0}, {12,0}, {16,640*16}, {20,0}, {24,0}, {28,4*16}, {0x80,0}};
     for (bool fail : {false,true}) {
         Bench slow;
         slow.rng = 0x700;
-        while (!slow.ram.paired_z && slow.cycles < 10000)
+        while (slow.ram.reads.size() < 4 && slow.cycles < 10000)
             slow.tick(s, true, true, true, 48);
-        check(slow.ram.paired_z && slow.ram.reads.size()==2, "second Z read serialized");
+        check(slow.ram.paired_z == 3 && slow.ram.reads.size()==4, "four Z credits not used");
         if (fail) {
             slow.ram.bad_r = true;
             for (int i=0; i<128 && !slow.ram.idle(); ++i)
                 slow.tick(s, true, true, true, 48);
             slow.tick(s, true, true, true, 48);
-            check(slow.dut.mem_fault && slow.dut.drained && !slow.front(), "paired Z fault drain");
+            check(slow.dut.mem_fault && slow.dut.drained && !slow.front(), "four Z read fault drain");
         } else {
             slow.run(s);
             slow.require_success(s);
@@ -722,15 +743,18 @@ static void palette_depth_test() {
     filtered.run(s);
     filtered.require_success(s);
     verify_pixels(s,filtered);
-    // Stagger the two Z responses. With coincident completions a
+    // Stagger the Z responses. With coincident completions a
     // pending sampler address can reach AXI after both reads finish.
-    // Require a mixed pair and check both success and fault drain.
+    // Require a mix of both types and check success and fault drain.
     for (bool fail : {false,true}) {
         Bench slow;
         slow.rng = 0x700;
         while (!slow.ram.paired && slow.cycles < 100000)
             slow.tick(s, true, true, true, slow.ram.dst_reads % 2 ? 72 : 48);
-        check(slow.ram.paired && slow.ram.reads.size()==2, "no concurrent sampler and Z reads");
+        check(slow.ram.paired && slow.ram.reads.size() >= 2 &&
+              std::count_if(slow.ram.reads.begin(), slow.ram.reads.end(),
+                            [](const auto& b) { return !Axi::is_z(b.addr); }) == 1,
+              "no concurrent sampler and Z reads");
         if (!fail) {
             slow.run(s);
             slow.require_success(s);

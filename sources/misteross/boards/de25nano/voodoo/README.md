@@ -170,8 +170,8 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   A full 640×480 surface takes 2,400 write bursts.
   Round-robin arbitration selects a complete burst and holds the plane
   through independent AW and W handshakes. Up to eight bursts can await B.
-  Two single-beat reads can overlap the writes. Both may be for depth,
-  or one can serve the sampler. The adapter records the destination on
+  Four single-beat reads can overlap the writes. All four may be for
+  depth, or one can serve the sampler. The adapter records the destination on
   admission and releases its credit at RLAST, including during fault
   drain. A pending second depth write can share a clock with accumulation
   of the next pixel until that pixel needs to flush. Texture storage
@@ -250,12 +250,17 @@ each subpixel-corrected triangle.
 
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
-Enable Z testing for triangle depth writes. An independent cursor walks
-only the covered 16-pixel beats of each clipped span. It starts when the solver
-hands off the row and can continue while the filter or writer stalls.
-The sampler has priority when both request an address in the same
-clock. Two ordered LPDDR4 reads can be in flight. A local hit between
-misses can complete before either reply.
+Enable Z testing for triangle depth writes. When the span solver finishes
+a row, the depth cursor starts walking its covered 16-pixel beats. A
+16-entry FIFO stores the two 10-bit endpoints of each row for later
+interpolation (320 bits). One slot stays empty. This lets depth lookup
+run up to 15 queued rows ahead while the filter or writer stalls. Empty
+rows occupy a slot but issue no reads. Counting them keeps the interpolator
+on the right row without storing the row number.
+
+The sampler has priority when both request an address in the same clock.
+Four ordered LPDDR4 reads can be in flight. A local hit between misses
+can complete before any of the replies.
 
 After a full depth clear, a 2,048-line direct-mapped cache retains
 64 KiB of depth data. Each entry has a 5-bit
@@ -461,7 +466,7 @@ Front triangles, clears and colour LFB writes pause scanout at retrace and can b
 whole display frames until the writes drain. Use retrace-synchronised
 swaps (swap command bit 0 set). The display has priority at AXI address issue.
 A stalled address keeps its grant. One display burst can be outstanding
-alongside both card reads. Responses follow address order on ID zero.
+alongside the four card reads. Responses follow address order on ID zero.
 Each reader owns its response through RLAST.
 Writes to the back surface proceed independently. Hold stops admission
 and discards staged records, then drains outstanding memory traffic before
