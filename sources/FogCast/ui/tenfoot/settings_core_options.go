@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,19 +44,24 @@ func (a *App) coreOptionsCurrentLocked() bool {
 }
 
 // coreHasSettingsLocked gives a room its test for a core with settings to
-// choose between games. The test reads only the core records, so a room may
-// call it without a.mu.
+// choose between games. The test reads only the core records, or the locally
+// installed cores' option descriptions, so a room may call it without a.mu.
 func (a *App) coreHasSettingsLocked() func(coreID string) bool {
-	info, local := a.coreInfo, a.coreProfiles.provider != nil
+	info, provider := a.coreInfo, a.coreProfiles.provider
 	return func(coreID string) bool {
+		if provider != nil {
+			return slices.ContainsFunc(provider(), func(t coreoptions.Target) bool {
+				return t.CoreID == coreID && len(t.Schema.Options) != 0
+			})
+		}
 		e, ok, err := info.Get(coreID)
 		if err != nil || !ok {
 			return false
 		}
-		if o := e.Core.Options; o != nil && len(o.Options) != 0 && (local || o.Layout == machineModelLayout) {
+		if o := e.Core.Options; o != nil && len(o.Options) != 0 && o.Layout == machineModelLayout {
 			return true
 		}
-		return !local && e.Core.Origin == corecatalog.OriginMiSTerPort
+		return e.Core.Origin == corecatalog.OriginMiSTerPort
 	}
 }
 
