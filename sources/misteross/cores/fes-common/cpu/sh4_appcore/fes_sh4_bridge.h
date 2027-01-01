@@ -35,6 +35,7 @@ extern "C" {
 #define FES_SH4_MMIO_COH_SQ_TAIL 0x50u /* Autonomous consumer tail index (RO) */
 #define FES_SH4_MMIO_COH_SEQ    0x54u /* Autonomous doorbell sequence counter (RO) */
 #define FES_SH4_MMIO_COH_DIAG   0x58u /* Fault counters: [27:24] first_state, [23:16] db, [15:8] tail, [7:0] rd */
+#define FES_SH4_MMIO_COH_DIAG2  0x5Cu /* RD diag: [31:24] sq_w0[7:0], [23:16] fault_we, [11:8] max_addr, [7:0] last_we */
 
 #define FES_SH4_MMIO_CTRL_GO       (1u << 0)
 #define FES_SH4_MMIO_CTRL_WRITE    (1u << 1)
