@@ -146,6 +146,7 @@ module fes_de25_dreamcast_hybrid_standard #(
 
     fes_core_mailbox #(
         .ENABLE_OVERLAY(1'b1),
+        .ENABLE_HPS_DDR(1'b1),
         .ENABLE_AUDIO(1'b1),
         .ENABLE_GAMEPAD(1'b1),
         .ENABLE_ROM_LOAD(1'b0),
