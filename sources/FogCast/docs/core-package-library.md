@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), a Dreamcast disc or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -1178,8 +1178,9 @@ well as `zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, and `cdfl` codecs.
 Play stages the disc on the kit and boots the System Card. Press Run at
 its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
-Full-size discs use the kit's FESDATA3 storage and can take longer to launch
-than cartridges.
+The first start of a disc copies it to the kit's FESDATA3 storage, with a
+percentage in the menu. Later starts use that copy while the kit keeps it
+([how](#playstation-discs)).
 
 ## Dreamcast GDI
 
@@ -1421,7 +1422,7 @@ package comes back instead.
 Unpacking a CHD takes far longer than the rest of a PlayStation launch, so the
 host does it once and the kit keeps the result: the raw stream of track table,
 BIOS and 2352-byte sectors. It lies in the same store as the hard-disk images
-and counts towards the same four.
+and counts towards the same four. Mega CD and PC Engine CD discs go the same way.
 
 Hashing the whole stream would mean unpacking it again, so the host asks for a
 disc by a source key (`POST /v1/library/disc-images/probe` with
@@ -1430,13 +1431,16 @@ file's name, size, modification time and first 64 KiB. When the kit has no disc
 under that key, `POST /v1/library/disc-images` sends the stream. The kit names
 the file by the digest of what it wrote, writes the key beside it as
 `<sha256>.img.source`, and answers with the digest, which must match the digest
-of what the host sent. That digest is also the disc's save identity.
+of what the host sent. That digest is also the disc's save identity. Boot ROMs
+sent in front of a disc (the 32X pair, or the System Card before an ISO) are part
+of the source key and of the copy, but not of the digest.
 
 The launch then posts `/v1/development/media-stream` without a body:
 `X-FogCast-Staged-Media` carries the size and the base media digest names the
-disc. The runtime still checks the whole disc against its digest at every
-launch. A copy that changed on the card is removed, so the next launch makes a
-new one.
+disc. The copy was checked while it was written and got its name only when it
+was complete, so a launch checks its size and structure and does not read all
+of it again. A copy that a launch refuses because it changed on the card is
+removed, so the next launch makes a new one.
 
 The kit's own menu calls `POST /api/v1/session/disc` first and starts the launch
 when it returns, so it can show the copy's progress before the core takes the

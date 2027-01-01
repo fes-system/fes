@@ -47,16 +47,16 @@ func TestNDSButtonRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		code  remoteinput.Code
 		usage remoteinput.Code
-	}{{remoteinput.ButtonL3, 15}, {remoteinput.ButtonR3, 16}} {
+	}{{remoteinput.ButtonX, 22}, {remoteinput.ButtonY, 4}, {remoteinput.ButtonL3, 15}, {remoteinput.ButtonR3, 16}} {
 		for _, act := range []remoteinput.Action{remoteinput.ActionPress, remoteinput.ActionRelease} {
 			button.Code, button.Action = tc.code, act
 			if err := in.Button(button, true); err != nil || got.Device != remoteinput.DeviceKeyboard || got.Kind != remoteinput.KindKey || got.Code != hidkeys.Base+tc.usage || got.Action != act {
-				t.Fatal("DS lid or microphone", tc, got, err)
+				t.Fatal("DS X, Y, lid or microphone", tc, got, err)
 			}
 		}
 	}
 	button.Code = remoteinput.ButtonC
-	if in.Button(button, true) != ErrNDSPenSession || writes != 12 {
+	if in.Button(button, true) != ErrNDSPenSession || writes != 16 {
 		t.Fatal("unexpected control sent", got, writes)
 	}
 }

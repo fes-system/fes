@@ -9,14 +9,47 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/smbclient"
 )
+
+type smbUDPConnAdapter struct {
+	conn *network.UDPConn
+}
+
+func (a smbUDPConnAdapter) SendTo(ctx context.Context, dst netip.AddrPort, payload []byte) error {
+	return a.conn.SendTo(ctx, dst, payload)
+}
+
+func (a smbUDPConnAdapter) ReadFrom(ctx context.Context) (netip.AddrPort, []byte, error) {
+	pkt, err := a.conn.ReadFrom(ctx)
+	if err != nil {
+		return netip.AddrPort{}, nil, err
+	}
+	return pkt.From, pkt.Payload, nil
+}
+
+func (a smbUDPConnAdapter) Close() error {
+	return a.conn.Close()
+}
+
+func subnetBroadcastForCIDR(cidr string) (netip.Addr, bool) {
+	pfx, err := netip.ParsePrefix(cidr)
+	if err != nil || !pfx.IsValid() || !pfx.Addr().Is4() || pfx.Bits() <= 0 || pfx.Bits() >= 31 {
+		return netip.Addr{}, false
+	}
+	mask := uint32(0xffffffff) << uint(32-pfx.Bits())
+	ip := pfx.Masked().Addr().As4()
+	bcast := (uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])) | ^mask
+	return netip.AddrFrom4([4]byte{byte(bcast >> 24), byte(bcast >> 16), byte(bcast >> 8), byte(bcast)}), true
+}
 
 const contentPageShareID = "smb0"
 
@@ -52,12 +85,28 @@ func (c *contentPageShares) ListConfiguredShares(context.Context) []contentpage.
 	}}
 }
 
-func (c *contentPageShares) FindShareServers(context.Context) ([]contentpage.ShareServer, error) {
-	return []contentpage.ShareServer{}, nil
+func (c *contentPageShares) FindShareServers(ctx context.Context) ([]contentpage.ShareServer, error) {
+	found := c.mgr.DiscoverServers(ctx, 2*time.Second)
+	out := make([]contentpage.ShareServer, 0, len(found))
+	for _, s := range found {
+		out = append(out, contentpage.ShareServer{
+			Name:    s.Name,
+			Address: s.Address,
+			Via:     s.Via,
+		})
+	}
+	return out, nil
 }
 
-func (c *contentPageShares) ListShareNames(context.Context, contentpage.ShareListRequest) ([]string, error) {
-	return nil, contentpage.ErrShareListUnsupported
+func (c *contentPageShares) ListShareNames(ctx context.Context, req contentpage.ShareListRequest) ([]string, error) {
+	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return c.mgr.ListShares(listCtx, smbclient.ListSharesRequest{
+		Address:  req.Address,
+		Username: req.Username,
+		Password: req.Password,
+		Domain:   req.Domain,
+	})
 }
 
 func (c *contentPageShares) AddShare(ctx context.Context, req contentpage.ShareAddRequest) (contentpage.ConfiguredShare, error) {

@@ -47,18 +47,9 @@ function draw() gfx.text("Names",0,0) end
 	}
 }
 
-func TestPreparedSetupTitleKeepsCustomTitleAndMediaBinding(t *testing.T) {
+func TestPreparedEntryKeepsItsCustomTitle(t *testing.T) {
 	game := preparedComputer("custom-title", "My ZX81 HIL790", "fes.zx81")
 	game.PackageID = strings.Repeat("a", 64)
-	game.Media = []hostclient.SlotMedia{{Unit: 0, Role: "blob", MediaID: strings.Repeat("b", 64)}}
-	r := loadSystemWorkbench(t, &fakeServices{games: []hostclient.Game{game}}, game.ID, game.CoreID)
-	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, game.Title) && frameHas(f, "Start machine") })
-	if !frameHas(f, "SINCLAIR ZX81 SETUP") {
-		t.Fatalf("setup header did not use its model: %s", frameText(f))
-	}
-	r.Activate("media")
-	actions := r.TakeActions()
-	if len(actions) != 1 || actions[0].GameID != game.ID || actions[0].PackageID != game.PackageID || actions[0].ExpectedMediaID != game.Media[0].MediaID || actions[0].CoreID != game.CoreID {
-		t.Fatalf("title projection changed the selected medium: %+v", actions)
-	}
+	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{game}}, game.ID, game.CoreID, Options{})
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, game.Title) })
 }

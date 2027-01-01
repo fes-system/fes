@@ -74,8 +74,6 @@
             "sources/FogCast/ui/rooms/examples/setup-systems/room.toml",
             "sources/FogCast/ui/rooms/examples/setup-update/main.lua",
             "sources/FogCast/ui/rooms/examples/setup-update/room.toml",
-            "sources/FogCast/ui/rooms/examples/system/main.lua",
-            "sources/FogCast/ui/rooms/examples/system/room.toml",
             "sources/FogCast/ui/rooms/stdlib/families.lua",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
             "sources/FogCast/ui/rooms/stdlib/retro.lua",
@@ -87,8 +85,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/core_screen.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/grid.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/list.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
+            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua"
           ],
           "packages": [
             "sources/FogCast/appcore",
@@ -179,8 +176,6 @@
             "sources/FogCast/ui/rooms/examples/setup-systems/room.toml",
             "sources/FogCast/ui/rooms/examples/setup-update/main.lua",
             "sources/FogCast/ui/rooms/examples/setup-update/room.toml",
-            "sources/FogCast/ui/rooms/examples/system/main.lua",
-            "sources/FogCast/ui/rooms/examples/system/room.toml",
             "sources/FogCast/ui/rooms/stdlib/families.lua",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
             "sources/FogCast/ui/rooms/stdlib/retro.lua",
@@ -192,8 +187,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/core_screen.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/grid.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/list.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
+            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua"
           ],
           "packages": [
             "sources/FogCast/appcore",
@@ -3228,8 +3222,6 @@
             "sources/FogCast/ui/rooms/examples/setup-systems/room.toml",
             "sources/FogCast/ui/rooms/examples/setup-update/main.lua",
             "sources/FogCast/ui/rooms/examples/setup-update/room.toml",
-            "sources/FogCast/ui/rooms/examples/system/main.lua",
-            "sources/FogCast/ui/rooms/examples/system/room.toml",
             "sources/FogCast/ui/rooms/stdlib/families.lua",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
             "sources/FogCast/ui/rooms/stdlib/retro.lua",
@@ -3241,8 +3233,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/core_screen.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/grid.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/list.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
+            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua"
           ],
           "packages": [
             "sources/FogCast/appcore",
@@ -3351,8 +3342,6 @@
             "sources/FogCast/ui/rooms/examples/setup-systems/room.toml",
             "sources/FogCast/ui/rooms/examples/setup-update/main.lua",
             "sources/FogCast/ui/rooms/examples/setup-update/room.toml",
-            "sources/FogCast/ui/rooms/examples/system/main.lua",
-            "sources/FogCast/ui/rooms/examples/system/room.toml",
             "sources/FogCast/ui/rooms/stdlib/families.lua",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
             "sources/FogCast/ui/rooms/stdlib/retro.lua",
@@ -3364,8 +3353,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/core_screen.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/grid.lua",
             "sources/FogCast/ui/rooms/stdlib/widgets/list.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua",
-            "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
+            "sources/FogCast/ui/rooms/stdlib/widgets/nodemap.lua"
           ],
           "packages": [
             "sources/FogCast/appcore",

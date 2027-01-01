@@ -286,11 +286,11 @@ func TestNDSAdmissionInputTouchAndBackup(t *testing.T) {
 	if !r.f.s.GamepadCapable(sess) {
 		t.Fatal("expected NDS GamepadCapable == true")
 	}
-	if err := r.f.s.ControllerButtons(ctx, sess, 0, 1<<4); err != nil { // A -> bit0
+	if err := r.f.s.ControllerButtons(ctx, sess, 0, 1<<4); err != nil { // pad A, the bottom button, is the DS's B
 		t.Fatalf("ControllerButtons P1: %v", err)
 	}
-	if hw.keys != 1 {
-		t.Fatalf("keys=%#x want 1", hw.keys)
+	if hw.keys != 2 {
+		t.Fatalf("keys=%#x want 2", hw.keys)
 	}
 
 	touchTarget := protocol.RuntimeInputIdentity{

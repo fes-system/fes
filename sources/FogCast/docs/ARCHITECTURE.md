@@ -276,15 +276,15 @@ window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; 
 themselves when their button is pressed). The window stays open after a device
 has paired, so a keyboard and a mouse can pair in one go. Settings names each
 device on its status line as it pairs (`fes-bluetooth` reports it as
-`paired_address`), or says at the end that none paired. On DE25-Nano, active
-6-digit SSP passkey notifications propagate through `usbhub` and `nativefabric`
-into `BluetoothStatus.PairingPasskey`, so Settings › Bluetooth displays
+`paired_address`), or says at the end that none paired. On both DE25-Nano
+(`usbhub` -> `nativefabric`) and Linux kits (`fes-bluetooth`, registered with
+BlueZ as `DisplayOnly` and handling `DisplayPasskey` / `DisplayPinCode` into
+`pairing_passkey` on `/run/fes-bluetooth.sock`), active pairing passkeys
+populate `BluetoothStatus.PairingPasskey`, so Settings › Bluetooth displays
 `Type <passkey> + Enter` in the section summary and `Pair a device` row and
 `Type <passkey> and press Enter on the keyboard` on the status line (taking
 precedence over an earlier paired-device message while the window stays open,
-and restoring the pairing prompt if cleared before a device pairs). DE25 Linux
-`fes-bluetooth` still registers `NoInputNoOutput` and rejects `DisplayPasskey`,
-so Linux passkey-display parity is tracked in `#2044`. While a first-run setup room shows, Tenfoot also keeps a window open on
+and restoring the pairing prompt if cleared before a device pairs). While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
@@ -590,10 +590,11 @@ directly in pure Go (`zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdfl`,
 plus `SELF` and uncompressed hunks) from `CHT2`/`CHTR` track metadata with no
 external `chdman`/`prlimit` subprocess and no temporary extracted BIN file.
 CUE sheets use the CUE track parser. Both paths combine the track table with
-the configured Japanese System Card, and hash the streamed disc envelope. The host sends this
-stream with the game ID and media digest after the package is active.
-The DE10 target checks the active profile and uses mounted FESDATA3 storage
-for images above the ordinary stream limit. The runtime verifies the digest
+the configured Japanese System Card into one stream. The host copies it to the
+kit once, before the core loads, as it does a
+[PlayStation disc](core-package-library.md#playstation-discs), and the launch
+names that copy by the game ID and media digest. The DE10 target checks the
+active profile. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 
 On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
@@ -619,9 +620,9 @@ disc as a writable save. The DE25 drive is read-only.
 
 See the [library and System Card setup](core-package-library.md#pc-engine-cd).
 
-The `segacd` library shares disc preparation and streaming. It resolves
-the installed `mister.megacd` package and combines its disc with the
-configured `firmware.mega_cd_bios` before sending it to the target.
+The `segacd` library shares disc preparation and the copy on the kit. It
+resolves the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios`.
 A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux or FesOS (shell ABI 1.6 or
 newer). The launch snapshot keeps the installed IDs. With both packages
@@ -639,7 +640,8 @@ expansion for the slot's matching disc extensions. The folder supplies
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
 prefix ahead of the disc. The complete transfer stays within the CD
 stream limit. The digest of the original `FESMCD1` stream still selects
-the 8 KiB save. Leaving the setting unset sends only the disc, as do
+the 8 KiB save, and names the kit's copy (`protocol.DiscHash`). The source key
+covers the prefix, so a changed ROM makes a new copy. Leaving the setting unset sends only the disc, as do
 DE10 and packages without the slot.
 
 The `32x` library can use a DE25 `mister.megacd` package that also
@@ -658,7 +660,7 @@ MiSTer shell (`de25-mister-shell-v1`) on both DE25 Linux and DE25 FesOS
 (`platform/de25runtime/mistershell.Driver.LoadPsxDisc`,
 `mister.psx.memcard`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
-Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
+A PSX, Mega CD or PC Engine CD disc is unpacked only once. The host asks the
 kit for it by a source key made from the disc's files and BIOS, and streams it
 to the kit's `disk-images` store only when the kit has none; that store keeps
 the four most recently used images. The launch then activates the stored image
@@ -2696,15 +2698,8 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
-`example.system` with the selected core and game IDs. The shared
-`widgets.system_workbench` implementation covers every registered playable
-system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
-Atari ST, consoles, ROM-less games and utilities.
-Resume refreshes retain the selected game ID when title order changes and keep
-the prior row position, clamped to the new list, if that game disappears. A
-failed refresh clears both the shelf rows and list widget so Set up cannot open
-a stale entry.
+ZX81-family expansions and cassettes are set up in `example.hardware`, opened
+from the system view.
 
 The **system view** (`example.core`, `widgets.core_screen`) is what Home's
 SYSTEMS wall opens for every family, ColecoVision included (its cartridges
@@ -2777,25 +2772,7 @@ view has no launcher footer (`destination_panel = "none"`) and draws its own
 button legend. It keeps the standing first-use firmware request, its
 stale-query generations and its staged paint (one part rebuilt per draw), and
 stores the last model per family and the last game per model.
-`example.system` still serves the Systems list and the in-session route.
 
-The shared workbench chooses a system family, a hardware variant, a saved entry
-and a grouped title edition. `systems.families` and `systems.family_by_core`
-keep the ZX81 and Spectrum models in their respective families while retaining
-the actual core ID of each variant. **Next system** changes families;
-**Variant** cycles that family's models and is absent for single-model families.
-The family remembers its last browsed variant in navigation state. A variant
-change selects that core's own entries and package requirements without copying
-ROMs, media or expansion selections from another model or replacing live play.
-It resolves an explicitly selected entry directly if it falls outside the
-filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; on a PC
-launcher the same overlay also links to published installation/setup, and on an
-FES cores come from **Get More**. **Media for next start** reads package
-capabilities and saves the selected role with package/media compare-and-swap.
-Saved media labels name the selected role; package guidance still describes the
-model's full media support. Adding a setup confirms only the library entry;
-expansion fitting is a separate operation.
 On an FES, a core
 that lacks only firmware the host supplies skips setup: **Start** calls
 `session.launch_core`, and the kit host makes the package's library entry with
@@ -2808,24 +2785,9 @@ A zip picked for a floppy, disk or tape unit is unpacked by the launcher, which
 imports each image in it that fits the unit and saves them as the game's set of
 at most 16, the disk that starts the game first (`ui/tenfoot/disk_zip.go`). The
 picker of a running machine takes a zip with one image.
-**Expansion sockets** reads the package's declared physical topology and saved
-slot choices. Exact-package/socket archive import and fitting are separate;
-selection checks the previous card. Library metadata shows selected cards
-without inventing topology from the system label. Resume rereads both library
-entries and hardware while retaining the chosen entry/edition. Each library
-refresh ignores replies from older requests; a failed refresh clears the
-catalog and keeps its error visible while the user changes variants or systems.
-The hardware room drops an in-flight snapshot when a newer read is queued, so
-the older result cannot replace the requested machine before the follow-up read.
-Closing the room saves the current navigation selection. Unsupported core IDs
-are shown as unsupported instead of being treated as ZX81.
-The workbench draws in the retro look (`destination_panel = "none"`): a
-three-column action grid with Start first and its own legend (A Choose,
-B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
-Disabled actions are sunk rather than faded. The rooms get the whole content
-box; `roomFooterStatus` gives the system and hardware rooms
+`roomFooterStatus` gives the system view and the hardware room
 `hardwareRoomStatus` (session, health, lease and media feedback such as Tape
-armed), drawn on the right of the retro footer bar.
+armed).
 
 When a room has no footer status of its own, the right of the bar tells what
 FES does behind the menu (`ui/tenfoot/background_work.go`): four blocks that a
@@ -2848,7 +2810,7 @@ Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
 opens a supported live picker directly; for other playing setups (including
 adopted sessions and externally initiated focused session-display transitions),
-a host window resolves the active system's workbench core ID in order: first
+a host window resolves the active system's core ID in order: first
 from the captured launch identity, next from the live session's
 `CorePackage.CoreID` metadata (so controls open even when another host owns the
 package and it is absent from the kit host's local library), and finally by
@@ -5692,6 +5654,8 @@ and a descriptor matching `protocol.DeclaresNDS` (any non-empty core ID with
 the DS loader, memory, and native capture interfaces) for twelve-button input.
 On each port the agent sends Up, Down, Left, Right, A, B, Select, Start,
 X, Y, L and R in bits 0 through 11 of the `set_controller` snapshot.
+The runtime puts each DS button where a real DS has it: a pad's bottom, right,
+left and top buttons (A, B, X and Y) press the DS's B, A, Y and X.
 Other ports cores reject X, Y, L and R. Only the MiSTer shell can bind
 the additional sticks and buttons from `fes.gamepad.analog`.
 
@@ -6533,7 +6497,7 @@ lock overlay mutation and use bounded contexts; failed refresh retains cached
 rows with setup disabled. App/renderer snapshots copy row data and pointer hit
 routing gives the systems overlay priority over room/catalog widgets.
 
-The general system workbench reuses that overlay for installed-package setup,
+The system view reuses that overlay for installed-package setup,
 sealed ROM selection and prelaunch media; catalogue setup also exposes declared
 cassette roles. Required linked cartridge ROMs satisfy their package's startup
 media requirement. The media picker checks declared format/size limits, and

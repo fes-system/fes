@@ -34,10 +34,6 @@ const (
 	// for one shorter than a drive writes. A full one has 6,250 bytes.
 	stShortCells = 6100 * 16
 
-	// A drive that hears no transition for this many cells, 32 us, has turned up
-	// its gain until it hears noise. A track's format has at most three.
-	stQuietCells = 16
-
 	markID, markData = 0xfe, 0xfb
 	stSync           = 0x448944894489 // three $A1 bytes with a missing clock
 	stSyncCells      = 48
@@ -57,28 +53,9 @@ func AtariSTFromIPF(file []byte, raw bool) ([]byte, error) {
 	}
 	image, short, err := stImage(tracks)
 	if raw && (short || errors.Is(err, ErrSTProtected) || errors.Is(err, ErrSTFull)) {
-		for _, t := range tracks {
-			if t != nil {
-				t.hearSilence()
-			}
-		}
 		return rawImage(tracks)
 	}
 	return image, err
-}
-
-// hearSilence marks the long stretches without a transition as noise. An IPF
-// has them as empty cells. Some protections, Exolon's for one, want to read
-// something else there each time.
-func (t *track) hearSilence() {
-	empty := 0
-	for i, cell := range t.cells {
-		if cell != 0 {
-			empty = 0
-		} else if empty++; empty > stQuietCells {
-			t.noise[i] = true
-		}
-	}
 }
 
 // stImage is the .st image of a disk's tracks. short reports a formatted track
