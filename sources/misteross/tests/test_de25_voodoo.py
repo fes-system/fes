@@ -337,6 +337,15 @@ class ReplayFitTests(unittest.TestCase):
                      "processor|cache|add_6~16hyper_reg", adder + "~DUPLICATE"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        device = "processor|device~0" + placed
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync, device, "processor|checked_size[1]"])[0]["groups"]}
+        self.assertEqual(counts["guest-device-select"], 1)
+        self.assertEqual(counts["guest-access-check"], 1)
+        for node in ("processor|device~1" + placed, "processor|bad_device~0" + placed,
+                     "processor|cache|device~0" + placed, "processor|device~0_C1_X69_Y38_N0_I1_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
@@ -361,7 +370,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-write-port"], len(gpr))
         self.assertEqual(counts["guest-access-check"], len(access))
         self.assertEqual(sum(counts.values()), 1 + len(copies + gpr + access))
-        for node in [sync, "stage.START", "link|done", request, byte24, adder, "processor|bar_read~DUPLICATE",
+        for node in [sync, "stage.START", "link|done", request, byte24, adder, device, "processor|bar_read~DUPLICATE",
                      "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
                      "processor|fpu|rounding|valid[2]", *slow]:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
@@ -388,8 +397,12 @@ class ReplayFitTests(unittest.TestCase):
                       "header[12][0]", "header[16][12]", "header[14][25]", "header[5][32]"):
             with self.subTest(extra=extra), self.assertRaises(machine_findings.BuildError):
                 review([sync, extra])
-        for raster in (["state.IDLE"] * 2, ["state.IDLE", "state.IDLE~DUPLICATE"],
-                       ["state.IDLE~DUPLICATE"] * 2, ["state.WRITE"]):
+        idle = ["state.IDLE", "state.IDLE~DUPLICATE"]
+        counts = {g["name"]: g["rows"] for g in review([sync], idle)[0]["groups"]}
+        self.assertEqual(counts["replay-raster-idle"], 1)
+        self.assertEqual(counts["replay-raster-idle-copy"], 1)
+        for raster in ([idle[0]] * 2, [idle[1]] * 2, idle + [idle[1]], idle + [idle[0]],
+                       ["state.IDLE~DUPLICATE_1"], ["state.WRITE"]):
             with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
                 review([sync], raster)
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",

@@ -207,10 +207,19 @@ BASES = (
                      'a new operation while busy. Both handshakes remain timed on cpu_clk.'),
        'match': {0: GUEST + re.escape('processor|fpu|arithmetic|slow|' + node)}}
       for name, node in (('result', 'out_valid'), ('busy', 'busy~DUPLICATE'))),
-    {'rule': 'TMC-20602', 'name': 'replay-raster-idle', 'count': 1, 'minimum': 0, 'sdc': (),
-     'qualifier': ('The IDLE state in fes_sst1_raster controls admission of the next '
-                   'primitive. The rasterizer and sequencer stay timed on machine_clk.'),
-     'match': {0: E + re.escape('replay|card|card|raster|state.IDLE') + r'(?:~DUPLICATE)?'}},
+    # In 275690f1d the device mux, checked_size, checked_write and the
+    # high address bits share 21 loads, sink centre (55, 36) and spread 7047.
+    {'rule': 'TMC-20602', 'name': 'guest-device-select', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The device select checks the high address byte of a load or store '
+                   'and cancels the RAM lookup for BAR accesses. It stays timed on cpu_clk.'),
+     'match': {0: PROCESSOR + r'device~0_' + MUX}},
+    # 275690f1d placed both at (38, 20). The original drove 29 loads
+    # and its copy drove 26. Account for the two registers separately.
+    *({'rule': 'TMC-20602', 'name': name, 'count': 1, 'minimum': 0, 'sdc': (),
+       'qualifier': ('The IDLE state in fes_sst1_raster controls admission of the next '
+                     'primitive. The rasterizer and sequencer stay timed on machine_clk.'),
+       'match': {0: E + re.escape('replay|card|card|raster|state.IDLE' + suffix)}}
+      for name, suffix in (('replay-raster-idle', ''), ('replay-raster-idle-copy', '~DUPLICATE'))),
     {'rule': 'TMC-20602', 'name': 'guest-start', 'count': 1, 'minimum': 0, 'sdc': (),
      'qualifier': ('The 0013cd8cb fit reported the one-cycle START state. It loads the '
                    'initial registers and clears counters in the CPU clock domain. '
