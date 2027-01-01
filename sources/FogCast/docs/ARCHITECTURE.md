@@ -1028,7 +1028,10 @@ neither set nor found, so a system page and Home say it needs its BIOS instead
 of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
 Mega CD where a 32X games folder is set up, as its core plays those too. The
 list is empty while a network share isn't connected or hasn't been read once.
-FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
+The BIOS folders on shares are read in the background in two parts: every
+system but the Amiga first, then the Amiga's files, which are read whole
+(`readInParts`), so the others don't wait for those.
+FesOS does not send `missing_bios` yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -3571,7 +3574,9 @@ Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
 saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
 `Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
 `room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
-makes the room paint again when the player picks up another pad.
+makes the room paint again when the player picks up another pad. Rooms name
+pad buttons whatever was used last, so the glyphs stay those of the last pad
+used while a keyboard or mouse owns the hints or every pad is asleep.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
@@ -4767,10 +4772,27 @@ Neo Geo parts.
 
 A BIOS folder shared by all systems works without any setting
 (`fogcast/shared_bios.go`). The host looks for a folder named `BIOS` (any
-case) beside every games folder and beside the `Games` or `ROMs` folder that
-holds them, at the top of each mounted network share and USB games drive (a
-share itself named BIOS counts), and on a kit in `/media/fat` and
-`/media/fat/games`. Each folder in it belongs to the system it is named for,
+case) beside every games folder and beside each folder above it, up to three
+folders up and never past the top of its share or drive (`Games/Sony/PSX`
+finds `BIOS` beside `Games`), at the top of each mounted network share and
+USB games drive (a share itself named BIOS counts), and on a kit in
+`/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
+player picks (`fogcast/bios_folders.go`): the picks are saved with the games
+places (`bios` in `games-places/places.json`) and read as shared BIOS
+folders at once. A folder named BIOS picked as games becomes such a pick, and
+a games place named BIOS from before is moved there when FES starts, with the
+games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
+(host-local) lists the shared BIOS folders with their state (`read`,
+`reading`, `offline`) and whether the player picked them; with `?offers=1`
+it also lists the other shares of the open shares' servers, asked with the
+saved account: one named BIOS, or (`look`) any other, whose top may hold
+one. `POST`/`DELETE` there keeps or drops a pick, and `POST
+/api/v1/library/bios/shares {from, share}` opens such a share with the
+account of the open share `from`, keeping one not named BIOS only when a
+`BIOS` folder is at its top. The games screen's BIOS screen
+(`example.setup-folders`, "BIOS files" on its Found screen, or alone when
+`room.setup_status().pick` is `bios`) uses them through `library.bios`,
+`choose_bios`, `forget_bios` and `use_bios_share`. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever

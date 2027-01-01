@@ -88,7 +88,7 @@ func TestHeaderHintUsesTheAffinityPadsGlyphs(t *testing.T) {
 		t.Fatalf("pad hint %q has no glyphs", snap.HeaderHint())
 	}
 	app.AttachInput(InputKeyboard, 1)
-	if snap := app.Snapshot(); snap.Prompts != nil || snap.HeaderHint() != gfx.PromptWords(snap.HeaderHint()) {
+	if snap := app.Snapshot(); snap.HeaderHint() != gfx.PromptWords(snap.HeaderHint()) {
 		t.Fatalf("keyboard hint %q has glyphs", snap.HeaderHint())
 	}
 	app.NoteInput(InputGamepad, 7)
@@ -127,6 +127,8 @@ func TestSettingsRowsUseThePadsGlyphs(t *testing.T) {
 }
 
 // Home's footer draws the pad in use, and changes when another pad is used.
+// Home names pad buttons whatever was used last, so a keyboard or mouse that
+// connects or is used, or a pad that goes to sleep, leaves the last pad's.
 func TestRoomFooterFollowsThePadInUse(t *testing.T) {
 	app, _ := startNewHome(t, 1280, 720)
 	app.SetPadInfo(7, PadInfo{Family: gfx.PromptXbox})
@@ -141,5 +143,41 @@ func TestRoomFooterFollowsThePadInUse(t *testing.T) {
 	app.NoteInput(InputGamepad, 7)
 	waitFor(t, app, "Xbox footer", footer(gfx.PromptXbox))
 	app.NoteInput(InputKeyboard, 1)
-	waitFor(t, app, "footer without a pad", func(s Snapshot) bool { return roomTextHas(s, "A Choose  Y Info") })
+	app.AttachInput(InputMouse, 2)
+	app.DetachInput(InputGamepad, 9)
+	app.DetachInput(InputGamepad, 7)
+	later := time.Now().Add(300 * time.Millisecond)
+	waitFor(t, app, "Xbox footer without the pad", func(s Snapshot) bool { return time.Now().After(later) && footer(gfx.PromptXbox)(s) })
+	usePlayStationPad(app)
+	waitFor(t, app, "PlayStation footer again", footer(gfx.PromptPlayStation))
+	app.AttachInput(InputKeyboard, 3)
+	later = time.Now().Add(300 * time.Millisecond)
+	waitFor(t, app, "PlayStation footer with a keyboard", func(s Snapshot) bool { return time.Now().After(later) && footer(gfx.PromptPlayStation)(s) })
+}
+
+func TestPadPromptsOutliveKeyboardUseAndSleep(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(nil, 1280, 720)
+	check := func(when string, want gfx.PromptFamily) {
+		t.Helper()
+		app.mu.Lock()
+		got := app.padHintLocked("A again to erase")
+		app.mu.Unlock()
+		if w := NewPadPrompts(want, nil).apply("A again to erase"); got != w {
+			t.Fatalf("%s: %q, want %q", when, gfx.PromptWords(got), gfx.PromptWords(w))
+		}
+	}
+	app.SetPadInfo(7, PadInfo{Family: gfx.PromptXbox, Player: 1})
+	app.AttachInput(InputGamepad, 7)
+	usePlayStationPad(app)
+	app.AttachInput(InputKeyboard, 1)
+	check("keyboard connected", gfx.PromptPlayStation)
+	app.DetachInput(InputGamepad, 9)
+	check("pad in use asleep", gfx.PromptXbox)
+	app.DetachInput(InputGamepad, 7)
+	check("every pad asleep", gfx.PromptXbox)
+	app.DetachInput(InputGamepad, 1) // the evdev loop drops a node as every kind
+	check("keyboard gone", gfx.PromptXbox)
+	app.SetPadInfo(11, PadInfo{Family: gfx.PromptPlayStation})
+	check("new pad attached, unused", gfx.PromptPlayStation)
 }

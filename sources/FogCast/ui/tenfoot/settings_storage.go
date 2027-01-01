@@ -84,7 +84,7 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		{ID: "storage-media", Label: "Files FES keeps", Value: media,
 			Description: "Copies FES keeps itself: ROMs and disks you chose in a system's Set up, and saved programs. Games in your games folders are not counted here."},
 		{ID: "storage-unused", Label: "Files nothing uses", Value: unused,
-			Description: "Copies FES keeps that no game or system uses any more. A removes them; your games folders are not touched."},
+			Description: "Copies FES keeps that no game or system uses any more. " + a.padHintLocked("A removes them; your games folders are not touched.")},
 	}
 	for _, program := range st.programs {
 		id := storageSavedRowID(program)
@@ -96,7 +96,7 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 			value = a.padHintLocked("A again to delete it")
 		}
 		rows = append(rows, SettingsRow{ID: id, Label: program.Name, Value: value,
-			Description: "A program you saved on the " + program.Machine + " with SAVE. A deletes it, after you press A once more to confirm; the cassette list no longer offers it."})
+			Description: "A program you saved on the " + program.Machine + " with SAVE. " + a.padHintLocked("A deletes it, after you press ") + a.padHintLocked("A once more to confirm; the cassette list no longer offers it.")})
 	}
 	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
 		dp := st.usage.DataPartition

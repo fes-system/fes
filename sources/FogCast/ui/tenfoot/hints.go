@@ -164,13 +164,9 @@ func (s Snapshot) HeaderHint() string {
 	return s.padHint(s.headerHintWords())
 }
 
-// padHint draws a hint's button words as the affinity pad's glyphs.
-func (s Snapshot) padHint(hint string) string {
-	if s.Affinity != InputGamepad {
-		return hint
-	}
-	return s.Prompts.apply(hint)
-}
+// padHint draws a hint's pad button words as the glyphs of the pad in use. A
+// keyboard or mouse hint names keys, which have none.
+func (s Snapshot) padHint(hint string) string { return s.Prompts.apply(hint) }
 
 func (s Snapshot) headerHintWords() string {
 	kind := s.Affinity

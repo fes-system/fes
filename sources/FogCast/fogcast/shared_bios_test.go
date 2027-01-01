@@ -224,3 +224,35 @@ func TestAGameWaitsForAShareThatDoesNotAnswerOnlyOnce(t *testing.T) {
 		t.Fatalf("waited %v", time.Since(start))
 	}
 }
+
+// The other systems' BIOS counts before the Amiga's files have been read,
+// which on a busy share takes minutes.
+func TestOtherSystemsDoNotWaitForTheAmigasFiles(t *testing.T) {
+	top := t.TempDir()
+	writeSized(t, filepath.Join(top, "BIOS", "N64", "boot.rom"), 2<<10)
+	writeSized(t, filepath.Join(top, "BIOS", "Amiga", "kick.rom"), 512<<10)
+	var first biosIndex
+	all := biosPlaces{tops: []string{top}}.readInParts(true, func(some biosIndex) { first = some })
+	if !first.partial || !slices.Equal(first.sizes[protocol.N64Platform], []int64{2 << 10}) || !(biosLookup{first}).has(protocol.N64Platform) {
+		t.Fatalf("first part = %+v", first)
+	}
+	if len(first.folders[amigaSystem]) != 0 || len(first.sizes[amigaSystem]) != 0 {
+		t.Fatalf("the Amiga is in the first part: %+v", first)
+	}
+	if all.partial || len(all.folders[amigaSystem]) != 1 || len(all.sizes[amigaSystem]) == 0 || len(all.sizes[protocol.N64Platform]) != 1 {
+		t.Fatalf("whole read = %+v", all)
+	}
+
+	// A caller that gives up waiting gets that part, for its own places only.
+	s := &Service{}
+	far := biosPlaces{tops: []string{top}}
+	c := &s.shareBIOSFolders
+	c.reading, c.began = make(chan struct{}), time.Now().Add(-sharedBIOSWait)
+	c.first, c.firstKey = first, far.key()
+	if got := s.shareBIOS(far, true); len(got.sizes[protocol.N64Platform]) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if got := s.shareBIOS(biosPlaces{tops: []string{t.TempDir()}}, true); got.folders != nil {
+		t.Fatalf("other places got %+v", got)
+	}
+}
