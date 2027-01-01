@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,7 +140,7 @@ func TestSettingsBluetoothPairingAndForgetLifecycle(t *testing.T) {
 	if len(bt.starts) != 0 {
 		t.Fatal("first Select should only confirm the nearby-controller pairing action")
 	}
-	if got := settingsRowByID(t, app, "bt-pair").Value; got != "A again to pair a nearby pad or keyboard" {
+	if got := settingsRowByID(t, app, "bt-pair").Value; got != "A again to pair a nearby pad, keyboard or mouse" {
 		t.Fatalf("pairing confirmation = %q", got)
 	}
 	app.HandleCommand(CmdSelect, now)
@@ -274,5 +275,53 @@ func TestSettingsBluetoothPairingEndsOnAResult(t *testing.T) {
 		if got := app.Snapshot().Settings.Status; got != tc.want {
 			t.Fatalf("status after pairing = %q, want %q", got, tc.want)
 		}
+	}
+}
+
+// keptOpenBluetooth is an adapter whose window outlives the first pairing.
+type keptOpenBluetooth struct {
+	fakeBluetoothController
+	extends []time.Duration
+}
+
+func (f *keptOpenBluetooth) ExtendBluetoothPairing(d time.Duration) error {
+	f.extends = append(f.extends, d)
+	f.status.PairingActive, f.status.PairingRemaining = true, d
+	return nil
+}
+
+// A keyboard and then a mouse pair in one window, each named as it pairs.
+func TestSettingsBluetoothPairsSeveralDevicesInOneWindow(t *testing.T) {
+	app := pairedKitSettingsApp(t)
+	bt := &keptOpenBluetooth{fakeBluetoothController: fakeBluetoothController{status: BluetoothStatus{DongleConnected: true}}}
+	if err := app.SetBluetooth(bt); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "bt-pair", now)
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdSelect, now)
+	if len(bt.extends) != 1 || bt.extends[0] != openBluetoothPairingDuration || len(bt.starts) != 0 {
+		t.Fatalf("window: extends %v, starts %v", bt.extends, bt.starts)
+	}
+	expect := func(want string) {
+		t.Helper()
+		app.Tick(now)
+		if got := app.Snapshot().Settings.Status; got != want {
+			t.Fatalf("status = %q, want %q", got, want)
+		}
+	}
+	expect(bluetoothPairPrompt)
+	for i, name := range []string{"Keyboard", "Mouse"} {
+		dev := BluetoothDevice{Address: fmt.Sprintf("AA:BB:CC:DD:EE:0%d", i), Name: name, Connected: true}
+		bt.status.Devices = append(bt.status.Devices, dev)
+		bt.status.PairedAddress = dev.Address
+		expect(name + " is paired and connected. You can pair another now.")
+	}
+	bt.status.PairingActive = false
+	expect("Mouse is paired and connected")
+	if app.bluetoothPairing != nil {
+		t.Fatal("still following a window that ended")
 	}
 }
