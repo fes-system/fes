@@ -2725,6 +2725,13 @@ own Start, with or without games in the list: the package starts alone, the
 host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
 `session.launch_core`, and the host makes the entry with
 `Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
+A family core's models (the `fes.machine.model` option of its catalog entry,
+`machine_models` in `room.core_presentations()`) are tabs beside the title, and
+the room keeps the last one chosen. Turn on and a folder game start on that
+model: the host makes one entry per model, named after it, with its own saves,
+and saves the model on the kit. A file that needs a model (a disk, a snapshot,
+a ZX80 program) gets that one whatever the tab. An entry made in setup keeps its
+own model, changed in Settings › Core settings.
 An empty model offers `hardware.setup` when its core waits for the user's
 firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,

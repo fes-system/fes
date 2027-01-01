@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
@@ -1534,6 +1535,51 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The models of a family core are tabs on its page, and the chosen one is what
+// Turn on and a folder game start.
+func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", System: "spectrum", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".tap"}},
+			Options: &coreoptions.Schema{Layout: protocol.MachineModelInterface().ID, Options: []coreoptions.Option{{Key: "model", Label: "Model", Default: "48k",
+				Choices: []coreoptions.Choice{{ID: "48k", Label: "ZX Spectrum 48K"}, {ID: "128k", Label: "ZX Spectrum 128K/+2", Value: 1}}}}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "ZX Spectrum", Model: "48K and 128K", Media: "Tape, snapshot or disk",
+				Facts: []corecatalog.FactV2{{Label: "Models", Value: "set for each game"}, {Label: "Sound", Value: "Beeper"}}}}}
+	}
+	spectrum := localcores.Core{CoreID: "fes.spectrum", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true}
+	game := hostclient.Game{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{game}}, builtIn: []string{"fes.spectrum"}}
+	storePath := filepath.Join(t.TempDir(), "room.json")
+	open := func(model string) *Instance {
+		r := loadCoreScreen(t, svc, "", spectrum.CoreID, Options{StorePath: storePath, Local: &fakeLocalCores{cores: []localcores.Core{spectrum}}, CorePresentations: presented})
+		f := stepUntil(t, r, func(f Frame) bool {
+			return coreScreenSettled(f) && frameHas(f, "Turn on") && frameHas(f, "Alpha Rally") && frameHas(f, "GAMES FOR THE ZX SPECTRUM "+model)
+		})
+		if !frameHas(f, "LB/RB Model") || !frameHas(f, "Turn on the "+model) || !frameHas(f, "48K") || !frameHas(f, "128K/+2") || !frameHas(f, "Sound") || frameHas(f, "set for each game") {
+			t.Fatalf("model tabs:\n%s", frameText(f))
+		}
+		return r
+	}
+	starts := func(r *Instance, want protocol.KitHostModel) {
+		t.Helper()
+		for control, kind := range map[string]ActionKind{"power": ActionLaunchCore, "start": ActionLaunchCartridge} {
+			r.Activate(control)
+			if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != kind || acts[0].Model != want {
+				t.Fatalf("%s = %+v, want model %+v", control, acts, want)
+			}
+		}
+	}
+	r := open("48K")
+	starts(r, protocol.KitHostModel{})
+	r.Input("filter_next")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "GAMES FOR THE ZX SPECTRUM 128K/+2") && frameHas(f, "Alpha Rally") })
+	k128 := protocol.KitHostModel{Value: 1, Name: "ZX Spectrum 128K/+2"}
+	starts(r, k128)
+	r.Close()
+	// The page opens on the model last chosen.
+	starts(open("128K/+2"), k128)
 }
 
 // A computer whose own firmware file is in its system's BIOS folder is ready:

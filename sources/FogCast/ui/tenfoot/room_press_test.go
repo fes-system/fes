@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -211,7 +212,7 @@ func TestPreparingAGameShowsTheLaunchBox(t *testing.T) {
 	waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "JETPAC") })
 	app.mu.Lock()
 	app.kitHost = true
-	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "manic-miner", "Manic Miner", false, false)
+	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "manic-miner", "Manic Miner", false, false, protocol.KitHostModel{})
 	app.mu.Unlock()
 	s := app.Snapshot()
 	if box := launchOverlayCopy(s); !box.Visible || box.Title != "Manic Miner" || box.Hint != "" {
