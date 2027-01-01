@@ -200,7 +200,46 @@ class ReplayFitTests(unittest.TestCase):
                      fitted[9].replace("I38", "I37"), fitted[10].replace("Mux_0", "Mux_2")):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
-        for raster in (["state.IDLE"] * 2, ["state.IDLE~DUPLICATE"], ["state.WRITE"]):
+        # The parallel probe placement reported one duplicate of raster
+        # IDLE instead of the original and a mux on the final run stage.
+        mux = "link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X73_Y30_N0_I12_dff"
+        probe = [
+            ("stage.START~" + placed[1:], 24),
+            ("header[13][17]", 50),
+            ("header[15][23]~" + placed[1:], 75),
+            ("link|done", 1),
+            ("processor|checked[31]~DUPLICATE_Duplicate_66", 108),
+            ("processor|probed[31]~_Duplicate_10", 76),
+            ("processor|state.WRITE~DUPLICATE", 3),
+            ("processor|address[0]~211xsyn" + placed, 19),
+            ("processor|Decoder_4~2" + placed, 33),
+            ("processor|i1571~BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I79_dff", 2),
+            ("processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I77_dff", 4),
+            ("processor|fetch|insn.base[2]~DUPLICATE", 9),
+            ("processor|fetch|select[3]~4" + placed, 2),
+            ("processor|fetch|g_way[3].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
+             "address_reg_b[0]~" + placed[1:], 3),
+            ("processor|cache|current[18]", 12),
+            ("processor|cache|strobe[38]~DUPLICATEENA_dff", 11),
+            ("processor|cache|bypass_way[1]", 6),
+            ("processor|cache|reduce_nor_3~8xsyn" + placed, 19),
+            (mux, 1),
+        ]
+        self.assertEqual(review([sync] + [node for node, _ in probe],
+                                ["state.IDLE~DUPLICATE"])[0]["violations"], 2 + len(probe))
+        for node, limit in probe:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + [node] * (limit + 1))
+        for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I13"), "link|done~DUPLICATE",
+                     "header[15][25]~" + placed[1:], "processor|checked[32]", "processor|changed[8]",
+                     "processor|cache|current[9]", "processor|cache|bypass_way[2]",
+                     "processor|cache|strobe[31]~ENA_dff", "processor|cache|reduce_nor_2~0" + placed,
+                     "processor|fetch|select[2]~4" + placed, "processor|fetch|insn.base[3]",
+                     "processor|state.WRITE", "processor|address[1]~211xsyn" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
+        for raster in (["state.IDLE"] * 2, ["state.IDLE", "state.IDLE~DUPLICATE"],
+                       ["state.IDLE~DUPLICATE"] * 2, ["state.WRITE"]):
             with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
                 review([sync], raster)
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
@@ -223,7 +262,7 @@ class ReplayFitTests(unittest.TestCase):
                     "cores/fes-common/rtl/i386/fes_x87_slow.sv"):
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
-        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv",
+        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv", "fes_ia32_cache.sv",
                      "fes_ia32_float.sv", "fes_ia32_real53.sv", "fes_ia32_fifo.sv"):
             key = "boards/de25nano/voodoo/ia32/" + name
             self.assertEqual(signoff_bases.SOURCES[key],
