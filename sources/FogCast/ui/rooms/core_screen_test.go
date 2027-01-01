@@ -408,6 +408,23 @@ func TestCoreScreenListsEachEditionAsItsOwnRow(t *testing.T) {
 	}
 }
 
+// A scanned file's title often names its region already.
+func TestCoreScreenNamesARegionOnce(t *testing.T) {
+	var games []hostclient.Game
+	for id, title := range map[string]string{"a": "Arctic (Europe)", "b": "Basalt (USA, Europe) (Disk 1)", "c": "Europe Racer"} {
+		g := preparedComputer(id, title, "fes.spectrum-plus3")
+		g.CoreEntryKind, g.Region = "title", "europe"
+		games = append(games, g)
+	}
+	r := loadCoreScreen(t, &fakeServices{games: games}, "a", "fes.spectrum-plus3", Options{})
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Europe Racer (europe)") }))
+	for _, want := range []string{"Arctic (Europe)\n", "Basalt (USA, Europe) (Disk 1)\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("no %q in\n%s", want, text)
+		}
+	}
+}
+
 // A running title past the windows the list has read still shows as
 // running: the view reads it on its own.
 func TestCoreScreenRunningTitleOutsideTheReadWindows(t *testing.T) {
@@ -1381,6 +1398,19 @@ func TestCoreScreenListsAndStartsDreamcastDiscs(t *testing.T) {
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != disc.ID {
 		t.Fatalf("Start on a disc = %+v", acts)
 	}
+
+	// The entry that starts the console without a disc has no drive to fill:
+	// discs start from the list.
+	bare := hostclient.Game{ID: "fpga-dc", Title: "Dreamcast BIOS", System: "fpga", CoreID: dc.CoreID, PackageID: dc.PackageID, RootOnline: true, State: "available", Launchable: true}
+	r = loadCoreScreen(t, &fakeServices{games: []hostclient.Game{bare}}, bare.ID, dc.CoreID, options)
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, bare.Title) })
+	for _, key := range []string{"right", "up", "up", "up"} {
+		r.Input(key)
+		f = stepUntil(t, r, coreScreenSettled)
+		if strings.Contains(frameText(f), "Choose a") {
+			t.Fatalf("the Dreamcast offers to fill its drive:\n%s", frameText(f))
+		}
+	}
 }
 
 // A PC 386 with nothing set up yet names its drive for the hard disk its
@@ -1574,12 +1604,45 @@ func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {
 	r := open("48K")
 	starts(r, protocol.KitHostModel{})
 	r.Input("filter_next")
-	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "GAMES FOR THE ZX SPECTRUM 128K/+2") && frameHas(f, "Alpha Rally") })
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "GAMES FOR THE ZX SPECTRUM 128K/+2") && frameHas(f, "Alpha Rally")
+	})
 	k128 := protocol.KitHostModel{Value: 1, Name: "ZX Spectrum 128K/+2"}
 	starts(r, k128)
 	r.Close()
 	// The page opens on the model last chosen.
 	starts(open("128K/+2"), k128)
+}
+
+// A family core keeps its settings per library entry, so the page offers them
+// for an entry, not for a folder game: that one starts on the tab's model.
+func TestCoreScreenOffersAFamilyCoresSettingsForAnEntry(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", System: "spectrum", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".tap"}},
+			Options: &coreoptions.Schema{Layout: protocol.MachineModelInterface().ID, Options: []coreoptions.Option{{Key: "model", Label: "Model", Default: "48k",
+				Choices: []coreoptions.Choice{{ID: "48k", Label: "ZX Spectrum 48K"}, {ID: "128k", Label: "ZX Spectrum 128K/+2", Value: 1}}}}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "ZX Spectrum", Media: "Tape"}}}
+	}
+	spectrum := localcores.Core{CoreID: "fes.spectrum", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true}
+	folder := hostclient.Game{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	for name, tc := range map[string]struct {
+		game hostclient.Game
+		want bool
+	}{"folder game": {folder, false}, "entry": {spectrumGames()[2], true}} {
+		t.Run(name, func(t *testing.T) {
+			svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{tc.game}}, builtIn: []string{"fes.spectrum"}}
+			r := loadCoreScreen(t, svc, "", spectrum.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{spectrum}}, CorePresentations: presented,
+				CoreHasSettings: func(string) bool { return true }})
+			stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.game.Title) })
+			r.TakeFirmwareInfo()
+			r.Input("details")
+			f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Firmware / BIOS") })
+			if frameHas(f, "Core settings") != tc.want {
+				t.Fatalf("Core settings offered: %v\n%s", !tc.want, frameText(f))
+			}
+		})
+	}
 }
 
 // A computer whose own firmware file is in its system's BIOS folder is ready:

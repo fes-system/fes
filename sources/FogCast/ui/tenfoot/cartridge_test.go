@@ -218,21 +218,21 @@ func TestKitCartridgeGuidePickerBackReturnsToPlay(t *testing.T) {
 	app.mu.Unlock()
 
 	guide := sessionGuideCommand(app.Snapshot().Session)
-	if guide != CmdSearch {
-		t.Fatalf("cartridge Guide command = %v, want cartridge picker", guide)
-	}
 	app.HandleCommand(guide, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	snap := waitFor(t, app, "cartridge Guide cartridge picker", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 	})
-	if !snap.Session.MediaSelector || snap.Session.LoadTape || snap.Room.DuringPlay {
+	if !snap.Session.OverPlay || snap.Session.LoadTape || snap.Room.Open {
 		t.Fatalf("cartridge picker opened under a room or used live-media state: session=%+v room=%+v", snap.Session, snap.Room)
 	}
+	app.HandleCommand(CmdBack, time.Now())
+	waitFor(t, app, "the menu under the picker", func(s Snapshot) bool { return s.PlayMenu.Open })
 	app.HandleCommand(CmdBack, time.Now())
 	returned := waitFor(t, app, "cartridge Guide picker return to play", func(s Snapshot) bool {
 		return s.Session.State == "active" && !s.Session.ControlsOpen && !s.TapePicker.Open && s.GPUParked
 	})
-	if returned.Room.DuringPlay || returned.Session.MediaSelector {
+	if returned.Room.DuringPlay {
 		t.Fatalf("cartridge session controls stayed open after Back: session=%+v room=%+v", returned.Session, returned.Room)
 	}
 	mu.Lock()
@@ -284,7 +284,7 @@ func TestCartridgeGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 				// exercise the picker entry itself against a concurrent caller.
 				app.openTapePickerLocked()
 			}
-			if app.roomDuringPlay || app.mediaControlsDirect || app.tapePickerOpen || app.sessionDisplayEpoch != epoch {
+			if app.roomDuringPlay || app.tapePickerOpen || app.sessionDisplayEpoch != epoch {
 				app.mu.Unlock()
 				t.Fatal("Guide left direct controls set without opening the picker")
 			}
@@ -299,7 +299,7 @@ func TestCartridgeGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 			snap := waitFor(t, app, "Guide retry opens cartridge picker", func(s Snapshot) bool {
 				return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 			})
-			if !snap.Session.MediaSelector || snap.Room.DuringPlay {
+			if !snap.Session.OverPlay || snap.Room.Open {
 				t.Fatalf("Guide retry opened the wrong controls: session=%+v room=%+v", snap.Session, snap.Room)
 			}
 		})
@@ -325,7 +325,7 @@ func TestKeypadMachineKeepsSelect(t *testing.T) {
 	if len(down) != 1 || down[0] != press || len(up) != 1 || up[0] != release || opened {
 		t.Fatalf("Select did not reach the keypad machine: down=%v up=%v opened=%v", down, up, opened)
 	}
-	if snap := app.Snapshot(); !snap.Session.KeypadSelect {
-		t.Fatal("snapshot lost the keypad Select")
+	if snap := app.Snapshot(); !snap.Session.MenuGuide {
+		t.Fatal("the hint does not name Guide on a keypad machine")
 	}
 }

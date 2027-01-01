@@ -51,7 +51,6 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var onFolderDisc bool
 	cancelAfterDisc := func() {}
 	defer func() { cancelAfterDisc() }()
-	var gd *catalog.PceCDImage
 	var m3, nds *catalog.PceCDImage
 	var imageSHA string
 	// readDisks opens every filled slot's disk and binds it to the game. The
@@ -93,9 +92,6 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	defer func() {
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
-		if gd != nil {
-			resultErr = errors.Join(resultErr, gd.Close())
-		}
 		if nds != nil {
 			resultErr = errors.Join(resultErr, nds.Close())
 		}
@@ -178,12 +174,16 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
 				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
 			}
-			gd, err = s.readDreamcast(ctx, entry.GameID, snap.directCD != nil)
+			// The menu has the disc copied before the launch. Another client's
+			// launch copies it here, and may use up the launch's time.
+			stageCtx, cancel := serviceTimeout(parent, discPrepareBudget)
+			defer cancel()
+			gd, err := s.stageDreamcast(stageCtx, entry.GameID, snap.directCD != nil)
 			if err != nil {
 				return coreLoadSource{}, err
 			}
-			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
-				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.SHA256}}, nil
 		}
 		if protocol.DeclaresModel3(inspection.Descriptor) || inspection.Descriptor.Core.System == string(protocol.Model3Platform) {
 			if !protocol.DeclaresModel3(inspection.Descriptor) || entry.HasMedia() || snap.directCD == nil {
@@ -543,7 +543,6 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
-	dreamcast         *catalog.PceCDImage
 	model3            *catalog.PceCDImage
 	nds               []*catalog.PceCDImage
 	// typedMedia says a streamed file loads only as the type its extension

@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs) or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), a Dreamcast disc or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -789,9 +789,8 @@ fogcast eject-cassette
 
 The base `fes.media.atari-st-floppy` 1.0 image remains exactly 737,280 bytes.
 A package additionally requiring `fes.media.atari-st-floppy-geometry` 1.0 admits
-80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Non-720 KiB immutable
-bases require matching boot BPB geometry; raw image length uniquely identifies
-the shape. Compressed MSA streams require offline conversion. Durable records
+80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. The raw image
+length uniquely identifies the shape; the boot sector's BPB need not match. Compressed MSA streams require offline conversion. Durable records
 retain the admitted length even if guest writes change the BPB.
 Its additive `fes.media.atari-st-floppy-write` 1.0 extension permits ordinary
 WD1772 Write Sector operations. Format/write-track and deleted-data writes are
@@ -1186,7 +1185,16 @@ than cartridges.
 
 On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
 `core-install` as above. Configure the host with your own 2 MiB boot ROM.
-The 128 KiB flash dump is optional. Leave its key out for erased flash.
+The 128 KiB flash dump is optional. Without one, a disc starts with a plain
+flash of its own region. On a kit, both files go in the Dreamcast BIOS folder
+instead. Either may be inside a ZIP there.
+
+A Dreamcast starts only discs of its own region. The host reads a disc's areas
+from its boot sector, not its file name, and sets a matching region in the
+flash it sends with the disc (`dreamcast.FitRegion`). Your flash file stays
+as it is. BIOS 1.01d follows that region. BIOS 1.004 starts Japanese discs
+only, so the host uses it only when there is no other, and the launch of a disc
+from elsewhere then says which BIOS to add.
 
 ```toml
 [[libraries]]
@@ -1207,8 +1215,9 @@ is needed. The supported layout uses CHGD metadata, raw Mode 1 data and
 audio, with the first high-density track at LBA 45000. A BIOS-only entry under **FPGA cores** can be created with
 `fogcast --api http://127.0.0.1:8787 --json core-entry 'Dreamcast BIOS' PACKAGE_ID`.
 Use **Stop** before switching games. The first launch transfers a private
-copy of the firmware and disc to the kit's FESDATA3 disk cache. Subsequent
-launches reuse matching contents. The combined image must fit in 2 GiB.
+copy of the firmware and disc, about 1 GB, to the kit's FESDATA3 disk cache,
+and the menu shows how far the copy is. Subsequent launches reuse it, as for
+[PlayStation discs](#playstation-discs). The combined image must fit in 2 GiB.
 
 This is a work in progress. Start with one pad on port 1 and use the D-pad,
 A, B and Start. The session is volatile. Changes to flash or game progress

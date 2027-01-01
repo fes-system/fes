@@ -500,11 +500,6 @@ end
 local function is_system(g)
   return type(g) == "table" and in_view(g.core_id) and g.id and g.id ~= ""
 end
-local function title_of(g)
-  local line = g.title or g.id
-  if g.region and g.region ~= "" then line = line .. " (" .. g.region .. ")" end
-  return line
-end
 local function media_word(g)
   local m = g.media
   local slot = m and m[1]
@@ -530,10 +525,14 @@ lst.slot_word = function(slot)
   if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
+-- The plain word for the medium the catalog row names: "disc" for a "GD-ROM".
+lst.row_noun = function()
+  local media = string.lower(spec().media or "")
+  return media:match("^[cg]d%-rom") and "disc" or media:match("^%a+") or "media"
+end
 lst.slot_noun = function(slot)
   local w = lst.slot_word(slot)
-  if w ~= "" then return string.lower(w) end
-  return string.lower((spec().media or ""):match("^%a+") or "media")
+  return w ~= "" and string.lower(w) or lst.row_noun()
 end
 -- media_kind is the kind of medium the system's catalog row names ("Cassette"
 -- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
@@ -982,10 +981,10 @@ end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
   -- A folder game's file goes in when it starts.
-  if game and game.cartridge_core then return title_of(game) end
+  if game and game.cartridge_core then return systems.title_line(game) end
   local slot = game and game.media and game.media[1]
   if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
-  if game.core_entry_kind ~= "machine" then return title_of(game) end
+  if game.core_entry_kind ~= "machine" then return systems.title_line(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
 local function drive_role(game)
@@ -995,14 +994,18 @@ local function drive_role(game)
   return role
 end
 local function media_noun(game)
-  return string.lower(media_word(game or {}) ~= "" and media_word(game) or ((spec().media or ""):match("^%a+") or "media"))
+  local word = media_word(game or {})
+  return word ~= "" and string.lower(word) or lst.row_noun()
 end
 -- A running machine's drive takes another disk whatever started it. Choosing
 -- one for the next start needs a library entry to keep it in, which a game
--- from a folder does not have: its file is the disk.
+-- from a folder does not have: its file is the disk. Nor does a console that
+-- starts bare (the Dreamcast): its discs start from the list.
 local function can_change_media(game)
   if not game then return false end
   if this_machine() then return live.removable_available end
+  local k = (game.package_id or "") ~= "" and lst.kit_cores and lst.kit_cores[selected_core]
+  if k and k.cartridge and k.needs == "none" and spec().core_class == "console" then return false end
   return (game.package_id or "") ~= "" and play_state() == "idle" and not hardware_unavailable
 end
 
@@ -1032,10 +1035,12 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
-  if known and hardware.has_settings(selected_core) then
+  local own = game and game.core_id == selected_core and game or {}
+  -- A family core's settings belong to one library entry. Turn on and folder
+  -- games have none: they start on the model of the tab.
+  if known and hardware.has_settings(selected_core) and (not lst.model() or (own.package_id or "") ~= "") then
     out[#out + 1] = {id = "core_settings", label = "Core settings", enabled = play_state() == "idle", fn = function()
       menu = nil
-      local own = game and game.core_id == selected_core and game or {}
       hardware.core_settings({core_id = selected_core, game_id = own.id, title = own.title})
     end}
   end
@@ -1408,7 +1413,7 @@ local function drive_part()
         if slot.name and slot.name ~= "" then
           name = slot.name
         elseif game.core_entry_kind ~= "machine" then
-          name = title_of(game)
+          name = systems.title_line(game)
         else
           name = (unit == 0 and machine_media[game.id]) or ("Saved " .. lst.slot_noun(slot))
         end
@@ -1601,7 +1606,7 @@ local function games_list()
       -- is first shown.
       if not g.sub_line then g.sub_line = game_sub(g) end
       local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
-      text(title_of(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
+      text(systems.title_line(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
       if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), right - sub_x, BODY) end
     end
     if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end

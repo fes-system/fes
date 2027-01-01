@@ -2,11 +2,14 @@ package fogcast
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -200,29 +203,40 @@ func directCDPackageError(message string) error {
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "prepare", Message: message}
 }
 
-func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*catalog.PceCDImage, error) {
+// stageDreamcast returns the kit's copy of the game's disc with its firmware, or
+// of the firmware alone, and makes one when the kit has none.
+func (s *Service) stageDreamcast(ctx context.Context, id string, disc bool) (protocol.DiskImageStatus, error) {
+	var none protocol.DiskImageStatus
 	s.awaitSystemBIOS(ctx, protocol.DreamcastPlatform)
 	bios, flash := s.dreamcastBIOSFile(), s.dreamcastFlashFile()
 	if bios == "" {
-		return nil, MissingSystemBIOS(protocol.DreamcastPlatform)
+		return none, MissingSystemBIOS(protocol.DreamcastPlatform)
 	}
 	var folder, name string
 	if disc {
 		game, err := s.Game(ctx, id)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		root, game, ok := s.gameSource(game)
 		if !ok || root.System != protocol.DreamcastPlatform || game.System != root.System || game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable || !directMediaFile(game) {
-			return nil, canonicalError(protocol.CodeROMNotFound, nil)
+			return none, canonicalError(protocol.CodeROMNotFound, nil)
 		}
 		folder, name = root.Path, game.RelativePath
 	}
-	image, err := catalog.OpenDreamcast(ctx, folder, name, bios, flash)
-	if err != nil {
-		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
+	image, err := catalog.OpenDreamcast(folder, name, bios, flash)
+	if errors.Is(err, dreamcast.ErrJapanOnlyBIOS) {
+		return none, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true, Message: err.Error(), Cause: err}
 	}
-	return image, nil
+	if err != nil {
+		return none, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
+	}
+	defer image.Close()
+	source, err := image.SourceKey(ctx)
+	if err != nil {
+		return none, discPrepareError(err)
+	}
+	return s.stageDisc(ctx, id, source, image.Size, func() (io.ReadCloser, error) { return io.NopCloser(image), nil })
 }
 
 func (s *Service) readModel3(ctx context.Context, id string) (*catalog.PceCDImage, error) {

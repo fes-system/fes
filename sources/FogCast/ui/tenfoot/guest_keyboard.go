@@ -8,7 +8,6 @@ import "image"
 type GuestKeyboard struct {
 	Machine                                  string
 	Model                                    string
-	Setup                                    bool // X opens the machine's setup room when there is no picker
 	Busy                                     bool
 	Reference                                bool // no session-bound keyboard service on this platform
 	Status                                   string

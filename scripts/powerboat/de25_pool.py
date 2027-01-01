@@ -40,11 +40,13 @@ A FREE kit is also asked for its developer mode before it is claimed: a kit
 whose person holds it, or who left developer mode, takes no new job. The kit's
 screen shows ``--owner`` while the job runs.
 
-``kit_join.py`` adds kits in developer mode by itself. Such a joined kit has no
-serial console, no HDMI capture and no runner that knows it by name, so it takes
-only jobs that pass ``--joined-kits`` or name it with ``--kit``. Its ledger is
-``joined-de25-<SERIAL>-STATUS.md``, which older copies of this file do not see:
-they would give it to any job.
+``kit_join.py`` adds kits in developer mode by itself. A joined kit has no
+HDMI capture and no runner that knows it by name, so it takes only jobs that
+pass ``--joined-kits`` or name it with ``--kit``. It has a local USB-serial
+console only when its restore record names a verified ``uart_dev`` that
+exists on this host; ``kit_join.py`` binds that console automatically. Its
+ledger is ``joined-de25-<SERIAL>-STATUS.md``, which older copies of this file
+do not see: they would give it to any job.
 
 Every job's conditions (kit CPU, network and open streams) are recorded by
 ``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
@@ -521,8 +523,10 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
                     needs_serial: bool = False) -> tuple[str, ...]:
     """Return board order for a job; unspecified needs require physical HDMI capture.
 
-    ``joined_kits`` adds the kits that joined by themselves (when neither HDMI
-    capture nor a local USB-serial console is required), before the capture kit.
+    ``joined_kits`` adds the kits that joined by themselves when HDMI capture
+    is not required, before the capture kit. A ``needs_serial`` job still
+    requires a local USB-serial console, including a verified binding on a
+    joined kit.
     """
     mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
@@ -2100,7 +2104,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true",
                         help="for performance tests: the kit pauses monitor streams and background work until the job ends")
     parser.add_argument("--joined-kits", action="store_true",
-                        help="the job may also use a kit that joined by itself: no serial console, no HDMI capture")
+                        help="the job may also use a kit that joined by itself: no HDMI capture; serial only with a verified local USB-serial binding")
     parser.add_argument("--needs-serial", action="store_true",
                         help="require a DE25 kit whose USB-serial console is attached to this host (/dev/serial/by-id/)")
     parser.add_argument("--menu-down-ok", action="store_true",

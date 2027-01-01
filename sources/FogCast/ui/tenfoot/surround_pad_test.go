@@ -14,7 +14,10 @@ func TestSurroundPadProfile(t *testing.T) {
 	a.padProfiles = map[string]inputmap.Profile{"test": {Bindings: map[string]string{"x": "a", "a": "x", "select": "l", "l": "select"}}}
 	a.session.CoreMouse = true
 	got := a.surroundPadLocked("amiga")
-	if got.Player != 1 || got.Fire1 != "X" || got.Fire2 != "B" || got.Menu != "LB" || got.MouseLeft != "VIEW" || got.MouseRight != "RB" {
+	for _, label := range []*string{&got.Fire1, &got.Fire2, &got.Menu, &got.MouseLeft, &got.MouseRight} {
+		*label = gfx.PromptWords(*label)
+	}
+	if got.Player != 1 || got.Fire1 != "X" || got.Fire2 != "B" || got.Menu != "GUIDE" || got.MouseLeft != "VIEW" || got.MouseRight != "RB" {
 		t.Fatalf("profile %+v", got)
 	}
 	if a.surroundPadLocked("spectrum").Player != 0 {
@@ -29,7 +32,7 @@ func TestDiskOnlyPadMenu(t *testing.T) {
 	s.CorePackage.CoreID = "fes.amiga"
 	s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, display...)
 	a := &App{session: s, nativeSessionDisplay: true}
-	if !a.PadMenuAvailable() || a.GuestKeyboardAvailable() || !a.surroundPadLocked("amiga").Disks {
+	if !a.PadMenuAvailable() || a.GuestKeyboardAvailable() {
 		t.Fatal("no disk shortcut without a guest keyboard")
 	}
 }

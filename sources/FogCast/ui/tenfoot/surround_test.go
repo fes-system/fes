@@ -1,12 +1,8 @@
 package tenfoot
 
 import (
-	"bytes"
-	"encoding/json"
 	"image"
 	"image/png"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,7 +12,6 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/menudisplay"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func surroundPixels(t *testing.T, picture image.Rectangle) *image.RGBA {
@@ -26,7 +21,7 @@ func surroundPixels(t *testing.T, picture image.Rectangle) *image.RGBA {
 		t.Fatal(err)
 	}
 	snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: picture}}
-	snap.Session.Title, snap.Session.System, snap.Session.HardwareRoom = "Mazogs", "ZX81", true
+	snap.Session.Title, snap.Session.System, snap.Session.PlayMenu = "Mazogs", "ZX81", true
 	labels := map[string]gpuTexture{}
 	drawSurround(dev, snap, labels)
 	destroyTextures(dev, labels)
@@ -97,7 +92,7 @@ func TestUnchangedSurroundIsReusedByTheFrameCache(t *testing.T) {
 	painter := &revisionPainter{Software: software}
 	cache := gfx.NewFrameCache(painter)
 	snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: image.Rect(312, 90, 968, 630)}}
-	snap.Session.Title, snap.Session.System, snap.Session.HardwareRoom = "Mazogs", "ZX81", true
+	snap.Session.Title, snap.Session.System, snap.Session.PlayMenu = "Mazogs", "ZX81", true
 	labels := map[string]gpuTexture{}
 	for range 4 {
 		drawSurround(cache, snap, labels)
@@ -156,68 +151,20 @@ func TestSurroundSettingTogglesAndPersists(t *testing.T) {
 	}
 }
 
-const overlayRoomScript = `
-function load() end
-function draw()
-  gfx.clear(room.overlay and {r=0,g=0,b=0,a=160} or "#122738")
-  gfx.text("Hardware room", 20, 20, {size=24})
-end
-`
-
-// The hardware room opened over a running machine on the kit plane sees
-// room.overlay and clears translucently; leaving it restores the surround.
-// A machine with removable media opens its media selector instead, so this
-// one has none.
-func TestKitRoomOverTheMachineIsAnOverlay(t *testing.T) {
+// A machine with nothing to change has the same menu, over its surround.
+func TestKitPlayMenuOverTheSurround(t *testing.T) {
 	session := computerTapeDisplaySession()
 	session.CorePackage.ActiveInterfaces = session.CorePackage.ActiveInterfaces[1:]
 	session.CorePackage.MediaUnits = nil
 	_, app, _ := newSurroundKit(t, session)
-	// This is an adopted session, so the room identifies its active package
-	// independently of the library shelf before changing display focus.
-	client := *app.client.HTTPClient()
-	transport := client.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	packageRead := make(chan struct{}, 1)
-	client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method == http.MethodGet && request.URL.Path == "/api/v1/core-packages/"+session.CorePackage.PackageID {
-			packageRead <- struct{}{}
-			body, _ := json.Marshal(map[string]any{"package_id": session.CorePackage.PackageID, "descriptor": map[string]any{"core": map[string]string{"id": "fes.spectrum"}}})
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body))}, nil
-		}
-		return transport.RoundTrip(request)
-	})
-	app.mu.Lock()
-	app.client = NewClient(app.client.BaseURL(), &client)
-	app.mu.Unlock()
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, overlayRoomScript)}), "")
 	waitFor(t, app, "surround", func(s Snapshot) bool { return s.Surround.Active })
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "room overlay", func(s Snapshot) bool {
-		return s.Room.DuringPlay && s.Room.Frame.HasClear && s.Room.Frame.Clear == gfx.RGBA(0, 0, 0, 160)
-	})
-	select {
-	case <-packageRead:
-	default:
-		t.Fatal("adopted session opened its room without reading the active package")
-	}
-	app.mu.Lock()
-	app.sessionDisplayUncertain = true
-	uncertain := app.roomOverlayLocked()
-	app.sessionDisplayUncertain = false
-	app.mu.Unlock()
-	if uncertain {
-		t.Fatal("an uncertain plane drew the room translucently")
+	snap := waitFor(t, app, "play menu", func(s Snapshot) bool { return s.PlayMenu.Open })
+	if got := playMenuRowIDs(snap); got != "resume stop" {
+		t.Fatalf("rows = %q", got)
 	}
 	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "surround after the overlay", func(s Snapshot) bool { return !s.Room.DuringPlay && s.Surround.Active })
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	if app.roomOverlayLocked() {
-		t.Fatal("overlay outlived the room visit")
-	}
+	waitFor(t, app, "surround after the menu", func(s Snapshot) bool { return !s.Session.ControlsOpen && s.Surround.Active })
 }
 
 // Only a running session's kit plane with confirmed launcher focus is an
@@ -302,6 +249,9 @@ func TestKitSurroundTurnsOffInSettingsBetweenSessions(t *testing.T) {
 	if app.Snapshot().Settings.Open {
 		t.Fatal("settings opened over a running machine")
 	}
+	waitFor(t, app, "play menu", func(s Snapshot) bool { return s.PlayMenu.Open })
+	app.HandleCommand(CmdBack, now)
+	waitFor(t, app, "play", func(s Snapshot) bool { return s.Surround.Active })
 	app.mu.Lock()
 	app.applySessionLocked(hostclient.SessionResult{State: "idle"})
 	app.mu.Unlock()
@@ -320,8 +270,8 @@ func TestKitSurroundTurnsOffInSettingsBetweenSessions(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		app.Tick(time.Now())
 	}
-	if got := kit.requests(); len(got) != 1 || got[0] != protocol.SessionDisplayShown {
-		t.Fatalf("display requests = %+v", got)
+	if got := kit.requests(); len(got) != 3 {
+		t.Fatalf("the next session asked for the display: %+v", got)
 	}
 	if snap := app.Snapshot(); snap.Surround.Active || !snap.GPUParked || !app.ForwardsPlayHID() || !app.coreOwnsPadInput() {
 		t.Fatalf("next session: surround=%v parked=%v", snap.Surround.Active, snap.GPUParked)
@@ -405,5 +355,80 @@ func TestSurroundNoticeKeepsThePictureClear(t *testing.T) {
 		f, _ := os.Create(out)
 		_ = png.Encode(f, img)
 		f.Close()
+	}
+}
+
+// The case names Select as the pad in hand marks it. A DualSense prints no
+// word on that button, so its own mark stands there and never "CREATE".
+// The surround names the button that opens the menu on the pad in hand: Guide,
+// or a held Select on a pad without one.
+func TestSurroundNamesTheMenuButton(t *testing.T) {
+	for _, tc := range []struct {
+		family gfx.PromptFamily
+		none   bool
+		want   string
+	}{
+		{gfx.PromptPlayStation, false, "PS"},
+		{gfx.PromptDualShock4, false, "PS"},
+		{gfx.PromptGeneric, false, "GUIDE"},
+		{gfx.PromptGeneric, true, "SELECT"},
+		{gfx.PromptDualShock4, true, "SHARE"},
+	} {
+		app := newTestApp(nil, 1280, 720)
+		display, err := gfx.NewMenuDisplayWithPresenter(&countingSessionMenu{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.SetMenuDisplay(display)
+		app.SetPadInfo(7, PadInfo{Family: tc.family, Player: 1, NoGuide: tc.none})
+		app.mu.Lock()
+		app.session.State, app.session.CorePackage = "active", nil
+		got := app.surroundPadLocked("amiga")
+		app.mu.Unlock()
+		app.Stop()
+		display.Close()
+		if gfx.PromptWords(got.Menu) != tc.want || got.Hold != tc.none {
+			t.Errorf("family %d without guide %v shows %q hold %v, want %q", tc.family, tc.none, gfx.PromptWords(got.Menu), got.Hold, tc.want)
+		}
+	}
+}
+
+// A machine with no case art of its own still says how to open the menu, also
+// beside a 4:3 picture.
+func TestPlainSurroundNamesTheMenuButton(t *testing.T) {
+	draw := func(picture image.Rectangle, menu, open bool) *image.RGBA {
+		t.Helper()
+		dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: picture, Pad: SurroundPad{Menu: "PS"}}}
+		snap.Session.PlayMenu, snap.Session.ControlsOpen = menu, open
+		labels := map[string]gpuTexture{}
+		drawSurround(dev, snap, labels)
+		destroyTextures(dev, labels)
+		return dev.Framebuffer()
+	}
+	for _, tc := range []struct {
+		picture image.Rectangle
+		want    bool
+	}{
+		{image.Rect(160, 0, 1120, 720), true},
+		{image.Rect(312, 90, 968, 630), true},
+		{image.Rect(139, 0, 1141, 720), false},
+	} {
+		plain := draw(tc.picture, false, false)
+		shown := draw(tc.picture, true, false)
+		if got := string(shown.Pix) != string(plain.Pix); got != tc.want {
+			t.Errorf("picture %v: hint %v, want %v", tc.picture, got, tc.want)
+		}
+		if string(draw(tc.picture, true, true).Pix) != string(plain.Pix) {
+			t.Errorf("picture %v: hint stays under the open menu", tc.picture)
+		}
+		for y := 0; y < 720; y += 4 {
+			if x := tc.picture.Min.X - surroundBezel; rgba(shown, x, y) != rgba(plain, x, y) || rgba(shown, tc.picture.Min.X, y) != rgba(plain, tc.picture.Min.X, y) {
+				t.Fatalf("picture %v: hint reaches the bezel at y %d", tc.picture, y)
+			}
+		}
 	}
 }

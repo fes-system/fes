@@ -522,7 +522,7 @@ func drawControllerPicture(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 	}
 
 	stick, dpad := [2]float64{482, 248}, [2]float64{538, 324}
-	if page.Family == gfx.PromptPlayStation {
+	if page.Family.PlayStation() {
 		stick, dpad = [2]float64{562, 328}, [2]float64{466, 246}
 	}
 	for _, at := range [][2]float64{stick, {690, 328}} {

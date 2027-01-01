@@ -753,6 +753,20 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
 		t.Fatalf("ServiceKeyboard(release): %v", err)
 	}
+	if err := r.f.s.controllerSticks(ctx, sess, 2, 0, [4]int8{1, 2, 3, 4}); err != nil {
+		t.Fatalf("controllerSticks: %v", err)
+	}
+	msPort.mu.Lock()
+	sawSticks := 0
+	for _, cmd := range msPort.userCmds {
+		if len(cmd) == 3 && cmd[1] == 2 && (cmd[0] == 0x1a && cmd[2] == 0x0201 || cmd[0] == 0x3d && cmd[2] == 0x0403) {
+			sawSticks++
+		}
+	}
+	msPort.mu.Unlock()
+	if sawSticks != 2 {
+		t.Fatalf("pad 3's two sticks: saw %d of 2 commands", sawSticks)
+	}
 	msPort.mu.Lock()
 	var sawJoy1, sawJoy3, sawAnalogL, sawAnalogR, sawKeyPress, sawKeyRelease bool
 	analogCount := 0
@@ -771,7 +785,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 				sawKeyRelease = true
 			}
 		case 0x1a:
-			analogCount++
+			if len(cmd) == 3 && cmd[1] == 0 {
+				analogCount++
+			}
 			if len(cmd) == 3 && cmd[1] == 0 && cmd[2] == (uint16(0xef)<<8|uint16(42)) {
 				sawAnalogL = true
 			}

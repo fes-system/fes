@@ -147,6 +147,7 @@ func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 	defer releaseStop()
 	id := rawDeviceID(1)
 	a.mu.Lock()
+	a.localCores = &fakeLocalCores{} // a kit, and a package without the display plane
 	a.delegatedV2Active = true
 	a.nativeKeyboardGeneration = 1
 	a.nativeKeyboardWake = make(chan struct{}, 1)

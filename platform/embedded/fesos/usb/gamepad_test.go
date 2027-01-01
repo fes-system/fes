@@ -155,3 +155,22 @@ func TestGamepadUntrustedDescriptorSmoke(t *testing.T) {
 		}
 	}
 }
+
+func TestGamepadRightStickFollowsDeclaredAxes(t *testing.T) {
+	st := GamepadState{Axes: [6]int16{1, 2, 3, 4, 5, 6}}
+	for _, tc := range []struct {
+		name, usages string
+		count        byte
+		x, y         int16
+	}{
+		{"X Y only", "09300931", 2, 0, 0},
+		{"Z Rz", "0930093109320935", 4, 3, 6},
+		{"Z Rz with triggers on Rx Ry", "093009310932093509330934", 6, 3, 6},
+		{"Rx Ry with a shared trigger on Z", "09300931093309340932", 5, 4, 5},
+	} {
+		g := pad(t, "05010905a101150026ff007508"+tc.usages+hex.EncodeToString([]byte{0x95, tc.count})+"8102c0")
+		if x, y := g.RightStick(st); x != tc.x || y != tc.y {
+			t.Errorf("%s: right stick %d, %d, want %d, %d", tc.name, x, y, tc.x, tc.y)
+		}
+	}
+}

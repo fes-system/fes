@@ -1057,9 +1057,8 @@ and maximum 839680 bytes, but only these twelve lengths are admitted:
 
 Size uniquely determines physical geometry; CHS sectors are contiguous in
 cylinder/head/sector order. Compressed MSA bytes are never sent to the core.
-Nonlegacy immutable inputs require little-endian BPB sector bytes (offset 11)
-equal 512, total sectors (19) equal size/512, and sectors per track (24) and
-heads (26) equal the inferred geometry. Guest-modified saved BPBs are retained;
+The boot sector's BPB need not agree: a game that loads by itself may hold
+anything there. Guest-modified saved BPBs are retained too;
 restored bytes keep the exact immutable-base length as physical geometry.
 Snapshot tag and major remain 1: 737280 bytes uses minor 0 and other admitted
 sizes use minor 1. Existing chunks, freeze, CRC, and epochs are unchanged.

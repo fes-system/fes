@@ -59,8 +59,10 @@ no pipes, subshells or scripting.
   before resetting. Dual-boot panic-reboot then falls back to Linux; see
   [de25-dualboot.md](../de25-dualboot.md).
 
-SSH (`sshd/`) is opt-in and requires a hardware RNG on DE25-Nano via
-`FES/SSH.JSON`.
+SSH (`sshd/`) runs whenever a login is saved in `FES/SSH.JSON`, with developer
+mode on or off. `ssh password <new-password>` in the System Shell saves one for
+user `fes` and starts SSH at once. There is no default password. SSH requires a
+hardware RNG on DE25-Nano.
 
 ## Kit lease and diagnostics
 

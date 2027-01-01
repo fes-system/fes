@@ -1125,3 +1125,100 @@ func TestAcceptedConnPinPreventsReuseWhileWrapperOpen(t *testing.T) {
 		t.Fatalf("cli2.Read = (%q, %v), want (%q, nil)", string(buf[:n]), err, "pong2")
 	}
 }
+
+// A new connection over the limit gets the place of an idle one, or of one that
+// finishes soon.
+func TestHTTPServerFindsPlaceForNewConnection(t *testing.T) {
+	linkServer, linkClient, _, cleanup := setupLnetoPair(t)
+	defer cleanup()
+	held, release := make(chan struct{}, 4), make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hold", func(w http.ResponseWriter, r *http.Request) { held <- struct{}{}; <-release })
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {})
+	srv, err := NewHTTPServer(linkServer, ServerConfig{Port: 8080, Handler: mux, MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	get := func(path string) error { // each call over its own connection
+		client, err := NewHTTPClient(linkClient, TransportConfig{DialTimeout: 5 * time.Second, ClientTimeout: 10 * time.Second})
+		if err != nil {
+			return err
+		}
+		resp, err := client.Get("http://192.0.2.10:8080" + path)
+		if err != nil {
+			return err
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.Body.Close() // the connection stays open, idle
+	}
+
+	for range 4 {
+		if err := get("/health"); err != nil {
+			t.Fatalf("with idle connections: %v", err)
+		}
+	}
+	done := make(chan error, 3)
+	hold := func() { go func() { done <- get("/hold") }(); <-held }
+	hold()
+	hold()
+	if n := srv.Stats().RejectedConns; n != 0 {
+		t.Fatalf("%d connections refused", n)
+	}
+
+	time.AfterFunc(300*time.Millisecond, func() { release <- struct{}{} })
+	if err := get("/health"); err != nil {
+		t.Fatalf("while a connection finishes: %v", err)
+	}
+	hold()
+	if err := get("/health"); err == nil || srv.Stats().RejectedConns == 0 {
+		t.Fatalf("no place, but not refused: %v", err)
+	}
+	close(release)
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := srv.Stats().ActiveConns; n > 2 {
+		t.Fatalf("%d connections, limit 2", n)
+	}
+}
+
+// slowConn is a connection to a client that is gone: closing it takes long.
+type slowConn struct {
+	net.Conn
+	closing chan struct{}
+}
+
+func (c *slowConn) Close() error { close(c.closing); select {} }
+
+func TestPlaceOfGoneClientIsFreeAtOnce(t *testing.T) {
+	for name, wrap := range map[string]func(net.Conn) net.Conn{
+		"plain": func(c net.Conn) net.Conn { return c },
+		"TLS":   func(c net.Conn) net.Conn { return tls.Server(c, &tls.Config{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &HTTPServer{places: make(chan struct{}, 1), idle: map[net.Conn]time.Time{}}
+			s.places <- struct{}{}
+			s.activeConns.Store(1)
+			gone := &slowConn{closing: make(chan struct{})}
+			s.connState(wrap(&trackedConn{Conn: gone, server: s}), http.StateIdle)
+			began := time.Now()
+			if !s.takePlace(nil) || time.Since(began) > serverPlaceWait/2 {
+				t.Fatalf("the place was not free at once (%v)", time.Since(began))
+			}
+			if n := s.activeConns.Load(); n != 0 {
+				t.Fatalf("%d connections still count", n)
+			}
+			if name == "plain" {
+				<-gone.closing
+			}
+		})
+	}
+}

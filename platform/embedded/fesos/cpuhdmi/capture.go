@@ -8,7 +8,6 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/de25runtime/monoclock"
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
 const (
@@ -158,22 +157,17 @@ func captureDirectFrameRGB24(b Backend, scaler *Scaler, frame capturedFrame) (Ca
 	return directFrameRGB24(picture, frame.sequence), true
 }
 
-// unpackRowRGB24 fetches a row of BGRX8888 pixels in bulk before unpacking it:
-// these buffers are not cached, and reading them pixel by pixel takes longer
-// than a core leaves a 1280x720 picture in place.
-func unpackRowRGB24(dst []byte, rowAddr uint64, w int) {
-	var row [OutWidth]uint32
-	copy(row[:w], unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w))
-	for x, px := range row[:w] {
+func unpackRowRGB24(dst []byte, row []uint32) {
+	for x, px := range row {
 		dst[x*3+0] = byte(px >> 16)
 		dst[x*3+1] = byte(px >> 8)
 		dst[x*3+2] = byte(px)
 	}
 }
 
-// captureRawFrameRGB24 unpacks a frame into *buf, which it replaces only if it
-// is too small, so that a retry needs no second buffer.
-func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32, buf *[]byte) (CapturedFrame, bool) {
+// captureRawFrameRGB24 fails if the core begins another frame in the slot before
+// the workers have copied this one.
+func captureRawFrameRGB24(b Backend, scaler *Scaler, mapping Mapping, frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
 	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.width > OutWidth || frame.height <= 0 {
 		return CapturedFrame{}, false
 	}
@@ -199,25 +193,28 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 		}
 	}
 
-	strideWords := CaptureStrideWords(frame.format)
+	stride := int(CaptureStrideWords(frame.format))
 	w, h := frame.width, frame.height
-	if len(*buf) < w*h*3 {
-		*buf = make([]byte, w*h*3)
+	pixels, err := scaler.copyWords(base, stride*h)
+	if err != nil || b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
+		return CapturedFrame{}, false
 	}
-	rgb := (*buf)[:w*h*3]
+	postFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+	if !ok || postFmt != frame.format {
+		return CapturedFrame{}, false
+	}
 
+	rgb := make([]byte, w*h*3)
 	for y := 0; y < h; y++ {
-		rowAddr := uint64(base) + uint64(y)*strideWords*4
+		words := pixels[y*stride : (y+1)*stride]
 		dst := rgb[y*w*3 : (y+1)*w*3]
 		switch frame.format {
 		case FormatBGR888:
-			copy(dst, unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), len(dst)))
+			copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), len(dst)))
 			for i := 0; i < len(dst); i += 3 {
 				dst[i], dst[i+2] = dst[i+2], dst[i]
 			}
 		case FormatIndex8:
-			packedWords := (w + 3) >> 2
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < w; x++ {
 				word := words[x>>2]
 				idx := byte(word >> ((x & 3) * 8))
@@ -227,8 +224,6 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 				dst[x*3+2] = byte(px)
 			}
 		case FormatRGB565:
-			packedWords := (w + 1) >> 1
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < w; x++ {
 				word := words[x>>1]
 				v := uint16(word >> ((x & 1) * 16))
@@ -240,17 +235,8 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
 			}
 		default: // FormatBGRX8888 ("fvc1")
-			unpackRowRGB24(dst, rowAddr, w)
+			unpackRowRGB24(dst, words[:w])
 		}
-	}
-
-	// Post-check sequence and format magic to guarantee a tear-free snapshot.
-	if b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
-		return CapturedFrame{}, false
-	}
-	postFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-	if !ok || postFmt != frame.format {
-		return CapturedFrame{}, false
 	}
 
 	return CapturedFrame{
@@ -272,10 +258,13 @@ func captureDisplayFrameRGB24(scaler *Scaler, mapping Mapping, slot uint8, cropp
 	base := mapping.ScanoutSlots[slot]
 	var rgb []byte
 	if cropped {
+		pixels, err := scaler.copyWords(base, PictureWidth*PictureHeight)
+		if err != nil {
+			return CapturedFrame{}, err
+		}
 		rgb = make([]byte, OutWidth*OutHeight*3)
 		for y := 0; y < PictureHeight; y++ {
-			rowAddr := uint64(base) + uint64(y)*uint64(PictureWidth)*4
-			unpackRowRGB24(rgb[(y*OutWidth+PictureLeft)*3:], rowAddr, PictureWidth)
+			unpackRowRGB24(rgb[(y*OutWidth+PictureLeft)*3:], pixels[y*PictureWidth:(y+1)*PictureWidth])
 		}
 	} else {
 		picture, err := scaler.copyPicture(base, OutWidth)

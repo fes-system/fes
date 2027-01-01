@@ -405,13 +405,6 @@ local function disk_line(game)
   if #parts == 0 then return media_label() .. "  ·  none saved" end
   return table.concat(parts, "  ·  ")
 end
-local function model_line(game)
-  local line = game.title or game.id
-  if game.region and game.region ~= "" then
-    line = line .. " (" .. game.region .. ")"
-  end
-  return line
-end
 local function running_line()
   if hardware_unavailable then return "Running: status unavailable" end
   local state = play_state()
@@ -578,7 +571,7 @@ local function picture(part)
     local ph = bottom - TOP
     if not overlay then bevel(8, TOP, lw, ph, T.surface, true) end
     text(game and "Saved for next start" or "Set up this system to begin", 14, TOP + 4, 8, overlay and K.text_background or K.text_surface, lw - 12, BODY)
-    text(game and model_line(game) or system_label(), 14, TOP + 16, 8, overlay and K.highlight_background or K.highlight_surface, lw - 12, TITLE)
+    text(game and systems.title_line(game) or system_label(), 14, TOP + 16, 8, overlay and K.highlight_background or K.highlight_surface, lw - 12, TITLE)
     local cy, ch = TOP + 30, ph - 30 - 28
     if not overlay and ch >= 24 then
       -- A machine silhouette with the system mark; cards are not feature claims.

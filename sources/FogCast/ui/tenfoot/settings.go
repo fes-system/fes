@@ -207,7 +207,7 @@ func (a *App) settingsBlockedLocked() bool {
 
 func (a *App) canOpenLiveCoreSettingsLocked() bool {
 	return a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
-		!a.sessionDisplayUncertain && !a.mediaControlsDirect && !a.retryStopLock &&
+		!a.sessionDisplayUncertain && !a.retryStopLock &&
 		a.stopPhase != "stopping" && !a.developmentLoadingLocked()
 }
 
@@ -586,6 +586,10 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionStorage || id == settingsSectionFirmware {
 		// Firmware names the games page for the BIOS files it lists.
 		a.refreshSettingsStorageLocked()
+	}
+	if id == settingsSectionFirmware && a.biosFiles.Known {
+		// Files may have come since Settings opened and read the list.
+		a.refreshBIOSFilesLocked()
 	}
 }
 

@@ -176,16 +176,8 @@ func (s Snapshot) headerHintWords() string {
 		}
 		return oskHintFor(kind, s.OSK.Page)
 	}
-	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		hint := selectWord(kind) + " choose  " + backWord(kind) + " return to session"
-		if s.Session.LoadTape {
-			media := "load tape"
-			if s.Session.MediaSelector {
-				media = "change media"
-			}
-			hint += "  " + northWord(kind) + " " + media
-		}
-		return hint + "  ·  Machine keeps running"
+	if s.PlayMenu.Open {
+		return s.PlayMenu.Hint
 	}
 	if s.GPUParked || s.Session.State == "active" || s.Session.RetryStop {
 		if s.TapePicker.Open {
@@ -195,27 +187,12 @@ func (s Snapshot) headerHintWords() string {
 			return tapePickerHint(kind)
 		}
 		hint := sessionChromeHint(kind, s.Session.RetryStop, s.Session.LoadTape, s.Session.KeyboardHID)
-		if s.Session.MediaSelector {
+		if s.Session.OverPlay {
 			hint = strings.ReplaceAll(hint, "load tape", "change media")
 		}
-		if s.Session.HardwareRoom {
+		if s.Session.PlayMenu {
 			hint = strings.Replace(hint, "  "+layoutWord(kind)+" layout", "", 1)
-			if s.Session.CartridgeSwap && !s.Session.ControlsOpen {
-				switch kind {
-				case InputKeyboard:
-					hint += "  / change cartridge  ·  Home/F12 hardware room"
-				case InputMouse:
-					hint += "  Gamepad Guide changes cartridge  ·  Home hardware room"
-				default:
-					hint += "  GUIDE change cartridge  ·  Home hardware room"
-				}
-			} else {
-				label := "hardware room"
-				if s.Session.MediaSelector {
-					label = "change media"
-				}
-				hint += "  " + hardwareRoomWord(s.Session, kind) + " " + label
-			}
+			hint += "  " + playMenuWord(s.Session, kind) + " menu"
 		}
 		if h := strings.TrimSpace(s.Session.InputHint); h != "" {
 			return hint + "  " + h

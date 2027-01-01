@@ -62,18 +62,15 @@ func TestKitSelectPressReachesTheMachine(t *testing.T) {
 
 func TestKitHoldingSelectOpensTheControls(t *testing.T) {
 	app, feed, opens, closes := kitSelectFixture(t, 0)
-	if word := hardwareRoomWord(app.Snapshot().Session, InputGamepad); word != "hold SELECT" {
+	if word := playMenuWord(app.Snapshot().Session, InputGamepad); word != "hold SELECT" {
 		t.Fatalf("hint during play = %q", word)
 	}
 	now := time.Now()
 	app.HandleLocalPad(padButton(remoteinput.ButtonSelect, true), now)
 	app.Tick(now.Add(sessionSetupHold))
-	snap := waitFor(t, app, "controls after the hold", func(s Snapshot) bool { return s.Session.ControlsOpen })
+	waitFor(t, app, "menu after the hold", func(s Snapshot) bool { return s.PlayMenu.Open })
 	if opens.Load() != 1 || feed.closes.Load() == 0 {
 		t.Fatalf("opened %d times, let go of the machine's input %d times", opens.Load(), feed.closes.Load())
-	}
-	if word := hardwareRoomWord(snap.Session, InputGamepad); word != "SELECT" {
-		t.Fatalf("hint in the controls = %q", word)
 	}
 	// Letting go of the button that opened them leaves the controls open.
 	app.HandleLocalPad(padButton(remoteinput.ButtonSelect, false), now.Add(2*sessionSetupHold))

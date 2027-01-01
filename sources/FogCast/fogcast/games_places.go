@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +41,10 @@ const (
 	kitGamesPlacesDir = "/run/fogcast/fesdata3/games-places"
 	gamesPlacesFile   = "places.json"
 	gamesPlacesIndex  = "index.json"
+	// gamesPlacesBIOS holds the BIOS folders the player chose. It is a file
+	// of its own because older software rewrites places.json with only the
+	// fields it knows, which would drop them.
+	gamesPlacesBIOS = "bios.json"
 )
 
 // Matched folders are added while a place is being listed: first after
@@ -111,9 +117,13 @@ type placesState struct {
 	Chosen []protocol.System `json:"chosen,omitempty"`
 	// Adopted is set once a kit has made places of the games folders it had.
 	Adopted bool `json:"adopted,omitempty"`
-	// BIOS are the folders the player chose to hold BIOS files, anywhere:
-	// FES reads each as a shared BIOS folder (shared_bios.go).
-	BIOS []string `json:"bios,omitempty"`
+}
+
+// biosState is bios.json.
+type biosState struct {
+	// Folders are the folders the player chose to hold BIOS files,
+	// anywhere: FES reads each as a shared BIOS folder (shared_bios.go).
+	Folders []string `json:"folders"`
 }
 
 type placedFolder struct {
@@ -146,6 +156,7 @@ type gamesPlaces struct {
 
 	mu     sync.Mutex
 	state  placesState
+	bios   biosState
 	listed map[string]listedPlace
 	live   map[string]*livePlace
 	again  map[string]bool // asked for while it was being listed
@@ -177,7 +188,7 @@ func (s *Service) StartGamesPlaces(ctx context.Context) {
 func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	p := &gamesPlaces{service: s, dir: dir, fixed: fixed, quiet: func() bool { return kitquiet.Job() != "" }, remote: s.rememberedRemote,
 		listed: map[string]listedPlace{}, live: map[string]*livePlace{}, again: map[string]bool{}, kick: make(chan struct{}, 1)}
-	if err := readPlacesFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
+	if err := readStateFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
 		return nil, err
 	}
 	// The index can be read from the places again.
@@ -187,7 +198,34 @@ func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	if p.state.Automatic == nil {
 		p.state.Automatic = map[string]placedFolder{}
 	}
+	if err := readStateFile(filepath.Join(dir, gamesPlacesBIOS), &p.bios); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+// readStateFile reads places.json or bios.json. A file FES can read but not
+// make sense of (another tool wrote it, or a write went wrong) is kept aside
+// beside it and FES starts without it, since a player has no other way out:
+// the places and folders are found again by the next scan.
+func readStateFile[T any](path string, into *T) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		var empty T
+		*into = empty
+		aside := path + ".unreadable-" + time.Now().UTC().Format("20060102T150405Z")
+		if moveErr := os.Rename(path, aside); moveErr != nil {
+			return fmt.Errorf("%s can't be read (%v) or set aside: %w", path, err, moveErr)
+		}
+		log.Printf("fogcast: %s can't be read (%v); kept as %s, starting without it", path, err, aside)
+	}
+	return nil
 }
 
 func readPlacesFile(path string, into any) error {
@@ -202,6 +240,8 @@ func readPlacesFile(path string, into any) error {
 }
 
 func (p *gamesPlaces) saveLocked() error { return p.writeFile(gamesPlacesFile, p.state) }
+
+func (p *gamesPlaces) saveBIOSLocked() error { return p.writeFile(gamesPlacesBIOS, p.bios) }
 
 func (p *gamesPlaces) saveIndexLocked() error { return p.writeFile(gamesPlacesIndex, p.listed) }
 
@@ -293,7 +333,7 @@ func (p *gamesPlaces) run(ctx context.Context) {
 		live := p.liveLocked(path)
 		live.files, live.matches = listed.Index.Files(), matches
 		p.mu.Unlock()
-		p.apply(ctx, path, matches, nil)
+		p.apply(ctx, path, matches, true, nil)
 	}
 	for ctx.Err() == nil {
 		path, wait := p.next()
@@ -405,7 +445,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		case <-timer.C:
 			matches := sorter.MatchFolders(path, indexer.Snapshot())
 			if p.show(path, live, matches) {
-				_ = p.apply(ctx, path, matches, nil)
+				_ = p.apply(ctx, path, matches, false, nil)
 			}
 			every = min(2*every, placeMatchLimit)
 			timer.Reset(every)
@@ -427,7 +467,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		_ = p.saveIndexLocked()
 		live.files, live.matches = index.Files(), matches
 		p.mu.Unlock()
-		_ = p.apply(ctx, path, matches, func(folder placedFolder) bool {
+		_ = p.apply(ctx, path, matches, true, func(folder placedFolder) bool {
 			rel, err := filepath.Rel(path, folder.Path)
 			return err == nil && sorter.Holds(index, filepath.ToSlash(rel), folder.System)
 		})
@@ -464,10 +504,11 @@ func (p *gamesPlaces) show(path string, live *livePlace, matches systems.FolderM
 	return true
 }
 
-// apply adds the matched folders to the library's games folders. With holds,
-// which tells whether a folder still has games, the place was read to the
-// end, and folders FES added that have none left go.
-func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, holds func(placedFolder) bool) error {
+// apply adds the matched folders to the library's games folders. When the
+// place was read to the end (whole), a folder that FES added for one system
+// goes if it is now another's by name. With holds, which tells whether a
+// folder still has games, folders FES added that have none left go too.
+func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, whole bool, holds func(placedFolder) bool) error {
 	return p.service.changeLibraryRoots(ctx, func(roots []catalog.Root) ([]catalog.Root, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -475,6 +516,12 @@ func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.F
 			return roots, nil
 		}
 		roots = slices.Clone(roots)
+		if whole {
+			roots = slices.DeleteFunc(roots, func(root catalog.Root) bool {
+				folder := placedFolder{root.System, root.Path}
+				return p.state.Automatic[root.ID] == folder && p.placeOfLocked(root.Path) == place && renamed(place, matches, folder)
+			})
+		}
 		if holds != nil {
 			roots = slices.DeleteFunc(roots, func(root catalog.Root) bool {
 				folder := placedFolder{root.System, root.Path}
@@ -498,6 +545,21 @@ func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.F
 		// for good.
 		return roots, p.saveLocked()
 	})
+}
+
+// renamed reports whether folder is no longer a match in the place, but is, or
+// is in, a folder named for another system. An older FES that didn't know a
+// file type of the named system could take the folder for the system that did.
+func renamed(place string, matches systems.FolderMatches, folder placedFolder) bool {
+	other := false
+	for _, match := range matches.Systems {
+		path := filepath.Join(place, filepath.FromSlash(match.Path))
+		if match.System == folder.System && path == folder.Path {
+			return false
+		}
+		other = other || !match.Loose && match.System != folder.System && (path == folder.Path || insideFolder(path, folder.Path))
+	}
+	return other
 }
 
 // placeOfLocked is the innermost place that path is in.
@@ -653,7 +715,7 @@ func (p *gamesPlaces) setAutomatic(ctx context.Context, system protocol.System, 
 	p.mu.Unlock()
 	if err == nil && automatic {
 		for path, matches := range found {
-			err = errors.Join(err, p.apply(ctx, path, matches, nil))
+			err = errors.Join(err, p.apply(ctx, path, matches, false, nil))
 		}
 	}
 	return err
@@ -912,13 +974,13 @@ func gameFileSorter() systems.FileSorter {
 func (p *gamesPlaces) chooseBIOS(path string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if slices.Contains(p.state.BIOS, path) {
+	if slices.Contains(p.bios.Folders, path) {
 		return nil
 	}
-	previous := p.state
-	p.state.BIOS = append(slices.Clone(p.state.BIOS), path)
-	if err := p.saveLocked(); err != nil {
-		p.state = previous
+	previous := p.bios
+	p.bios.Folders = append(slices.Clone(p.bios.Folders), path)
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
 		return err
 	}
 	return nil
@@ -928,13 +990,13 @@ func (p *gamesPlaces) chooseBIOS(path string) error {
 func (p *gamesPlaces) forgetBIOS(path string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !slices.Contains(p.state.BIOS, path) {
+	if !slices.Contains(p.bios.Folders, path) {
 		return ErrUnknownBIOSFolder
 	}
-	previous := p.state
-	p.state.BIOS = slices.DeleteFunc(slices.Clone(p.state.BIOS), func(have string) bool { return have == path })
-	if err := p.saveLocked(); err != nil {
-		p.state = previous
+	previous := p.bios
+	p.bios.Folders = slices.DeleteFunc(slices.Clone(p.bios.Folders), func(have string) bool { return have == path })
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
 		return err
 	}
 	return nil
@@ -964,5 +1026,5 @@ func (p *gamesPlaces) moveBIOSPlaces(ctx context.Context) {
 func (p *gamesPlaces) chosenBIOS() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.state.BIOS)
+	return slices.Clone(p.bios.Folders)
 }

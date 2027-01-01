@@ -28,6 +28,11 @@ const (
 	defaultServerIdleTimeout       = 60 * time.Second
 	defaultServerMaxHeaderBytes    = 64 << 10
 	defaultServerMaxConns          = 8
+
+	// serverPlaceWait is how long a connection over the limit waits for a place.
+	// After a core load, in which the kit answers nobody for half a minute, many
+	// connections are only still to be closed.
+	serverPlaceWait = 2 * time.Second
 )
 
 var (
@@ -188,7 +193,8 @@ type ServerConfig struct {
 	WriteTimeout      time.Duration    // Default 30s
 	IdleTimeout       time.Duration    // Default 60s
 	MaxHeaderBytes    int              // Default 64 KiB
-	MaxConns          int              // Concurrent accepted connection limit (default 8; <0 invalid)
+	MaxConns          int              // Concurrent accepted connection limit (default 8; <0 invalid).
+	// A connection over the limit takes the place of an idle one, or waits briefly for a place.
 }
 
 // ServerStats summarizes live HTTPServer state and connection telemetry.
@@ -224,6 +230,11 @@ type HTTPServer struct {
 	totalConns    atomic.Uint64
 	rejectedConns atomic.Uint64
 	pausedRejects atomic.Uint64
+
+	places  chan struct{} // one entry for each accepted connection
+	idleMu  sync.Mutex
+	idle    map[net.Conn]time.Time // kept open by their clients, without a request
+	waiting bool                   // for a place, guarded by idleMu
 }
 
 // NewHTTPServer validates cfg and constructs an idle HTTPServer bound to link.
@@ -266,6 +277,8 @@ func NewHTTPServer(link *Link, cfg ServerConfig) (*HTTPServer, error) {
 		cfg:    cfg,
 		hasTLS: cfg.TLSConfig != nil,
 		doneCh: make(chan struct{}),
+		places: make(chan struct{}, cfg.MaxConns),
+		idle:   make(map[net.Conn]time.Time),
 	}, nil
 }
 
@@ -297,8 +310,9 @@ func (s *HTTPServer) Start(ctx context.Context) error {
 	}
 
 	var ln net.Listener = &serverListener{
-		inner:  rawLn,
-		server: s,
+		inner:   rawLn,
+		server:  s,
+		closeCh: make(chan struct{}),
 	}
 	if s.cfg.TLSConfig != nil {
 		ln = tls.NewListener(ln, s.cfg.TLSConfig)
@@ -311,6 +325,7 @@ func (s *HTTPServer) Start(ctx context.Context) error {
 		WriteTimeout:      s.cfg.WriteTimeout,
 		IdleTimeout:       s.cfg.IdleTimeout,
 		MaxHeaderBytes:    s.cfg.MaxHeaderBytes,
+		ConnState:         s.connState,
 	}
 
 	watchCtx, stopWatch := context.WithCancel(context.Background())
@@ -431,9 +446,81 @@ func (s *HTTPServer) Close() error {
 	return err
 }
 
+// connState keeps track of the idle connections, and closes one that becomes idle
+// while another waits for its place.
+func (s *HTTPServer) connState(conn net.Conn, state http.ConnState) {
+	s.idleMu.Lock()
+	wanted := state == http.StateIdle && s.waiting
+	if wanted {
+		s.waiting = false
+	} else if state == http.StateIdle {
+		s.idle[conn] = time.Now()
+	} else {
+		delete(s.idle, conn)
+	}
+	s.idleMu.Unlock()
+	if wanted {
+		evict(conn)
+	}
+}
+
+// evict frees an idle connection's place at once. Closing it can take seconds if
+// its client is gone.
+func evict(conn net.Conn) {
+	inner := conn
+	if t, ok := conn.(*tls.Conn); ok {
+		inner = t.NetConn()
+	}
+	if c, ok := inner.(*trackedConn); ok {
+		c.leave()
+	}
+	go func() { _ = conn.Close() }()
+}
+
+// takePlace takes a place for a new connection, if need be that of the connection
+// that has been idle for longest.
+func (s *HTTPServer) takePlace(closeCh <-chan struct{}) bool {
+	select {
+	case s.places <- struct{}{}:
+		return true
+	default:
+	}
+
+	s.idleMu.Lock()
+	var oldest net.Conn
+	for conn, since := range s.idle {
+		if oldest == nil || since.Before(s.idle[oldest]) {
+			oldest = conn
+		}
+	}
+	delete(s.idle, oldest)
+	s.waiting = oldest == nil
+	s.idleMu.Unlock()
+	if oldest != nil {
+		evict(oldest)
+	}
+	defer func() {
+		s.idleMu.Lock()
+		s.waiting = false
+		s.idleMu.Unlock()
+	}()
+
+	timer := time.NewTimer(serverPlaceWait)
+	defer timer.Stop()
+	select {
+	case s.places <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-closeCh:
+	}
+	return false
+}
+
 type serverListener struct {
-	inner  net.Listener
-	server *HTTPServer
+	inner     net.Listener
+	server    *HTTPServer
+	closeOnce sync.Once
+	closeCh   chan struct{}
 }
 
 func (l *serverListener) Accept() (net.Conn, error) {
@@ -451,35 +538,40 @@ func (l *serverListener) Accept() (net.Conn, error) {
 			l.server.rejectedConns.Add(1)
 			return nil, availErr
 		}
-		for {
-			cur := l.server.activeConns.Load()
-			if cur >= int64(l.server.cfg.MaxConns) {
-				_ = conn.Close()
-				l.server.rejectedConns.Add(1)
-				conn = nil
-				break
-			}
-			if l.server.activeConns.CompareAndSwap(cur, cur+1) {
-				l.server.totalConns.Add(1)
-				return &trackedConn{Conn: conn, active: &l.server.activeConns}, nil
-			}
+		if !l.server.takePlace(l.closeCh) {
+			_ = conn.Close()
+			l.server.rejectedConns.Add(1)
+			continue
 		}
+		l.server.activeConns.Add(1)
+		l.server.totalConns.Add(1)
+		return &trackedConn{Conn: conn, server: l.server}, nil
 	}
 }
 
-func (l *serverListener) Close() error   { return l.inner.Close() }
+func (l *serverListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closeCh) })
+	return l.inner.Close()
+}
+
 func (l *serverListener) Addr() net.Addr { return l.inner.Addr() }
 
 type trackedConn struct {
 	net.Conn
-	active *atomic.Int64
+	server *HTTPServer
 	once   sync.Once
 }
 
+// Close gives up the place first: it waits for the last bytes to arrive, and a
+// client that is gone never confirms them.
 func (c *trackedConn) Close() error {
-	err := c.Conn.Close()
+	c.leave()
+	return c.Conn.Close()
+}
+
+func (c *trackedConn) leave() {
 	c.once.Do(func() {
-		c.active.Add(-1)
+		c.server.activeConns.Add(-1)
+		<-c.server.places
 	})
-	return err
 }

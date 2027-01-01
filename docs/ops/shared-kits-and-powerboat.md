@@ -25,11 +25,15 @@ into a script or a document.
     capture (USB fault), automated jobs only.
 - DE25-Nano kits that [join by themselves](kit-provisioning.md#kits-that-join-by-themselves)
   through `scripts/powerboat/kit_join.py` when developer mode is on.
-  Currently `461` (`NET254461`, `joined-de25-NET254461-STATUS.md`) and
-  `3bd` (`NETB1D3BD`, `joined-de25-NETB1D3BD-STATUS.md`). More can join
-  or leave at any time. A joined kit has no serial console and no HDMI
-  capture. It takes only jobs that pass `--joined-kits` (never
-  `--needs-serial`). The pool respects its holds.
+  Their ledgers are `joined-de25-<SERIAL>-STATUS.md`. More can join or
+  leave at any time; take the live list from the sources above. A joined
+  kit has no HDMI capture. It has a serial console only when its restore
+  record names a verified `uart_dev` that exists on this host
+  (`kit_join.py` binds that console automatically). It takes only jobs
+  that pass `--joined-kits`. A `--needs-serial` job may use a joined kit
+  only when that verified console is present. An unnamed job also needs
+  `--joined-kits`; naming the kit with `--kit` is enough for that one kit.
+  The pool respects its holds.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
@@ -39,7 +43,17 @@ check, card-write guard and restore baseline. One job per kit at a time.
 | --- | --- | --- | --- | --- |
 | J8G | lab | yes | yes | any; HDMI jobs use `--needs-video yes` |
 | CBL | lab | yes | no | serial jobs, and network or no-video jobs |
-| joined (`461`, `3bd`, and any later join) | joined | no | no | `--joined-kits` only |
+| joined (any kit that joined by itself) | joined | when a verified USB-serial binding is present | no | `--joined-kits`; `--needs-serial` only with that binding |
+
+To check a joined kit's live serial capability on Powerboat, read
+`usb_serial` and `uart_dev` in
+`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json` and confirm that
+`uart_dev` exists. A pool query without `--run` is also read-only:
+`~/lander-hilq/de25_pool.py --needs-video no --needs-serial --joined-kits --kit <SHORT>`
+prints that kit as `selected` only when it is free and has a live serial
+console. After a claim, the job sees `serial` in `DE25_CAPABILITIES` and
+the bound path in `DE25_UART_DEV`. A joined kit with no binding, or whose
+bound device is missing, cannot take a serial job.
 
 HDMI capture is only on J8G. Jobs that need it pass `--needs-video yes`.
 Network frame capture (`--needs-video network`) works on any DE25 kit
@@ -51,6 +65,29 @@ hand and set `DE25_HDMI_SWITCH`. The capture node is
 `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
 1080p60, ALSA card `S3`).
+
+## The kit board
+
+The page at `http://192.168.10.202:8099/` is drawn by
+[`scripts/powerboat/kit_status.py`](../../scripts/powerboat/kit_status.py). It
+only reads: it takes no lock and writes to no ledger and no kit.
+
+- **A held kit** shows who holds it in the pool and why. Only `kit_hold.py release`
+  ends that hold. The hold button on the kit is a separate one.
+- **Kits that want to join the pool** lists each kit that the last `kit_join.py`
+  pass refused, with its address and the reason. It is absent when there is none.
+
+On Powerboat the script is installed as `~/bin/kit-status`, which also prints the
+same state in a terminal. Three user units from
+[`scripts/powerboat/systemd`](../../scripts/powerboat/systemd) go to
+`~/.config/systemd/user/`: `kit-status-html.timer` starts
+`kit-status-html.service` every minute, and `kit-status-web.service` serves the
+page. Change the script here first, then install the merged file: keep a dated copy
+of the old one, write the new one beside it and rename it into place.
+
+The kits' SSH password is not in the script. It reads the file
+`~/.config/fes/kit-login` (one line, mode 0600). Create that file before the first
+install; without it every kit shows as unreachable unless its SSH key works.
 
 ## Let the queue pick the kit
 
@@ -64,11 +101,14 @@ Say what the job needs instead:
 | --- | --- |
 | HDMI capture | `--needs-video yes` |
 | Pictures or sound over the network | `--needs-video network --joined-kits` |
+| Serial console | `--needs-video no --needs-serial --joined-kits` |
 | Neither | `--needs-video no --joined-kits` |
 
-Leave out `--joined-kits` only for a job that needs the serial console, or that
-changes the image, the boot files or the flash. Without it the job never gets a
-kit that joined by itself.
+Leave out `--joined-kits` for a job that changes the image, the boot files or
+the flash. Without it the job never gets a kit that joined by itself. A job
+that needs the serial console may still pass `--joined-kits`; the pool then
+also considers a joined kit whose verified USB-serial console is attached to
+this host.
 
 Name a kit (`--kit`) only when another kit cannot give a valid result:
 

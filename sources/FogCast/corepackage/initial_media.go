@@ -66,7 +66,7 @@ func inspectInitialMedia(d Descriptor, media *InitialMedia) (*initialMediaReceip
 		}
 		media.InterfaceID = pcxtFloppyInterfaceID
 	} else {
-		if media.InterfaceID != "" || !ValidAtariStBase(media.Bytes, DeclaresAtariStGeometry(d)) {
+		if media.InterfaceID != "" || !AdmitsAtariStSize(int64(len(media.Bytes)), DeclaresAtariStGeometry(d)) {
 			return nil, errors.New("initial disk requires exact immutable ST base bytes and library identity")
 		}
 		if err := ValidateWritableAtariStLibraryDiskPackage(d); err != nil {

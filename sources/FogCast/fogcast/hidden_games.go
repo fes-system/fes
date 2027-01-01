@@ -19,15 +19,19 @@ type knownFailure struct {
 
 // knownFailures have their test in cores/fes-amiga/docs/tested-software.md of
 // fes-system/fes-amiga. That record is about titles. This one names the files,
-// because another copy of a title may work. 3D Pool isn't in the record yet: on
-// the A1200 it overwrites code that the instruction cache still holds, and on
-// the fast A4000 this disk's virus checker crashes before the menu.
+// because another copy of a title may work.
+//
+// 3D Pool isn't in the record yet. Its ADF overwrites code that the A1200's
+// instruction cache still holds, and on the fast A4000 its virus checker
+// crashes before the menu. The copy protection of its IPF misreads the address
+// that a 68020 or later saves when the game jumps to an odd one on purpose.
 var knownFailures = []knownFailure{
 	{catalog.GameCopy{Name: "ikplus.adf", Size: 901120, CRC32: 0x8fb02905}, []string{"fes.amiga-ntsc"}, "This copy of IK+ needs a PAL Amiga."},
 	{catalog.GameCopy{Name: "ABreed-1.adf", Size: 901120, CRC32: 0xb9e0905b}, []string{"fes.amiga-ntsc"}, "This copy of Alien Breed needs a PAL Amiga."},
 	{catalog.GameCopy{Name: "sensi1.adf", Size: 901120, CRC32: 0x9a2bc183}, []string{"fes.amiga-ntsc"}, "This copy of Sensible Soccer needs a PAL Amiga."},
 	{catalog.GameCopy{Name: "worms-1.adf", Size: 901120, CRC32: 0xacf5524b}, []string{"fes.amiga", "fes.amiga-ntsc", "fes.amiga-600", "fes.amiga-600-ntsc"}, "This copy of Worms needs an Amiga 1200."},
 	{catalog.GameCopy{Name: "3D_Pool.adf", Size: 901120, CRC32: 0x2c2a7144}, []string{"fes.amiga-1200", "fes.amiga-1200-ntsc", "fes.amiga-4000-fast", "fes.amiga-4000-fast-ntsc"}, "This copy of 3D Pool crashes here. It works on an Amiga 500."},
+	{catalog.GameCopy{Name: "3D Pool (Europe).ipf", Size: 1049304, CRC32: 0x662b9574}, []string{"fes.amiga-1200", "fes.amiga-1200-ntsc", "fes.amiga-4000-fast", "fes.amiga-4000-fast-ntsc"}, "The copy protection of 3D Pool crashes here. It works on an Amiga 500."},
 	{catalog.GameCopy{Name: "newzealandstory.adf", Size: 901120, CRC32: 0x295401bf}, []string{"fes.amiga"}, "This copy of The New Zealand Story crashes. Another copy may work."},
 	{catalog.GameCopy{Name: "Xenophobe (Europe) (Disk 1).ipf", Size: 556138, CRC32: 0xdba796f8}, []string{"fes.amiga"}, "This copy of Xenophobe stops after disk 2 goes in."},
 	{catalog.GameCopy{Name: "Super Skidmarks v2.2 (1995)(Acid Software)(Track 1 of 4)[!][GH 1 10 AUG 95].iso", Size: 31033344, CRC32: 0xcc58a9a3}, []string{"fes.amiga-cd32-ntsc"}, "Super Skidmarks 2 needs a PAL CD32. The picture is garbled on this one."},
