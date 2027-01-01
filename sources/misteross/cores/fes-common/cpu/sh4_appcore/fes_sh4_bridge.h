@@ -26,7 +26,9 @@ extern "C" {
 #define FES_SH4_MMIO_STATUS    0x10u /* Busy/error/IRQ status */
 #define FES_SH4_MMIO_CYCLE_LO  0x14u /* FPGA cycle counter low 32 bits */
 #define FES_SH4_MMIO_CYCLE_HI  0x18u /* FPGA cycle counter high 32 bits */
-#define FES_SH4_MMIO_SQ_FLUSH  0x1Cu /* Doorbell poke after pushing SQ bursts */
+#define FES_SH4_MMIO_SQ_FLUSH  0x1Cu /* Launch 32 B Store Queue burst from SQ_BUF[0..7] to ADDR */
+#define FES_SH4_MMIO_SQ_BUF0   0x20u /* 8 x 32-bit SQ payload staging words (0x20..0x3C) */
+#define FES_SH4_MMIO_IRQ_ACK   0x40u /* Write bit 0 to pulse irq_ack for 1 cycle */
 
 #define FES_SH4_MMIO_CTRL_GO       (1u << 0)
 #define FES_SH4_MMIO_CTRL_WRITE    (1u << 1)
@@ -118,6 +120,39 @@ static inline int fes_sh4_sq_try_push(fes_sh4_coherent_t *coh,
     }
     __atomic_store_n(&coh->sq_head, head + 1u, __ATOMIC_RELEASE);
     __atomic_fetch_add(&coh->arm_sq_pushed, 1u, __ATOMIC_RELAXED);
+    return 0;
+}
+
+/*
+ * Submit one 32-byte Store Queue burst through the plane-1a MMIO bridge
+ * registers (ADDR + SQ_BUF[0..7] + SQ_FLUSH). Returns 0 on submit, -1 if busy.
+ */
+static inline int fes_sh4_mmio_submit_sq(
+    void (*reg_write)(void *user, uint32_t byte_off, uint32_t val),
+    uint32_t (*reg_read)(void *user, uint32_t byte_off),
+    void *user,
+    uint32_t dst_addr,
+    const uint32_t words[8],
+    uint32_t max_polls)
+{
+    if (!reg_write || !reg_read || !words) {
+        return -1;
+    }
+    uint32_t ready = 0u;
+    for (uint32_t i = 0u; i < max_polls; ++i) {
+        if (!(reg_read(user, FES_SH4_MMIO_STATUS) & FES_SH4_MMIO_STATUS_BUSY)) {
+            ready = 1u;
+            break;
+        }
+    }
+    if (!ready) {
+        return -1;
+    }
+    reg_write(user, FES_SH4_MMIO_ADDR, dst_addr & 0xFFFFFFE0u);
+    for (uint32_t w = 0u; w < 8u; ++w) {
+        reg_write(user, FES_SH4_MMIO_SQ_BUF0 + (w * 4u), words[w]);
+    }
+    reg_write(user, FES_SH4_MMIO_SQ_FLUSH, 1u);
     return 0;
 }
 

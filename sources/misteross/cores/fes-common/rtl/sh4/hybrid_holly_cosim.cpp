@@ -325,15 +325,22 @@ struct CosimRig {
         return bridge_read(BR_RDATA);
     }
 
+    static void sq_reg_write(void *user, uint32_t byte_off, uint32_t val) {
+        static_cast<CosimRig *>(user)->bridge_write(static_cast<uint8_t>(byte_off / 4u), val);
+    }
+
+    static uint32_t sq_reg_read(void *user, uint32_t byte_off) {
+        return static_cast<CosimRig *>(user)->bridge_read(static_cast<uint8_t>(byte_off / 4u));
+    }
+
     void drain_sq_ring() {
         while (coh.sq_tail != coh.sq_head) {
             const fes_sh4_sq_entry_t &e = coh.sq_ring[coh.sq_tail & FES_SH4_SQ_RING_MASK];
-            wait_idle();
-            bridge_write(BR_ADDR, e.dst_addr);
-            for (uint32_t w = 0; w < 8u; ++w) {
-                bridge_write(static_cast<uint8_t>(BR_SQ_BUF0 + w), e.words[w]);
+            if (fes_sh4_mmio_submit_sq(sq_reg_write, sq_reg_read, this,
+                                       e.dst_addr, e.words, 4096u) != 0) {
+                ++bus_timeout_errors;
+                break;
             }
-            bridge_write(BR_SQ_FLUSH, 1u);
             wait_idle();
             coh.sq_tail += 1u;
             ++sq_drained_bursts;
