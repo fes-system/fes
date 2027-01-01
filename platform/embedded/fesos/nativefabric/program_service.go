@@ -2165,7 +2165,7 @@ func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSe
 	// this generation; the next game may select the opposite orientation.
 	p.cpuHdmi.mu.Lock()
 	if w := p.cpuHdmi.worker; w != nil {
-		w.SetArcadeTurn(m.ArcadeTurn())
+		w.SetArcadeTurn(m.DisplayTurn())
 	}
 	p.cpuHdmi.mu.Unlock()
 	p.viewMu.Lock()
