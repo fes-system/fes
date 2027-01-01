@@ -693,6 +693,17 @@ second then advances game time by two seconds per real second. The
 card still measures elapsed time and presents frames at the real
 display refresh rate.
 
+For a checkpoint taken one tick into the game's two-tick wait, add
+`--throughput-phase 1` to `--throughput`. This advances one tick on
+entry and two at every subsequent CPU swap. Only the initial clock
+seed in the header changes. The executable and saved RAM stay intact.
+The default phase is zero. Determine the phase from the captured
+timer and an earlier known frame boundary in the same run. For
+example, 100 ticks at that boundary and 121 ticks ten draws later
+means one tick has already elapsed. Verify the first draw as well as
+the timed draws against the recording. Adding an extra tick
+can skip a game update and invalidate every later comparison.
+
 The [timer bench](sim/timer.cpp) in the CPU simulation runs a small
 IA-32 program in both modes. It stalls a swap across two wall-clock
 ticks and checks the guest reads, counter wrap, FIFO order and the

@@ -66,6 +66,33 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "32 MiB"):
             guest.pack(io.BytesIO(bar), io.BytesIO(raw), text, 0, 13, False)
 
+    def test_guest_mid_period_checkpoint(self):
+        state = guest.CHECKPOINT.pack(0x31504358, 0x1010, 0x202, 0x28, *range(8), 0x037f, 2)
+        bar = guest.RECORD.pack(0x128, 1, 0xffffffff) * 2
+        text = (0x1000, 0x2000)
+        with mock.patch.object(guest, "RAM", 16384):
+            for ticks in (0, 1, 37, 0xffffffff):
+                memory = struct.pack("<I", ticks) + bytes(guest.RAM-4)
+                plain = guest.pack(io.BytesIO(bar), io.BytesIO(state + memory), text, 0, 13, True)
+                prefix, header, ram = guest.pack(io.BytesIO(bar), io.BytesIO(state + memory),
+                                                 text, 0, 13, True, phase=1)
+                self.assertEqual((prefix, ram), (bar, memory))
+                words = list(guest.HEADER.unpack(plain[1]))
+                self.assertEqual(words[16], ticks)
+                words[16] = (ticks - 1) & 0xffffffff
+                self.assertEqual(header, guest.HEADER.pack(*words))
+            for mode, phase in [(False, 1), (True, -1), (True, 2)]:
+                with self.assertRaisesRegex(ValueError, "phase"):
+                    guest.pack(io.BytesIO(bar), io.BytesIO(state + memory), text, 0, 13, mode, phase=phase)
+        argv = ["pack", "bar", "state", "out", "--text", "0", "16", "--timer", "64", "--frames", "2"]
+        for value in ("0", "1"):
+            error = io.StringIO()
+            with mock.patch.object(sys, "argv", argv + ["--throughput-phase", value]), \
+                    mock.patch.object(sys, "stderr", error), self.assertRaises(SystemExit) as raised:
+                guest.main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--throughput-phase requires --throughput", error.getvalue())
+
     def test_fragmentation(self):
         class Pieces(io.BytesIO):
             def read1(self, n):

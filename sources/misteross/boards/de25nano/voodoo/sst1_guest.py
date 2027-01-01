@@ -74,7 +74,9 @@ def setup(source, swap):
     return result
 
 
-def pack(bar, state, text, timer, frames, throughput):
+def pack(bar, state, text, timer, frames, throughput, *, phase=0):
+    if phase not in (0, 1) or (phase and not throughput):
+        raise ValueError("phase must be zero or one elapsed tick in throughput mode only")
     raw = state.read(CHECKPOINT.size)
     if len(raw) != CHECKPOINT.size:
         raise ValueError("short checkpoint")
@@ -93,6 +95,10 @@ def pack(bar, state, text, timer, frames, throughput):
     if len(memory) != RAM:
         raise ValueError("expected exactly 32 MiB of RAM")
     ticks, = struct.unpack_from("<I", memory, timer)
+    # The CPU adds two ticks on entry. If the checkpoint was taken
+    # halfway through this period, only one tick remains. Preserve all
+    # captured RAM, including the original word, even across wrap.
+    ticks = (ticks - phase) & 0xffffffff
     words = (0x32335846, pc, flags, selector, *registers, fpu, lo, hi, timer, ticks, frames, int(throughput))
     header = HEADER.pack(*words, *([0]*(32-len(words))))
     return setup(bar, swap), header, memory
@@ -109,9 +115,14 @@ def main():
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--throughput", action="store_true",
                         help="advance two guest ticks per swap instead of using a real-time clock")
+    parser.add_argument("--throughput-phase", type=int, choices=(0, 1),
+                        help="ticks already elapsed in the first two-tick period (default 0, requires --throughput)")
     args = parser.parse_args()
+    if args.throughput_phase is not None and not args.throughput:
+        parser.error("--throughput-phase requires --throughput")
     with args.bar.open("rb") as bar, args.checkpoint.open("rb") as state:
-        records, header, memory = pack(bar, state, args.text, args.timer, args.frames, args.throughput)
+        records, header, memory = pack(bar, state, args.text, args.timer, args.frames, args.throughput,
+                                       phase=args.throughput_phase or 0)
     count = len(records)//RECORD.size
     with args.output.open("xb") as out:
         args.output.chmod(0o600)
@@ -121,6 +132,8 @@ def main():
         out.write(memory)
     timer = ("throughput timer, two ticks per guest swap (double game speed at 60 draws/s)"
              if args.throughput else "real-time timer, 60 ticks per second")
+    if args.throughput_phase:
+        timer += ", one tick already elapsed at entry"
     print(f"{count} setup writes, two setup swaps, {args.frames} guest swaps, {timer}", file=sys.stderr)
 
 
