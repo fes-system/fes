@@ -895,6 +895,17 @@ bound prevents a stalled runtime clock from extending response sampling.
 This software sampling policy does not establish the cause of a physical
 failure or qualify a package, runtime image or appliance.
 
+One transport has an exception. `FesGp::SendBytes` carries the bytes of a disk or
+a ROM, up to 512 at a time. Over `FesGpTransport::de25_pr_bridge` the first word
+is a whole exchange. Each later word is one GPO write and GPI reads until its
+ACK, with no guard or second sample: the bridge registers GPI on its own clock.
+Each word keeps the 100 ms bound, and a bad signature or an MMIO failure poisons
+the exchange at once. The run ends with the settled sample above, one check that
+the slot isn't frozen and one that GPO still holds the last word. An error seen
+with an ACK ends the run early. One that a torn sample hides shows at the commit:
+the mailbox refuses a word out of order, and checks the image's size and CRC
+before it is ready. The other transports send every word as a whole exchange.
+
 `FesGpTransport::de25_computer` selects the atomic register bridge through the
 existing injected Mmio interface. The DE10 default keeps its settling preload;
 DE25 sends exactly one toggled word. Each exchange validates the bridge ID and
