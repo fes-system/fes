@@ -106,7 +106,9 @@ def offline_rom(exe, out):
     write_capture(src, [(a, d, 1) for a, d in commands])
     image = out / "triangle.ppm"
     replay_rom(exe, src, out / "triangle.hex", image)
-    verify(image, "63b64638f3293c1b26defdf569e4379a95da352ae0fcbe7234a2477c3195cbf6")
+    # Independent pixel-centre evaluation of the three gradients with the
+    # full 4x4 Bayer matrix, including its low bit before RGB565 truncation.
+    verify(image, "4b17f162bd222f5bff0e3cb9715fbe1830e195358d32ae116ff874e945341676")
     print(f"Offline triangle -> {image}", flush=True)
     expect_rejection(exe, "ROM does not match", "--trace", src, "--rom-in", out / "clear.hex")
     overflow = out / "oversized.bin"
