@@ -263,19 +263,21 @@ Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
 its GUID where it reports neither
 ([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair a device` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`Pair a device` requires confirmation before opening a bounded pairing
+window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still connect by
-themselves when their button is pressed). The window closes as soon as a device has paired and connected
-(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
-that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+themselves when their button is pressed). The window stays open after a device
+has paired, so a keyboard and a mouse can pair in one go. Settings names each
+device on its status line as it pairs (`fes-bluetooth` reports it as
+`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
 next device after one has paired) whenever under a
 minute is left, and stops the window once no setup room shows. The DE25-Nano
 adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
-joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+joysticks, keyboards and mice (by Class of Device or LE appearance), plus
+low-energy devices that offer the HID service without naming their kind, and nothing
 else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
@@ -729,7 +731,11 @@ merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported
 merged containers such as MPEG-board titles like `daytona2.zip` if clones exist, without
 listing the unsupported parent itself, and suppressing duplicates if a
-standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
+standalone `<clone>.zip` is present in the same directory). A scan of an arcade
+folder does the same (`HoldsModel3`), because a MAME collection keeps the
+Model 3 sets among its other zips and a folder belongs to one system: those
+games have the system `model3` in the arcade library, so code that needs a
+game's system reads the game's, not its library's. `RemoveScannedGame`
 returns `ErrScannedGameShared` for merged clone rows and parent archives that own
 merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
 `<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by
@@ -912,8 +918,9 @@ database (`src/native/mister_n64.cpp`).
 The `arcade` library lists MiSTer `.mra` files and the MAME set zips that a
 built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
 Such a zip launches with that MRA; an `.mra` of the same name in the library
-replaces it, and a ROM that matches only by name is refused as a different MAME
-version. The scanner skips every other zip, and the games page says so when
+replaces it. A library can hold sets of several MAME versions: a ROM that the
+listed zip lacks is taken, by CRC, from any zip of the same name in the library,
+and when none has it the launch says that the zip is from another MAME version. The scanner skips every other zip, and the games page says so when
 one is uploaded. A `core_ids` window over arcade games matches the core an MRA
 names (`fogcast/arcade_games.go`), so each arcade core has its own SYSTEMS tile
 and game list although all share the `arcade` platform. A launch resolves the installed `mister.<rbf>` package from
@@ -931,7 +938,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b` and `mister.jts18`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun` and `mister.jtharier`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -986,12 +993,18 @@ its type. A scanned cassette goes in the computer's tape unit, and a scanned
 disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
 name, which also picks the model that loads it (a ZX80 `.o`). A zip with several
-disk images of one type (`.adf`, `.ipf` or `.d64`, at most 16) is one game: it starts
+disk images of one type (`.adf`, `.ipf`, `.st` or `.d64`, at most 16) is one game: it starts
 from the disk whose name says so (`protocol.CompareDiskNames`), and the entry
 keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
-IPF disk needs an Amiga package with `fes.media.pc-floppy-tracks`; an older one
-refuses it with a message that says so. A
-zip with several files of any other type is not used. A package whose machine
+IPF disk of an Amiga needs a package with `fes.media.pc-floppy-tracks`; an older one
+refuses it with a message that says so. An IPF disk of an Atari ST becomes the
+`.st` image of its sectors (`amigatracks/atarist.go`) when every track has the
+plain format; a copy-protected one is refused with a message. A
+zip with several files of any other type is not used. A zip with no file its
+system reads (a manual, a game for a hard disk) keeps its catalog row, so that
+the next scan need not open it, but is not listed; a system page whose folders
+hold files and no game says so. A disk image of a size the drive does not read
+is refused with both sizes in the message. A package whose machine
 needs firmware takes it from the BIOS
 folder of the game's system (the first plain file of the firmware's exact size,
 where the games page puts it). Most Amiga Kickstarts have one size, so there a
@@ -1009,8 +1022,9 @@ Kickstart the game's slave names (`whdload`, `fogcast/whdload.go`).
 A game with more than 1,000 files in one folder takes minutes to start, so its
 image gives AmigaDOS enough buffers for that folder and says on the screen that
 it is loading.
-The A4000 with FES's fast 680x0 (`fes.amiga-4000-fast`) refuses them: with a
-68040 WHDLoad needs Commodore's `68040.library`, which the image doesn't have.
+On the A4000 with FES's fast 680x0 (`fes.amiga-4000-fast`) the image first runs a
+program of our own, `GuardRAM`. WHDLoad reads past the end of the RAM there, and
+a 68040 without Commodore's `68040.library` ends it for that.
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
 BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
 same files always give the same image, so a game keeps its entry and its saves;
@@ -1027,7 +1041,10 @@ neither set nor found, so a system page and Home say it needs its BIOS instead
 of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
 Mega CD where a 32X games folder is set up, as its core plays those too. The
 list is empty while a network share isn't connected or hasn't been read once.
-FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
+The BIOS folders on shares are read in the background in two parts: every
+system but the Amiga first, then the Amiga's files, which are read whole
+(`readInParts`), so the others don't wait for those.
+FesOS does not send `missing_bios` yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -1806,6 +1823,18 @@ interface and hardware admission still run before launch.
 `corepackage.InspectPackage` returns the package ID and closed `Descriptor`
 from the same pinned read for identity-reporting consumers such as
 `core-inspect`; the smaller `Inspect` wrapper returns only the descriptor.
+
+In `corepackage.Store`, `readOpened` verifies that an installed archive's
+computed `packageIdentity` matches its content-addressed filename before
+decoding the manifest. Decode failures on intact, identity-matching archives
+(for example, a newer manifest field after a software downgrade) wrap
+`corepackage.ErrUnsupportedManifest`. `Store.List` omits those entries so the
+remaining installed cores stay usable, while `Store.ListWithUnsupported` returns
+both the usable inspections and `[]UnsupportedPackage{PackageID, Reason}` for
+diagnostics. `Store.Inspect` and `Store.Read` still return the wrapped
+`ErrUnsupportedManifest` error, and `Store.Remove` continues to remove
+unsupported archives. Damaged archives, wrong identities, bad permissions,
+symlinks, and unexpected store entries keep failing closed.
 
 `corepackage.Stage` accepts a caller-bounded archive stream and publishes only
 validated `manifest.toml`, `core.rbf` and format-specific members (`rom-map.json`
@@ -2696,11 +2725,21 @@ start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine. A folder game has no entry to
 keep a chosen disk in: the drive names its file, and offers a change only while
 it runs. While a disk set runs,
-Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`, also when its installed core is one the kit cannot start
-from the package alone but the host can (`families.host_starts`, the rule
-Home's readiness uses), or one that waits for the user's firmware file, which
-setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
+Next disk changes to the set's next disk. A computer whose core
+the host can start with nothing in its drive has **Turn on** beside the game's
+own Start, with or without games in the list: the package starts alone, the
+host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
+`session.launch_core`, and the host makes the entry with
+`Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
+A family core's models (the `fes.machine.model` option of its catalog entry,
+`machine_models` in `room.core_presentations()`) are tabs beside the title, and
+the room keeps the last one chosen. Turn on and a folder game start on that
+model: the host makes one entry per model, named after it, with its own saves,
+and saves the model on the kit. A file that needs a model (a disk, a snapshot,
+a ZX80 program) gets that one whatever the tab. An entry made in setup keeps its
+own model, changed in Settings › Core settings.
+An empty model offers `hardware.setup` when its core waits for the user's
+firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
@@ -2768,6 +2807,9 @@ light runs along, and one line such as "Reading games: 412 files" or
 "Downloading Amiga: 45%". In Settings it takes the place of the kit name.
 Tenfoot asks the catalog jobs and then the library scan status every 1.5 s
 while a menu shows, and shows only work that lasts longer than a second.
+The files read are added up over the scan's folders (`scanFilesRead`): the
+host counts each folder from 0, so one folder's count would fall back each
+time the scan moved on to the next system.
 
 Every press on a room runs through `pressRoomLocked` (`room_answer.go`): the
 reason it leaves in the status line is shown above the footer of a room
@@ -3084,7 +3126,7 @@ theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
 `example.setup-update`, `example.setup-start`, `example.setup-systems`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked, unless `firmware_on_kit` says the kit already holds a ROM for that core, as its kit software does for the Spectrum); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, with where FES reads them: a BIOS folder on the games' share or drive (one outside the share FES mounted is out of reach), unticked, unless `firmware_on_kit` says the kit already holds a ROM for that core, as its kit software does for the Spectrum); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs and every 5 s otherwise, since a scan can start after the page opened, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows, including one that needs the owner's ROM files (they are often in the BIOS folder FES reads beside the games); ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -3564,7 +3606,9 @@ Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
 saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
 `Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
 `room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
-makes the room paint again when the player picks up another pad.
+makes the room paint again when the player picks up another pad. Rooms name
+pad buttons whatever was used last, so the glyphs stay those of the last pad
+used while a keyboard or mouse owns the hints or every pad is asleep.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
@@ -4461,7 +4505,9 @@ page offers only its chosen model. Play also sends `any_copy`, because the playe
 chose a game and not a file: the host tries every copy of it in the system's
 games folders on the first core before the next one (`Service.gameCopies`,
 WHDLoad packages last), and one that can't be prepared gives way to the next
-copy, then to the next core. A system page starts the file the player chose.
+copy, then to the next core. A copy on a core where it is hidden (see
+"Windowed game queries") is tried after all others. A system page starts the
+file the player chose.
 A refusal shows in the launch box; for a WHDLoad game it names an installed
 Amiga that can start it, or else the one to install.
 For a scanned folder game (any system, including starter games), tenfoot picks
@@ -4469,8 +4515,8 @@ the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
 or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
 and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
-as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
-system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
+as the Atari ST's `.st` or the C64's `.d64`, or a disc: `protocol.StartsFromCD`
+and `protocol.DeclaresDreamcast`) and which plays the game's system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
@@ -4760,10 +4806,29 @@ Neo Geo parts.
 
 A BIOS folder shared by all systems works without any setting
 (`fogcast/shared_bios.go`). The host looks for a folder named `BIOS` (any
-case) beside every games folder and beside the `Games` or `ROMs` folder that
-holds them, at the top of each mounted network share and USB games drive (a
-share itself named BIOS counts), and on a kit in `/media/fat` and
-`/media/fat/games`. Each folder in it belongs to the system it is named for,
+case) beside every games folder and beside each folder above it, up to three
+folders up and never past the top of its share or drive (`Games/Sony/PSX`
+finds `BIOS` beside `Games`), at the top of each mounted network share and
+USB games drive (a share itself named BIOS counts), and on a kit in
+`/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
+player picks (`fogcast/bios_folders.go`): the picks are saved with the games
+places (`bios` in `games-places/places.json`) and read as shared BIOS
+folders at once. A folder named BIOS picked as games becomes such a pick, and
+a games place named BIOS from before is moved there when FES starts, with the
+games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
+(host-local) lists the shared BIOS folders with their state (`read`,
+`reading`, `offline`) and whether the player picked them; with `?offers=1`
+it also lists the other shares of the open shares' servers, asked with the
+saved account: one named BIOS, or (`look`) any other, whose top may hold
+one. `POST`/`DELETE` there keeps or drops a pick, and `POST
+/api/v1/library/bios/shares {from, share}` opens such a share with the
+account of the open share `from`, keeping one not named BIOS only when a
+`BIOS` folder is at its top. The games screen's BIOS screen
+(`example.setup-folders`, "BIOS files" on its Found screen, or alone when
+`room.setup_status().pick` is `bios`) uses them through `library.bios`,
+`choose_bios`, `forget_bios` and `use_bios_share`. Settings › Firmware › BIOS
+folders opens that screen alone, names the folder or says how many there are,
+and shows when one is being read or can't be read now. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever
@@ -5336,7 +5401,7 @@ Optional `fes.expansion.atari-st-bus` 1.0 uses shared map
 `fes.atari-st-bus.socket/1`, with one card in socket 1 through the same
 slot-composition transport and independently checked shared linker. `.msa`,
 `.stx` and compressed images require conversion to the admitted `.st` bytes
-before upload. These new paths have host coverage; hardware acceptance is
+before upload; the host itself converts an `.ipf` of unprotected tracks. These new paths have host coverage; hardware acceptance is
 pending.
 
 `catalog/core_slot_expansions.go` stores one card per `(game_id, slot)` (schema
@@ -6840,8 +6905,19 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. While no game runs,
-the same section edits the `fes.machine.model` record of a family core's titles
+**Settings › Core settings** during a Linux port session.
+
+A port's settings come from the core itself, so the agent keeps the menu it
+showed last in `options/<core_id>/menu.json`, bound to the package, each time a
+game has loaded. `POST /v1/library/core/options/inspect` and
+`POST /v1/library/core/options` (agent, the second under the kit lease) and
+`POST /api/v1/library/core-options` (host and paired launcher) read and change
+the core's and a title's choices from that list while the port is stopped:
+`{"core_id":"mister.pce","game_id":"demo","set_game":true,"set":{"id":70,"value":1}}`.
+The list is empty until the port has run once. A core page's **Core settings**
+menu row (`hardware.core_settings`) opens this for a port.
+
+While no game runs, the same section edits the `fes.machine.model` record of a family core's titles
 (`ui/tenfoot/settings_machine.go`): it reads and writes
 `/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
 admits for the paired kit. DE25 FesOS uses
@@ -7429,7 +7505,9 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
-`update_channel` in `tenfoot.json` still accepts it). **Experimental cores** on
+`update_channel` in `tenfoot.json` still accepts it). Setup's Update step
+switches it with its Lane button, which names the new lane itself, so that press
+leaves no status line (one would cover the step's buttons). **Experimental cores** on
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came
@@ -7792,6 +7870,23 @@ A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 that game, or the page asked for when the list does not have it. The offsets
 allow jump-bar and shelf navigation beyond 2,000 rows without changing the
 `tamago` build boundary.
+
+The system view asks with `hidden_on=<core id>`, and the host leaves out the
+games that don't work on that core (`fogcast/hidden_games.go`):
+
+- WHDLoad games on an Amiga that can't run them (`whdloadFailsOn`, the rule that
+  also refuses the launch);
+- files that were tested and failed there (`knownFailures`). An entry names one
+  exact copy, never a title, because another copy may work: a file in a ZIP by
+  size and CRC-32, a loose one by size and name;
+- games the player hid on that core from the Y menu.
+
+The response's `hidden` counts them, and `show_hidden=1` lists them with
+`hidden_why`. `PUT /api/v1/library/hidden-games/{id}` takes the player's word
+(`{"core_id", "hidden"}`) and keeps it in the user library's `hidden_game`
+table; `hidden: false` lists a game whatever FES knows of it. Other lists (Home,
+search, collections) are not filtered. FesOS's own host does not hide games yet
+(#2004).
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same

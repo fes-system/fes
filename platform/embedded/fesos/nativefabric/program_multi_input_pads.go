@@ -754,8 +754,10 @@ func fesosPadInfo(dev usbhub.GamepadDevice) tenfoot.PadInfo {
 
 func fesosPromptFamily(kind controllers.Kind, vendor uint16) gfx.PromptFamily {
 	switch kind {
-	case controllers.KindDualSense, controllers.KindDualShock4:
+	case controllers.KindDualSense:
 		return gfx.PromptPlayStation
+	case controllers.KindDualShock4:
+		return gfx.PromptDualShock4
 	case controllers.KindXInput, controllers.KindXboxGIP:
 		return gfx.PromptXbox
 	case controllers.KindSwitchPro:

@@ -225,7 +225,11 @@ func sdlPadFamily(padType C.SDL_GamepadType, dev controller.Device) gfx.PromptFa
 	switch padType {
 	case C.SDL_GAMEPAD_TYPE_XBOX360, C.SDL_GAMEPAD_TYPE_XBOXONE:
 		return gfx.PromptXbox
-	case C.SDL_GAMEPAD_TYPE_PS3, C.SDL_GAMEPAD_TYPE_PS4, C.SDL_GAMEPAD_TYPE_PS5:
+	case C.SDL_GAMEPAD_TYPE_PS3:
+		return gfx.PromptDualShock3
+	case C.SDL_GAMEPAD_TYPE_PS4:
+		return gfx.PromptDualShock4
+	case C.SDL_GAMEPAD_TYPE_PS5:
 		return gfx.PromptPlayStation
 	case C.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO,
 		C.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT,

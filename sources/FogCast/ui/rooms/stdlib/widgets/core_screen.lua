@@ -163,9 +163,15 @@ end
 --   before: the game under the cursor when the search began
 lst.query, lst.asked, lst.query_due, lst.before = "", "", nil, nil
 lst.typing, lst.key_i, lst.searchable = false, 1, false
--- has_titles is true when the model has games, also while a search of them
+-- Games known not to work on a model, or that the player hid there, are left
+-- out of its list. show_hidden lists them, each with its reason (hidden_why),
+-- and is kept for every model. hidden counts them: nil until a window
+-- answered, and from a host that can't hide games.
+lst.show_hidden = store.get("show_hidden", false)
+-- has_titles is true when the model has games, also hidden ones and while a
+-- search of them
 -- finds none.
-lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) > 0 end
+lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) > 0 or (lst.hidden or 0) > 0 end
 -- package_core is the selected model's installed kit core when it starts
 -- on its own: no library entry names it, it boots no cartridge, and it is
 -- not one to set up first: a core the host starts from an entry, or one whose
@@ -184,6 +190,80 @@ lst.firmware_core = function()
   if not k or k.launchable or k.needs ~= "firmware" or not (lst.built_in and lst.built_in[selected_core]) then return nil end
   if (lst.machine_rows[selected_core] or {})[1] or lst.has_titles() then return nil end
   return k
+end
+-- bare_core is the selected model's installed kit core when it is a computer
+-- the host can turn on with nothing in its drive: it has its firmware, and
+-- takes its tapes and disks later. The host makes its library entry.
+lst.bare_core = function()
+  local k = lst.kit_cores and lst.kit_cores[selected_core]
+  if not k or k.abi ~= "fes.computer" or spec().core_class == "console" or family().arcade or not lst.built_in then return nil end
+  if k.launchable or families.host_starts(k, lst.built_in) or (k.needs == "firmware" and lst.firmware_in_bios(k)) then return k end
+  return nil
+end
+-- A family core holds several models (48K, 128K, +3) in one package: its row
+-- lists them as machine_models, and each is a tab like a model with a core of
+-- its own. model_choice: core id -> value of the tab last chosen.
+lst.model_choice = type(nav.machine_models) == "table" and nav.machine_models or {}
+-- model is the selected tab's {value, label}, or nil for a core of one model.
+lst.model = function(core_id)
+  local models = systems.row(core_id or selected_core).machine_models
+  if not models then return nil end
+  local value = lst.model_choice[core_id or selected_core] or 0
+  for _, m in ipairs(models) do if m.value == value then return m end end
+  return models[1]
+end
+-- short_name is a model's name on its tab, beside the family's title: "PAL"
+-- of "Commodore 64 (PAL)" and "128K/+2" of "ZX Spectrum 128K/+2".
+lst.short_name = function(name, row)
+  for _, known in ipairs({opened.label or "", row.label or "", row.maker or ""}) do
+    if known ~= "" and string.sub(name, 1, #known + 1) == known .. " " then
+      name = string.sub(name, #known + 2)
+      break
+    end
+  end
+  return string.match(name, "^%((.+)%)$") or name
+end
+-- turn_on_label names the chosen model where its short name is a machine's
+-- ("128K/+2", not the "PAL" of a Commodore 64) and fits the button.
+lst.turn_on_label = function()
+  local m = lst.model()
+  local name = m and lst.short_name(m.label, spec()) or ""
+  if name == "" or #name > 10 or string.sub(m.label, -#name) ~= name then return "Turn on" end
+  return "Turn on the " .. name
+end
+-- tabs is the model row: {id, core, name, model}.
+lst.tabs = function()
+  local list = variants()
+  if lst.tabs_for == list then return lst.tabs_list end
+  local out = {}
+  for _, v in ipairs(list) do
+    if v.machine_models then
+      for _, m in ipairs(v.machine_models) do
+        out[#out + 1] = {id = v.id .. "#" .. m.value, core = v, name = lst.short_name(m.label, v), model = m}
+      end
+    else
+      out[#out + 1] = {id = v.id, core = v, name = model_name(v)}
+    end
+  end
+  lst.tabs_for, lst.tabs_list = list, out
+  return out
+end
+lst.on_tab = function(tab)
+  return tab.core.id == selected_core and (not tab.model or tab.model.value == lst.model().value)
+end
+-- name is the selected model's name in a sentence. A computer with no other
+-- model beside it goes by its own name: its catalog model may list several
+-- ("48K, 128K, +3 and Pentagon").
+lst.name = function()
+  local model = lst.model()
+  return model and model.label or lst.core_name()
+end
+-- core_name names the core and not the model chosen on its tabs. A game is
+-- hidden on all of them.
+lst.core_name = function()
+  local row = spec()
+  if row.core_class == "computer" and #variants() < 2 then return row.label or model_name(row) end
+  return model_name(row)
 end
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
@@ -595,7 +675,7 @@ local function remember()
   end
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
-    core_id = selected_core,
+    core_id = selected_core, machine_models = lst.model_choice,
   })
 end
 -- A search lists titles alone, without the computer on its own.
@@ -728,12 +808,18 @@ local function this_machine()
   local game = focused()
   return live and game and live.state == "active" and live.game_id == game.id
 end
+-- machine_word is what a sentence calls the selected machine.
+lst.machine_word = function()
+  local class = spec().core_class
+  if class == "console" or class == "handheld" then return "console" end
+  return class == "arcade" and "game" or "computer"
+end
 -- What the machine panel says about starting: a word and one line.
 local function readiness()
-  if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
+  if hardware_unavailable then return "Unavailable", "Can't check this " .. lst.machine_word() .. " right now." end
   if running_game() then return "Running", "Running on this TV." end
   if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
-    return "Needs BIOS", "Add it in Y Menu › Firmware / BIOS."
+    return "Needs BIOS", "Add it in " .. room.hint("Y Menu") .. " › Firmware / BIOS."
   end
   local k = lst.package_core()
   if k then
@@ -745,13 +831,14 @@ local function readiness()
   if c and not c.ready then
     local why = c.unavailable_reason or ""
     if why == "Needs a video part" then why = "Display setup incomplete." end
-    return "Unavailable", why ~= "" and why or "This computer can't start yet."
+    return "Unavailable", why ~= "" and why or "This " .. lst.machine_word() .. " can't start yet."
   end
   local game = focused()
   if game and game.firmware_required and not game.firmware_ready then
     return "Unavailable", "Needs its firmware files before it can start."
   end
-  if c or game or lst.asked ~= "" then return "Ready", "" end
+  if game and (game.hidden_why or "") ~= "" then return "Hidden", game.hidden_why end
+  if c or game or lst.asked ~= "" or lst.bare_core() then return "Ready", "" end
   local installed = lst.kit_cores and lst.kit_cores[selected_core]
   if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] and not lst.firmware_in_bios(installed) then
     return "Unavailable", "Needs its firmware files before it can start."
@@ -761,7 +848,8 @@ local function readiness()
     local files = families.files_line(lst.files or 0)
     return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
   end
-  if family().arcade then return "No games yet", "Add a game file to play." end
+  if (lst.hidden or 0) > 0 then return "No games shown", "Y Menu › Show hidden games lists the ones that don't work here." end
+  if systems.by_core(family()) then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Pick a folder with its games, or see where FES looks." end
   return "Unavailable", "Not set up on this FES yet."
 end
@@ -769,7 +857,7 @@ end
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
   lst.start_pending = nil
-  lst.looking, lst.scan_due = nil, 0
+  lst.looking, lst.unread, lst.scan_due, lst.hidden = nil, 0, 0, nil
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -782,12 +870,20 @@ local function choose_core(core_id)
   open_list(core_choices[core_id])
   remember()
 end
+lst.choose_tab = function(tab)
+  if not tab or lst.on_tab(tab) then return end
+  if tab.model then lst.model_choice[tab.core.id] = tab.model.value end
+  if tab.core.id ~= selected_core then return choose_core(tab.core.id) end
+  -- The models of one core play the same games: the list stays as it is.
+  lst.start_pending, message = nil, library_error
+  rev = rev + 1
+  remember()
+end
 local function step_model(d)
-  local list = variants()
-  for i, v in ipairs(list) do
-    if v.id == selected_core then
-      local to = list[i + d]
-      if to then choose_core(to.id) end
+  local list = lst.tabs()
+  for i, tab in ipairs(list) do
+    if lst.on_tab(tab) then
+      lst.choose_tab(list[i + d])
       return
     end
   end
@@ -809,7 +905,7 @@ local function launch(game)
   end
   lst.start_pending = nil
   if hardware_unavailable then
-    message = "Can't check this computer right now."
+    message = "Can't check this " .. lst.machine_word() .. " right now."
   elseif live and live.state == "active" and live.game_id == game.id then
     session.resume()
   elseif play_state() ~= "idle" then
@@ -817,7 +913,7 @@ local function launch(game)
   elseif not game.launchable then
     message = "This game can't start yet."
   elseif game.cartridge_core then
-    session.launch_cartridge(game.id, game.cartridge_core)
+    session.launch_cartridge(game.id, game.cartridge_core, lst.model(game.cartridge_core))
   else
     session.launch(game.id)
   end
@@ -918,7 +1014,7 @@ local function menu_items()
   if lst.searchable or lst.query ~= "" then
     out[#out + 1] = {id = "find", label = "Search games", enabled = true, fn = function() lst.start_typing() end}
   end
-  out[#out + 1] = {id = "about", label = "About the " .. model_name(spec()), enabled = known, fn = function()
+  out[#out + 1] = {id = "about", label = "About the " .. lst.name(), enabled = known, fn = function()
     menu, about_top = "about", 0
     if about_core ~= selected_core then about_entry, about_core = nil, selected_core end
     if not about_entry and not about_reading then
@@ -936,6 +1032,13 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
+  if known and hardware.has_settings(selected_core) then
+    out[#out + 1] = {id = "core_settings", label = "Core settings", enabled = play_state() == "idle", fn = function()
+      menu = nil
+      local own = game and game.core_id == selected_core and game or {}
+      hardware.core_settings({core_id = selected_core, game_id = own.id, title = own.title})
+    end}
+  end
   local kit_core = lst.kit_cores and lst.kit_cores[selected_core]
   if kit_core and kit_core.needs == "firmware" then
     -- Another entry with a ROM of the player's own.
@@ -984,8 +1087,17 @@ local function menu_items()
       end
     end
   end
-  if (spec().systems or {})[1] and not family().arcade then
+  if (spec().systems or {})[1] and not systems.by_core(family()) then
     out[#out + 1] = {id = "games_folders", label = "Games folders", enabled = play_state() ~= "active", fn = function() menu = nil lst.games_folders() end}
+  end
+  if lst.hidden and game and game.core_entry_kind == "title" and not this_machine() then
+    local why = game.hidden_why or ""
+    out[#out + 1] = {id = "hide", label = why ~= "" and "Stop hiding this game" or "Hide this game on the " .. lst.core_name(),
+      enabled = library_loaded, fn = function() lst.set_hidden(game, why == "") end}
+  end
+  if (lst.hidden or 0) > 0 then
+    out[#out + 1] = {id = "show_hidden", label = lst.show_hidden and "Leave out the hidden games" or "Show hidden games (" .. lst.hidden .. ")",
+      enabled = library_loaded, fn = function() lst.toggle_hidden() end}
   end
   return out
 end
@@ -1041,14 +1153,14 @@ local function models()
   local label = string.upper(opened.label)
   local tw = text_width(label, 16, TITLE)
   text(label, 8, 26, 16, ink(T.highlight, "background"), W - 16, TITLE)
-  local list = variants()
+  local list = lst.tabs()
   if #list < 2 then return end
   local x, y, h = 8 + tw + 12, 27, 14
   -- Tabs that do not fit start from the selected one's neighbourhood.
   local widths, first = {}, 1
   for i, v in ipairs(list) do
-    widths[i] = text_width(model_name(v), 8, TITLE) + 10 + (tab_origin(v) ~= "" and text_width(tab_origin(v), 8, "pixel") + 10 or 0)
-    if v.id == selected_core then
+    widths[i] = text_width(v.name, 8, TITLE) + 10 + (tab_origin(v.core) ~= "" and text_width(tab_origin(v.core), 8, "pixel") + 10 or 0)
+    if lst.on_tab(v) then
       local room_w, j = W - 8 - x, i
       local used = widths[i]
       while j > 1 and used + widths[j - 1] + 4 <= room_w / 2 do
@@ -1060,12 +1172,12 @@ local function models()
   end
   for i = first, #list do
     local v = list[i]
-    local w = widths[i] or (text_width(model_name(v), 8, TITLE) + 10)
+    local w = widths[i] or (text_width(v.name, 8, TITLE) + 10)
     if x + w > W - 8 then break end
-    local on = v.id == selected_core
+    local on = lst.on_tab(v)
     if on then select_bar(x, y, w, h) else bevel(x, y, w, h) end
-    text(model_name(v), x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
-    local from = tab_origin(v)
+    text(v.name, x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
+    local from = tab_origin(v.core)
     if from ~= "" then
       badge(from, x + w - text_width(from, 8, "pixel") - 9, y + 1, class_color("arcade"))
     end
@@ -1083,20 +1195,32 @@ local function left_buttons()
   local state = play_state()
   local idle = state == "idle" and not hardware_unavailable and selected_core ~= ""
   local out = {}
-  local name = model_name(spec())
+  local name = lst.name()
+  local bare = state ~= "active" and not hardware_unavailable and lst.bare_core()
+  local function turn_on(id, primary)
+    return {id = id, label = lst.turn_on_label(), enabled = idle and library_loaded, primary = primary, fn = function()
+      session.launch_core(bare.package_id, spec().label or name, lst.model())
+      rev = rev + 1
+    end}
+  end
   if running_game() then
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
   elseif game_count() == 0 and lst.asked ~= "" then
     -- A search that found nothing leaves nothing to start or set up.
     out[#out + 1] = {id = "start", label = "Start", enabled = false, primary = true}
+  elseif bare and game_count() == 0 then
+    if lst.cart_systems() then
+      out[#out + 1] = {id = "folders", label = "Games folders", enabled = library_loaded, fn = lst.games_folders}
+    end
+    out[#out + 1] = turn_on("start", true)
   elseif game_count() == 0 and lst.cart_systems() then
     out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "Games folders", enabled = not lst.looking and library_loaded, primary = true, fn = lst.games_folders}
   elseif (lst.package_core() or lst.firmware_core()) and not hardware_unavailable and state ~= "active" then
     local k = lst.package_core() or lst.firmware_core()
     local can = k.launchable or (library_loaded and lst.firmware_core() ~= nil)
     out[#out + 1] = {id = "start", label = "Start", enabled = can and idle, primary = true, fn = function()
-      session.launch_core(k.package_id, model_name(spec()))
+      session.launch_core(k.package_id, lst.name())
       rev = rev + 1
     end}
   elseif game_count() == 0 then
@@ -1109,7 +1233,13 @@ local function left_buttons()
     out[#out + 1] = {id = "resume", label = "Return to play", enabled = true, fn = function() session.resume() end}
     out[#out + 1] = {id = "start", label = "Another game is running", enabled = false}
   else
-    out[#out + 1] = {id = "start", label = "Start", enabled = game and game.launchable and idle, primary = true, fn = function() launch(focused()) end}
+    -- The computer's own row in the list is the same start as Turn on, unless
+    -- there is a model to choose: that row keeps the model it was set up with.
+    local own = game and game.core_entry_kind == "machine"
+    local machine = own and not lst.model()
+    if bare and not machine then out[#out + 1] = turn_on("power") end
+    out[#out + 1] = {id = "start", label = bare and (machine and "Turn on" or not own and "Start this game") or "Start",
+      enabled = game and game.launchable and idle, primary = true, fn = function() launch(focused()) end}
   end
   return out
 end
@@ -1132,7 +1262,7 @@ local function machine_panel()
     text(spec().mark or "", ix, yy + 16, 8, ink(T.label_bar, ground), bw, "pixel", "center")
   end
   local tx = ix + bw + 6
-  text(spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
+  text(lst.model() and lst.name() or spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
   local from = spec().origin_name or ""
   if from ~= "" then badge(from, tx, yy + 15, class_color(from == "FES" and "computers" or "handhelds")) end
   local state, line = readiness()
@@ -1153,13 +1283,18 @@ local function machine_panel()
   local top_y = y + h - pad - #buttons * bh2 - (#buttons - 1) * gap
   -- The label column is as wide as the widest label shown, within reason.
   local label_w = 0
-  for i, fact in ipairs(spec().facts or {}) do
+  -- The tabs already say which models there are.
+  local facts = {}
+  for _, fact in ipairs(spec().facts or {}) do
+    if not (lst.model() and fact[1] == "Models") then facts[#facts + 1] = fact end
+  end
+  for i, fact in ipairs(facts) do
     if i > 5 then break end
     label_w = math.max(label_w, text_width(fact[1], 8, BODY) + 8)
   end
   label_w = math.min(label_w, math.floor(iw * 0.45))
   local shown = 0
-  for _, fact in ipairs(spec().facts or {}) do
+  for _, fact in ipairs(facts) do
     if shown == 5 then break end
     local lines = wrap(fact[2], iw - label_w)
     local fh = #lines * 14
@@ -1362,7 +1497,7 @@ end
 -- arcade_needs names the game files an arcade core with no game plays. sets
 -- are the MAME zips FES knows for it; any other game also needs its .mra.
 lst.arcade_needs = function()
-  local name, sets = model_name(spec()), lst.sets or {}
+  local name, sets = lst.name(), lst.sets or {}
   if #sets == 0 then
     return name .. " needs a game's MAME zip and its .mra file. Add both to Arcade on the games page."
   elseif #sets == 1 then
@@ -1373,6 +1508,12 @@ lst.arcade_needs = function()
   for i = 1, math.min(#sets, 12) do files[i] = sets[i].file end
   local more = #sets > #files and " and " .. (#sets - #files) .. " more" or ""
   return name .. " plays these MAME zips. Add any of them to Arcade on the games page: " .. table.concat(files, ", ") .. more
+end
+
+-- hidden_line says why a model whose every game is hidden lists none.
+lst.hidden_line = function()
+  return (lst.hidden == 1 and "1 game is hidden here because it doesn't" or lst.hidden .. " games are hidden here because they don't") ..
+    " work on the " .. lst.core_name() .. ", or because you hid " .. (lst.hidden == 1 and "it." or "them.")
 end
 
 -- search_field is the search text's row over the list. Confirm on it opens
@@ -1389,15 +1530,23 @@ lst.search_field = function(x, y, w)
   control("search", x, y, w, 15, true, function() lst.start_typing() end)
 end
 
+-- unread_line says why a model whose folders hold files lists no game.
+lst.unread_line = function()
+  return "FES read " .. families.files_count(lst.unread) .. " in the " .. lst.name() ..
+    " games folders, but none holds a game it can start." ..
+    (lst.bare_core() and " You can still turn the computer on and use it as it is." or "")
+end
+
 local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
+  if (lst.hidden or 0) > 0 then count = count .. ", " .. lst.hidden .. (lst.show_hidden and " don't work here" or " hidden") end
   if lst.looking and titles > 0 then count = count .. ", looking for more" end
   if lst.asked ~= "" then count = titles .. " found" end
   if not library_loaded then count = lst.asked ~= "" and "Searching…" or "Reading your library…" end
   -- A long model name is cut short of the count.
-  text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - text_width(count, 8, BODY) - 10, TITLE)
+  text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(lst.name()), x, y, 8, ink(T.secondary, "background", true), w - text_width(count, 8, BODY) - 10, TITLE)
   text(count, x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
   -- A list that fits on the screen needs no search.
@@ -1418,18 +1567,22 @@ local function games_list()
     local line = library_error ~= "" and library_error or
       (lst.asked ~= "" and (library_loaded and "No titles match." or " ")) or
       (k and k.needs == "unsupported" and "No games to start here.") or
-      (library_loaded and lst.looking and "Looking for " .. model_name(spec()) .. " games. They show here as FES finds them.") or
-      (library_loaded and family().arcade and lst.arcade_needs()) or
-      (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
+      (library_loaded and lst.looking and "Looking for " .. lst.name() .. " games. They show here as FES finds them.") or
+      (library_loaded and (lst.hidden or 0) > 0 and lst.hidden_line()) or
+      (library_loaded and systems.by_core(family()) and lst.arcade_needs()) or
+      (library_loaded and (lst.unread or 0) > 0 and lst.unread_line()) or
+      (library_loaded and lst.bare_core() and "No games yet. Choose a games folder, or turn the computer on and use it as it is.") or
+      (library_loaded and ("No " .. lst.name() .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
     return
   end
   local sub_x = x + math.floor(w * 0.68)
   -- The rows in view and a little either side are read ahead.
   want_rows(scroll + 1 - 10, scroll + visible_games + 10)
+  local show_hidden, last = lst.show_hidden, game_count()
   for n = 1, visible_games do
     local i = scroll + n
-    if i > game_count() then break end
+    if i > last then break end
     local g = games[i]
     if i == game_i then select_bar(x, y, w, ROW_H) else bevel(x, y, w, ROW_H) end
     if not g then
@@ -1437,7 +1590,7 @@ local function games_list()
       text("…", x + 6, y + 1, 8, ink(T.bevel_dark, i == game_i and "highlight" or "raised", true), w - 12, BODY)
     else
       local is_live = live and live.state == "active" and live.game_id == g.id
-      local tag = is_live and "Running" or ((not g.launchable) and "Can't start yet" or "")
+      local tag = is_live and "Running" or show_hidden and g.hidden_why ~= "" and "Hidden" or ((not g.launchable) and "Can't start yet" or "")
       local right = x + w - 6
       if tag ~= "" then
         text(tag, right, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), 0, BODY, "right")
@@ -1473,6 +1626,8 @@ local function confirm_word()
     return (this_machine() and "Change the " or "Choose a ") .. noun
   end
   if focus == "model" then return "" end
+  if focus == "power" then return "Turn on" end
+  if focus == "folders" then return "Games folders" end
   local c = find_control(focus == "game" and "start" or focus)
   if focus == "game" or focus == "start" then
     for _, b in ipairs(left_buttons()) do
@@ -1494,7 +1649,7 @@ local function footer()
     parts[#parts + 1] = {menu == "about" and "B Menu" or "B Close", "menu_back"}
   else
     parts[#parts + 1] = {"Y Menu", "menu"}
-    if #variants() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
+    if #lst.tabs() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
     if focus == "game" and title_count() > visible_games then parts[#parts + 1] = {"X A-Z"} end
     if lst.query ~= "" and play_state() ~= "active" then
       parts[#parts + 1] = {"B Clear search", "clear_search"}
@@ -1552,7 +1707,7 @@ local function menu_panel()
   rect(x + 4, y + 4, w, h, T.label_bar)
   bevel(x, y, w, h)
   rect(x + 2, y + 2, w - 4, 16, T.header_bar)
-  local title = menu == "about" and string.upper(model_name(spec())) or "MENU"
+  local title = menu == "about" and string.upper(lst.name()) or "MENU"
   text(title, x + 8, y + 6, 8, ink(T.highlight, "header_bar"), w - 16, TITLE)
   local yy = y + 24
   if items then
@@ -1629,7 +1784,7 @@ end
 -- What the header and model row show.
 local function head_sig()
   local at = (focus == "model" and not menu) and focus or ""
-  return table.concat({selected_core, at, tostring(overlay), room.width, room.height, #variants()}, "|")
+  return table.concat({selected_core, lst.model_choice[selected_core] or 0, at, tostring(overlay), room.width, room.height, #lst.tabs()}, "|")
 end
 -- What the machine panel shows. A move in the games list leaves it alone
 -- unless the chosen game changes one of these.
@@ -1644,13 +1799,14 @@ local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (not menu and (focus == "start" or focus == "stop" or focus == "resume")) and focus or ""
+  local at = (not menu and (focus == "start" or focus == "power" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
-    selected_core, at, play_state(), run and run.id or "", tostring(this_machine()),
+    selected_core, lst.model_choice[selected_core] or 0, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
-    tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
+    tostring(game ~= nil), game and game.hidden_why or "", lst.hidden or 0, tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
+    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.bare_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
+    room.hint("Y"),
   }, "|")
 end
 local function build(part, sig, fn)
@@ -1772,8 +1928,8 @@ read_window = function(p, seek)
   lst.pages[p] = "reading"
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
-    editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
-  if cart and family().arcade then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
+    editions = true, limit = lst.PAGE, offset = p * lst.PAGE, hidden_on = core, show_hidden = lst.show_hidden}
+  if cart and systems.by_core(family()) then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
   -- The games set up for this model, and the folder games of its systems.
   elseif cart then
     q.platform, q.platforms, q.core_systems = nil, {"fpga", unpack(cart)}, cart
@@ -1792,7 +1948,7 @@ read_window = function(p, seek)
       return
     end
     library_error = ""
-    lst.title_total = page.total or 0
+    lst.title_total, lst.hidden = page.total or 0, page.hidden
     lst.sets = page.arcade_sets
     lst.letters = page.letter_offsets or {}
     if seek then
@@ -1868,6 +2024,34 @@ open_list = function(choice, find)
   rev = rev + 1
   -- selected_core is final here, including for an opening by game.
   firmware_info(true)
+end
+
+-- reread lists the titles again with the cursor on game, or where it is.
+lst.reread = function(game)
+  chosen = game and game.id or ""
+  open_list({at = game_i}, game and {id = game.id})
+end
+lst.toggle_hidden = function()
+  menu = nil
+  lst.show_hidden = not lst.show_hidden
+  store.set("show_hidden", lst.show_hidden)
+  lst.reread(focused())
+end
+-- set_hidden hides game on this model, or lists it again. A hidden game
+-- leaves the list, and the cursor goes to the one after it.
+lst.set_hidden = function(game, on)
+  menu = nil
+  local core = selected_core
+  library.set_hidden(game.id, core, on, function(ok, err)
+    if core ~= selected_core then return end
+    if ok then
+      local next_game = games[game_i + 1] or games[game_i - 1]
+      lst.reread((on and not lst.show_hidden) and next_game or game)
+    else
+      message = err or "That didn't work. Try again."
+    end
+    rev = rev + 1
+  end)
 end
 
 -- run_query reads the list again for the search text. Results open on their
@@ -2032,8 +2216,9 @@ lst.read_scan = function(scan, err)
   if err or not scan then return end
   local core, played = selected_core, lst.cart_systems()
   local looking, files, found = families.scan_of(scan, played)
-  if looking ~= lst.looking or files ~= lst.files then rev = rev + 1 end
-  lst.looking, lst.files = looking, files
+  local unread = (looking or found > 0) and 0 or files
+  if looking ~= lst.looking or files ~= lst.files or unread ~= lst.unread then rev = rev + 1 end
+  lst.looking, lst.files, lst.unread = looking, files, unread
   if not played then return end
   if lst.found_core ~= core then lst.found_core, lst.found = core, looking and 0 or found end
   if found ~= lst.found and library_loaded and (not looking or not lst.has_titles()) then
@@ -2090,8 +2275,12 @@ local function activate(id)
   return true
 end
 local function pointer(id)
-  local core = id:match("^model:(.+)$")
-  if core then return "model", function() choose_core(core) end end
+  local tab = id:match("^model:(.+)$")
+  if tab then
+    return "model", function()
+      for _, t in ipairs(lst.tabs()) do if t.id == tab then return lst.choose_tab(t) end end
+    end
+  end
   local i = tonumber(id:match("^game:(%d+)$") or "")
   if i then
     return "game", function()
@@ -2187,7 +2376,7 @@ end
 -- The left column, top to bottom.
 local function left_ids()
   local out = {}
-  for _, id in ipairs({"stop", "resume", "start"}) do
+  for _, id in ipairs({"stop", "resume", "folders", "power", "start"}) do
     if has_control(id) then out[#out + 1] = id end
   end
   return out
@@ -2210,9 +2399,8 @@ local function menu_input(cmd)
   elseif cmd == "back" then
     if menu == "about" then menu, rev = "items", rev + 1 else close_menu() end
   elseif menu == "items" then
-    local n = #menu_items()
     if cmd == "up" and menu_i > 1 then menu_i, rev = menu_i - 1, rev + 1
-    elseif cmd == "down" and menu_i < n then menu_i, rev = menu_i + 1, rev + 1
+    elseif cmd == "down" and menu_i < #menu_items() then menu_i, rev = menu_i + 1, rev + 1
     elseif cmd == "select" then menu_activate() end
   elseif cmd == "select" then
     menu, rev = "items", rev + 1

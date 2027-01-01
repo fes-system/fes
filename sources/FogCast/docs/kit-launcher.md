@@ -83,7 +83,8 @@ section is listed only when it has rows; Controllers appears while at least one 
   replace or delete a game's file, and remove unused media. Ten wrong PINs
   make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
-  `fes-kit-software` started tenfoot with), FES name, FES ID (`target_id`),
+  `fes-kit-software` started tenfoot with), FES name, Operating system
+  (Linux or FesOS, whichever is running), FES ID (`target_id`),
   Run setup again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit)
   and Factory reset. FES name (A to type one, empty to clear) is saved as
   `tenfoot.json` `kit_name`, at most 24 characters; an unnamed kit is

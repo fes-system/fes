@@ -126,6 +126,8 @@ var promptFamilyNames = map[gfx.PromptFamily]string{
 	gfx.PromptGeneric:     "generic",
 	gfx.PromptXbox:        "xbox",
 	gfx.PromptPlayStation: "playstation",
+	gfx.PromptDualShock4:  "playstation",
+	gfx.PromptDualShock3:  "playstation",
 	gfx.PromptNintendo:    "nintendo",
 }
 
@@ -206,6 +208,10 @@ func promptFamily(family controller.Family) gfx.PromptFamily {
 		return gfx.PromptXbox
 	case controller.FamilyPlayStation:
 		return gfx.PromptPlayStation
+	case controller.FamilyDualShock4:
+		return gfx.PromptDualShock4
+	case controller.FamilyDualShock3:
+		return gfx.PromptDualShock3
 	case controller.FamilyNintendo:
 		return gfx.PromptNintendo
 	default:

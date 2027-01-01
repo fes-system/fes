@@ -165,3 +165,29 @@ func TestCoreOptionsGameInfoShortcut(t *testing.T) {
 		t.Fatal("shortcut opened for a release with no options")
 	}
 }
+
+// A port's settings come from its own menu, never from its catalog record.
+func TestCorePageOpensLocallyDiscoveredSettings(t *testing.T) {
+	app := pairedKitSettingsApp(t)
+	var targets []coreoptions.Target
+	app.SetCoreOptions(func() []coreoptions.Target { return targets })
+	app.mu.Lock()
+	has := app.coreHasSettingsLocked()
+	app.mu.Unlock()
+	port := coreOptionTargets()[0]
+	port.CoreID, port.CoreName, port.GameID, port.Title = "mister.pce", "PC Engine", "demo", "Demo Game"
+	if has(port.CoreID) {
+		t.Fatal("settings offered before the port's menu is known")
+	}
+	targets = append(coreOptionTargets(), port)
+	if !has(port.CoreID) || has("no.such") {
+		t.Fatal("wrong cores offer settings")
+	}
+	app.mu.Lock()
+	app.openCoreSettingsLocked(port.CoreID, port.GameID, port.Title)
+	app.mu.Unlock()
+	if s := app.Snapshot().Settings; !s.Open || s.Section != settingsSectionCoreOptions ||
+		settingsRowByID(t, app, coreOptionCoreRow).Value != "PC Engine" || settingsRowByID(t, app, coreOptionTitleRow).Value != "Demo Game" {
+		t.Fatalf("not the port's settings: %+v", s)
+	}
+}

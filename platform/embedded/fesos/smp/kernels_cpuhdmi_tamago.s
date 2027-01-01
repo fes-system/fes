@@ -4322,6 +4322,19 @@ TEXT ·cpuHdmiCompositeFullFrameEntry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	R0, ret+0(FP)
 	RET
 
+TEXT ·cpuHdmiCopyEntry(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$·kernelCpuHdmiCopy(SB), R0
+	MOVD	R0, ret+0(FP)
+	RET
+
+// kernelCpuHdmiCopy(a *CpuHdmiCopyArgs) -> words copied
+// Offsets: 0x00 Dst, 0x08 Src, 0x10 Words.
+TEXT ·kernelCpuHdmiCopy(SB),NOSPLIT|NOFRAME,$0
+	MOVD	0x08(R0), R1
+	MOVD	0x10(R0), R2
+	MOVD	0x00(R0), R0
+	B	·kernelCopyWords(SB)
+
 // kernelCpuHdmiCompositeFullFrame(a *CpuHdmiCompositeFullFrameArgs)
 // Offsets: 0x00 Src, 0x08 Overlay, 0x10 Dst, 0x18 SrcStrideWords,
 //          0x20 OverlayStrideWords, 0x28 DstStrideWords, 0x30 RowMask,

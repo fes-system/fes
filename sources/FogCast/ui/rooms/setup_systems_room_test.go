@@ -194,10 +194,10 @@ func TestSetupSystemsRoomTicksTheSystemsOfTheGamesFound(t *testing.T) {
 	}
 	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "12 games found") })
 	text := frameText(f)
-	// NES is ticked with its starter game; the C64 has games but needs its
-	// owner's ROMs, so it is listed with its count and left unticked; the
-	// Atari ST has no games, so it is not ticked either.
-	for _, want := range []string{"You have NES games", "5 games found", "Install 1 + 1"} {
+	// NES is ticked with its starter game, and the C64 too: it has games,
+	// though it needs its owner's ROMs (often in the BIOS folder beside
+	// them). The Atari ST has no games, so it is not ticked.
+	for _, want := range []string{"NES", "5 games found", "Needs your ROM files", "Install 2 + 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen lacks %q:\n%s", want, text)
 		}
@@ -209,11 +209,12 @@ func TestSetupSystemsRoomTicksTheSystemsOfTheGamesFound(t *testing.T) {
 	stepUntil(t, inst, func(Frame) bool {
 		svc.mu.Lock()
 		defer svc.mu.Unlock()
-		return len(svc.installed) == 1 && len(svc.starter) == 1
+		return len(svc.installed) == 2 && len(svc.starter) == 1
 	})
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if svc.installed[0] != "core:official:mister.nes" {
+	slices.Sort(svc.installed)
+	if !slices.Equal(svc.installed, []string{"core:official:fes.c64", "core:official:mister.nes"}) {
 		t.Fatalf("installed %v", svc.installed)
 	}
 }
@@ -349,5 +350,27 @@ func TestSetupSystemsRoomC64NotebookWithROMOnKit(t *testing.T) {
 	text := frameText(frame)
 	if !strings.Contains(text, "Install 1") || strings.Contains(text, "Needs your ROM files") {
 		t.Fatalf("frame:\n%s", text)
+	}
+}
+
+// A scan can start after the page opened with none running: the page keeps
+// looking, so the systems of the games it then finds are ticked.
+func TestSetupSystemsRoomFollowsAScanThatStartsLater(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
+		{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+	}}}
+	folders := &fakeFolderServices{scan: hostclient.LibraryScanStatus{Generation: 1}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: folders, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 2") })
+	folders.mu.Lock()
+	folders.scan = hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: "done", Games: 3}}}
+	folders.mu.Unlock()
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "3 games found") })
+	if text := frameText(f); !strings.Contains(text, "Install 1") {
+		t.Fatalf("the ticks did not follow the games found:\n%s", text)
 	}
 }

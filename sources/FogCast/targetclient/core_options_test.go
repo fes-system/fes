@@ -62,3 +62,34 @@ func TestCoreOptionsClientRequiresLeaseAndValidSettings(t *testing.T) {
 		t.Fatalf("invalid settings should fail, got %v", err)
 	}
 }
+
+func TestSavedCoreOptionsGiveTheKitBack(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/kit/claim":
+			_ = json.NewEncoder(w).Encode(kitlease.Grant{Token: "grant", Status: kitlease.Status{State: "held", Generation: "lease-generation", Owner: "test", Purpose: "test", ExpiresInMS: 60000, ExpiresAt: time.Now().Add(time.Minute)}})
+		case "/v1/kit/release":
+			_ = json.NewEncoder(w).Encode(kitlease.Status{State: "free"})
+		default:
+			if change := r.URL.Path == "/v1/library/core/options"; change != (r.Header.Get(targetclient.KitLeaseHeader) == "grant") {
+				t.Errorf("%s lease %q", r.URL.Path, r.Header.Get(targetclient.KitLeaseHeader))
+			}
+			_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: []protocol.CoreOption{}})
+		}
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	lease := targetclient.NewKitLease(base, "bearer", server.Client(), "test", "test")
+	defer lease.Close(context.Background())
+	client := targetclient.NewClient(base, "bearer", server.Client()).WithKitLease(lease)
+	for _, set := range []*protocol.CoreOptionChange{nil, {ID: 70, Value: 1}} {
+		if _, err := client.SavedCoreOptions(context.Background(), protocol.SavedCoreOptionsRequest{CoreID: "mister.pce", Set: set}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(paths, " "); got != "/v1/library/core/options/inspect /v1/kit/claim /v1/library/core/options /v1/kit/release" {
+		t.Fatalf("calls: %s", got)
+	}
+}

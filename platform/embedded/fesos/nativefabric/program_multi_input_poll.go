@@ -281,7 +281,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 
 	kbDrained := false
-	for n := 0; n < 8; n++ {
+	for n := 0; n < 16; n++ {
 		if gameplay && p.returnRequested {
 			break
 		}
@@ -463,7 +463,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	usedQueuedPads := false
 	pollNow := time.Now()
 	var liveBuf [usbhub.MaxGamepadDevices]usbhub.GamepadPadState
-	for n := 0; n < 8; n++ {
+	for n := 0; n < 16; n++ {
 		if gameplay && p.returnRequested {
 			break
 		}

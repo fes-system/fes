@@ -104,8 +104,8 @@ type Snapshot struct {
 	Mice        int
 	Affinity    InputKind
 	AffinityID  int
-	// Prompts draws gamepad hints with the affinity pad's glyphs. Nil
-	// keeps button words.
+	// Prompts draws pad button words as the glyphs of the pad in use, or of
+	// the last one used. Nil, before any pad, keeps the words.
 	Prompts     PadPrompts
 	FocusDetail shared.FocusDetail
 	// DetailPlay is the focused title's classified play destination: the

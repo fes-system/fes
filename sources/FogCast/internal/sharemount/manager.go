@@ -357,3 +357,16 @@ func (m *Manager) unmountAll() {
 	}
 	wait.Wait()
 }
+
+// Account is the remembered share id's server and account, password
+// included, so FES can open another share of that server the same way.
+func (m *Manager) Account(id string) (Share, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.saved {
+		if s.ID == id {
+			return s.share(), true
+		}
+	}
+	return Share{}, false
+}

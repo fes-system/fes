@@ -1057,3 +1057,41 @@ func TestTransportIdleIntervalOverridesAndCommandRestore(t *testing.T) {
 		t.Fatalf("evPipe interval after draining event = %v, want %v", got, evIdleInterval)
 	}
 }
+
+func TestServiceDrainsHighRateACLBacklog(t *testing.T) {
+	bus := newMockBTBus(0x0bda, 0xa728, 0x0b)
+	tr, err := Open(bus, bus.dev)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	const want = 20
+	push := func(n int) {
+		for i := range n {
+			// HCI ACL header: handle=0x0001, pb=2, len=2; payload: [0xaa, byte(i)]
+			pkt := []byte{0x01, 0x20, 0x02, 0x00, 0xaa, byte(i)}
+			bus.aclInPipe.pushIn(pkt)
+		}
+	}
+
+	push(want)
+	got := 0
+	if err := tr.ServiceACLOnly(func(handle uint16, pb uint8, payload []byte) {
+		got++
+	}); err != nil {
+		t.Fatalf("ServiceACLOnly: %v", err)
+	}
+	if got != want {
+		t.Fatalf("ServiceACLOnly drained %d ACL packets, want %d", got, want)
+	}
+
+	push(want)
+	got = 0
+	if err := tr.Service(nil, func(handle uint16, pb uint8, payload []byte) {
+		got++
+	}); err != nil {
+		t.Fatalf("Service: %v", err)
+	}
+	if got != want {
+		t.Fatalf("Service drained %d ACL packets, want %d", got, want)
+	}
+}

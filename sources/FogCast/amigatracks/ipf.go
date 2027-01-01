@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"slices"
 )
 
 // The format of an IPF file is in "IPF Documentation" by Jean Louis-Guerin,
@@ -19,6 +20,7 @@ const (
 
 	encoderCAPS, encoderSPS = 1, 2
 	platformAmiga           = 1
+	platformAtariST         = 2
 
 	densityNoise        = 1
 	densityCopylock     = 3
@@ -47,28 +49,50 @@ type ipfTrack struct {
 	cylinder, side, density, start, cells, blocks uint32
 }
 
-// FromIPF makes the image of an IPF file.
+// FromIPF makes the image of an Amiga disk in an IPF file.
 func FromIPF(file []byte) ([]byte, error) {
+	platforms, tracks, err := readIPF(file)
+	if err != nil {
+		return nil, err
+	}
+	if platforms != nil && !slices.Contains(platforms, platformAmiga) {
+		return nil, ErrNotAmiga
+	}
+	image := make([]byte, ImageBytes)
+	for n, t := range tracks {
+		if t == nil {
+			noise := noiseTrack()
+			t = &noise
+		}
+		if err := t.put(image[n*slotBytes : (n+1)*slotBytes]); err != nil {
+			return nil, fmt.Errorf("IPF track %d.%d: %w", n/2, n%2, err)
+		}
+	}
+	return image, nil
+}
+
+// readIPF reads the computers that an IPF file names, none for an old file, and
+// the tracks it has, by cylinder*2+side.
+func readIPF(file []byte) (platforms []uint32, tracks []*track, err error) {
 	if len(file) > MaxIPFBytes || !IsIPF(file) {
-		return nil, errors.New("not an IPF file")
+		return nil, nil, errors.New("not an IPF file")
 	}
 	var encoder uint32
 	headers := map[uint32]ipfTrack{}
-	image := make([]byte, ImageBytes)
-	var have [Tracks]bool
+	tracks = make([]*track, Tracks)
 	for at := 0; at < len(file); {
 		if len(file)-at < 12 {
-			return nil, errors.New("IPF file is cut short")
+			return nil, nil, errors.New("IPF file is cut short")
 		}
 		kind, size := string(file[at:at+4]), int(binary.BigEndian.Uint32(file[at+4:]))
 		if size < 12 || size > len(file)-at {
-			return nil, errors.New("IPF file is cut short")
+			return nil, nil, errors.New("IPF file is cut short")
 		}
 		record := file[at : at+size]
 		sum := crc32.ChecksumIEEE(record[:8])
 		sum = crc32.Update(sum, crc32.IEEETable, []byte{0, 0, 0, 0})
 		if crc32.Update(sum, crc32.IEEETable, record[12:]) != binary.BigEndian.Uint32(record[8:]) {
-			return nil, fmt.Errorf("IPF file is damaged: checksum of %q at %d", kind, at)
+			return nil, nil, fmt.Errorf("IPF file is damaged: checksum of %q at %d", kind, at)
 		}
 		body := record[12:]
 		field := func(n int) uint32 { return binary.BigEndian.Uint32(body[4*n:]) }
@@ -76,71 +100,58 @@ func FromIPF(file []byte) ([]byte, error) {
 		switch kind {
 		case "INFO":
 			if len(body) < 84 {
-				return nil, errors.New("IPF INFO record is too short")
+				return nil, nil, errors.New("IPF INFO record is too short")
 			}
 			encoder = field(1)
 			if field(0) != 1 || encoder != encoderCAPS && encoder != encoderSPS {
-				return nil, errors.New("IPF file has an unknown encoder")
+				return nil, nil, errors.New("IPF file has an unknown encoder")
 			}
-			amiga, known := false, false
 			for n := 12; n < 16; n++ {
-				amiga = amiga || field(n) == platformAmiga
-				known = known || field(n) != 0
-			}
-			if known && !amiga {
-				return nil, ErrNotAmiga
+				if field(n) != 0 {
+					platforms = append(platforms, field(n))
+				}
 			}
 		case "IMGE":
 			if len(body) < 68 {
-				return nil, errors.New("IPF IMGE record is too short")
+				return nil, nil, errors.New("IPF IMGE record is too short")
 			}
 			headers[field(13)] = ipfTrack{cylinder: field(0), side: field(1), density: field(2),
 				start: field(6), cells: field(9), blocks: field(10)}
 		case "DATA":
 			if len(body) < 16 {
-				return nil, errors.New("IPF DATA record is too short")
+				return nil, nil, errors.New("IPF DATA record is too short")
 			}
 			length, sum, key := int(field(0)), field(2), field(3)
 			if length > len(file)-at {
-				return nil, errors.New("IPF file is cut short")
+				return nil, nil, errors.New("IPF file is cut short")
 			}
 			extra := file[at : at+length]
 			at += length
 			if length != 0 && crc32.ChecksumIEEE(extra) != sum {
-				return nil, fmt.Errorf("IPF file is damaged: checksum of data %d", key)
+				return nil, nil, fmt.Errorf("IPF file is damaged: checksum of data %d", key)
 			}
 			h, ok := headers[key]
 			if !ok || encoder == 0 {
-				return nil, fmt.Errorf("IPF data %d belongs to no track", key)
+				return nil, nil, fmt.Errorf("IPF data %d belongs to no track", key)
 			}
 			if h.side > 1 || h.cylinder >= Tracks/2 {
 				continue // further than the head goes
 			}
 			n := h.cylinder*2 + h.side
-			if have[n] {
-				return nil, fmt.Errorf("IPF file has track %d.%d twice", h.cylinder, h.side)
+			if tracks[n] != nil {
+				return nil, nil, fmt.Errorf("IPF file has track %d.%d twice", h.cylinder, h.side)
 			}
 			t, err := h.render(encoder, extra)
-			if err == nil {
-				err = t.put(image[n*slotBytes : (n+1)*slotBytes])
-			}
 			if err != nil {
-				return nil, fmt.Errorf("IPF track %d.%d: %w", h.cylinder, h.side, err)
+				return nil, nil, fmt.Errorf("IPF track %d.%d: %w", h.cylinder, h.side, err)
 			}
-			have[n] = true
+			tracks[n] = &t
 		}
 	}
 	if len(headers) == 0 {
-		return nil, errors.New("IPF file has no tracks")
+		return nil, nil, errors.New("IPF file has no tracks")
 	}
-	for n := range have {
-		if !have[n] {
-			if err := noiseTrack().put(image[n*slotBytes : (n+1)*slotBytes]); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return image, nil
+	return platforms, tracks, nil
 }
 
 // builder writes cells one after another.

@@ -25,6 +25,10 @@ type GamesPlaceServices interface {
 	BrowseGamesFolder(ctx context.Context, path string) (hostclient.GamesFolderListing, error)
 	GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error)
 	AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error)
+	SharedBIOSFolders(ctx context.Context, offers bool) (hostclient.BIOSFolders, error)
+	ChooseBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error)
+	ForgetBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error)
+	UseBIOSShare(ctx context.Context, from, share string) (hostclient.NetworkShare, error)
 }
 
 var errNoGamesPlaces = errors.New("network shares and USB drives are not available in this launcher")
@@ -49,6 +53,10 @@ func (r *Instance) installGamesPlacesAPI(t *lua.LTable) {
 		"browse":         r.libraryBrowse,
 		"places":         r.libraryPlaces,
 		"add_place":      r.libraryAddPlace,
+		"bios":           r.libraryBIOS,
+		"choose_bios":    r.libraryChooseBIOS,
+		"forget_bios":    r.libraryForgetBIOS,
+		"use_bios_share": r.libraryUseBIOSShare,
 	})
 }
 
@@ -250,4 +258,64 @@ func rawString(t *lua.LTable, key string) string {
 		return string(v)
 	}
 	return ""
+}
+
+// library.bios({offers = true}, function(result, err) end): {folders =
+// {{path, chosen, state}}, offers = {{from, server, share}}}, the shared BIOS
+// folders FES reads. With offers it also asks the open shares' servers for a
+// share named BIOS.
+func (r *Instance) libraryBIOS(L *lua.LState) int {
+	opts := L.OptTable(1, L.NewTable())
+	cb := L.CheckFunction(2)
+	offers := lua.LVAsBool(opts.RawGetString("offers"))
+	r.gamesPlaceCall("library.bios", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.SharedBIOSFolders(ctx, offers)
+	})
+	return 0
+}
+
+// library.choose_bios(path, function(result, err) end) keeps a folder as a
+// BIOS folder; result is library.bios's.
+func (r *Instance) libraryChooseBIOS(L *lua.LState) int {
+	path := L.CheckString(1)
+	cb := L.CheckFunction(2)
+	if !r.gamesPlaceWriteAllowed() {
+		r.deliver(asyncResult{api: "library.choose_bios", cb: cb, err: errGamesPlaceWriteDenied})
+		return 0
+	}
+	r.gamesPlaceCall("library.choose_bios", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.ChooseBIOSFolder(ctx, path)
+	})
+	return 0
+}
+
+// library.forget_bios(path, function(result, err) end) drops a BIOS folder
+// the player picked.
+func (r *Instance) libraryForgetBIOS(L *lua.LState) int {
+	path := L.CheckString(1)
+	cb := L.CheckFunction(2)
+	if !r.gamesPlaceWriteAllowed() {
+		r.deliver(asyncResult{api: "library.forget_bios", cb: cb, err: errGamesPlaceWriteDenied})
+		return 0
+	}
+	r.gamesPlaceCall("library.forget_bios", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.ForgetBIOSFolder(ctx, path)
+	})
+	return 0
+}
+
+// library.use_bios_share({from, share}, function(share, err) end) opens a
+// share named BIOS with the account of the open share from.
+func (r *Instance) libraryUseBIOSShare(L *lua.LState) int {
+	opts := L.CheckTable(1)
+	cb := L.CheckFunction(2)
+	if !r.gamesPlaceWriteAllowed() {
+		r.deliver(asyncResult{api: "library.use_bios_share", cb: cb, err: errGamesPlaceWriteDenied})
+		return 0
+	}
+	from, share := optString(opts, "from"), optString(opts, "share")
+	r.gamesPlaceCall("library.use_bios_share", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.UseBIOSShare(ctx, from, share)
+	})
+	return 0
 }

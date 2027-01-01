@@ -475,3 +475,111 @@ func TestRemoveScannedGameAllowsHashOnNonModel3(t *testing.T) {
 		t.Fatalf("expected file removed, stat err = %v", err)
 	}
 }
+
+// A MAME collection is an arcade folder, and holds the Model 3 sets among
+// its other zips: they are Model 3 games there, and the rest stay as they are.
+func TestArcadeFolderListsModel3Sets(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"mame/scud.zip", "mame/dirtdvls.zip", "timeplt.zip", "unknown.zip"} {
+		writeArcadeZip(t, filepath.Join(dir, name), zipMember{"rom", []byte(name)})
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vf3.zip"), []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "arcade", System: protocol.ArcadePlatform, Path: dir}
+	for range 2 { // The second scan reuses what the first one read.
+		report, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root})
+		if err != nil || report.Roots[0].Missing != 0 {
+			t.Fatalf("Scan = %+v, %v", report, err)
+		}
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Game{}
+	for _, game := range games {
+		got[game.RelativePath] = game
+	}
+	if len(got) != 3 || got["mame/scud.zip"].System != protocol.Model3Platform || got["mame/scud.zip"].State != SourceStateAvailable ||
+		got["vf3.zip"].System != protocol.Model3Platform || got["vf3.zip"].State != SourceStateInvalid ||
+		got["timeplt.zip"].System != protocol.ArcadePlatform {
+		t.Fatalf("games = %+v", got)
+	}
+	page, err := store.QueryGames(ctx, Query{Platforms: []protocol.System{protocol.Model3Platform}, Limit: 10})
+	if err != nil || len(page.Games) != 2 {
+		t.Fatalf("Model 3 games = %+v, %v", page.Games, err)
+	}
+	platforms, err := store.Platforms(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[protocol.System]int{}
+	for _, platform := range platforms {
+		counts[platform.ID] = platform.GameCount
+		if !platform.Online {
+			t.Errorf("%s is offline", platform.ID)
+		}
+	}
+	if counts[protocol.Model3Platform] != 2 || counts[protocol.ArcadePlatform] != 1 {
+		t.Fatalf("platforms = %+v", platforms)
+	}
+	if err := store.RemoveScannedGame(ctx, got["mame/scud.zip"].ID, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mame/scud.zip")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("scud.zip after its removal: %v", err)
+	}
+}
+
+// It needs a real collection, and is skipped without one.
+func TestArcadeFolderListsRealModel3Clones(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	if _, err := os.Stat(filepath.Join(romDir, "vf3.zip")); err != nil {
+		t.Skipf("real ROM vf3.zip absent: %v", err)
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	arcade := Root{ID: "arcade", System: protocol.ArcadePlatform, Path: romDir}
+	scan := func() map[string]Game {
+		if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{arcade}); err != nil {
+			t.Fatal(err)
+		}
+		games, err := store.Games(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := map[string]Game{}
+		for _, game := range games {
+			if game.System == protocol.Model3Platform {
+				listed[game.RelativePath] = game
+			}
+		}
+		return listed
+	}
+	first := scan()
+	for _, name := range []string{"vf3.zip", "vf3.zip#vf3tb", "scud.zip", "daytona2.zip"} {
+		game, ok := first[name]
+		if !ok || game.State != SourceStateAvailable {
+			t.Fatalf("%s = %+v (listed %v)", name, game, ok)
+		}
+	}
+	if again := scan(); len(again) != len(first) {
+		t.Fatalf("second scan lists %d Model 3 games, the first %d", len(again), len(first))
+	}
+	if err := store.RemoveScannedGame(ctx, first["vf3.zip"].ID, arcade); !errors.Is(err, ErrScannedGameShared) {
+		t.Fatalf("remove a merged set = %v, want ErrScannedGameShared", err)
+	}
+	t.Logf("%d Model 3 games", len(first))
+}
+
+// A zip is one system's game: no Model 3 set is also a built-in arcade game.
+func TestModel3SetsAreNoBuiltinArcadeGames(t *testing.T) {
+	for name := range builtinArcadeGames() {
+		if model3.LookupSet(name) != nil || model3.HasMergedClones(name) {
+			t.Errorf("%s is an arcade game and a Model 3 set", name)
+		}
+	}
+}

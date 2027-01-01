@@ -98,7 +98,7 @@ func TestHardwareRoomCanReturnDuringPlayWithoutRelaunch(t *testing.T) {
 	original := app.room
 	beforeResumes := luaGlobalNumber(app, "resume_count")
 	app.mu.Unlock()
-	if !strings.Contains(app.Snapshot().HeaderHint(), "hardware room") {
+	if !strings.Contains(app.Snapshot().HeaderHint(), "menu") {
 		t.Fatalf("missing visible route: %q", app.Snapshot().HeaderHint())
 	}
 	app.HandleCommand(CmdHome, time.Now())

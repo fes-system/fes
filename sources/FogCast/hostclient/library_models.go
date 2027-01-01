@@ -72,6 +72,9 @@ type Game struct {
 	// and fail_closed are not Ready. Codes match meshplace.Outcome.
 	// They are not sofa copy.
 	Placement string `json:"placement,omitempty"`
+	// HiddenWhy says why the game doesn't work on the core a window asked
+	// about with HiddenOn; "" for a game that may work.
+	HiddenWhy string `json:"hidden_why,omitempty"`
 	// CoreEntryKind is set locally by a filtered query, not read from a row.
 	CoreEntryKind string `json:"-"`
 }
@@ -564,6 +567,10 @@ type GameWindowQuery struct {
 	Grouped       bool
 	// ByGame groups one row per game across systems (grouped=game).
 	ByGame bool
+	// HiddenOn is a core ID: the games that don't work on it are left out,
+	// or with ShowHidden listed with HiddenWhy.
+	HiddenOn   string
+	ShowHidden bool
 }
 
 // GameWindowPage is one GET /api/v1/games/window response.
@@ -573,6 +580,9 @@ type GameWindowPage struct {
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
 	ArcadeSets    []ArcadeSet    `json:"arcade_sets,omitempty"`
+	// Hidden counts the games that don't work on HiddenOn's core. It is nil
+	// from a host that can't hide games, such as FesOS.
+	Hidden *int `json:"hidden,omitempty"`
 }
 
 // ArcadeSet is a game the host knows by its MAME zip alone.

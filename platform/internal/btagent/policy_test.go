@@ -1,6 +1,7 @@
 package btagent
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,6 +82,12 @@ func TestIsKeyboardOrMouseAndKind(t *testing.T) {
 		{"phone with keyboard minor bits", devInfo{Class: 0x240}, false, ""},
 		{"computer", devInfo{Class: 0x100}, false, ""},
 		{"unclassified hid", devInfo{UUIDs: []string{hidUUID}}, false, ""},
+		{"low-energy mouse without appearance", devInfo{Name: "BT5.0 Mouse", UUIDs: []string{hogUUID}}, true, "Mouse"},
+		{"low-energy keyboard, generic appearance", devInfo{Name: "Mini Keyboard", Appearance: appearanceHID, UUIDs: []string{hogUUID}}, true, "Keyboard"},
+		{"low-energy input without a telling name", devInfo{Name: "MX Anywhere", UUIDs: []string{strings.ToUpper(hogUUID)}}, true, "Input device"},
+		{"generic appearance without the hid service", devInfo{Appearance: appearanceHID}, false, ""},
+		{"phone appearance with the hid service", devInfo{Appearance: 0x0040, UUIDs: []string{hogUUID}}, false, ""},
+		{"computer class with the hid service", devInfo{Class: 0x100, UUIDs: []string{hogUUID}}, false, ""},
 	}
 	for _, tc := range cases {
 		if got := isInputDevice(tc.dev); got != tc.input {

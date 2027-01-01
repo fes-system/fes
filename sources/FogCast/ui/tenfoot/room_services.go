@@ -91,6 +91,8 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       !q.Editions,
 		ByGame:        q.ByGame,
+		HiddenOn:      q.HiddenOn,
+		ShowHidden:    q.ShowHidden,
 	})
 	if err != nil {
 		return rooms.GameWindowPage{}, err
@@ -101,6 +103,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
 		ArcadeSets:    page.ArcadeSets,
+		Hidden:        page.Hidden,
 	}, nil
 }
 
@@ -119,6 +122,13 @@ func (s roomServices) SetFavorite(ctx context.Context, gameID string, favorite b
 		return errNoHostClient
 	}
 	return s.client.SetFavorite(ctx, gameID, favorite)
+}
+
+func (s roomServices) SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error {
+	if !s.connected() {
+		return errNoHostClient
+	}
+	return s.client.SetHidden(ctx, gameID, coreID, hidden)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
@@ -319,4 +329,32 @@ func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclien
 		return hostclient.GamesPlaces{}, errNoHostClient
 	}
 	return s.client.AddGamesPlace(ctx, path)
+}
+
+func (s roomServices) SharedBIOSFolders(ctx context.Context, offers bool) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.SharedBIOSFolders(ctx, offers)
+}
+
+func (s roomServices) ChooseBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ChooseBIOSFolder(ctx, path)
+}
+
+func (s roomServices) ForgetBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ForgetBIOSFolder(ctx, path)
+}
+
+func (s roomServices) UseBIOSShare(ctx context.Context, from, share string) (hostclient.NetworkShare, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShare{}, errNoHostClient
+	}
+	return s.client.UseBIOSShare(ctx, from, share)
 }
