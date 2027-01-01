@@ -121,8 +121,8 @@ module fes_sh7091_bus #(
     // A packet can be offered during board reset. Isolate that
     // combinational decision from both the reset-qualified push and
     // the CPU acknowledgment. Abort still lets an older packet drain.
-    (* keep = "true" *) wire packet_selected =
-        state == IDLE && cpu_nonlocal_valid && packet_grant && ta_sq;
+    (* keep = "true" *) wire packet_slot = state == IDLE && packet_grant && ta_sq;
+    wire packet_selected = packet_slot && cpu_nonlocal_valid;
     wire commit_packet = packet_selected && !bus_reset;
 `ifdef VERILATOR
     always @(posedge clk) begin
@@ -134,11 +134,10 @@ module fes_sh7091_bus #(
     // Early reads bypass SEND. Use the held request to qualify the
     // grant here, without feeding an early request back through the
     // bridge and into the CPU. The bus FSM keeps the complete grant.
-    // Both acknowledgment ports are killed on the same reset or
-    // abort edge, including the case of an already posted write.
-    (* keep = "true" *) wire accept_cpu =
-        (mem_early && !cpu_line_store) || packet_selected || (state == SEND && !dma_owner && mem_send_ready);
-    assign cpu_ready = !reset && !abort && accept_cpu;
+    // Resolve arbitration and reset in parallel with the processor offer.
+    // The packet arm may acknowledge only an actual nonlocal request.
+    (* keep = "true" *) wire packet_ready = packet_slot && !reset && !abort;
+    assign cpu_ready = cpu_dcache_ready || (packet_ready && cpu_nonlocal_valid);
     // The D-cache cannot own a posted TA packet. Route the read
     // reservation and the SEND handshake to it without waiting for
     // arbitration of a new packet. The shared bus keeps the full grant.
@@ -149,8 +148,8 @@ module fes_sh7091_bus #(
         assert (mem_ready==mem_send_ready);
 `endif
     // Only accepted writes use this grant, including posted queue words.
-    assign cpu_store_ready = !reset && !abort &&
-        (packet_selected || (state == SEND && !dma_owner && mem_post_ready));
+    assign cpu_store_ready = (packet_ready && cpu_nonlocal_valid) ||
+        (!reset && !abort && state == SEND && !dma_owner && mem_post_ready);
 `ifdef VERILATOR
     always @(posedge clk) begin
         assert (packet_grant == (!burst_priority && (!dma_eligible || last_dma)));
