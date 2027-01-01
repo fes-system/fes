@@ -231,6 +231,39 @@ func TestWorkerFrameOverlayAndCrop(t *testing.T) {
 	}
 }
 
+// A Mega-CD disc with the 32X boot ROMs holds the core in reset while it is
+// sent. The capture then clears its trailers and counts from 1 again.
+func TestWorkerFollowsACaptureRestart(t *testing.T) {
+	for _, mode := range []PresentMode{ModeFrame, ModeStripe} {
+		fb := newFakeWorkerBackend(t)
+		w := NewWorker(nil, fb)
+		cfg := DefaultConfig()
+		cfg.Mode = mode
+		if err := w.Start(context.Background(), cfg); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		show := func(slot int, seq uint32) {
+			t.Helper()
+			fb.publishCapturedFrame(slot, seq, 320, 224, CaptureMagicBGRX, 0x00102030)
+			waitUntil(t, time.Second, func() bool {
+				return w.Status().LastSourceSequence == seq
+			}, fmt.Sprintf("frame %d shown", seq))
+		}
+		for seq := uint32(4194); seq <= 4196; seq++ {
+			show(int(seq%3), seq)
+		}
+		for slot := range fb.capTrailers {
+			fb.capTrailers[slot][trailerSeqWord].Store(0)
+		}
+		for seq := uint32(1); seq <= 4; seq++ {
+			show(int((seq-1)%3), seq)
+		}
+		if err := w.Stop(context.Background()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	}
+}
+
 func TestWorkerCropUnsupportedStripeAndFormats(t *testing.T) {
 	fb := newFakeWorkerBackend(t)
 	fb.cropUnsupported = true
