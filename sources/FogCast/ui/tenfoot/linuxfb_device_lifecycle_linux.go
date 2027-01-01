@@ -355,6 +355,10 @@ func releasePortLocked(app *App, in *nativeInput) []remoteinput.Event {
 		// The port was this pad's alone, so everything held on it comes up.
 		player := uint8(in.player)
 		for _, event := range in.padHeld {
+			if app.amigaMouseShoulderLocked(event) {
+				// forgetPadLocked releases the mouse source for this port.
+				continue
+			}
 			// A held stick goes back to rest; a held button comes up.
 			if event.Kind != remoteinput.KindAxis {
 				event.Action = remoteinput.ActionRelease

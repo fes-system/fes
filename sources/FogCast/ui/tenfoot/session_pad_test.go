@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
@@ -156,5 +158,69 @@ func TestKitSelectRetriesControlsAfterALostAnswer(t *testing.T) {
 	waitFor(t, app, "controls after the retry", func(s Snapshot) bool { return s.Session.ControlsOpen })
 	if opens.Load() != 2 || len(feed.snapshot()) != sent {
 		t.Fatalf("asked %d times; the machine got %+v", opens.Load(), feed.snapshot()[sent:])
+	}
+}
+
+func TestAmigaPadShouldersShareMouseState(t *testing.T) {
+	a, feed, _, _ := kitSelectFixture(t, 0)
+	a.mu.Lock()
+	a.session.CoreMouse = true
+	a.session.CorePackage.CoreID = "fes.amiga-600"
+	ownedLocalKeyboardForTest(a)
+	a.mu.Unlock()
+	now := time.Now()
+	press := func(c remoteinput.Code, down bool) { a.HandleLocalPad(padButton(c, down), now) }
+	press(remoteinput.ButtonL, true)
+	press(remoteinput.ButtonR, true)
+	press(remoteinput.ButtonL, false)
+	a.HandlePlayMouseButton(4, 1, true)
+	press(remoteinput.ButtonR, false)
+	press(remoteinput.ButtonR, true)
+	a.mu.Lock()
+	a.forgetPadLocked(0, now)
+	a.mu.Unlock()
+	a.HandlePlayMouseButton(4, 1, false)
+	a.mu.Lock()
+	tail := a.playHIDTail
+	a.mu.Unlock()
+	select {
+	case <-tail:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("mouse reports did not drain")
+	}
+	got := feed.snapshot()
+	want := []uint8{1, 3, 2, 3, 1, 3, 1, 0}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected input: %+v", got)
+	}
+	for i, mask := range want {
+		if got[i] != remoteinput.MouseEvent(0, 0, mask) {
+			t.Fatalf("mouse report %d = %+v, want buttons %d", i, got[i], mask)
+		}
+	}
+}
+
+func TestAmigaPadShouldersStayScoped(t *testing.T) {
+	a, feed, _, _ := kitSelectFixture(t, 0)
+	now := time.Now()
+	a.session.CorePackage.CoreID = "fes.amiga-600"
+	left := padButton(remoteinput.ButtonL, true)
+	a.HandleLocalPad(left, now) // No mouse interface.
+	a.session.CoreMouse = true
+	p2 := left
+	p2.Player = 1
+	a.HandleLocalPad(p2, now)
+	fire := padButton(remoteinput.ButtonA, true)
+	a.HandleLocalPad(fire, now)
+	a.session.CorePackage.CoreID = "fes.pc386"
+	right := padButton(remoteinput.ButtonR, true)
+	a.HandleLocalPad(right, now)
+	a.session.CorePackage.CoreID = "fes.amiga"
+	a.roomDuringPlay = true
+	if a.HandleLocalPad(right, now) {
+		t.Fatal("launcher lost its shoulder control")
+	}
+	if got := feed.snapshot(); !slices.Equal(got, []remoteinput.Event{left, p2, fire, right}) {
+		t.Fatalf("guest pad input %+v", got)
 	}
 }

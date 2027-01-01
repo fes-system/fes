@@ -255,7 +255,25 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 		// Start remains chord-only on the kit, never the menu's Quit.
 		return e.Code == remoteinput.ButtonStart, nil
 	}
+	if a.amigaMouseShoulderLocked(e) {
+		mask := uint8(1)
+		if e.Code == remoteinput.ButtonR {
+			mask = 2
+		}
+		a.playMouseButtonLocked(padMouseSource, mask, down)
+		return true, nil
+	}
 	return true, []remoteinput.Event{e}
+}
+
+// Physical kit mice use nonnegative evdev descriptors. Keeping the pad in
+// the same button union lets either device click while the other holds.
+const padMouseSource = -1
+
+func (a *App) amigaMouseShoulderLocked(e remoteinput.Event) bool {
+	return e.Player == 0 && e.Kind == remoteinput.KindButton &&
+		(e.Code == remoteinput.ButtonL || e.Code == remoteinput.ButtonR) &&
+		a.session.CoreMouse && desktopProfiles[a.machineArtLocked()].family == "amiga"
 }
 
 func (a *App) tickSessionPadLocked(now time.Time) {
