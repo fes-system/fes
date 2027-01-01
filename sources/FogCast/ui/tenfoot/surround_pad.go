@@ -39,7 +39,7 @@ func (a *App) surroundPadLocked(machine string) SurroundPad {
 				}
 			}
 		}
-		return strings.ToUpper(gfx.PromptWords(glyph))
+		return glyph
 	}
 	hint.Menu = label("SELECT")
 	hint.Fire1 = label("A")
@@ -54,11 +54,21 @@ func (a *App) surroundPadLocked(machine string) SurroundPad {
 	return hint
 }
 
+// legendSize is the largest bold size up to limit at which text fits width.
+func legendSize(text string, limit, width int) int {
+	for size := limit; size > 8; size-- {
+		if gfx.MeasureTextWeight(text, size, gfx.WeightBold) <= width {
+			return size
+		}
+	}
+	return 8
+}
+
 func drawHoldKey(dev gfx.Device, cx, top, width int, key string) {
 	ink, light := gfx.RGB(28, 30, 35), gfx.RGB(229, 227, 213)
 	drawRoundRect(dev, image.Rect(cx-width/2, top, cx+width/2, top+42), 5, ink)
 	caseLegend(dev, cx, top+16, "HOLD 1s", min(13, width/6), light)
-	caseLegend(dev, cx, top+35, key, min(16, width/(len(key)+1)), gfx.RGB(255, 215, 107))
+	caseLegend(dev, cx, top+35, key, legendSize(key, 18, width-12), gfx.RGB(255, 215, 107))
 }
 
 func drawPadGuide(dev gfx.Device, cx int, p SurroundPad) {
@@ -88,7 +98,9 @@ func drawPadGuide(dev gfx.Device, cx int, p SurroundPad) {
 		}
 		y := 388 + i*44
 		drawRoundRect(dev, image.Rect(cx-52, y, cx+52, y+34), 5, ink)
-		caseLegend(dev, cx-27, y+23, key, min(17, 44/len(key)), gfx.RGB(255, 219, 115))
+		if m, _, _ := gfx.UIText(key, legendSize(key, 20, 44), gfx.WeightBold, 0); m != nil {
+			caseInk(dev, cx-27, y+(34+m.H)/2, m, gfx.RGB(255, 219, 115))
+		}
 		caseLegend(dev, cx+21, y+23, row.action, 14, gfx.RGB(241, 241, 231))
 	}
 }

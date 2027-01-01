@@ -15,7 +15,9 @@ func TestPadPromptsFollowTheFamily(t *testing.T) {
 	hint := "LB/RB platform  X sort  hold X filter  Y search  hold A view  SELECT layout  hold B home  GUIDE settings"
 	for family, want := range map[gfx.PromptFamily]string{
 		gfx.PromptXbox:        "LBRB platform  X sort  hold X filter  Y search  hold A view  VIEW layout  hold B home  GUIDE settings",
-		gfx.PromptPlayStation: "L1R1 platform  Square sort  hold Square filter  Triangle search  hold Cross view  CREATE layout  hold Circle home  PS settings",
+		gfx.PromptPlayStation: "L1R1 platform  Square sort  hold Square filter  Triangle search  hold Cross view  Create layout  hold Circle home  PS settings",
+		gfx.PromptDualShock4:  "L1R1 platform  Square sort  hold Square filter  Triangle search  hold Cross view  SHARE layout  hold Circle home  PS settings",
+		gfx.PromptDualShock3:  "L1R1 platform  Square sort  hold Square filter  Triangle search  hold Cross view  SELECT layout  hold Circle home  PS settings",
 		gfx.PromptNintendo:    "LR platform  Y sort  hold Y filter  X search  hold B view  - layout  hold A home  HOME settings",
 		gfx.PromptGeneric:     "LR platform  left button sort  hold left button filter  top button search  hold bottom button view  SELECT layout  hold right button home  GUIDE settings",
 	} {
