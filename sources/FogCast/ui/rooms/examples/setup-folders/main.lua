@@ -270,8 +270,9 @@ end
 
 local function drive_items()
   local items = {}
-  -- Changing a folder may move it back onto the card.
-  if replacing() then items[1] = { kind = "card" } end
+  -- Changing a folder may move it back onto the card, and a BIOS folder can
+  -- be on the card too.
+  if replacing() or bios_mode then items[1] = { kind = "card" } end
   for _, d in ipairs(drives.list) do
     if d.present ~= false then items[#items + 1] = { kind = "drive", drive = d } end
   end

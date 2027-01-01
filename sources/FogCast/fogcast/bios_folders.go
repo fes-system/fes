@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
@@ -63,13 +64,16 @@ func (s *Service) ListBIOSFolders(ctx context.Context, offers bool) (BIOSFolders
 	c := &s.shareBIOSFolders
 	c.mu.Lock()
 	farKnown := c.key == far.key() && !c.at.IsZero()
+	farOld := farKnown && time.Since(c.at) >= sharedBIOSMaxAge
 	if farKnown {
 		read = append(read, c.index.shared...)
 	}
 	farReading := c.reading != nil
 	c.mu.Unlock()
-	if !farKnown && !far.empty() {
-		s.shareBIOS(far, false) // start the read; the folders say "reading"
+	if (!farKnown || farOld) && !far.empty() {
+		// Start the read, or read an old listing again so a BIOS folder made
+		// or taken away since shows: the folders say "reading" meanwhile.
+		s.shareBIOS(far, false)
 		farReading = true
 	}
 	chosen := s.gamesPlaces.chosenBIOS()

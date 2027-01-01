@@ -731,7 +731,7 @@ func TestSetupGamesPicksABIOSFolder(t *testing.T) {
 	// Pick a folder: the games share's Firmware folder.
 	press(t, r, "down")
 	press(t, r, "select")
-	waitText(t, r, "WHERE ARE YOUR BIOS FILES?", "Games\n")
+	waitText(t, r, "WHERE ARE YOUR BIOS FILES?", "Games\n", "THIS FES'S CARD")
 	press(t, r, "select") // the share card's first item
 	waitText(t, r, "Firmware\n", "Use this folder for BIOS files\n")
 	press(t, r, "select") // into Firmware
