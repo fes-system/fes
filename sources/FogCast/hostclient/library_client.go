@@ -128,6 +128,12 @@ func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameW
 	if wq.PlayedOnly {
 		values.Set("played_only", "1")
 	}
+	if wq.HiddenOn != "" {
+		values.Set("hidden_on", wq.HiddenOn)
+	}
+	if wq.ShowHidden {
+		values.Set("show_hidden", "1")
+	}
 	var page GameWindowPage
 	if err := c.getJSON(ctx, "/api/v1/games/window?"+values.Encode(), &page); err != nil {
 		return GameWindowPage{}, err
@@ -357,6 +363,16 @@ func (c *Client) SetFavorite(ctx context.Context, gameID string, favorite bool) 
 		return fmt.Errorf("host API favorite = %v, want %v", result.Favorite, favorite)
 	}
 	return nil
+}
+
+// SetHidden hides a game on one core, or keeps it in that core's list
+// (PUT /api/v1/library/hidden-games/{id}).
+func (c *Client) SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error {
+	var result struct {
+		Hidden bool `json:"hidden"`
+	}
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/library/hidden-games/"+url.PathEscape(gameID),
+		map[string]any{"core_id": coreID, "hidden": hidden}, &result)
 }
 
 // EditionPreferences loads GET /api/v1/library/edition-preferences.

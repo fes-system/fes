@@ -55,7 +55,9 @@ type Query struct {
 	Availability   string
 	HidePrerelease bool
 	HideHacks      bool
-	Grouped        bool
+	// Hidden are the games to leave out because a core can't run them.
+	Hidden  *HiddenGames
+	Grouped bool
 	// ByGame groups across systems by game_key instead of per system by
 	// group_key. It implies Grouped.
 	ByGame           bool

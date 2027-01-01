@@ -511,6 +511,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 		}
 		query.CoreGameIDs = ids
 	}
+	var hides coreHides
+	var err error
+	if query.HiddenOn != "" {
+		if hides, err = s.hidesOn(ctx, query.HiddenOn); err != nil {
+			return catalog.WindowPage{}, err
+		}
+		query.Hidden = hides.games()
+	}
 	page, err := windower.QueryWindow(ctx, query)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -520,6 +528,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 			return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	if query.ShowHidden {
+		page.HiddenWhy = map[string]string{}
+		for _, game := range page.Games {
+			if why := hides.why(game); why != "" {
+				page.HiddenWhy[game.ID] = why
+			}
+		}
 	}
 	return page, nil
 }

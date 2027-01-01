@@ -31,6 +31,10 @@ type GameWindowQuery struct {
 	// Editions lists each edition of a title as its own row instead of one
 	// row per title with its editions in the title's detail.
 	Editions bool
+	// HiddenOn is a core ID: the games that don't work on it are left out,
+	// or with ShowHidden listed with the reason.
+	HiddenOn   string
+	ShowHidden bool
 }
 
 // GameWindowPage is the host response returned by WindowedServices.QueryWindow.
@@ -41,6 +45,14 @@ type GameWindowPage struct {
 	LetterOffsets map[string]int
 	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
 	ArcadeSets []hostclient.ArcadeSet
+	// Hidden counts the games that don't work on HiddenOn's core; nil when
+	// the host can't hide games.
+	Hidden *int
+}
+
+// HiddenServices hides a game on one core, or keeps it in that core's list.
+type HiddenServices interface {
+	SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error
 }
 
 // FavoriteServices marks or clears a game as a favourite.
@@ -77,6 +89,9 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"releases":    r.libraryReleases,
 		// set_favorite(game_id, on, cb(ok, err)) marks or clears a favourite.
 		"set_favorite": r.librarySetFavorite,
+		// set_hidden(game_id, core_id, on, cb(ok, err)) hides a game on one
+		// core, or keeps it in that core's list.
+		"set_hidden": r.librarySetHidden,
 		// games_folders(systems) opens Settings › Games folders on those
 		// systems and comes back to the room when it closes.
 		"games_folders": func(L *lua.LState) int {
@@ -204,7 +219,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 
 // library.window({platform or platforms, core_ids, core_systems, core_entry_kind, q, sort, genre, year, region,
 // hide_prerelease, hide_hacks, offset, limit, letter, around, favorites_only, played_only,
-// by_game, editions},
+// by_game, editions, hidden_on, show_hidden},
 // function(page, err, transient) end) returns a cancellation function.
 func (r *Instance) libraryWindow(L *lua.LState) int {
 	opts := L.OptTable(1, nil)
@@ -241,6 +256,8 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		PlayedOnly:    optBool(opts, "played_only"),
 		ByGame:        optBool(opts, "by_game"),
 		Editions:      optBool(opts, "editions"),
+		HiddenOn:      optString(opts, "hidden_on"),
+		ShowHidden:    optBool(opts, "show_hidden"),
 	}
 	if r.opts.Services == nil {
 		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
@@ -417,6 +434,9 @@ func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
 		letters.RawSetString(k, lua.LNumber(v))
 	}
 	t.RawSetString("letter_offsets", letters)
+	if page.Hidden != nil {
+		t.RawSetString("hidden", lua.LNumber(*page.Hidden))
+	}
 	if len(page.ArcadeSets) != 0 {
 		sets := L.NewTable()
 		for _, set := range page.ArcadeSets {
@@ -595,6 +615,25 @@ func (r *Instance) librarySetFavorite(L *lua.LState) int {
 	return 0
 }
 
+func (r *Instance) librarySetHidden(L *lua.LState) int {
+	id, core := strings.TrimSpace(L.CheckString(1)), strings.TrimSpace(L.CheckString(2))
+	on := L.ToBool(3)
+	cb := L.OptFunction(4, nil)
+	if id == "" || core == "" {
+		L.ArgError(1, "game id and core id required")
+	}
+	setter, ok := r.opts.Services.(HiddenServices)
+	if !ok {
+		r.deliver(asyncResult{api: "library.set_hidden", cb: cb, err: errNoServices})
+		return 0
+	}
+	go func() {
+		err := setter.SetHidden(r.ctx, id, core, on)
+		r.deliver(asyncResult{api: "library.set_hidden", cb: cb, catalogAck: err == nil, err: err})
+	}()
+	return 0
+}
+
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
 	return r.labeledGamesTable(games, nil)
 }
@@ -698,6 +737,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	// library.game row has it.
 	t.RawSetString("favorite_copy", lua.LString(g.FavoriteCopy))
 	t.RawSetString("favorite_copy_percent", lua.LNumber(g.FavoriteCopyPercent))
+	// hidden_why says why the game doesn't work on a window's hidden_on core,
+	// "" for one that may.
+	t.RawSetString("hidden_why", lua.LString(g.HiddenWhy))
 	t.RawSetString("play_count", lua.LNumber(g.PlayCount))
 	t.RawSetString("last_played_at", lua.LNumber(g.LastPlayedAt))
 	h := GameHistory(g)

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -14,6 +15,73 @@ ROOT = Path(__file__).resolve().parents[1]
 REVISION = 'a' * 40
 FAT_START, FAT_SECTORS = 2048, 16384
 IMAGE_SECTORS = FAT_START + FAT_SECTORS + 2048
+
+
+def record(value):
+    return json.dumps(value, separators=(',', ':'), sort_keys=True).encode() + b'\n'
+
+
+def fesos_start_files(payload=b'menu' * 64):
+    """A small but valid start set, with a real package archive."""
+    manifest = f'''format = 2
+interfaces = []
+
+[core]
+id = "fes.test-menu"
+name = "Test menu"
+description = "Test menu."
+version = "0.1.0"
+
+[target]
+platform = "de25_nano"
+device = "A5EB013BB23BE4SCS"
+programming_profile = "de25-embedded-hps-first-menu-prototype-v1"
+
+[payload]
+file = "core.rbf"
+size = {len(payload)}
+sha256 = "{hashlib.sha256(payload).hexdigest()}"
+
+[abi]
+id = "fes.test-menu"
+major = 1
+minor = 0
+
+[build]
+id = "{'ab' * 16}"
+repository = "https://github.com/fes-system/fes.git"
+revision = "{'cd' * 20}"
+recipe_sha256 = "{'ef' * 32}"
+toolchain = "test"
+'''.encode()
+    archive = b''
+    for name, data in (('manifest.toml', manifest), ('core.rbf', payload)):
+        info = tarfile.TarInfo(name)
+        info.size, info.mode = len(data), 0o644
+        archive += info.tobuf(format=tarfile.USTAR_FORMAT) + data + bytes(-len(data) % 512)
+    identity = hashlib.sha256(b'FES-CORE-PACKAGE-2\n' + struct.pack('<Q', len(manifest)) + manifest
+                              + struct.pack('<Q', len(payload)) + payload).hexdigest()
+    ids = {'package_id': identity, 'build_id': 'ab' * 16}
+    maps = {name: dict.fromkeys(fields, 1) for name, fields in download.FESOS_MENU_MAPS.items()}
+    maps['platform'].update(platform='de25_nano', device='A5EB013BB23BE4SCS', abi='fes.test-menu', abi_major=1,
+                            abi_minor=0, programming_profile='de25-embedded-hps-first-menu-prototype-v1')
+    for name in ('control', 'memory', 'access'):
+        maps[name].update(ids)
+    maps['access'].update(control_map_sha256=hashlib.sha256(record(maps['control'])).hexdigest(),
+                          reader_memory_sha256=hashlib.sha256(record(maps['memory'])).hexdigest())
+    metadata = record({'format': 1, 'scope': 'nano-selected-menu-program-v1', **ids, **maps})
+    choice = {'path': 'FES/MENU.FCP', 'package_id': identity, 'metadata_path': 'FES/MENU.JSN',
+              'metadata_sha256': hashlib.sha256(metadata).hexdigest()}
+    return {'FES/CORESEL.JSN': record({'format': 1, 'scope': 'nano-program-selection-v1', 'programs': []}),
+            'FES/UI.JSON': record({'format': 1, 'scope': 'nano-tenfoot-catalog-v1', 'entries': []}),
+            'FES/MENUSEL.JSN': record({'format': 1, 'scope': 'nano-program-selection-v1', 'programs': [choice]}),
+            'FES/MENU.FCP': archive + bytes(1024), 'FES/MENU.JSN': metadata}
+
+
+def compiled_menu():
+    """What a FesOS build records for the menu hardware of fesos_start_files."""
+    menu = json.loads(fesos_start_files(b'paired' * 64)['FES/MENU.JSN'])
+    return {**menu, 'platform': {'platform': menu['platform']}}
 
 
 @unittest.skipUnless(all(shutil.which(n) for n in ('mformat', 'mmd', 'mcopy', 'mdel', 'mdir')), 'mtools required')
@@ -152,8 +220,60 @@ class CardDownloadTest(unittest.TestCase):
         self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nunknown=1\n')
         self.refused('unknown key')
         self.put('FES/BOOT.CFG', b'format=1\ndefault=fesos\nnext=\n')
+        self.refused('FesOS cannot start from this card: missing fes/coresel.jsn, fes/ui.json, fes/menusel.jsn')
+        for path, content in fesos_start_files().items():
+            self.put(path, content)
         release = self.pack()
         self.assertEqual(release['dualboot'], {'default_os': 'fesos'})
+
+    def test_refuses_a_card_on_which_fesos_would_stop_before_its_menu(self):
+        for path, content in (('u-boot.itb', b'selector'), ('FES/LINUX.ITB', b'linux'), ('FES/UPLOAD.BIN', b'fesos'),
+                              ('FES/BOOT.CFG', b'format=1\ndefault=linux\nnext=\n')):
+            self.put(path, content)
+        good = fesos_start_files()
+        for path, content in good.items():
+            self.put(path, content)
+        for path in good:
+            with self.subTest('missing ' + path):
+                subprocess.run(['mdel', '-i', self.fat, '::/' + path], check=True)
+                self.refused('FesOS cannot start from this card')
+                self.put(path, good[path])
+        menu = json.loads(good['FES/MENUSEL.JSN'])
+        choice = menu['programs'][0]
+        metadata = json.loads(good['FES/MENU.JSN'])
+        for message, path, content in (
+                ('not a valid FesOS start file', 'FES/UI.JSON', b'{'),
+                ('not a valid FesOS start file', 'FES/CORESEL.JSN', good['FES/UI.JSON']),
+                ('not a valid FesOS start file', 'FES/CORESEL.JSN', good['FES/CORESEL.JSN'] + b' ' * 8192),
+                ('does not match', 'FES/UI.JSON',
+                 record({'format': 1, 'scope': 'nano-tenfoot-catalog-v1', 'entries': [{'program': 0}]})),
+                ('exactly one menu', 'FES/MENUSEL.JSN', record({**menu, 'programs': []})),
+                ('exactly one menu', 'FES/MENUSEL.JSN', record({**menu, 'programs': [choice, choice]})),
+                ('names a missing file', 'FES/MENUSEL.JSN',
+                 record({**menu, 'programs': [{**choice, 'path': 'FES/OTHER.FCP'}]})),
+                ('differs from the digest', 'FES/MENU.JSN', good['FES/MENU.JSN'] + b' '),
+                ('not a valid package', 'FES/MENU.FCP', good['FES/MENU.FCP'][:-1]),
+                ('is not the package', 'FES/MENU.FCP', fesos_start_files(b'else' * 64)['FES/MENU.FCP'])):
+            with self.subTest(message, path=path):
+                self.put(path, content)
+                self.refused(message)
+                self.put(path, good[path])
+        for reason, content in (
+                ('another scope', record({**metadata, 'scope': 'another'})),
+                ('no maps', record({key: metadata[key] for key in ('format', 'scope', 'package_id')})),
+                ('another build', record({**metadata, 'build_id': '12' * 16})),
+                ('another platform', record({**metadata, 'platform': {**metadata['platform'], 'device': 'other'}})),
+                ('incomplete map', record({**metadata, 'platform': {'format': 1}})),
+                ('access bound to another map', record({**metadata, 'control': {**metadata['control'], 'span': 2}})),
+                ('not canonical', json.dumps(metadata).encode())):
+            with self.subTest(reason):
+                self.put('FES/MENU.JSN', content)
+                self.put('FES/MENUSEL.JSN', record({**menu, 'programs': [
+                    {**choice, 'metadata_sha256': hashlib.sha256(content).hexdigest()}]}))
+                self.refused('does not describe')
+        for path, content in good.items():
+            self.put(path, content)
+        self.pack()
 
     def test_validates_dualboot_option_combinations(self):
         with self.assertRaisesRegex(ValueError, 'only supported for de25-nano'):
@@ -176,6 +296,11 @@ class CardDownloadTest(unittest.TestCase):
                 self.image, 'de25-nano', '0.3.0', REVISION, self.output,
                 selector_uboot_build=self.root / 'sel', fesos_uboot_build=self.root / 'fes',
                 boot_splash=self.root / 's.rbf', no_boot_splash=True,
+            )
+        with self.assertRaisesRegex(ValueError, 'pass --fesos-staging'):
+            download.pack(
+                self.image, 'de25-nano', '0.3.0', REVISION, self.output,
+                selector_uboot_build=self.root / 'sel', fesos_uboot_build=self.root / 'fes',
             )
 
     def test_assembles_and_packs_fesos_first_dualboot_de25_card(self):
@@ -238,7 +363,8 @@ class CardDownloadTest(unittest.TestCase):
         fes_dir.mkdir()
         (fes_dir / 'u-boot.itb').write_bytes(fesos_fit)
         (fes_dir / 'result.json').write_text(json.dumps({
-            'native_handoff': {'startup': {'mode': 'autoboot'}},
+            'native_handoff': {'startup': {'mode': 'autoboot'},
+                               'cold_boot_profile': {'hps_menu_program': compiled_menu()}},
             'bl31_sha256': atf_hex,
             'fit_sha256': hashlib.sha256(fesos_fit).hexdigest(),
             'fit_size': len(fesos_fit),
@@ -268,11 +394,16 @@ class CardDownloadTest(unittest.TestCase):
             stream.seek(p1_start * 512)
             stream.write(part.read_bytes())
 
+        staging = self.root / 'staging'
+        for path, content in fesos_start_files().items():
+            (staging / path).parent.mkdir(parents=True, exist_ok=True)
+            (staging / path).write_bytes(content)
+
         # Default dual-boot card boots FesOS first.
         out_fesos = self.root / 'out-fesos'
         rel = download.pack(
             linux_sd, 'de25-nano', '0.3.0', REVISION, out_fesos, level=1,
-            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, no_boot_splash=True,
+            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, fesos_staging=staging, no_boot_splash=True,
         )
         self.assertEqual(rel['dualboot'], {
             'default_os': 'fesos',
@@ -280,17 +411,32 @@ class CardDownloadTest(unittest.TestCase):
             'fesos_uboot_fit_sha256': hashlib.sha256(fesos_fit).hexdigest(),
         })
         boot_keys = {k.lower() for k in rel['boot_volume_sha256']}
-        self.assertTrue({'u-boot.itb', 'fes/linux.itb', 'fes/upload.bin', 'fes/boot.cfg'}.issubset(boot_keys))
+        self.assertTrue({'u-boot.itb', 'fes/linux.itb', 'fes/upload.bin', 'fes/boot.cfg',
+                         *(path.lower() for path in fesos_start_files())}.issubset(boot_keys))
         packed_img = self.root / 'fesos-unpacked.img'
         packed_img.write_bytes(gzip.decompress((out_fesos / rel['download']['file']).read_bytes()))
         cfg = download.mtools('mcopy', '-i', f'{packed_img}@@{p1_start * 512}', '::/FES/BOOT.CFG', '-')
         self.assertEqual(cfg, b'format=1\ndefault=fesos\nnext=\n')
 
+        # A menu made for other hardware than this FesOS build stops FesOS too.
+        result = json.loads((fes_dir / 'result.json').read_text())
+        for message, change in (('does not fit this FesOS build', lambda menu: menu['memory'].update(rows=2)),
+                                ('does not record its compiled menu', lambda menu: menu.pop('access'))):
+            other = json.loads(json.dumps(result))
+            change(other['native_handoff']['cold_boot_profile']['hps_menu_program'])
+            (fes_dir / 'result.json').write_text(json.dumps(other))
+            with self.assertRaisesRegex(ValueError, message):
+                download.pack(
+                    linux_sd, 'de25-nano', '0.3.0', REVISION, self.root / 'out-other', level=1,
+                    selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, fesos_staging=staging, no_boot_splash=True,
+                )
+        (fes_dir / 'result.json').write_text(json.dumps(result))
+
         # Explicit --default-os linux override is honored.
         out_linux = self.root / 'out-linux'
         rel_linux = download.pack(
             linux_sd, 'de25-nano', '0.3.0', REVISION, out_linux, level=1,
-            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir,
+            selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, fesos_staging=staging,
             default_os='linux', no_boot_splash=True,
         )
         self.assertEqual(rel_linux['dualboot']['default_os'], 'linux')
@@ -305,7 +451,7 @@ class CardDownloadTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'belongs to one card'):
             download.pack(
                 dirty, 'de25-nano', '0.3.0', REVISION, self.root / 'out-dirty', level=1,
-                selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, no_boot_splash=True,
+                selector_uboot_build=sel_dir, fesos_uboot_build=fes_dir, fesos_staging=staging, no_boot_splash=True,
             )
         self.assertFalse((self.root / 'out-dirty').exists())
 

@@ -201,7 +201,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		operation = "load_media_stream"
 		if shell {
 			picks = r.optionPicks(coreID, b.GameID)
-			r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+			r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched, false)
 		}
 		response, err = streamControl.LoadMediaStream(ctx, path, b, uint32(size))
 	} else {
@@ -216,7 +216,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		// its pre-transfer option changes while that generation still owns
 		// the port. Never issue follow-up writes for an unconfirmed transfer.
 		if shell && b.Stream && previous != b.GameID && (switched || len(picks.game) != 0) {
-			r.applySavedCoreOptions(ctx, coreID, instance, b, r.optionPicks(coreID, previous), true)
+			r.applySavedCoreOptions(ctx, coreID, instance, b, r.optionPicks(coreID, previous), true, false)
 		}
 		return mapProtocol2Error(response.Error)
 	}
@@ -225,7 +225,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	}
 	if b.Stream && shell {
 		r.optionGame = coreOptionGame{instance: instance, packageID: b.PackageID, generation: b.Generation, gameID: b.GameID}
-		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched, true)
 	} else {
 		r.optionGame = coreOptionGame{}
 	}

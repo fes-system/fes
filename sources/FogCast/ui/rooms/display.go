@@ -76,6 +76,7 @@ type Action struct {
 	ExpectedPackageID string
 	ExpectedMediaID   string
 	GameID            string
+	Title             string // the chosen game's name (ActionCoreSettings)
 	InitialGameID     string
 	InitialCoreID     string
 	CoreID            string
@@ -144,4 +145,7 @@ const (
 	ActionLaunchCore
 	// ActionGamesFolders opens Settings › Games folders on Systems.
 	ActionGamesFolders
+	// ActionCoreSettings opens Settings › Core settings on CoreID, with GameID
+	// the title chosen on its page.
+	ActionCoreSettings
 )
