@@ -407,7 +407,8 @@ local list_at = 1
 -- Publishing what A does.
 
 local function publish()
-  room.modal(screen ~= "ways")
+  -- Modal gives B to the room. On the BIOS picker alone it leaves the room.
+  room.modal(screen ~= "ways" and not (screen == "bios" and bios_only()))
   local b
   if screen == "ways" then
     col = math.max(1, math.min(col, 4))

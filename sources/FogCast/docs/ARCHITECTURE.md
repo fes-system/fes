@@ -1819,6 +1819,18 @@ interface and hardware admission still run before launch.
 from the same pinned read for identity-reporting consumers such as
 `core-inspect`; the smaller `Inspect` wrapper returns only the descriptor.
 
+In `corepackage.Store`, `readOpened` verifies that an installed archive's
+computed `packageIdentity` matches its content-addressed filename before
+decoding the manifest. Decode failures on intact, identity-matching archives
+(for example, a newer manifest field after a software downgrade) wrap
+`corepackage.ErrUnsupportedManifest`. `Store.List` omits those entries so the
+remaining installed cores stay usable, while `Store.ListWithUnsupported` returns
+both the usable inspections and `[]UnsupportedPackage{PackageID, Reason}` for
+diagnostics. `Store.Inspect` and `Store.Read` still return the wrapped
+`ErrUnsupportedManifest` error, and `Store.Remove` continues to remove
+unsupported archives. Damaged archives, wrong identities, bad permissions,
+symlinks, and unexpected store entries keep failing closed.
+
 `corepackage.Stage` accepts a caller-bounded archive stream and publishes only
 validated `manifest.toml`, `core.rbf` and format-specific members (`rom-map.json`
 for format 3 or 4, `persona.rbf` for format 5, and `appcore.elf` for format 6
@@ -4489,8 +4501,8 @@ the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
 or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
 and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
-as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
-system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
+as the Atari ST's `.st` or the C64's `.d64`, or a disc: `protocol.StartsFromCD`
+and `protocol.DeclaresDreamcast`) and which plays the game's system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
@@ -4800,7 +4812,9 @@ account of the open share `from`, keeping one not named BIOS only when a
 `BIOS` folder is at its top. The games screen's BIOS screen
 (`example.setup-folders`, "BIOS files" on its Found screen, or alone when
 `room.setup_status().pick` is `bios`) uses them through `library.bios`,
-`choose_bios`, `forget_bios` and `use_bios_share`. Each folder in it belongs to the system it is named for,
+`choose_bios`, `forget_bios` and `use_bios_share`. Settings › Firmware › BIOS
+folders opens that screen alone, names the folder or says how many there are,
+and shows when one is being read or can't be read now. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever
