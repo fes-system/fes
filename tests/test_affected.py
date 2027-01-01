@@ -1450,7 +1450,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
                    'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'fast68k': ['cores/fes-common/sim/fast68k/Makefile'],
-                   'arm': ['cores/fes-common/sim/arm/Makefile']}
+                   'arm': ['cores/fes-common/sim/arm/Makefile'],
+                   'floppy': ['cores/fes-common/sim/floppy/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

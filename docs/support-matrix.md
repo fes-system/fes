@@ -57,6 +57,7 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | `fes_sdram` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sdram/README.md) |
 | `fes_clock` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/clock/README.md) |
 | `zonx_ay` | Shared | — | — | — | [Z80 cores](../sources/misteross/docs/architecture/cores-z80.md) |
+| `floppy` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/floppy/README.md) |
 
 ## Release scope
 
