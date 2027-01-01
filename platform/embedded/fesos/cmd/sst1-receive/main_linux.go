@@ -171,7 +171,7 @@ func run() error {
 	// this interlock. Defers unmap the window before releasing the file.
 	instance, e := bind(gen, true)
 	if e != nil {
-		return e
+		return fmt.Errorf("acquire SST-1 session: %w", e)
 	}
 	f, e := os.OpenFile("/dev/mem", os.O_RDWR|syscall.O_SYNC, 0)
 	if e != nil {
@@ -187,7 +187,10 @@ func run() error {
 	b := bus(view[base&4095 : base&4095+sst1.Span])
 
 	n, err := sst1.Receive(context.Background(), os.Stdin, os.Stdout, func(records []byte) error {
-		return stage(lock, instance, gen, records)
+		if err := stage(lock, instance, gen, records); err != nil {
+			return fmt.Errorf("stage %d SST-1 bytes: %w", len(records), err)
+		}
+		return nil
 	}, func(use func(sst1.IO) error) error {
 		return use(b)
 	})
@@ -196,7 +199,7 @@ func run() error {
 	}
 	now, err := bind(gen, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("verify final SST-1 session: %w", err)
 	}
 	if now != instance {
 		return sst1.ErrSession

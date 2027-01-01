@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"testing"
+	"testing/iotest"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
 )
@@ -167,6 +168,29 @@ func TestDMAWork(t *testing.T) {
 	}
 }
 
+func TestReadCapture(t *testing.T) {
+	const limit = 12 * 256
+	if captureLimit != 96<<20 {
+		t.Fatal("wire limit", captureLimit)
+	}
+	data := bytes.Repeat([]byte{0x10, 0x28, 0x31}, limit/3)
+	for _, n := range []int{0, 1, 12, limit - 1, limit} {
+		r := iotest.DataErrReader(iotest.OneByteReader(bytes.NewReader(data[:n])))
+		got, err := readCapture(r, limit)
+		if err != nil || !bytes.Equal(got, data[:n]) {
+			t.Fatalf("read %d bytes, got %d: %v", n, len(got), err)
+		}
+	}
+	tooBig := bytes.NewReader(append(data, 0, 1))
+	if got, err := readCapture(tooBig, limit); err == nil || got != nil || tooBig.Len() != 1 {
+		t.Fatal("did not stop at first excess byte")
+	}
+	broken := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if got, err := readCapture(broken, limit); err != io.ErrUnexpectedEOF || got != nil {
+		t.Fatal("lost error following a complete record", err)
+	}
+}
+
 func TestSplit(t *testing.T) {
 	const frames = defaultFrames
 	var trace []byte
@@ -180,6 +204,15 @@ func TestSplit(t *testing.T) {
 	ends, err := split(trace, frames)
 	if err != nil || len(ends) != frames+1 || ends[0] != 36 || ends[frames] != len(trace) {
 		t.Fatal(ends, err)
+	}
+	last, err := split(trace, 1)
+	if err != nil || len(last) != 2 || last[0] != len(trace)-36 || last[1] != len(trace) {
+		t.Fatal("earlier swaps leaked into final interval", last, err)
+	}
+	for _, bad := range []int{-1, 0, len(trace) / 12} {
+		if _, err := split(trace, bad); err == nil {
+			t.Fatal("invalid frame count accepted", bad)
+		}
 	}
 	for _, bad := range [][]byte{nil, trace[:len(trace)-1], trace[36:], append(trace, make([]byte, 12)...)} {
 		if _, err := split(bad, frames); err == nil {

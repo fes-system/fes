@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -46,6 +47,8 @@ func delta(start, end bank) (map[string]uint32, error) {
 
 const (
 	defaultFrames = 40
+	// Each 8-byte staged command arrives as a 12-byte BAR record.
+	captureLimit = sst1.DMABytes / 8 * 12
 	// Exact renderer frequency in kHz, shared by DMA and guest reports.
 	machineKHz = 188000
 	machineDiv = 3
@@ -91,21 +94,42 @@ func isSwap(a uint32) bool {
 	return a < 0x400000 && a&1023 == 0x128 && (a&0x3c00 == 0 || a&0x400 != 0)
 }
 
+// At maximum size the receiver and its sealed staging object already
+// need 64 MiB apiece. Read directly into one buffer. Leave enough room
+// for ReadFrom's final read and one byte to detect an oversized input.
+func readCapture(r io.Reader, limit int) ([]byte, error) {
+	var data bytes.Buffer
+	data.Grow(limit + 1 + bytes.MinRead)
+	if _, err := data.ReadFrom(io.LimitReader(r, int64(limit)+1)); err != nil {
+		return nil, err
+	}
+	if data.Len() > limit {
+		return nil, fmt.Errorf("capture exceeds %d bytes", limit)
+	}
+	return data.Bytes(), nil
+}
+
 func split(data []byte, frames int) ([]int, error) {
 	if len(data)%12 != 0 {
 		return nil, fmt.Errorf("truncated capture")
 	}
-	var ends []int
-	for i := 0; i < len(data); i += 12 {
-		a := binary.LittleEndian.Uint32(data[i:])
-		if isSwap(a) {
-			ends = append(ends, i+12)
-		}
-	}
-	if frames <= 0 || len(ends) <= frames || ends[len(ends)-1] != len(data) {
+	if frames <= 0 || frames >= len(data)/12 {
 		return nil, fmt.Errorf("need at least %d swaps ending at EOF", frames+1)
 	}
-	return ends[len(ends)-frames-1:], nil
+	// The receiver validates the full stream. We only need the start
+	// and end offsets of the last requested intervals.
+	ends := make([]int, frames+1)
+	left := len(ends)
+	for i := len(data) - 12; i >= 0 && left > 0; i -= 12 {
+		if isSwap(binary.LittleEndian.Uint32(data[i:])) {
+			left--
+			ends[left] = i + 12
+		}
+	}
+	if left != 0 || ends[frames] != len(data) {
+		return nil, fmt.Errorf("need at least %d swaps ending at EOF", frames+1)
+	}
+	return ends, nil
 }
 
 func post(w io.Writer, b []byte) error {
@@ -152,13 +176,9 @@ func run(args []string) error {
 	} else if len(args) != 2 && !(len(args) == 3 && (args[2] == "profile" || dma)) {
 		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar\n       sst1-bench guest [REFERENCE.bar CHECKPOINT_SWAP] < receipt.bin")
 	}
-	const limit = 96 << 20
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+	data, err := readCapture(os.Stdin, captureLimit)
 	if err != nil {
 		return err
-	}
-	if len(data) > limit {
-		return fmt.Errorf("capture exceeds 96 MiB")
 	}
 	ends, err := split(data, frames)
 	if err != nil {
@@ -204,6 +224,7 @@ func run(args []string) error {
 			return err
 		}
 	}
+	snapshots := 0
 	snapshot := func() (bank, error) {
 		var b bank
 		if !dma {
@@ -211,8 +232,11 @@ func run(args []string) error {
 				return b, err
 			}
 		}
-		err := binary.Read(out, binary.LittleEndian, &b)
-		return b, err
+		if err := binary.Read(out, binary.LittleEndian, &b); err != nil {
+			return b, fmt.Errorf("read receiver snapshot %d: %w", snapshots+1, err)
+		}
+		snapshots++
+		return b, nil
 	}
 	before, err := snapshot()
 	if err != nil {
@@ -288,7 +312,7 @@ func run(args []string) error {
 	}
 	receipt, err := bufio.NewReader(io.LimitReader(out, 32)).ReadString('\n')
 	if err != nil {
-		return err
+		return fmt.Errorf("read receiver receipt after %d snapshots: %w", snapshots, err)
 	}
 	if err = cmd.Wait(); err != nil {
 		return err
