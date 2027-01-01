@@ -105,8 +105,7 @@ type ProgramBackend struct {
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
 	biosSizes       map[string][]int64
-	firmwareSizes   map[string]int64
-	descriptors     []corepackage.Descriptor
+	coreInventory
 	gameCovers      map[string]string
 	artwork         map[string]ProgramArtworkAsset
 	pendingMu       sync.Mutex
@@ -137,18 +136,20 @@ func (b *ProgramBackend) SetBIOSSizes(sizes map[string][]int64) {
 	b.viewMu.Unlock()
 }
 
-// SetCoreDescriptors caches inspected core package descriptors and computes
-// firmwareSizes for GET /api/v1/kit/local-cores.
-func (b *ProgramBackend) SetCoreDescriptors(descriptors []corepackage.Descriptor) {
-	if b == nil {
-		return
+// RefreshCoreDescriptors reads the selection and manifest snapshot under
+// the caller's storage lease. The picker and local inventory change together.
+func (b *ProgramBackend) RefreshCoreDescriptors(ctx context.Context, store *packagestore.Store) error {
+	if b == nil || ctx == nil || store == nil {
+		return ErrProgramSession
 	}
-	cloned := slices.Clone(descriptors)
-	fwSizes := CoreFirmwareSizes(cloned)
+	inv, err := inspectCoreInventory(ctx, store, b.MachineEntries())
+	if err != nil {
+		return err
+	}
 	b.viewMu.Lock()
-	b.descriptors = cloned
-	b.firmwareSizes = fwSizes
+	b.coreInventory = inv
 	b.viewMu.Unlock()
+	return nil
 }
 
 // CoreDescriptors returns a copy of the cached core package descriptors.
@@ -413,6 +414,9 @@ func (b *ProgramBackend) snapshot() map[string]any {
 					Major: iface.Major,
 					Minor: iface.Minor,
 				})
+			}
+			if len(cps.MediaUnits) > 0 {
+				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
 			}
 		}
 		wire["core_package"] = pkg

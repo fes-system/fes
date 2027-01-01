@@ -217,7 +217,7 @@ class PortFindingsTests(unittest.TestCase):
         narrow = (384, '1.9', node, '')
         for port, expected, other in (('mister.megacd', wide, narrow), ('mister.saturn', wide, narrow),
                                       ('mister.fes-pce', narrow, wide), ('mister.megacd-test', narrow, wide),
-                                      ('mister.saturn-test', narrow, wide)):
+                                      ('mister.saturn-test', narrow, wide), ('mister.ninjakun', narrow, wide)):
             [entry] = findings(port, [expected])
             self.assertEqual(entry['violations'], 1)
             if expected == wide:

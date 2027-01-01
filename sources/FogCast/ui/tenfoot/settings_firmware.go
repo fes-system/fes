@@ -22,14 +22,18 @@ type settingsFirmwareFamily struct {
 // settingsFirmwareFamiliesLocked lists the families, in catalog order, with
 // the family IDs and labels the workbenches give the firmware card
 // (stdlib/systems.lua builds both from the same presentations). A core is
-// listed when the current view shows it and its saved entry says which
-// firmware file a user supplies; a kit with no catalog store lists none.
+// listed when it is installed, the current view shows it and its saved entry
+// says which firmware file a user supplies; a kit with no catalog store lists
+// none.
 func (a *App) settingsFirmwareFamiliesLocked() []settingsFirmwareFamily {
 	var families []settingsFirmwareFamily
 	index := map[string]int{}
 	for _, core := range a.coreInfo.Presented() {
-		if core.MediaProfile.FirmwareFile == "" || (!a.allCores && !a.coreReleased(core.CoreID)) {
+		if core.MediaProfile.FirmwareFile == "" || a.settingsFirmware.removed(core.CoreID) || (!a.allCores && !a.coreReleased(core.CoreID)) {
 			continue
+		}
+		if _, ok := protocol.SystemBIOSForCore(core.CoreID); ok {
+			continue // listed as a system BIOS, even if the catalog names a file
 		}
 		id := core.FamilyID
 		if id == "" {
@@ -59,18 +63,10 @@ type settingsFirmware struct {
 	Installed []localcores.Core
 }
 
-// installedOf is the installed ones of cores, or all of them when none is.
-func (f settingsFirmware) installedOf(cores []string) []string {
-	var out []string
-	for _, id := range cores {
-		if slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == id }) {
-			out = append(out, id)
-		}
-	}
-	if len(out) == 0 {
-		return cores
-	}
-	return out
+// removed reports whether core is known not to be on this FES. A removed
+// core's catalog entry stays saved, so the entry alone does not say.
+func (f settingsFirmware) removed(core string) bool {
+	return f.Installed != nil && !slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core })
 }
 
 // needsNone reports whether core's installed package takes no firmware file,
@@ -82,10 +78,10 @@ func (f settingsFirmware) needsNone(core string) bool {
 func (a *App) fetchSettingsFirmwareLocked() {
 	a.settingsFirmware = settingsFirmware{}
 	a.biosFiles = biosFilesState{Gen: a.biosFiles.Gen + 1}
-	if a.client == nil {
+	a.refreshBIOSFilesLocked()
+	if a.client == nil && a.localCores == nil {
 		return
 	}
-	a.refreshBIOSFilesLocked()
 	gen := a.settingsGen
 	parent := a.ctx
 	if parent == nil {
@@ -95,17 +91,23 @@ func (a *App) fetchSettingsFirmwareLocked() {
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
-		bundled, err := client.BundledFirmware(ctx)
-		var installed []localcores.Core
+		var bundled []protocol.BundledFirmware
+		var err error
+		if client != nil {
+			bundled, err = client.BundledFirmware(ctx)
+		}
+		var installed []localcores.Core // while nil, a row goes by the catalog alone
 		if local != nil {
-			installed, _ = local.List(ctx) // without it a row goes by the catalog alone
+			if listed, listErr := local.List(ctx); listErr == nil {
+				installed = append([]localcores.Core{}, listed...)
+			}
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.settingsGen != gen {
 			return
 		}
-		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled, Installed: installed}
+		a.settingsFirmware = settingsFirmware{Known: client != nil, Err: err != nil, Bundled: bundled, Installed: installed}
 	}()
 }
 
@@ -119,8 +121,17 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: settingsSystemBIOSRowPrefix + string(spec.System), Label: spec.Name,
 			Value: a.systemBIOSValueLocked(spec), Description: a.systemBIOSDescriptionLocked(spec)})
 	}
+	if len(rows) == 0 {
+		// A section without rows can't be drawn, so the page says why it is empty.
+		summary, _, _ := a.settingsFirmwareSummaryLocked()
+		rows = append(rows, SettingsRow{ID: settingsFirmwareNoneRow, Label: "Firmware files", Value: summary,
+			Description: "A system that needs a firmware or BIOS file from you is listed here once it is installed."})
+	}
 	return rows
 }
+
+// settingsFirmwareNoneRow is the only row while no installed core needs a file.
+const settingsFirmwareNoneRow = "firmware-none"
 
 // settingsSystemBIOSRowPrefix starts the row of a system whose BIOS the host
 // reads from a BIOS folder by itself (protocol.SystemBIOSes).
@@ -129,19 +140,33 @@ const settingsSystemBIOSRowPrefix = "system-bios-"
 // settingsSystemBIOSesLocked are the systems whose BIOS the host reads from
 // the BIOS folder of their games folder, for the installed cores.
 func (a *App) settingsSystemBIOSesLocked() []protocol.SystemBIOS {
-	if a.coreInfo == nil {
-		return nil
-	}
 	var out []protocol.SystemBIOS
 	for _, spec := range protocol.SystemBIOSes {
+		// The package inventory is available even before the catalog
+		// record arrives, and on a card with no catalog store.
+		if len(a.systemBIOSFilesLocked(spec)) > 0 {
+			out = append(out, spec)
+			continue
+		}
 		for _, core := range spec.Cores {
-			if _, ok, err := a.coreInfo.Get(core); err == nil && ok && (a.allCores || a.coreReleased(core)) {
+			if a.settingsFirmware.removed(core) {
+				continue
+			}
+			_, known, err := a.coreInfo.Get(core)
+			if a.localInstalled[core] != "" || (err == nil && known && (a.allCores || a.coreReleased(core))) {
 				out = append(out, spec)
 				break
 			}
 		}
 	}
 	return out
+}
+
+func (a *App) unavailableBIOSCardLocked() string {
+	if a.settingsStorageAvailableLocked() {
+		return "FES needs a writable SD data partition. Check Settings › Storage."
+	}
+	return "Check that the SD card's data partition is writable, then restart FES."
 }
 
 // systemBIOSDescriptionLocked says which files to put where, and where the
@@ -157,6 +182,12 @@ func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
 			name += " (optional)"
 		}
 		files = append(files, name)
+	}
+	if a.nativeLocalOnly {
+		if a.nativeBIOS == nil {
+			return a.unavailableBIOSCardLocked()
+		}
+		return "Open this row to choose a file from the SD card. FES needs " + strings.Join(files, ", ") + "."
 	}
 	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") + ". Add"
 	if a.kitHost {
@@ -186,7 +217,6 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	var names []string
 	seen := map[string]bool{}
 	builtIn, own, lacking := 0, 0, 0
-	cores = a.settingsFirmware.installedOf(cores)
 	for _, core := range cores {
 		if a.settingsFirmware.needsNone(core) {
 			builtIn++
@@ -222,21 +252,37 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	return "Built in"
 }
 
-// settingsFirmwareSummaryLocked names the families that need the user's
-// files, for the section list.
-func (a *App) settingsFirmwareSummaryLocked() string {
-	if !a.settingsFirmware.Known || a.settingsFirmware.Err {
-		return a.settingsFirmwareValueLocked(nil)
-	}
+// The tile, description and alert all use the same inventory. Ready BIOS
+// files can be the player's own, and more than one system can need one.
+func (a *App) settingsFirmwareSummaryLocked() (summary, badge string, alert bool) {
 	families := a.settingsFirmwareFamiliesLocked()
 	bioses := a.settingsSystemBIOSesLocked()
+	if a.nativeLocalOnly && a.nativeBIOS == nil && len(bioses) > 0 {
+		return "Check the SD card data partition", "Card unavailable", true
+	}
+	// The native BIOS inventory is independent of the host's bundled ROMs, and
+	// FesOS has no host to wait for.
+	hostless := (a.client == nil || a.nativeLocalOnly) && len(families) == 0
+	if !hostless && (!a.settingsFirmware.Known || a.settingsFirmware.Err) {
+		state := a.settingsFirmwareValueLocked(nil)
+		return state, state, false
+	}
 	if len(families) == 0 && len(bioses) == 0 {
-		return "No systems need firmware files"
+		return "No systems need firmware files", "None", false
 	}
 	var needs []string
+	badge = "Add files"
 	for _, spec := range bioses {
-		if a.kitHost && a.biosFiles.Known && !a.biosFiles.Err && !missingBIOSFiles(a.systemBIOSFilesLocked(spec)) {
-			continue
+		if a.hasBIOSPickerLocked() {
+			switch {
+			case !a.biosFiles.Known || a.biosFiles.Err:
+				return a.systemBIOSValueLocked(spec), "BIOS", false
+			case !missingBIOSFiles(a.systemBIOSFilesLocked(spec)):
+				continue
+			case a.biosFiles.List.Reading:
+				return a.systemBIOSValueLocked(spec), "BIOS", false
+			}
+			badge = "Add BIOS"
 		}
 		needs = append(needs, spec.Name)
 	}
@@ -251,11 +297,11 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 	}
 	switch {
 	case len(needs) == 0 && partial == 0:
-		return "Ready"
+		return "Ready", "Ready", false
 	case len(needs) == 1 && partial == 0:
-		return needs[0] + " needs your files"
+		return needs[0] + " needs your files", badge, true
 	}
-	return "Some models need your files"
+	return "Some models need your files", badge, true
 }
 
 // openSettingsFirmwareCardLocked shows a family's firmware card over

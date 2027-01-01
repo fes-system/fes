@@ -53,14 +53,18 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
 
     state_t state;
     (* ramstyle = "M20K, no_rw_check" *) voice_t saved [64];
-    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] positions [64];
+    (* ramstyle = "M20K, no_rw_check" *) logic [15:0] positions [64];
     voice_t voice, saved_voice;
     logic [63:0] key_bits, wanted, frame_keys, playing;
     logic [63:0] loop_event;
-    logic [15:0] monitored_position;
+    logic [15:0] positions_q, pos_fwd_data;
+    logic pos_fwd;
+    wire [15:0] monitored_position = pos_fwd ? pos_fwd_data : positions_q;
     logic [5:0] slot;
     logic [3:0] config_count;
-    logic [15:0] master_sample, control, sa_low, lsa, lea, pitch, pan, level;
+    logic [15:0] master_sample, control, sa_low, lsa, pitch, pan, level;
+    logic [16:0] end_sample;
+    logic loop_past_end, loop_at_end;
     logic peek_next, advancing, voice_running;
     logic [8:0] steps;
     logic [9:0] new_phase;
@@ -75,27 +79,31 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     (* ramstyle = "M20K, no_rw_check" *) logic [50:0] wave_cache [64];
     logic [63:0] wave_cached;
     logic [50:0] cache_q;
-    logic [31:0] latched_data;
-    logic [2:0] latched_lane;
+    logic [15:0] latched_half;
+    logic [1:0] latched_lane;
 
     // Memory byte lanes and nibble select use the same wrap as the 2 MiB
     // wave aperture. PCMS=3 uses a four-sample-aligned streaming loop end.
     wire adpcm = control[8];
     wire streaming = control[8:7] == 2'b11;
-    wire [16:0] end_sample = streaming ? (({1'b0, lea} + 17'd3) & 17'h1fffc) : {1'b0, lea};
     wire [16:0] incremented = {1'b0, voice.position} + 17'd1;
-    wire [15:0] next_position = (incremented >= end_sample && end_sample > {1'b0, lsa}) ?
-                                  lsa : incremented[15:0];
-    wire reached_end = incremented >= end_sample;
-    wire stop_voice = reached_end && ({1'b0, lsa} > end_sample ?
-                                      incremented >= {1'b0, lsa} : !control[9] || end_sample == 0);
+    // The loop start and end are fixed for a voice. Their order is found in
+    // CONFIG on the comparator that later tests each step against the end.
+    wire [16:0] end_probe = state == CONFIG ? {1'b0, lsa} : incremented;
+    wire reached_end = end_probe >= end_sample;
+    always_ff @(posedge clk) if (state == CONFIG) begin
+        loop_at_end <= end_probe == end_sample;
+        loop_past_end <= reached_end && end_probe != end_sample;
+    end
+    wire stop_voice = reached_end && (loop_past_end ? incremented >= {1'b0, lsa} :
+                                                     !control[9] || end_sample == 0);
     // PREPARE, DECODE and STEP each select a sample before LOOKUP.
     // Compute its address on that edge. Keep it through every FETCH
     // stall, including a write snoop or a delayed wave RAM response.
-    wire [15:0] step_position = reached_end && {1'b0, lsa} <= end_sample ?
-                                lsa : incremented[15:0];
+    // Only STEP returns to a loop start that lies exactly at the end.
+    wire take_loop = reached_end && !loop_past_end && (state == STEP || !loop_at_end);
     wire [15:0] probe_position = state == PREPARE ? voice.position :
-                                 state == STEP ? step_position : next_position;
+                                 take_loop ? lsa : incremented[15:0];
     wire [20:0] base = {control[4:0], sa_low};
     wire [20:0] byte_offset = adpcm ? {6'b0, probe_position[15:1]} :
                                control[7] ? {5'b0, probe_position} : {4'b0, probe_position, 1'b0};
@@ -114,7 +122,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     endfunction
     wire [5:0] cache_index = WAVE_SERVICE ? slot : wave_index(read_byte[20:2]);
     wire [5:0] write_index = wave_index(wave_write_word);
-    wire cache_hit = wave_cached[cache_index] && cache_q[50:32] == read_byte[20:2] &&
+    wire wave_cached_hit = WAVE_SERVICE ? wave_cached[0] : wave_cached[cache_index];
+    wire cache_hit = wave_cached_hit && cache_q[50:32] == read_byte[20:2] &&
                      !(wave_write_done && (WAVE_SERVICE || write_index == cache_index));
     assign voice_probe = !reset && (state == LOOKUP || state == FETCH);
     assign voice_slot = slot;
@@ -135,7 +144,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     wire signed [15:0] previous = restore_loop ? voice.loop_previous :
                                     peek_next ? first_sample : voice.previous;
     wire [14:0] quant = restore_loop ? voice.loop_quant : peek_next ? first_quant : voice.quant;
-    wire [7:0] encoded_byte = latched_data[8*latched_lane[2:1] +: 8];
+    wire [7:0] encoded_byte = latched_lane[1] ? latched_half[15:8] : latched_half[7:0];
     wire [3:0] nibble = latched_lane[0] ? encoded_byte[7:4] : encoded_byte[3:0];
     wire [3:0] adpcm_scale = {nibble[2:0], 1'b1};
     logic [9:0] quant_scale;
@@ -152,17 +161,18 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                      pitch[15], pitch[10], pan[15:12], pan[7:5], level[7], level[5:0],
                      scaled_delta[2:0], scaled_quant[7:0]};
     wire signed [16:0] delta = scaled_delta[18] ? 17'sd32767 : $signed({2'b0, scaled_delta[17:3]});
-    wire signed [16:0] predictor = 17'(previous) + (nibble[3] ? -delta : delta);
+    wire signed [16:0] predictor = 17'(previous) + (delta ^ {17{nibble[3]}}) + 17'(nibble[3]);
     wire [16:0] wide_quant = scaled_quant[24:8];
-    wire [14:0] next_quant = wide_quant < 127 ? 15'd127 : wide_quant > 24576 ? 15'd24576 : wide_quant[14:0];
+    // Limit to 127 and 24576. Either limit is also its own result.
+    wire [14:0] next_quant = wide_quant[16:7] == 0 ? 15'd127 :
+                             wide_quant[16:15] != 0 || (&wide_quant[14:13]) ? 15'd24576 : wide_quant[14:0];
 
-    function automatic logic signed [15:0] clamp16(input logic signed [39:0] value);
-        if (value > 40'sd32767) return 16'sh7fff;
-        if (value < -40'sd32768) return 16'sh8000;
-        return 16'(value);
+    // A value fits when every bit above the result repeats its sign.
+    function automatic logic signed [15:0] clamp16(input logic signed [24:0] value);
+        return value[24:15] == {10{value[24]}} ? value[15:0] : {value[24], {15{!value[24]}}};
     endfunction
-    wire signed [15:0] decoded = adpcm ? clamp16(40'(predictor)) : control[7] ?
-                               $signed({encoded_byte, 8'b0}) : $signed(latched_data[16*latched_lane[2] +: 16]);
+    wire signed [15:0] decoded = adpcm ? clamp16(25'(predictor)) : control[7] ?
+                               $signed({encoded_byte, 8'b0}) : $signed(latched_half);
 
     // Positive Q15 coefficients. Attenuation increases by one half-octave
     // every eight steps. Keep the four-bit mantissa lookup separate from
@@ -253,43 +263,44 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     endfunction
 
     logic [14:0] aeg_rates, aeg_config;
-    function automatic logic [5:0] aeg_effective(input logic [4:0] rate);
-        logic signed [6:0] bias;
-        logic [6:0] adjusted;
-        bias = $signed({3'b0, aeg_config[13:10]}) +
-               $signed({3'b0, (pitch[14:11] ^ 4'd8)}) - 7'sd8;
-        adjusted = {1'b0, rate, 1'b0};
-        if (aeg_config[13:10] != 4'd15)
-            adjusted = adjusted + {6'b0,pitch[9]} + (bias > 0 ? (7'(bias) << 1) : 7'd0);
-        return adjusted >= 63 ? 6'd63 : adjusted[5:0];
+    logic [2:0] gain_phase;
+    logic [31:0] voice_table_word;
+    function automatic logic [5:0] aeg_effective(input logic [4:0] envelope);
+        logic signed [5:0] bias;
+        logic [5:0] adjusted;
+        bias = $signed({2'b0, aeg_config[13:10]}) + 6'($signed(pitch[14:11]));
+        adjusted = {1'b0, envelope} + (aeg_config[13:10] != 4'd15 && bias > 0 ? 6'(bias) : 6'd0);
+        return adjusted[5] ? 6'd63 : {adjusted[4:0], aeg_config[13:10] != 4'd15 && pitch[9]};
     endfunction
 
-    wire [5:0] effective_attack_rate = aeg_effective(aeg_rates[4:0]);
+    // The decay rate is read once, after the attack has started and before
+    // GAIN tests for an attack. One adjustment serves both.
+    wire [4:0] envelope_rate = gain_phase != 3 ? aeg_rates[4:0] :
+                               voice.aeg_state == 1 ? aeg_rates[9:5] :
+                               voice.aeg_state == 2 ? aeg_rates[14:10] : aeg_config[4:0];
+    wire [5:0] effective_rate = aeg_effective(envelope_rate);
     wire attack_done, attack_busy;
     wire [25:0] attack_div;
-    wire needs_attack = voice.aeg_state == 0 && effective_attack_rate > 1;
+    logic needs_attack_q;
+    wire prepare_needs_attack = voice.aeg_state == 0 && effective_rate > 1 && frame_keys[0];
     fes_aica_attack_divide attack_unit (
         .clk, .reset,
-        .start(state == PREPARE && needs_attack && frame_keys[slot] && !control[10]),
-        .aeg(voice.aeg), .rate(effective_attack_rate),
+        .start(state == PREPARE && prepare_needs_attack && !control[10]),
+        .aeg(voice.aeg), .rate(effective_rate),
         .load_denominator(state == CONFIG && config_count == 9),
         .load_factor(state == CONFIG && config_count == 10),
         .table_word(voice_table_word),
         .busy(attack_busy), .done(attack_done), .quotient(attack_div)
     );
-    wire [26:0] attack_drop = {1'b0, attack_div} + 27'd1;
-    wire signed [26:0] attack_after = $signed({1'b0,voice.aeg}) - $signed(attack_drop);
-    wire [4:0] decay_rate = voice.aeg_state==1 ? aeg_rates[9:5] :
-                            voice.aeg_state==2 ? aeg_rates[14:10] : aeg_config[4:0];
-    wire [26:0] decay_after = {1'b0,voice.aeg} + {1'b0,decay_step_value};
-    wire decay2_key_end = state == GAIN && voice.aeg_state == 2 && decay_after[26:16] >= 1023;
-    wire release_ends = state == GAIN && voice.aeg_state == 3 && decay_after[26:16] >= 1023;
-    wire [9:0] attenuation =
-        (level[6] ? 10'd0 : {2'b0,level[15:8]} + {2'b0,voice.aeg[25:18]}) +
-                                   {3'b0, (4'd15 - pan[11:8]), 3'b0};
-    wire [9:0] atten_other = attenuation + {3'b0, pan[3:0], 3'b0};
-    wire [9:0] atten_left = pan[4] ? attenuation : atten_other;
-    wire [9:0] atten_right = pan[4] ? atten_other : attenuation;
+    // The attack subtracts quotient + 1. Its one's complement therefore
+    // feeds the same adder as the nonnegative decay and release steps. The
+    // decay step is the last word read for a voice, so the table holds it.
+    wire [26:0] delta_aeg = voice.aeg_state == 0 ? ~{1'b0, attack_div} :
+                                                 {1'b0, voice_table_word[25:0]};
+    wire [26:0] updated_aeg = {1'b0, voice.aeg} + delta_aeg;
+    wire aeg_silent = updated_aeg[26] || (&updated_aeg[25:16]);
+    wire decay2_key_end = state == GAIN && voice.aeg_state == 2 && aeg_silent;
+    wire release_ends = state == GAIN && voice.aeg_state == 3 && aeg_silent;
     wire signed [16:0] gain_left = $signed({1'b0,gain_left_value});
     wire signed [16:0] gain_right = $signed({1'b0,gain_right_value});
     // The two products truncate before addition, including negative values.
@@ -297,11 +308,16 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     (* multstyle = "dsp" *) wire signed [33:0] left_product = interpolated * gain_left;
     (* multstyle = "dsp" *) wire signed [33:0] right_product = interpolated * gain_right;
     logic [7:0] dsp_route;
-    // Native slot send is independent of direct pan/level. The extra four
-    // bits belong before the signed shift, not after truncating the dry sample.
-    wire [9:0] dsp_att = (level[6] ? 10'd0 :
-        {2'b0,level[15:8]} + {2'b0,voice.aeg[25:18]}) +
-        {3'b0, (4'd15 - dsp_route[7:4]), 3'b0};
+    // The left, right and DSP sends read their gains on successive clocks,
+    // and the master gain while idle, so they share one attenuation sum. The
+    // DSP send is independent of direct pan and level.
+    wire master_read = state == IDLE;
+    wire dsp_read = gain_phase == 2;
+    wire pan_side = pan[4] == (gain_phase == 1);
+    wire [3:0] send_level = master_read ? master[3:0] : dsp_read ? dsp_route[7:4] : pan[11:8];
+    wire [3:0] pan_level = master_read || dsp_read || !pan_side ? 4'd0 : pan[3:0];
+    wire [8:0] envelope_att = master_read || level[6] ? 9'd0 : {1'b0,level[15:8]} + {1'b0,voice.aeg[25:18]};
+    wire [9:0] attenuation = {1'b0,envelope_att} + {2'b0, {1'b0,~send_level} + {1'b0,pan_level}, 3'b0};
     function automatic logic [31:0] attack_den(input logic [5:0] table_rate);
         case (table_rate)
             6'd0: return 32'd0;
@@ -450,29 +466,19 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
             voice_lookup_rom[448 + i] = 0;
         end
     end
-    function automatic logic [7:0] voice_gain_addr(
-        input logic [9:0] att, input logic muted);
-        return muted || att >= 255 ? 8'hff : att[7:0];
-    endfunction
-    logic [2:0] gain_phase;
+    wire [7:0] gain_address = send_level == 0 || (&pan_level) || attenuation[9:8] != 0 ? 8'hff : attenuation[7:0];
     logic [8:0] voice_table_address;
-    logic [31:0] voice_table_word;
     logic [15:0] gain_left_value, gain_right_value, gain_dsp_value, master_gain_value;
-    logic [25:0] decay_step_value;
     logic master_lookup_pending;
     wire start_master_lookup = state == IDLE && sample_tick;
     wire attack_table_read = state == CONFIG && (config_count == 8 || config_count == 9);
     always_comb begin
-        case (gain_phase)
-            1: voice_table_address = {1'b0,voice_gain_addr(atten_right, pan[11:8] == 0 || (pan[4] && (&pan[3:0])))};
-            2: voice_table_address = {1'b0,voice_gain_addr(dsp_att, dsp_route[7:4] == 0)};
-            3: voice_table_address = {3'b100,aeg_effective(decay_rate)};
-            default: voice_table_address = {1'b0,voice_gain_addr(atten_left, pan[11:8] == 0 || (!pan[4] && (&pan[3:0])))};
-        endcase
+        voice_table_address = {1'b0, gain_address};
+        // A noise voice in slot 63 can still be counting in IDLE.
+        if (gain_phase == 3 && !master_read)
+            voice_table_address = {3'b100,effective_rate};
         if (attack_table_read)
-            voice_table_address = {config_count == 8 ? 3'b101 : 3'b110,effective_attack_rate};
-        if (start_master_lookup)
-            voice_table_address = {1'b0,voice_gain_addr({3'b0,(4'd15-master[3:0]),3'b0}, master[3:0] == 0)};
+            voice_table_address = {config_count == 8 ? 3'b101 : 3'b110,effective_rate};
     end
     always_ff @(posedge clk) begin
         if (start_master_lookup || attack_table_read || state == PREPARE ||
@@ -488,7 +494,6 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
             1: gain_left_value <= voice_table_word[15:0];
             2: gain_right_value <= voice_table_word[15:0];
             3: gain_dsp_value <= voice_table_word[15:0];
-            4: decay_step_value <= voice_table_word[25:0];
             default: ;
         endcase
     end
@@ -505,7 +510,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     `endif
     assign begin_frame = !reset && state == IDLE && sample_tick;
     assign prefetch = !reset && state == INTERPOLATE;
-    assign accumulate = !reset && state == GAIN && (!needs_attack || (attack_done && !attack_busy));
+    assign accumulate = !reset && state == GAIN && (!needs_attack_q || (attack_done && !attack_busy));
     assign finish_frame = !reset && state == OUTPUT_PCM;
     assign send_lane=dsp_route[3:0];
     assign send=dsp_send;
@@ -520,46 +525,65 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     (* multstyle = "dsp" *) wire signed [39:0] right_master = right_out * master_gain;
 
     wire [3:0] octave = pitch[14:11];
-    wire [17:0] fns = {7'b0, 1'b1, pitch[9:0]};
-    wire [17:0] rate = octave[3] ? fns >> (5'd16 - {1'b0, octave}) : fns << octave[2:0];
+    // Right shift by the four-bit complement of the biased octave.
+    wire [17:0] rate = {1'b1, pitch[9:0], 7'b0} >> (4'd7 - octave);
     wire [18:0] next_phase = {1'b0, rate} + {9'b0, voice.phase};
     wire terminating = (state == STEP && steps != 0 && stop_voice) || release_ends;
     assign key_read = key_bits[key_slot];
     assign monitor_status = {loop_event[monitor_slot], playing[monitor_slot] ? 15'h4000 : 15'h7fff};
     assign monitor_position = playing[monitor_slot] ? monitored_position : 16'd0;
-    wire [63:0] updated_keys = key_write ? ((key_bits & ~(64'd1 << key_slot)) |
-                                             ({63'b0, key_on} << key_slot)) : key_bits;
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            key_bits <= 0;
-            wanted <= 0;
-        end else begin
-            if (terminating || decay2_key_end) begin
-                key_bits[slot] <= 0;
-                wanted[slot] <= 0;
-            end
-            if (key_write) key_bits[key_slot] <= key_on;
-            if (key_write && key_execute) begin
-                wanted <= updated_keys;
-                // The envelope first clears the old key. An accepted write
-                // to that slot owns the new key; an unrelated execute must
-                // not revive the stale bit from updated_keys.
-                if (decay2_key_end && key_slot != slot) wanted[slot] <= 0;
+    // Per-slot write enables share the current voice decode. A key write
+    // owns the selected bit, even on a simultaneous envelope release.
+    wire loop_hit = state == STEP && steps != 0 &&
+                    (terminating || (reached_end && !loop_past_end));
+    wire [63:0] slot_mask = 64'd1 << slot;
+    wire [7:0] read_row = {7'b0, monitor_status_read} << monitor_slot[5:3];
+    wire [7:0] read_col = 8'd1 << monitor_slot[2:0];
+    // A key write is selected by row and column in each voice's own logic.
+    wire [7:0] key_row = {7'b0, key_write} << key_slot[5:3];
+    wire [7:0] key_col = 8'd1 << key_slot[2:0];
+    wire execute = key_write && key_execute;
+    wire key_end = terminating || decay2_key_end;
+    for (genvar n = 0; n < 64; n++) begin : voice_flags
+        wire clear_loop = read_row[n/8] && read_col[n%8];
+        wire clear_key = key_end && slot_mask[n];
+        wire wr_key = key_row[n/8] && key_col[n%8];
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                key_bits[n] <= 0;
+                wanted[n] <= 0;
+                loop_event[n] <= 0;
+                playing[n] <= 0;
+            end else begin
+                key_bits[n] <= wr_key ? key_on : (key_bits[n] && !clear_key);
+                // Execute snapshots the prior bank and the current write.
+                // Only a decay2 release cancels the just-executed key.
+                wanted[n] <= execute ? (wr_key ? key_on :
+                               (key_bits[n] && !(decay2_key_end && slot_mask[n]))) :
+                               (wanted[n] && !clear_key);
+                loop_event[n] <= (loop_hit && slot_mask[n]) || (!clear_loop && loop_event[n]);
+                if (state == SAVE && slot_mask[n]) playing[n] <= voice_running;
             end
         end
     end
 
+    // Each PICK that skips a voice and each SAVE advance the scan by one
+    // slot. The service validity vector rotates with it and returns to
+    // slot zero after 64 steps. Non-service lookups are address hashed.
+    wire advance_slot = (state == PICK && !(frame_keys[0] || playing[slot])) || state == SAVE;
     always_ff @(posedge clk) begin
         if (state == LOOKUP) cache_q <= wave_cache[cache_index];
-        if (reset) wave_cached <= 0;
-        else begin
-            if (wave_valid && wave_ready) begin
-                wave_cache[cache_index] <= {wave_word, wave_data};
-                wave_cached[cache_index] <= 1;
-            end
-            if (wave_write_done) begin
-                if(WAVE_SERVICE) wave_cached <= '0;
-                else wave_cached[write_index] <= 0;
+        if (!reset && wave_valid && wave_ready)
+            wave_cache[cache_index] <= {wave_word, wave_data};
+        if (WAVE_SERVICE) begin
+            if (reset || wave_write_done) wave_cached <= 0;
+            else if (wave_valid && wave_ready) wave_cached[0] <= 1'b1;
+            else if (advance_slot) wave_cached <= {wave_cached[0], wave_cached[63:1]};
+        end else begin
+            if (reset) wave_cached <= 0;
+            else begin
+                if (wave_valid && wave_ready) wave_cached[cache_index] <= 1;
+                if (wave_write_done) wave_cached[write_index] <= 0;
             end
         end
     end
@@ -572,13 +596,9 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
         end
         // The narrow monitor mirror avoids adding a second read port to
         // the wider, single-reader voice-context RAM.
-        monitored_position <= state == SAVE && monitor_slot == slot ? voice.position : positions[monitor_slot];
-        if (reset) loop_event <= 0;
-        else begin
-            if (monitor_status_read) loop_event[monitor_slot] <= 0;
-            if (state == STEP && steps != 0 && (terminating ||
-                    (reached_end && {1'b0, lsa} <= end_sample))) loop_event[slot] <= 1;
-        end
+        positions_q <= positions[monitor_slot];
+        pos_fwd <= state == SAVE && monitor_slot == slot;
+        pos_fwd_data <= voice.position;
     end
 
     always_ff @(posedge clk) begin
@@ -589,7 +609,6 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
             pcm_right <= 0;
             overrun <= 0;
             slot <= 0;
-            playing <= 0;
         end else begin
             if (sample_tick && state != IDLE) overrun <= 1'b1;
             // Both external routes finish before the first slot can add.
@@ -606,11 +625,11 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     right_total <= 0;
                     state <= PICK;
                 end
-                PICK: if (frame_keys[slot] || playing[slot]) begin
+                PICK: if (frame_keys[0] || playing[slot]) begin
                     config_count <= 0;
                     state <= CONFIG;
                 end else begin
-                    playing[slot] <= 0;
+                    frame_keys <= {1'b0, frame_keys[63:1]};
                     slot <= slot + 6'd1;
                     state <= (&slot) ? OUTPUT_PCM : PICK;
                 end
@@ -620,7 +639,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                         1: control <= cfg_data;
                         2: sa_low <= cfg_data;
                         3: lsa <= cfg_data;
-                        4: lea <= cfg_data;
+                        4: end_sample <= streaming ? {{1'b0, cfg_data[15:2]} + 15'(|cfg_data[1:0]), 2'b0} :
+                                                     {1'b0, cfg_data};
                         5: aeg_rates <= {cfg_data[15:6], cfg_data[4:0]};
                         6: aeg_config <= cfg_data[14:0];
                         7: pitch <= cfg_data;
@@ -628,7 +648,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                         10: pan <= cfg_data;
                         11: begin
                             level <= cfg_data;
-                            voice <= playing[slot] && !(frame_keys[slot] && !saved_voice.aeg_held_key) ? saved_voice :
+                            voice <= playing[slot] && !(frame_keys[0] && !saved_voice.aeg_held_key) ? saved_voice :
                                 '{position:0, phase:0, previous:0, loop_previous:0, quant:127, loop_quant:127, loop_seen:0, aeg:26'd41943040, aeg_state:0, aeg_held_key:0};
                             state <= PREPARE;
                         end
@@ -639,8 +659,9 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     // Noise is a separate AICA source, not a wave-RAM format.
                     // Do not play unrelated wave RAM for a noise slot.
                     voice_running <= !control[10];
-                    voice.aeg_held_key <= frame_keys[slot];
-                    if (!frame_keys[slot]) voice.aeg_state <= 3;
+                    needs_attack_q <= prepare_needs_attack;
+                    voice.aeg_held_key <= frame_keys[0];
+                    if (!frame_keys[0]) voice.aeg_state <= 3;
                     new_phase <= next_phase[9:0];
                     steps <= next_phase[18:10];
                     peek_next <= 0;
@@ -649,8 +670,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                 end
                 LOOKUP: state <= FETCH;
                 FETCH: if (cache_hit || wave_ready) begin
-                    latched_data <= cache_hit ? cache_q[31:0] : wave_data;
-                    latched_lane <= {read_byte[1:0], sample_lsb};
+                    latched_half <= cache_hit ? cache_q[16*read_byte[1] +: 16] : wave_data[16*read_byte[1] +: 16];
+                    latched_lane <= {read_byte[0], sample_lsb};
                     state <= DECODE;
                 end
                 DECODE: if (peek_next) begin
@@ -659,7 +680,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                 end else begin
                     first_sample <= decoded;
                     first_quant <= next_quant;
-                    if (adpcm && voice.position == lsa && !voice.loop_seen) begin
+                    if (adpcm && sample_loop && !voice.loop_seen) begin
                         voice.loop_previous <= voice.previous;
                         voice.loop_quant <= voice.quant;
                         voice.loop_seen <= 1;
@@ -675,33 +696,33 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     frac1 <= second_sample * $signed({2'b0, voice.phase});
                     state <= GAIN;
                 end
-                GAIN: if (!needs_attack || (attack_done && !attack_busy)) begin
+                GAIN: if (!needs_attack_q || (attack_done && !attack_busy)) begin
                     left_total <= left_total + 23'(left_product >>> 15);
                     right_total <= right_total + 23'(right_product >>> 15);
                     // Same old-state sample enters the mix before the update.
                     case (voice.aeg_state)
-                        0: if (needs_attack) begin
-                            if (attack_after < 27'sd65536) begin
+                        0: if (needs_attack_q) begin
+                            if (updated_aeg[26] || updated_aeg[25:16] == 0) begin
                                 voice.aeg <= 0;
                                 if (!aeg_config[14]) voice.aeg_state <= 1;
-                            end else voice.aeg <= 26'(attack_after);
+                            end else voice.aeg <= 26'(updated_aeg);
                         end
                         1: begin
-                            if (decay_after[26:16] >= {1'b0,aeg_config[9:5],5'b0})
+                            if (updated_aeg[26] || updated_aeg[25:21] >= aeg_config[9:5])
                                 voice.aeg_state <= 2;
-                            voice.aeg <= 26'(decay_after);
+                            voice.aeg <= 26'(updated_aeg);
                         end
                         2: begin
                             if (decay2_key_end) begin
                                 voice.aeg <= {10'h3ff,16'b0};
                                 voice.aeg_state <= 3;
-                            end else voice.aeg <= 26'(decay_after);
+                            end else voice.aeg <= 26'(updated_aeg);
                         end
                         3: begin
                             if (release_ends) begin
                                 voice.aeg <= {10'h3ff,16'b0};
                                 voice_running <= 0;
-                            end else voice.aeg <= 26'(decay_after);
+                            end else voice.aeg <= 26'(updated_aeg);
                         end
                         default: ;
                     endcase
@@ -716,7 +737,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                         voice.aeg_state <= 1;
                     // For PCM the intermediate positions need no fetch.
                     // ADPCM must consume every packed nibble traversed.
-                    voice.position <= step_position;
+                    voice.position <= probe_position;
                     if (adpcm) begin
                         voice.previous <= first_sample;
                         voice.quant <= first_quant;
@@ -729,13 +750,13 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     end
                 end
                 SAVE: begin
-                    playing[slot] <= voice_running;
+                    frame_keys <= {1'b0, frame_keys[63:1]};
                     slot <= slot + 6'd1;
                     state <= (&slot) ? OUTPUT_PCM : PICK;
                 end
                 OUTPUT_PCM: begin
-                    pcm_left <= clamp16(left_master >>> (master_sample[8] ? 17 : 15));
-                    pcm_right <= clamp16(right_master >>> (master_sample[8] ? 17 : 15));
+                    pcm_left <= clamp16(master_sample[8] ? 25'(left_master >>> 17) : 25'(left_master >>> 15));
+                    pcm_right <= clamp16(master_sample[8] ? 25'(right_master >>> 17) : 25'(right_master >>> 15));
                     pcm_valid <= 1'b1;
                     state <= IDLE;
                 end

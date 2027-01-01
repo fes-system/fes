@@ -1,6 +1,13 @@
 package protocol
 
+// MaxContentBytes caps in-memory content snapshot helpers (32 MiB).
 const MaxContentBytes int64 = 32 << 20
+
+// MaxStreamContentBytes is the general upper limit for streamed game/media
+// files across host staging, catalog imports, HTTP transfers, and target ROM
+// cache accounting (256 MiB). Core-contract stream limits (MaxMediaStreamBytes)
+// and role-specific limits (hard disks, CDs) remain independent.
+const MaxStreamContentBytes int64 = 256 << 20
 
 type ContentKey struct {
 	SHA256    string

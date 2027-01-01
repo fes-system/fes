@@ -173,7 +173,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   and media, create titles, and explicitly change their selections through
   the same host API. Package/media changes need no rebuild or host restart. Import and
   selection do not replace a running core. Library media imports stream into
-  bounded storage up to the host's 32 MiB policy; package capability queries
+  bounded storage up to the host's 256 MiB streaming policy
+  (`protocol.MaxStreamContentBytes`; allocating in-RAM helpers and the
+  `fes.simple-computer` core media-stream ABI contract stay at 32 MiB); package
+  capability queries
   report the separately enforced declared core limit: 16 KiB for legacy blob
   1.0, or a safe 32 KiB guarantee for required `fes.media.blob-stream` 1.0
   alongside required blob 1.0. The `mister-megadrive-v1` profile allows up to

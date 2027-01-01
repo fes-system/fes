@@ -60,11 +60,11 @@ func TestCoreMediaStreamPolicyAndRestart(t *testing.T) {
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)
 	s, path := mediaTestStore(t)
-	if MaxCoreMediaBytes != 32<<20 || CoreMediaChunkBytes != 64<<10 {
+	if MaxCoreMediaBytes != 256<<20 || CoreMediaChunkBytes != 64<<10 {
 		t.Fatal("storage policy changed")
 	}
 	var media []CoreMedia
-	for _, size := range []int64{1, 16385, CoreMediaChunkBytes - 1, CoreMediaChunkBytes, CoreMediaChunkBytes + 1, MaxCoreMediaBytes} {
+	for _, size := range []int64{1, 16385, CoreMediaChunkBytes - 1, CoreMediaChunkBytes, CoreMediaChunkBytes + 1, 33 << 20} {
 		input := &patternMediaReader{remaining: size}
 		got, added, err := s.ImportCoreMediaStream(ctx, size, input)
 		if err != nil || !added || got.Size != size || got.MediaID != mediaDigest(t, size) {

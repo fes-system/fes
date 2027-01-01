@@ -158,7 +158,7 @@ func admitLibraryArchive(ctx context.Context, size int64, r io.Reader, expectedP
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	uploaded, err := packagestore.ParseUploadedCore(ctx, size, r)
+	uploaded, err := packagestore.ParseInspectedCore(ctx, size, r)
 	if err != nil {
 		return packagestore.UploadedSelection{}, &protocol.APIError{
 			Code:    protocol.CodeInvalidArchive,

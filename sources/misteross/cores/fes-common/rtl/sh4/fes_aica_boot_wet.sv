@@ -82,8 +82,10 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
     logic io_selected;
     logic [15:0] io_rdata;
     logic [12:0] clear_word;
-    logic [7:0] regs_lo [0:8191], regs_hi [0:8191];
+    localparam int SCRATCH_BITS = WET ? 12 : 13;
+    (* ramstyle = "M20K, no_rw_check" *) logic [7:0] regs_lo [0:(1<<SCRATCH_BITS)-1], regs_hi [0:(1<<SCRATCH_BITS)-1];
     logic [15:0] scratch_read;
+    logic scratch_key_sel, scratch_key_val;
     logic scratch_reply;
     logic reply_wave;
     logic sample_tick, mixer_request;
@@ -111,7 +113,8 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
     wire [31:0] arm_data = arm_wdata << {arm_lane, 3'b000};
     wire [1:0] read_lane = arm_access_size == 1 && reply_wave ?
                                {access_address[1], 1'b0} : access_address[1:0];
-    wire [31:0] reply_data = scratch_reply ? {16'b0, scratch_read} : response;
+    wire [15:0] scratch_out = {scratch_read[15], scratch_key_sel ? scratch_key_val : scratch_read[14], scratch_read[13:0]};
+    wire [31:0] reply_data = scratch_reply ? {16'b0, scratch_out} : response;
     wire [31:0] rotated = 32'({reply_wave ? reply_data : 32'b0, reply_data} >> {read_lane, 3'b0});
     wire [31:0] arm_rdata = arm_access_size == 0 ? {24'b0, rotated[7:0]} :
                             arm_access_size == 1 || !reply_wave ? {16'b0, rotated[15:0]} : rotated;
@@ -206,10 +209,11 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         logic frame_wet,frame_drop,pcm_drop,finish_held,held_wet,pending,deferred_begin;
         logic mix_ready,mix_valid;
         logic signed [15:0] wet_l,wet_r;
-        logic signed [31:0] direct_q_l,direct_q_r;
-        logic [15:0] master_q;
+        logic signed [22:0] direct_q_l,direct_q_r;
+        logic [3:0] master_mvol_q;
+        logic master_mono_q,master_dac18_q;
         logic [1:0][15:0] held_exts;
-        logic [15:0][8:0] wet_routes,frame_routes,accepted_routes;
+        logic [15:0][8:0] wet_routes,frame_routes;
         // Seal the completed writer epoch and its PCM metadata. A software
         // access owns the shared DSP config port until it replies (including
         // reads). Only pulse MIXS publish on a real acceptance cycle.
@@ -229,15 +233,15 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         assign pcm_left=mix_valid ? wet_l : dry_pcm_l;
         assign pcm_right=mix_valid ? wet_r : dry_pcm_r;
         aica_wet_pcm output_mix(
-            .clk,.reset,.start(join_now),.direct_l(direct_q_l),.direct_r(direct_q_r),
-            .efreg,.routes(accepted_routes),.mvol(master_q[3:0]),.mono(master_q[15]),.dac18(master_q[8]),
+            .clk,.reset,.start(join_now),.direct_l(32'(direct_q_l)),.direct_r(32'(direct_q_r)),
+            .efreg,.routes(frame_routes),.mvol(master_mvol_q),.mono(master_mono_q),.dac18(master_dac18_q),
             .ready(mix_ready),.valid(mix_valid),.left(wet_l),.right(wet_r));
         always_ff @(posedge clk) begin
             if(reset) begin
-                wet_routes<='0;frame_routes<='0;accepted_routes<='0;held_exts<='0;
+                wet_routes<='0;frame_routes<='0;held_exts<='0;
                 frame_wet<=0;frame_drop<=0;pcm_drop<=0;finish_held<=0;held_wet<=0;
                 pending<=0;deferred_begin<=0;join_overrun<=0;observe_overrun<=0;
-                direct_q_l<=0;direct_q_r<=0;master_q<=0;
+                direct_q_l<=0;direct_q_r<=0;master_mvol_q<=0;master_mono_q<=0;master_dac18_q<=0;
             end else begin
                 if(state==REGISTERS && write_access && dsp_offset>=15'h2000 && dsp_offset<15'h2040) begin
                     if(lanes[0]) wet_routes[dsp_offset[5:2]][4:0]<=data[4:0];
@@ -245,7 +249,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
                 end
                 if(wet_begin) begin
                     frame_wet<=prog_enabled;
-                    frame_routes<=wet_routes;
+                    if(admit_frame || defer_frame) frame_routes<=wet_routes;
                     deferred_begin<=defer_frame;
                     frame_drop<=!admit_frame && !defer_frame;
                     pcm_drop<=!admit_frame && !defer_frame;
@@ -262,8 +266,9 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
                     if((!frame_wet || prog_enabled) && !unsupported) begin
                         finish_held<=1;
                         held_wet<=frame_wet;
-                        direct_q_l<=32'(dry_pre_l);direct_q_r<=32'(dry_pre_r);
-                        master_q<=dry_master;accepted_routes<=frame_routes;held_exts<=exts;
+                        direct_q_l<=dry_pre_l;direct_q_r<=dry_pre_r;
+                        master_mvol_q<=dry_master[3:0];master_mono_q<=dry_master[15];master_dac18_q<=dry_master[8];
+                        held_exts<=exts;
                     end else join_overrun<=1;
                 end
                 if(publish) begin
@@ -282,18 +287,37 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         logic [31:0] unused_init_read;
         logic [15:0][15:0] efreg;
         always_comb begin
-            init_we=state==CLEAR && clear_word<887;
-            init_bank=0;init_addr=9'(clear_word);init_data=0;
-            if(clear_word>=884) begin
-                init_bank=7;init_addr=9'(clear_word-884);
-                if(clear_word==885) init_data=32'h7fff;
-                if(clear_word==886) init_data=1;
-            end else if(clear_word>=868) begin init_bank=6;init_addr=9'(clear_word-868);end
-            else if(clear_word>=864) begin init_bank=5;init_addr=9'(clear_word-864);end
-            else if(clear_word>=832) begin init_bank=4;init_addr=9'(clear_word-832);end
-            else if(clear_word>=704) begin init_bank=3;init_addr=9'(clear_word-704);end
-            else if(clear_word>=640) begin init_bank=2;init_addr=9'(clear_word-640);end
-            else if(clear_word>=512) begin init_bank=1;init_addr=9'(clear_word-512);end
+            init_we = state == CLEAR && clear_word < 13'd887;
+            init_bank = 3'd0;
+            init_addr = clear_word[8:0];
+            init_data = 32'd0;
+            if (!clear_word[9]) begin
+                init_bank = 3'd0;
+                init_addr = clear_word[8:0];
+            end else if (clear_word[8:7] == 2'b00) begin
+                init_bank = 3'd1;
+                init_addr = {2'b0, clear_word[6:0]};
+            end else if (clear_word[8:6] == 3'b010) begin
+                init_bank = 3'd2;
+                init_addr = {3'b0, clear_word[5:0]};
+            end else if (clear_word[8:6] == 3'b011 || clear_word[8:6] == 3'b100) begin
+                init_bank = 3'd3;
+                init_addr = {2'b0, ~clear_word[6], clear_word[5:0]};
+            end else if (clear_word[8:5] == 4'b1010) begin
+                init_bank = 3'd4;
+                init_addr = {4'b0, clear_word[4:0]};
+            end else if (clear_word[8:2] == 7'b1011000) begin
+                init_bank = 3'd5;
+                init_addr = {7'b0, clear_word[1:0]};
+            end else if (clear_word[8:2] >= 7'b1011001 && clear_word[8:2] <= 7'b1011100) begin
+                init_bank = 3'd6;
+                init_addr = {5'b0, clear_word[3:2] - 2'd1, clear_word[1:0]};
+            end else begin
+                init_bank = 3'd7;
+                init_addr = {7'b0, clear_word[1:0]};
+                if (clear_word[1:0] == 2'd1) init_data = 32'h7fff;
+                else if (clear_word[1:0] == 2'd2) init_data = 32'd1;
+            end
         end
         assign wet_ef0=efreg[0];
         assign wet_ready=state!=CLEAR;
@@ -354,12 +378,14 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
             endcase
         end
         if (offset < 15'h2048) return 16'h0f1f;
-        if (offset >= 15'h3000 && offset < 15'h3200) return 16'hfff8;
-        if ((offset >= 15'h3200 && offset < 15'h3300) ||
-            (offset >= 15'h3400 && offset < 15'h3c00)) return 16'hffff;
-        if (offset >= 15'h4000 && offset < 15'h45c0) begin
-            if (offset >= 15'h4580 || offset[2]) return 16'hffff;
-            return offset >= 15'h4500 ? 16'h000f : 16'h00ff;
+        if (!WET) begin
+            if (offset >= 15'h3000 && offset < 15'h3200) return 16'hfff8;
+            if ((offset >= 15'h3200 && offset < 15'h3300) ||
+                (offset >= 15'h3400 && offset < 15'h3c00)) return 16'hffff;
+            if (offset >= 15'h4000 && offset < 15'h45c0) begin
+                if (offset >= 15'h4580 || offset[2]) return 16'hffff;
+                return offset >= 15'h4500 ? 16'h000f : 16'h00ff;
+            end
         end
         return 0;
     endfunction
@@ -511,16 +537,18 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
     end
 
     always_ff @(posedge clk) begin
-        if (!reset && state == CLEAR) begin
-            regs_lo[clear_word] <= 0;
-            regs_hi[clear_word] <= 0;
-        end else if (!reset && state == REGISTERS && !dsp_selected && !io_selected && !mixer_reg_selected && write_access) begin
-            if (lanes[0]) regs_lo[reg_word] <= store_data[7:0];
-            if (lanes[1]) regs_hi[reg_word] <= store_data[15:8];
+        if (!reset && state == CLEAR && (!WET || !clear_word[12])) begin
+            regs_lo[clear_word[SCRATCH_BITS-1:0]] <= 0;
+            regs_hi[clear_word[SCRATCH_BITS-1:0]] <= 0;
+        end else if (!reset && state == REGISTERS && !dsp_selected && !io_selected && !mixer_reg_selected && write_access && (!WET || !reg_word[12])) begin
+            if (lanes[0]) regs_lo[reg_word[SCRATCH_BITS-1:0]] <= store_data[7:0];
+            if (lanes[1]) regs_hi[reg_word[SCRATCH_BITS-1:0]] <= store_data[15:8];
         end
         if (state == REGISTERS) begin
-            scratch_read <= {regs_hi[reg_word], regs_lo[reg_word]};
-            if (MIX_AUDIO && reg_word[12:11] == 0 && reg_word[4:0] == 0) scratch_read[14] <= key_read;
+            scratch_read[7:0] <= regs_lo[reg_word[SCRATCH_BITS-1:0]];
+            scratch_read[15:8] <= regs_hi[reg_word[SCRATCH_BITS-1:0]];
+            scratch_key_sel <= MIX_AUDIO && reg_word[12:11] == 0 && reg_word[4:0] == 0;
+            scratch_key_val <= key_read;
         end
     end
 
@@ -572,7 +600,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
                     if(dsp_req_ready) state<=DSP_REG;
                 end else begin
                     response <= {16'b0, mixer_reg_selected ? mixer_reg_data : io_rdata};
-                    scratch_reply <= !io_selected && !mixer_reg_selected;
+                    scratch_reply <= !io_selected && !mixer_reg_selected && !(WET && reg_word[12]);
                     reply_wave <= 0;
                     state <= REPLY;
                 end

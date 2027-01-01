@@ -129,6 +129,9 @@ type programService struct {
 	coreV2Capabilities        uint64
 	coreV2KeyEvents           bool
 	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
+	misterLastAnalog          [4][2]int8
+	misterKeyboard            mistershell.Keyboard
+	misterKeyboardPending     atomic.Bool
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -739,6 +742,9 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.coreV2Capabilities = 0
 		p.coreV2KeyEvents = false
 		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+		p.misterLastAnalog = [4][2]int8{}
+		p.misterKeyboard.Reset()
+		p.misterKeyboardPending.Store(false)
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -925,6 +931,9 @@ func (p *programService) fail(err error) error {
 	p.coreV2Capabilities = 0
 	p.coreV2KeyEvents = false
 	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+	p.misterLastAnalog = [4][2]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -1212,6 +1221,9 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
+	p.misterLastAnalog = [4][2]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -1846,8 +1858,24 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 		return c.Hold(ctx)
 	}, &run)
 }
+// MisterKeyboardPending reports whether unsent PS/2 key edges remain queued
+// for the active MiSTer-shell core due to FIFO pacing.
+func (s *ProgramService) MisterKeyboardPending() bool {
+	if s == nil || s.state == nil {
+		return false
+	}
+	return s.state.misterKeyboardPending.Load()
+}
+
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			now := p.limits.Now()
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
+			return err
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if v2.Capabilities()&cg.FesCoreCapabilityInputKeyboard == 0 {
 				return nil
@@ -1862,6 +1890,11 @@ func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, r
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
+			return nil
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1877,6 +1910,13 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
 	err := s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			now := p.limits.Now()
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			pending = p.misterKeyboard.Pending()
+			p.misterKeyboardPending.Store(pending)
+			return err
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1919,10 +1959,19 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			return p.ndsLoader.ApplyController(port, mask)
 		}
 		if m := p.computer.MisterShell(); m != nil {
-			if port != 0 {
+			if port > 3 {
 				return nil
 			}
-			return m.SetButtons(ctx, mask)
+			if err := m.SetButtonsForPort(ctx, port, mask); err != nil {
+				return err
+			}
+			if stick != p.misterLastAnalog[port] {
+				if err := m.SetAnalog(ctx, port, stick[0], stick[1], 0, 0); err != nil {
+					return err
+				}
+				p.misterLastAnalog[port] = stick
+			}
+			return nil
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if err := v2.GamepadButtons(ctx, port, mask); err != nil {
@@ -1957,6 +2006,155 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 		}
 		return c.MouseRelative(ctx, dx, dy, buttons)
 	}, nil)
+}
+
+// loadMisterN64 prepares and sends an N64 cartridge (with optional FESBOOT1
+// boot ROMs) to an active N64 fes.mister-shell session.
+func (s *ProgramService) loadMisterN64(ctx context.Context, session ProgramSession, cartridge mistershell.Cartridge, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	data := cartridge.Game()
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(data)
+	}
+	next := p.settings
+	var resolve mistershell.OptionResolver
+	if next.target.CoreID != "" {
+		if binding.GameID == "" {
+			setCartridgeID(&next.target, sum)
+		} else {
+			next.target.GameID, next.target.Title = binding.GameID, binding.GameID
+		}
+		resolve = next.resolveMisterOptions
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := m.LoadN64(bounded, cartridge, binding.Extension, resolve); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.settings = next
+	if p.settings.target.CoreID != "" {
+		if err := p.applyMisterOptions(bounded, m, view.Identity.PackageID, true); err != nil {
+			return p.fail(err)
+		}
+	}
+	p.viewMu.Lock()
+	if p.settings.target.CoreID != "" {
+		p.optionLibrary.last, p.optionLibrary.lastPkg = p.settings.target, view.Identity.PackageID
+	}
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(data),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
+// loadMisterNeoGeo sends an FESNEO1 container to an active Neo Geo
+// fes.mister-shell session, latching MVS/SDRAM state in reset.
+func (s *ProgramService) loadMisterNeoGeo(ctx context.Context, session ProgramSession, container []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(container)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadNeoGeo(bounded, container); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(container),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
+// loadMisterArcade sends a FESMRA1 arcade launch stream to an active
+// fes.mister-shell session, holding reset across all downloads.
+func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSession, stream []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(stream)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadArcade(bounded, stream, nil); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(stream),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
 }
 
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an

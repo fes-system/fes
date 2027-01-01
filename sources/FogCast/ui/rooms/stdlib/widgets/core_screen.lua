@@ -122,7 +122,7 @@ local games = {}
 --   title_total: the model's title count, once a window answered
 --   pages: window index -> "reading" or the room time it arrived
 --   letters: letter -> offset of its first title
---   seek: a game to find as windows arrive ({id, left, asked, letter})
+--   seek: the game the list opens on, until its window arrives ({id, asked})
 --   row_at: id -> place of a loaded row
 --   jumped: the letter X last jumped to
 --   running: the running title when no window read holds it
@@ -233,9 +233,10 @@ local held_w, held_h, held_rev, held_overlay, held_session, held_icon = -1, -1, 
 local visible_games = 1
 
 local chosen = initial_game_id ~= "" and initial_game_id or (core_choices[selected_core] or {}).game_id or ""
--- A family tile opens the family, not one model: return to the model last
--- browsed there unless a game was asked for.
-if initial_game_id == "" then
+-- A family's one tile opens the family, not a model: return to the model last
+-- browsed there unless a game was asked for. A model's own tile
+-- (room.initial_model) opens that model.
+if initial_game_id == "" and not room.initial_model then
   local last = family_variants[home_family]
   if last and last ~= selected_core and systems.by_id[last] then
     for _, v in ipairs(variants()) do
@@ -587,9 +588,9 @@ local function remember()
     -- at is the game's place, so the list reopens on its window.
     core_choices[selected_core] = {game_id = game_id, at = game and game_i or (core_choices[selected_core] or {}).at}
   elseif game then
-    -- Its place among the results says nothing about the whole list, so
-    -- the list reopens through its title's letter.
-    core_choices[selected_core] = {game_id = game_id, letter = lst.bucket(game.title)}
+    -- Its place among the results says nothing about the whole list; the
+    -- game's id is enough to reopen on it.
+    core_choices[selected_core] = {game_id = game_id}
   end
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
@@ -666,6 +667,7 @@ local function read_hardware()
     if value and not err then
       lst.built_in = value.built_in_firmware or {}
       lst.bios_sizes = value.bios_sizes or {}
+      lst.missing_bios = value.missing_bios or {}
       live = value.session
       hardware_unavailable = false
       packages = value.packages or {}
@@ -729,6 +731,9 @@ end
 local function readiness()
   if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
   if running_game() then return "Running", "Running on this TV." end
+  if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
+    return "Needs BIOS", "Add it in Y Menu › Firmware / BIOS."
+  end
   local k = lst.package_core()
   if k then
     if k.launchable then return "Ready", "" end
@@ -879,6 +884,8 @@ local function start_disk(game)
 end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
+  -- A folder game's file goes in when it starts.
+  if game and game.cartridge_core then return title_of(game) end
   local slot = game and game.media and game.media[1]
   if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
   if game.core_entry_kind ~= "machine" then return title_of(game) end
@@ -893,9 +900,13 @@ end
 local function media_noun(game)
   return string.lower(media_word(game or {}) ~= "" and media_word(game) or ((spec().media or ""):match("^%a+") or "media"))
 end
+-- A running machine's drive takes another disk whatever started it. Choosing
+-- one for the next start needs a library entry to keep it in, which a game
+-- from a folder does not have: its file is the disk.
 local function can_change_media(game)
-  return game and game.package_id and game.package_id ~= "" and
-    ((this_machine() and live.removable_available) or (play_state() == "idle" and not hardware_unavailable))
+  if not game then return false end
+  if this_machine() then return live.removable_available end
+  return (game.package_id or "") ~= "" and play_state() == "idle" and not hardware_unavailable
 end
 
 -- The Y menu's entries for the selected model.
@@ -923,7 +934,7 @@ local function menu_items()
       end)
     end
   end}
-  out[#out + 1] = {id = "firmware", label = "Firmware", enabled = known, fn = function() menu = nil firmware_info(false) end}
+  out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
   local kit_core = lst.kit_cores and lst.kit_cores[selected_core]
   if kit_core and kit_core.needs == "firmware" then
     -- Another entry with a ROM of the player's own.
@@ -1448,6 +1459,8 @@ local function confirm_word()
   if focus == "search" and not menu then return "Search" end
   if menu then return "Choose" end
   if focus == "drive" or focus:sub(1, 6) == "drive:" then
+    local drive = find_control(focus)
+    if not (drive and drive.enabled) then return "" end
     local noun = media_noun(focused())
     if focus:sub(1, 6) == "drive:" then
       local unit = tonumber(focus:sub(7))
@@ -1750,21 +1763,22 @@ local function boot_step()
 end
 
 -- read_window reads window p (rows p*PAGE+1 on) of the model's titles.
--- Each edition is its own row. A game being sought is looked for in each
--- window that arrives: the saved place's window, then a few after it, and
--- for a game asked for by id the window of its title's letter.
-read_window = function(p)
+-- Each edition is its own row. With seek, the host answers with the window
+-- that holds that game instead, or with p when the list does not have it.
+read_window = function(p, seek)
   lst.pages[p] = "reading"
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
   if cart then q = {platforms = cart, core_ids = family().arcade and {core} or nil, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
   if lst.asked ~= "" then q.q = lst.asked end
+  if seek then q.around = seek.id end
   library.window(q, function(page, err)
     if generation ~= lst.generation then return end
     library_loaded = true
     if err then
       lst.pages[p] = nil
+      if seek and lst.seek == seek then lst.seek = nil end
       library_error, message = err, err
       lst.title_total = lst.title_total or 0
       rev = rev + 1
@@ -1774,6 +1788,10 @@ read_window = function(p)
     lst.title_total = page.total or 0
     lst.sets = page.arcade_sets
     lst.letters = page.letter_offsets or {}
+    if seek then
+      lst.pages[p] = nil
+      p = math.floor((page.offset or 0) / lst.PAGE)
+    end
     lst.pages[p] = room.time
     local base = machine_count() + p * lst.PAGE
     for k, g in ipairs(page.games or {}) do
@@ -1782,7 +1800,13 @@ read_window = function(p)
       if cart and not g.launchable and g.kit_cartridge then g.launchable, g.cartridge_core = true, core end
       games[base + k], lst.row_at[g.id] = g, base + k
     end
-    if lst.seek then lst.seek_step(p) end
+    -- A move meanwhile took the cursor: seek is no longer the list's.
+    if seek and lst.seek == seek then
+      lst.seek = nil
+      local at = lst.row_at[seek.id]
+      if at then game_i = at
+      elseif seek.asked then message = "That " .. spec().label .. " game is no longer in your library." end
+    end
     if not lst.seek then lst.prev_games = nil end
     if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
     if lst.start_pending and not lst.seek then
@@ -1812,53 +1836,6 @@ read_window = function(p)
   end)
 end
 
--- seek_step looks for the sought game once window p has arrived. A saved
--- place is looked for in its window and the two after it. A game asked for
--- by id is looked for through its title's whole letter bucket, a window at
--- a time from the bucket's first, until it is found or the bucket ends.
-lst.seek_step = function(p)
-  local seek = lst.seek
-  local at = lst.row_at[seek.id]
-  if at then
-    game_i, lst.seek = at, nil
-    return
-  end
-  if seek.letter then
-    if not seek.next then
-      local first = lst.letters[seek.letter]
-      if not first then seek.next = -1 else seek.next = math.floor(first / lst.PAGE) end
-    end
-    while seek.next >= 0 and seek.next * lst.PAGE < lst.title_total do
-      local state = lst.pages[seek.next]
-      if state == "reading" then return end
-      if not state then
-        read_window(seek.next)
-        return
-      end
-      -- Rows are in title order, so a loaded window whose last row is in
-      -- another bucket ends the search.
-      local last = games[machine_count() + math.min((seek.next + 1) * lst.PAGE, lst.title_total)]
-      if last and lst.bucket(last.title) ~= seek.letter then break end
-      seek.next = seek.next + 1
-    end
-  elseif seek.left > 0 and (p + 1) * lst.PAGE < lst.title_total and not lst.pages[p + 1] then
-    seek.left = seek.left - 1
-    read_window(p + 1)
-    return
-  end
-  if seek.asked and library_error == "" then
-    message = "That " .. spec().label .. " game is no longer in your library."
-  end
-  lst.seek = nil
-end
-
--- bucket is the host's letter bucket for a title: its first letter, or "#".
-lst.bucket = function(title)
-  local c = string.upper(string.sub(string.match(title or "", "^%s*(.-)%s*$"), 1, 1))
-  if c >= "A" and c <= "Z" then return c end
-  return "#"
-end
-
 -- open_list starts the selected model's list at choice (its saved game and
 -- place) or at a game asked for by id (find).
 open_list = function(choice, find)
@@ -1870,7 +1847,7 @@ open_list = function(choice, find)
   local m = machine_count()
   local at = choice and tonumber(choice.at)
   lst.seek = find
-  if not lst.seek and chosen ~= "" then lst.seek = {id = chosen, left = 2, letter = choice and choice.letter} end
+  if not lst.seek and chosen ~= "" then lst.seek = {id = chosen} end
   game_i = (at and at >= 1) and math.floor(at) or (m + 1)
   for i, g in ipairs(m > 0 and lst.machine_rows[selected_core] or {}) do
     lst.row_at[g.id] = i
@@ -1880,7 +1857,7 @@ open_list = function(choice, find)
     game_i, lst.seek = lst.row_at[lst.seek.id], nil
   end
   scroll_pending = true
-  read_window(math.max(0, math.floor((math.max(game_i, m + 1) - m - 1) / lst.PAGE)))
+  read_window(math.max(0, math.floor((math.max(game_i, m + 1) - m - 1) / lst.PAGE)), lst.seek)
   rev = rev + 1
   -- selected_core is final here, including for an opening by game.
   firmware_info(true)
@@ -1904,7 +1881,7 @@ lst.run_query = function(game)
     game = game or lst.before
     lst.before = nil
     chosen = game and game.id or ""
-    open_list(nil, game and {id = game.id, left = 2, letter = game.core_entry_kind ~= "machine" and lst.bucket(game.title) or nil})
+    open_list(nil, game and {id = game.id})
   end
   lst.prev_games = false
 end
@@ -2011,8 +1988,9 @@ local function load_library()
       for _, g in ipairs(rows) do
         if g.id == asked then
           -- A family tile names the family's machine entry, not a game:
-          -- return to the model and game last browsed there.
-          local last = family_variants[home_family]
+          -- return to the model and game last browsed there, or only to the
+          -- model's game when the tile was that model's own.
+          local last = not room.initial_model and family_variants[home_family]
           if last and in_view(last) then selected_core = last end
           chosen = (core_choices[selected_core] or {}).game_id or ""
           open_list(core_choices[selected_core])
@@ -2024,7 +2002,7 @@ local function load_library()
       if generation ~= library_generation then return end
       if detail and not detail_err and is_system(detail) then
         selected_core, chosen = detail.core_id, asked
-        open_list(nil, {id = asked, left = 2, asked = true, letter = lst.bucket(detail.title)})
+        open_list(nil, {id = asked, asked = true})
       else
         open_list(core_choices[selected_core])
         if library_error == "" then message = "That " .. spec().label .. " game is no longer in your library." end

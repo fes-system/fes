@@ -164,14 +164,20 @@ func (a *App) settingsSectionListRowsLocked() []SettingsRow {
 	ids := a.settingsSectionsLocked()
 	rows := make([]SettingsRow, 0, len(ids))
 	for _, id := range ids {
-		summary := a.settingsSectionSummaryLocked(id)
+		var summary, badge string
+		var alert bool
+		if id == settingsSectionFirmware {
+			summary, badge, alert = a.settingsFirmwareSummaryLocked()
+		} else {
+			summary = a.settingsSectionSummaryLocked(id)
+			badge = settingsSectionShortBadge(id, summary)
+		}
 		ovCount := a.settingsSectionOverrideCountLocked(id)
-		alert := id == settingsSectionFirmware && strings.Contains(strings.ToLower(summary), "needs your files")
 		rows = append(rows, SettingsRow{
 			ID:            settingsSectionRowPrefix + id,
 			Label:         settingsSectionTitles[id],
 			Value:         summary,
-			Badge:         settingsSectionShortBadge(id, summary),
+			Badge:         badge,
 			Description:   settingsSectionDescription(id),
 			Icon:          settingsSectionIconID(id),
 			Group:         settingsSectionGroup(id),
@@ -191,8 +197,6 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 			return pluralCount(n, "folder", "folders") + "  ·  Add games"
 		}
 		return "Add games"
-	case settingsSectionFirmware:
-		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
 		return settingsSafeAreaValue(a.safeAreaPct) + " safe area"
 	case settingsSectionEffects:
@@ -819,7 +823,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			extra = "Left/Right · " + westWord(kind) + " reset"
 		}
 		return settingsActionHint(kind, "change", extra, leave)
-	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none":
+	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none", settingsFirmwareNoneRow:
 		return backWord(kind) + " " + leave
 	case "bt-pair":
 		st := a.bluetoothStatusLocked()

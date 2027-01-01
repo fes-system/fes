@@ -97,6 +97,7 @@ type Snapshot struct {
 	PowerAction string
 	Covers      map[string]*image.RGBA
 	Launch      LaunchSnapshot
+	LaunchBIOS  string // system whose files can be added over this launch error
 	Prepare     PrepareSnapshot
 	Gamepads    int
 	Keyboards   int

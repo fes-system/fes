@@ -549,6 +549,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if cpStorage != nil {
 		_, _ = cpStorage.InstalledDescriptors(context.Background())
 		cpStorage.OnBIOSUpdated(context.Background())
+	} else if store != nil {
+		// Read-only cards still need their system rows and the Storage hint.
+		_ = programService.RunWithStorage(context.Background(), func(ctx context.Context) error {
+			return nativeProgramBackend.RefreshCoreDescriptors(ctx, store)
+		})
 	}
 	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
@@ -690,6 +695,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 		len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 	app.EnableNativeLocalCores()
+	if cpStorage != nil {
+		// Share the publish lock with the games page when it is running.
+		// Local picks also work without a listener, network or PIN.
+		if srv := activeContentPage.Load(); srv != nil {
+			app.SetNativeBIOSStore(srv.BIOSStore)
+		} else {
+			app.SetNativeBIOSStore(contentpage.NewBIOSStore(cpStorage, cpStorage))
+		}
+	}
 	allCores := startup.Preferences.ResolveAllCores(true)
 	app.SetAllCores(allCores)
 	if paired {

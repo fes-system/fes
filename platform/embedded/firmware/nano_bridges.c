@@ -188,3 +188,6 @@ int fes_nano_bridges_held_return(const struct fes_nano_bridges *b, uint64_t *gen
 
 int fes_nano_bridges_window_return(const struct fes_nano_bridges *b, uint64_t *generation)
 { return returned(b, 0, 8U, generation); }
+
+int fes_nano_bridges_coherent_window_return(const struct fes_nano_bridges *b, uint64_t *generation)
+{ return returned(b, 0, 12U, generation); }

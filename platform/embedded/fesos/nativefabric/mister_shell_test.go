@@ -714,6 +714,79 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatalf("joyWords=%#x want last=%#x", msPort.joyWords, wantJoy)
 	}
 
+	// 5b. Multi-port buttons (ports 1..3), ignored port 4, analog stick delta, and PS/2 keyboard events.
+	msPort.mu.Lock()
+	msPort.userCmds = nil
+	msPort.mu.Unlock()
+	if err := r.f.s.ControllerButtons(ctx, sess, 1, mistershell.PadLeft); err != nil {
+		t.Fatalf("ControllerButtons(port 1): %v", err)
+	}
+	if err := r.f.s.ControllerButtons(ctx, sess, 3, mistershell.PadUp); err != nil {
+		t.Fatalf("ControllerButtons(port 3): %v", err)
+	}
+	if err := r.f.s.ControllerButtons(ctx, sess, 4, mistershell.PadDown); err != nil {
+		t.Fatalf("ControllerButtons(port 4): %v", err)
+	}
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}); err != nil {
+		t.Fatalf("controllerInput(analog): %v", err)
+	}
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}); err != nil {
+		t.Fatalf("controllerInput(analog duplicate): %v", err)
+	}
+	var kbRows [9]uint16
+	kbRows[0] = 1 << 4 // HID usage 0x04 ('A') -> PS/2 0x1C
+	if err := r.f.s.KeyboardEvents(ctx, sess, kbRows); err != nil {
+		t.Fatalf("KeyboardEvents(press): %v", err)
+	}
+	if !r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == true after KeyboardEvents(press)")
+	}
+	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
+		t.Fatalf("ServiceKeyboard(press): %v", err)
+	}
+	if r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == false after ServiceKeyboard(press)")
+	}
+	if err := r.f.s.KeyboardEvents(ctx, sess, [9]uint16{}); err != nil {
+		t.Fatalf("KeyboardEvents(release): %v", err)
+	}
+	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
+		t.Fatalf("ServiceKeyboard(release): %v", err)
+	}
+	msPort.mu.Lock()
+	var sawJoy1, sawJoy3, sawAnalogL, sawAnalogR, sawKeyPress, sawKeyRelease bool
+	analogCount := 0
+	for _, cmd := range msPort.userCmds {
+		switch cmd[0] {
+		case 0x03:
+			sawJoy1 = true
+		case 0x11:
+			if len(cmd) == 3 && cmd[1] == uint16(1<<3) {
+				sawJoy3 = true
+			}
+		case 0x05:
+			if len(cmd) == 2 && cmd[1] == 0x1c {
+				sawKeyPress = true
+			} else if len(cmd) == 3 && cmd[1] == 0xf0 && cmd[2] == 0x1c {
+				sawKeyRelease = true
+			}
+		case 0x1a:
+			analogCount++
+			if len(cmd) == 3 && cmd[1] == 0 && cmd[2] == (uint16(0xef)<<8|uint16(42)) {
+				sawAnalogL = true
+			}
+		case 0x3d:
+			if len(cmd) == 3 && cmd[1] == 0 && cmd[2] == 0 {
+				sawAnalogR = true
+			}
+		}
+	}
+	msPort.mu.Unlock()
+	if !sawJoy1 || !sawJoy3 || !sawAnalogL || !sawAnalogR || analogCount != 1 || !sawKeyPress || !sawKeyRelease {
+		t.Fatalf("mister parity cmds missing: joy1=%v joy3=%v analogL=%v analogR=%v analogCount=%d keyPress=%v keyRelease=%v",
+			sawJoy1, sawJoy3, sawAnalogL, sawAnalogR, analogCount, sawKeyPress, sawKeyRelease)
+	}
+
 	// 6. Stop returns cleanly to idle MENU and releases HPS window + stops CpuHdmi.
 	stopped, err := client.Stop(ctx)
 	if err != nil || stopped.State != protocol.StateIdle {

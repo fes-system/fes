@@ -26,7 +26,12 @@ module fes_appcore_mmio_avalon (
     output wire        irq_out
 );
     assign avs_waitrequest = 1'b0;
-    assign core_hold       = ext_hold;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] ext_hold_sync = 2'b11;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ext_hold_sync <= 2'b11;
+        else        ext_hold_sync <= {ext_hold_sync[0], ext_hold};
+    end
+    assign core_hold = ext_hold_sync[1];
 
     wire [31:0] rd_comb;
     always @(posedge clk or negedge rst_n) begin

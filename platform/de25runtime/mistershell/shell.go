@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,8 +66,10 @@ type Driver struct {
 	joystick                  []JoystickEntry
 	options                   []statusOption
 	statusWords               [8]uint16
+	statusBaseline            [8]uint16
 	fileSent                  bool
 	running                   bool
+	arcadeTurn                uint8
 	audioCapOverflowRemaining int
 	display                   *Display
 
@@ -75,6 +78,7 @@ type Driver struct {
 	discDone   chan struct{}
 	psx        *psxDisc
 	megacd     *megaCdDrive
+	pcecd      *PceCd
 	discErr    error
 }
 
@@ -226,14 +230,14 @@ func (d *Driver) Quiesce(ctx context.Context) error {
 	return d.setRun(ctx, false, deadline)
 }
 
-// HasActiveDisc reports whether a PSX or Mega-CD disc transport is currently bound.
+// HasActiveDisc reports whether a PSX, Mega-CD, or PC Engine CD disc transport is currently bound.
 func (d *Driver) HasActiveDisc() bool {
 	if d == nil {
 		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.psx != nil || d.megacd != nil
+	return d.psx != nil || d.megacd != nil || d.pcecd != nil
 }
 
 // DiscError returns any background error reported by the disc polling worker.
@@ -282,6 +286,13 @@ func (d *Driver) StopDisc() {
 	if done != nil {
 		<-done
 	}
+	d.mu.Lock()
+	pce := d.pcecd
+	d.pcecd = nil
+	d.mu.Unlock()
+	if pce != nil {
+		_ = pce.Close()
+	}
 }
 
 // Caller holds d.mu.
@@ -320,6 +331,8 @@ func (d *Driver) startDiscWorker() {
 				err = d.megacd.poll(discCtx, d, now, deadline)
 			case d.psx != nil:
 				err = d.psx.poll(discCtx, d, deadline)
+			case d.pcecd != nil:
+				_, err = d.sdServe(discCtx, d.wide, d.pcecd, deadline)
 			default:
 				d.mu.Unlock()
 				return
@@ -467,6 +480,265 @@ func (d *Driver) SetOsd(ctx context.Context, open bool) error {
 
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
+// ArcadeTurn returns the display rotation turn (0..4) from the last loaded
+// FESMRA1 arcade launch stream.
+func (d *Driver) ArcadeTurn() uint8 {
+	if d == nil {
+		return 0
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.arcadeTurn
+}
+
+// LoadArcade validates a FESMRA1 arcade launch stream, holds the core in
+// reset (status bit 0), sends each download in order (followed by optional
+// NVRAM save bytes capped to NVRAMSize), and releases reset.
+func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	plan, err := PlanArcadeLoad(stream)
+	if err != nil {
+		return fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	d.fileSent = true
+	for _, dl := range plan.Downloads {
+		if err := d.sendFile(ctx, FileEntry{Slot: dl.Index}, stream[dl.Offset:dl.Offset+dl.Size], deadline); err != nil {
+			return err
+		}
+	}
+	if len(save) > 0 && plan.NVRAMSize > 0 {
+		n := len(save)
+		if n > plan.NVRAMSize {
+			n = plan.NVRAMSize
+		}
+		if err := d.sendFile(ctx, FileEntry{Slot: plan.NVRAMIndex}, save[:n], deadline); err != nil {
+			return err
+		}
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return err
+	}
+	d.joystick = JoystickMapWithMRA(d.config, plan.ButtonNames, plan.ButtonDefaults)
+	d.arcadeTurn = plan.Turn
+	return nil
+}
+
+// LoadNeoGeo validates an FESNEO1 container, latches MVS/128MB SDRAM state
+// while holding reset, streams each section in order (always closing 0x53/0
+// even after a failed word), writes NeoGeoConfigRecord, and releases reset.
+func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	chips, err := d.SdramChips()
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.wide {
+		return fmt.Errorf("%w: the NEOGEO core's file port is not WIDE", computer.ErrArgument)
+	}
+	load, err := NeoGeoPlan(container, uint32(chips)*NeoGeoSdramChipBytes)
+	if err != nil {
+		return fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	if load.MVS {
+		d.statusWords[0] |= 0x2
+	} else {
+		d.statusWords[0] &^= 0x2
+	}
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	if chips == 2 {
+		if _, err := d.exchange(ctx, targetUserIO, []uint16{0x31, 0x8003}, deadline); err != nil {
+			return err
+		}
+	}
+	sendConfig := func(cfg uint32) error {
+		rec := NeoGeoConfigRecord(cfg)
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, 10}, deadline); err != nil {
+			return err
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
+			return err
+		}
+		words := make([]uint16, 1+len(rec))
+		words[0] = 0x54
+		copy(words[1:], rec)
+		_, sendErr := d.exchange(ctx, targetFileIO, words, deadline)
+		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
+		if sendErr != nil {
+			return sendErr
+		}
+		return endErr
+	}
+	d.fileSent = true
+	if err := sendConfig(0); err != nil {
+		return err
+	}
+	for _, section := range load.Sections {
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, uint16(section.Index)}, deadline); err != nil {
+			return err
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
+			return err
+		}
+		step := mediaChunkBytes
+		if section.Kind == NeoGeoBytesKind {
+			step = mediaChunkBytes / 2
+		}
+		var secErr error
+		for at := 0; secErr == nil && at < section.Padded; at += step {
+			count := step
+			if at+count > section.Padded {
+				count = section.Padded - at
+			}
+			chunk := NeoGeoWords(container, section, at, count)
+			words := make([]uint16, 1+len(chunk))
+			words[0] = 0x54
+			copy(words[1:], chunk)
+			secErr = d.exchangeNoReply(ctx, targetFileIO, words, deadline)
+		}
+		// End the download even after a failed word, so the core leaves it.
+		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
+		if secErr != nil {
+			return secErr
+		}
+		if endErr != nil {
+			return endErr
+		}
+	}
+	if err := sendConfig(load.Config); err != nil {
+		return err
+	}
+	return d.status(ctx, d.statusWords, false, deadline)
+}
+
+// LoadPceDisc loads a PC Engine CD System Card BIOS and mounts a PceCd image
+// read-only on SD slot 0 while holding reset, then starts the SCSI poll worker.
+// bios may be raw 256 KiB or prefixed with PceCdHeader (FESPCD1).
+func (d *Driver) LoadPceDisc(ctx context.Context, bios []byte, disc *PceCd) error {
+	if d == nil || ctx == nil || disc == nil {
+		return computer.ErrArgument
+	}
+	card := bios
+	if HasPceCdHeader(card) {
+		card = card[len(PceCdHeader):]
+	}
+	if len(card) != PceCdBiosBytes {
+		return fmt.Errorf("%w: invalid PC Engine CD System Card size %d", computer.ErrArgument, len(card))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if !d.wide || !strings.EqualFold(d.coreName, "PCE") {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: PC Engine core lacks WIDE CD drive support", computer.ErrArgument)
+	}
+	d.mu.Unlock()
+	d.StopDisc()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	d.fileSent = true
+	// Keep the CPU in reset until both the System Card and drive are ready.
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	if err := d.sendFile(ctx, FileEntry{Slot: 0}, card, deadline); err != nil {
+		return err
+	}
+	if err := d.sdMount(ctx, 0, disc.Size(), true, deadline); err != nil {
+		return err
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return err
+	}
+	d.pcecd = disc
+	d.discErr = nil
+	d.startDiscWorker()
+	return nil
+}
+
+// LoadN64 prepares an N64 cartridge in-place (byte-swap to .z64, database
+// patches, CIC/PAL/save/pak flags), updates core status bits, sends any
+// FESBOOT1 boot ROMs, and streams the prepared ROM over FileIO burst.
+func (d *Driver) LoadN64(ctx context.Context, cartridge Cartridge, extension string, resolve OptionResolver) (N64Game, error) {
+	if d == nil || ctx == nil || len(cartridge.game) == 0 {
+		return N64Game{}, computer.ErrArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return N64Game{}, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.wide {
+		return N64Game{}, fmt.Errorf("%w: the N64 core's file port is not WIDE", computer.ErrArgument)
+	}
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	hideMask, err := d.menuMask(ctx, deadline)
+	if err != nil {
+		return N64Game{}, err
+	}
+	entry, ok := firstFileEntry(d.config, uint32(hideMask), extension)
+	if !ok {
+		return N64Game{}, fmt.Errorf("%w: MiSTer core offers no visible file entry", computer.ErrArgument)
+	}
+	// Prepare on a copy so a failed option apply or transfer never mutates caller bytes.
+	rom := append([]byte(nil), cartridge.game...)
+	game, err := N64Prepare(rom)
+	if err != nil {
+		return N64Game{}, fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	if resolve != nil {
+		if err := d.configureOptions(ctx, resolve, true); err != nil {
+			return N64Game{}, err
+		}
+	}
+	N64StatusOptions(&d.statusWords, game)
+	d.statusBaseline = [8]uint16{}
+	// Record N64 database-derived fields so ConfigureOptions preserves them
+	// when a user option refresh does not explicitly override them.
+	for _, field := range [][2]int{{49, 3}, {65, 4}, {70, 8}, {79, 2}} {
+		for bit := field[0]; bit < field[0]+field[1]; bit++ {
+			w, m := bit/16, uint16(1)<<(bit%16)
+			d.statusBaseline[w] |= d.statusWords[w] & m
+		}
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return N64Game{}, err
+	}
+	d.fileSent = true
+	for _, boot := range cartridge.boot {
+		if err := d.sendFile(ctx, FileEntry{Slot: boot.index}, boot.data, deadline); err != nil {
+			return N64Game{}, err
+		}
+	}
+	if err := d.sendFile(ctx, entry, rom, deadline); err != nil {
+		return N64Game{}, err
+	}
+	return game, nil
+}
+
+// LoadMedia parses and sends a cartridge or bootable media stream.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
 	cartridge, err := ParseCartridge(data)
 	if err != nil {

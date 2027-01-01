@@ -148,9 +148,12 @@ type Request struct {
 	Path               string `json:"path,omitempty"`
 	Size               int64  `json:"size,omitempty"`
 	Extension          string `json:"extension,omitempty"`
-	Port               uint8  `json:"port,omitempty"`
-	Buttons            uint16 `json:"buttons,omitempty"`
-	Keypad             uint16 `json:"keypad,omitempty"`
+	Port               uint8     `json:"port,omitempty"`
+	Buttons            uint16    `json:"buttons,omitempty"`
+	Axes               *[4]int16 `json:"axes,omitempty"`
+	Rows               [9]uint16 `json:"rows,omitempty"`
+	Open               bool      `json:"open,omitempty"`
+	Keypad             uint16    `json:"keypad,omitempty"`
 	ID                 uint   `json:"id,omitempty"`
 	Value              uint   `json:"value,omitempty"`
 }
@@ -173,7 +176,13 @@ type ShellSession interface {
 	WaitVideoReady(ctx context.Context) error
 	Quiesce(ctx context.Context) error
 	SetButtons(ctx context.Context, mask uint16) error
+	SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error
+	SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error
+	SetOsd(ctx context.Context, open bool) error
 	LoadCartridge(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) error
+	LoadArcade(ctx context.Context, stream, save []byte) error
+	LoadNeoGeo(ctx context.Context, container []byte) error
+	LoadN64(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) (mistershell.N64Game, error)
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
 	ReadUart(maxBytes int) ([]byte, bool, error)
@@ -202,6 +211,8 @@ type Config struct {
 	InspectPackage    func(dir string) (corepackage.Inspection, error)
 	Now               func() time.Time
 	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
+	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
+	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

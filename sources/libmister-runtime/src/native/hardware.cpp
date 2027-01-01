@@ -584,6 +584,20 @@ Error NativeHardware::ReleaseCoherentArena(const char* operation,
 	if (coherent_arena_poisoned_)
 		return {ErrorCode::io_failed, "DE25 coherent arena cannot be released", "quiesce"};
 	if (coherent_arena_fd_ < 0) return {};
+	if (!coherent_revoke_hook_) {
+		std::uint32_t status = 0, fault = 0, doorbells = 0;
+		std::uint64_t phys = 0;
+		const Error info_err = QueryCoherentArenaGrantInfo(
+			coherent_arena_fd_, &status, &fault, &doorbells, &phys);
+		if (info_err.ok() && fault != 0u) {
+			char msg[256];
+			std::snprintf(msg, sizeof(msg),
+				"fes_de25_coherent fault before release: phys=0x%llx status=0x%08x fault=0x%08x doorbells=%u",
+				static_cast<unsigned long long>(phys), status, fault, doorbells);
+			std::fprintf(stderr, "%s\n", msg);
+			log_.Write({operation, system, core, "coherent_arena_fault", {ErrorCode::io_failed, msg}});
+		}
+	}
 	const Error err = coherent_revoke_hook_ ?
 		coherent_revoke_hook_(coherent_arena_fd_) :
 		RevokeCoherentArenaGrant(coherent_arena_fd_);
@@ -1579,6 +1593,7 @@ Capabilities NativeHardware::capabilities() const
    fes_core.interfaces = {
     {generated::FesCoreInterfaceAudioHostPcmID, 1, 0},
     {generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
+    {"fes.fabric.de25-coherent-arena", 1, 0},
     {"fes.fabric.de25-scanout", 1, 3},
     {"fes.fabric.video.display-plane", 1, 0},
     {generated::FesCoreInterfaceInputGamepadID, 1, 0},

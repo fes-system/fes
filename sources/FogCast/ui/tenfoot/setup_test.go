@@ -229,7 +229,11 @@ func TestFirstRunUpdateStepSwitchesTheChannel(t *testing.T) {
 
 func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	dir := t.TempDir()
-	app := startFirstRun(t, dir, 1280, 720)
+	// This test navigates up from a game. On an empty shelf Home moves
+	// straight to the banner, covered by TestNewHomeShowsFinishSetupAfterSkip.
+	host := newRoomHost(t)
+	host.games = newHomeGames()[:1]
+	app := startFirstRunWithHost(t, host, dir, 1280, 720)
 	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdRight, time.Now())
 	if d := app.Snapshot().Room.Destination; d.LauncherAction != "setup_skip" {
@@ -237,7 +241,8 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
-		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
+		return homeFamilySettled(s) && s.Room.Destination.Label == host.games[0].Title &&
+			roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 	})
 	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "network", "update", "start", "folders", "systems", "ready"}) {
 		t.Fatalf("Skip wrote %+v", p)
@@ -362,15 +367,12 @@ func TestSkippingLaterStepRecordsCurrentStep(t *testing.T) {
 	app.mu.Lock()
 	app.runSetupActionLocked("setup_skip")
 	app.mu.Unlock()
-	snap := waitFor(t, app, "Home with unfinished setup", func(s Snapshot) bool {
-		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished")
+	waitFor(t, app, "Home with unfinished setup", func(s Snapshot) bool {
+		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") &&
+			s.Room.Destination.LauncherAction == "setup_resume"
 	})
 	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"ready"}) {
 		t.Fatalf("Skip on Ready wrote %+v", p)
-	}
-	app.HandleCommand(CmdUp, time.Now())
-	if d := app.Snapshot().Room.Destination; d.LauncherAction != "setup_resume" {
-		t.Fatalf("unfinished banner destination after %+v: %+v", snap.Room.ID, d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-ready")

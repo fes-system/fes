@@ -49,6 +49,7 @@ module fes_holly_isp_reset_tb;
     logic [23:0] rgb;
     wire [1:0] discard_parity;
     fes_holly_frame frame (
+        .ta_may_stage(1'b0),
         .discard_parity,
         .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
@@ -59,7 +60,7 @@ module fes_holly_isp_reset_tb;
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
         .palette_wstrb('0), .palette_word('0), .palette_data('0),
         .fog_table_wstrb('0), .fog_table_data('0), .fog_table_word('0), .opb_external_write_pages('0),
-        .scene_valid, .scene_ready, .scene_pack_data(), .scene_pack_mask(), .scene_address, .scene_write, .scene_wdata(scene_data),
+        .scene_valid, .scene_ready, .scene_read_hit(1'b0), .scene_pack_next(2'd0), .scene_pack_prefetch(2'd0), .scene_pack_data(), .scene_pack_mask(), .scene_address, .scene_write, .scene_wdata(scene_data),
         .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
         .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color), .frame_rgb(rgb),

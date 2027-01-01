@@ -815,6 +815,21 @@ built by `image/scripts/build-fes-de25-coherent.sh` and staged by
 `appcore-host` worker via `external_coherent_fd` (covered by
 `coherent_arena_driver_test` and `appcore_host_test` cases 17 & 18).
 
+For DE25 packages embedding `appcore.elf` with
+`cpu.slots.perf1.scanout_role = "presenter"`, `Runtime::LoadCore` automatically
+opens session display (`SetSessionDisplay(true, false)`) and closes it again if
+app-core slot startup fails. On Linux, `CreateLinuxCpuHdmiBackend(hardware_,
+/*require_capture=*/false)` treats raw-capture DMA window mapping as optional so
+procedural/BRAM presenters (such as `fes.appcore-bench`) launch without a
+capture window while cores carrying `FVC1`/`FV56`/`FV24`/`FVI1`/`FVD1` raw
+capture frames (such as `fes.nds`) map tear-free capture slots.
+`FulfillPresenterFrameCapture` serves `source=raw`/`auto` from the FPGA raw
+capture slots when available before falling back to presenter scanout slot
+pixels, and serves `source=display` from the presenter scanout slot. Custom
+presenters publish their active `back_slot` (`fes_viewport_hint_t.back_slot`)
+and dynamic bottom-screen touch rectangle (`fes_presenter_touch_rect_t` at
+`shared_mem + 0x400`), consumed by `AppCoreSlotManager::MapNdsTouchPixel`.
+
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
 plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,

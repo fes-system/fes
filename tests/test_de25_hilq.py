@@ -153,6 +153,11 @@ class De25HilqTests(unittest.TestCase):
             "de25:pr",
         )
 
+    def test_linux_runtime_routes_to_d25_but_its_tests_do_not(self):
+        pb = load_powerboat_hilq()
+        self.assertEqual(pb.kit_target(["sources/libmister-runtime/src/video.c"]), "D25")
+        self.assertIsNone(pb.kit_target(["sources/libmister-runtime/tests/video_check.c"]))
+
 
 if __name__ == "__main__":
     unittest.main()

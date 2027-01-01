@@ -10,7 +10,8 @@ module fes_sh7091_wdt (
     output logic        selected, rvalid,
     output logic [31:0] rdata,
     output logic        interval_irq,
-    output logic [1:0]  reset_request
+    output logic [1:0]  reset_request,
+    output logic        reset_due
 );
     logic [7:0] counter, control;
     logic [11:0] prescale;
@@ -23,6 +24,15 @@ module fes_sh7091_wdt (
     assign divisor_mask = 12'hfff >> (3'd7 - control[2:0]);
     assign counting = standby ? !standby_ready && (standby_wake || startup) : control[7];
     assign interval_irq = control[3];
+    // This clock's counter write inhibits overflow. A control write
+    // changes the mode for the following clock, as in the counter below.
+    assign reset_due = !reset && !write_count && !standby && control[7] &&
+                       control[6] && tick && (&counter) &&
+                       (prescale & divisor_mask) == divisor_mask;
+`ifdef VERILATOR
+    assert property (@(posedge clk) reset_due |=> (|reset_request));
+    assert property (@(posedge clk) !reset_due |=> !(|reset_request));
+`endif
 
     always_ff @(posedge clk) begin
         if (reset) begin

@@ -41,6 +41,14 @@ if [ "${SELECTION#de25:}" = pr ] && seal_result_is_complete "$B/seal.result"; th
 fi
 PHASE=${DE25_SEAL_PHASE:-all}
 [[ "$PHASE" == preflight || "$PHASE" == fit || "$PHASE" == all ]] || { echo "invalid DE25_SEAL_PHASE: $PHASE" >&2; exit 2; }
+if [[ "$SELECTION" == de25:org-* ]]; then
+  if [ -d "$B" ]; then
+    [ -f "$B/OWNER" ] && grep -q '^owner: hilq / FES /' "$B/OWNER" || { echo "unowned trial directory $B" >&2; exit 1; }
+  else
+    mkdir -p "$B"
+    printf 'owner: hilq / FES / org trial\npurpose: fork PR DE25 trial\ncreated: %s\nwhen: queue evidence retention permits cleanup\n' "$(date +%F)" > "$B/OWNER"
+  fi
+fi
 mkdir -p "$B/logs" "$B/package-out" "$Q/heartbeats"
 fail(){ echo "FAIL $*" > "$B/seal.result"; echo "FAIL $*" > "$B/core-build.result"; [[ "$KIND" == core || "$KIND" == de25-core ]] && echo "FAIL $*" > "$B/build.result"; exit 1; }
 valid_plan_row() {
@@ -54,6 +62,10 @@ case "$SELECTION" in de25:?*) SELECT=${SELECTION#de25:} ;; *) fail "not a DE25 s
 "$QUARTUS_ROOTDIR/bin/quartus_sh" --version > "$B/logs/quartus-version.txt" 2>&1 || fail "Quartus version query failed"
 grep -Eq 'Version 26\.3([. ]).*Pro Edition' "$B/logs/quartus-version.txt" || fail "Quartus Pro 26.3 required"
 free=$(df --output=avail -BG "$FES_HOST_ROOT" | tail -1 | tr -dc 0-9); [ "$free" -ge 30 ] || fail "low disk ${free}G (minimum 30G)"
+# Org fork trials reuse this host selection, Pro version, licence and lease path.
+if [[ "$SELECTION" == de25:org-* ]]; then
+  exec python3 "$Q/org_trial_runner.py" "$PR" "$HEAD" "$SELECTION" "$KIND"
+fi
 if [[ "$PHASE" != fit ]]; then
 if [ ! -d "$W" ]; then
   if ! git -C "$R" cat-file -e "$HEAD^{commit}" 2>/dev/null; then

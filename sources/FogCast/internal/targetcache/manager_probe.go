@@ -194,7 +194,7 @@ func (m *Manager) reconcileStructuralEntry(id inventoryKey, entry *inventoryEntr
 		m.usage += newSize - entry.accountedSize
 		entry.accountedSize = newSize
 	}
-	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > protocol.MaxContentBytes {
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > protocol.MaxStreamContentBytes {
 		delete(m.entries, id)
 		delete(m.memos, id)
 		return false
@@ -239,7 +239,7 @@ func (m *Manager) verify(ctx context.Context, system protocol.System, id invento
 		count, readErr := file.Read(buffer)
 		if count > 0 {
 			size += int64(count)
-			if size > protocol.MaxContentBytes {
+			if size > protocol.MaxStreamContentBytes {
 				_ = file.Close()
 				m.reconcileAfterOpenFailure(system, id, entry)
 				return false, 0, fileStamp{}, nil

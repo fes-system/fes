@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

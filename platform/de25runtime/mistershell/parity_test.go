@@ -12,6 +12,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 )
 
 func buildFESMRA1(names, defaults string, nvram uint32, nvramSize uint32, turn uint32, entries []struct {
@@ -271,5 +272,249 @@ func TestMultiPadAnalogSdramShapeAndOsd(t *testing.T) {
 	}
 	if len(io.osdCmds) != 2 || io.osdCmds[0][0] != 0x41 || io.osdCmds[1][0] != 0x40 {
 		t.Fatalf("unexpected osdCmds: %x", io.osdCmds)
+	}
+}
+
+func TestLoadArcade(t *testing.T) {
+	clock := newFakeClock()
+	io := newFakeShellIO("PACMAN;;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := d.LoadArcade(context.Background(), []byte("not-arcade"), nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for malformed stream, got %v", err)
+	}
+	stream := buildFESMRA1("Fire,-,Start,Coin", "a,start,select", 4, 8, 2, []struct {
+		idx  uint32
+		data []byte
+	}{
+		{idx: 0, data: []byte{1, 2, 3}},
+		{idx: 254, data: []byte{9}},
+	})
+	save := []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22, 0x33, 0x44}
+	if err := d.LoadArcade(context.Background(), stream, save); err != nil {
+		t.Fatalf("LoadArcade: %v", err)
+	}
+	if got := d.ArcadeTurn(); got != 2 {
+		t.Fatalf("ArcadeTurn()=%d want 2", got)
+	}
+	// Verify MRA button mapping overrides empty CONF_STR ("-" skips bit 5).
+	if err := d.SetButtons(context.Background(), PadA|PadStart|PadSelect); err != nil {
+		t.Fatalf("SetButtons: %v", err)
+	}
+	var gotJoy0 uint32
+	for _, cmd := range io.userCmds {
+		if len(cmd) >= 3 && cmd[0] == 0x02 {
+			gotJoy0 = uint32(cmd[1]) | uint32(cmd[2])<<16
+		}
+	}
+	wantJoy0 := uint32((1 << 4) | (1 << 6) | (1 << 7))
+	if gotJoy0 != wantJoy0 {
+		t.Fatalf("MRA joy0=%#x want %#x", gotJoy0, wantJoy0)
+	}
+	// Verify reset held before file transfers and released after.
+	var statusWords []uint16
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			statusWords = append(statusWords, cmd[1])
+		}
+	}
+	if len(statusWords) < 2 || statusWords[0]&1 == 0 || statusWords[len(statusWords)-1]&1 != 0 {
+		t.Fatalf("expected reset held then released, got status=%#x", statusWords)
+	}
+	// Verify 3 slot selections (index 0, 254, and NVRAM index 4).
+	var slots []uint16
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			slots = append(slots, cmd[1])
+		}
+	}
+	if len(slots) != 3 || slots[0] != 0 || slots[1] != 254 || slots[2] != 4 {
+		t.Fatalf("slots=%v want [0 254 4]", slots)
+	}
+}
+
+func TestLoadNeoGeo(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("NEOGEO;;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	if err := narrow.LoadNeoGeo(context.Background(), []byte("bad")); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE port, got %v", err)
+	}
+
+	io := newFakeShellIO("NEOGEO;;", true)
+	io.status |= cg.FesMisterShellStatusSdramTwoChips
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: 5 * time.Second, MaxPolls: 100000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	if err := d.LoadNeoGeo(context.Background(), []byte("bad")); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for bad FESNEO1, got %v", err)
+	}
+
+	container := buildTestNeoGeo(NeoGeoMVS, 1<<20, 128<<10, 128<<10, 0, 0, 256<<10, 0x052, "Super Sidekicks")
+	if err := d.LoadNeoGeo(context.Background(), container); err != nil {
+		t.Fatalf("LoadNeoGeo: %v", err)
+	}
+	var sawMemSz, sawMVSReset, sawRelease bool
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 2 && cmd[0] == 0x31 && cmd[1] == 0x8003 {
+			sawMemSz = true
+		}
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			if cmd[1]&0x3 == 0x3 {
+				sawMVSReset = true
+			}
+			if sawMVSReset && cmd[1]&0x1 == 0 {
+				sawRelease = true
+			}
+		}
+	}
+	if !sawMemSz || !sawMVSReset || !sawRelease {
+		t.Fatalf("sawMemSz=%v sawMVSReset=%v sawRelease=%v", sawMemSz, sawMVSReset, sawRelease)
+	}
+	// First and last slot selections must be config slot 10.
+	var slots []uint16
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			slots = append(slots, cmd[1])
+		}
+	}
+	if len(slots) < 3 || slots[0] != 10 || slots[len(slots)-1] != 10 {
+		t.Fatalf("slots=%v want first and last slot 10", slots)
+	}
+}
+
+func TestLoadN64(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("N64;;F1,Z64N64V64;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	rom := make([]byte, n64HeaderBytes)
+	rom[0], rom[1], rom[2], rom[3] = 0x80, 0x37, 0x12, 0x40
+	rom[0x3e] = 'P' // PAL
+	cart, err := ParseCartridge(rom)
+	if err != nil {
+		t.Fatalf("ParseCartridge: %v", err)
+	}
+	if _, err := narrow.LoadN64(context.Background(), cart, "z64", nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE N64 port, got %v", err)
+	}
+
+	io := newFakeShellIO("N64;;F1,Z64N64V64;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	// Byte-swapped .v64 input must prepare in a copy and leave cart.Game() untouched.
+	v64 := make([]byte, n64HeaderBytes)
+	v64[0], v64[1], v64[2], v64[3] = 0x37, 0x80, 0x40, 0x12
+	v64[0x3f] = 'P' // swapped PAL country byte at 0x3e
+	v64Cart, err := ParseCartridge(v64)
+	if err != nil {
+		t.Fatalf("ParseCartridge(v64): %v", err)
+	}
+	game, err := d.LoadN64(context.Background(), v64Cart, "v64", nil)
+	if err != nil {
+		t.Fatalf("LoadN64: %v", err)
+	}
+	if !game.PAL {
+		t.Fatal("expected PAL=true from .v64 header")
+	}
+	if v64Cart.Game()[0] != 0x37 {
+		t.Fatalf("LoadN64 mutated caller cartridge bytes: got %#x want 0x37", v64Cart.Game()[0])
+	}
+	var sawStatus, sawFile bool
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			// PAL bit lives at status bit 79 (word 4 bit 15).
+			if (cmd[5]>>15)&1 == 1 {
+				sawStatus = true
+			}
+		}
+	}
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			sawFile = true
+		}
+	}
+	if !sawStatus || !sawFile {
+		t.Fatalf("sawStatus=%v sawFile=%v", sawStatus, sawFile)
+	}
+	// Applying empty user option overrides must preserve N64-derived status bits (e.g. PAL).
+	if err := d.ConfigureOptions(context.Background(), func(coreoptions.Schema) map[string]uint16 {
+		return nil
+	}); err != nil {
+		t.Fatalf("ConfigureOptions: %v", err)
+	}
+	if (d.statusWords[4]>>15)&1 != 1 {
+		t.Fatalf("ConfigureOptions cleared N64 PAL bit: statusWords[4]=%#x", d.statusWords[4])
+	}
+}
+
+func TestLoadPceDisc(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("PCE;;F0,PCE;S0,ISO;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	media := make([]byte, PceCdDiscOffset+PceCdSectorBytes*2)
+	copy(media[:len(PceCdHeader)], PceCdHeader)
+	disc, err := NewPceCd(media)
+	if err != nil {
+		t.Fatalf("NewPceCd: %v", err)
+	}
+	if err := narrow.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE PCE port, got %v", err)
+	}
+
+	wrongIO := newFakeShellIO("NES;;F0,NES;", true)
+	wrong, err := Open(context.Background(), wrongIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wrong): %v", err)
+	}
+	if err := wrong.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-PCE core, got %v", err)
+	}
+
+	io := newFakeShellIO("PCE;;F0,PCE;S0,ISO;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	if err := d.LoadPceDisc(context.Background(), []byte("short"), disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for short BIOS, got %v", err)
+	}
+	if err := d.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); err != nil {
+		t.Fatalf("LoadPceDisc: %v", err)
+	}
+	if !d.HasActiveDisc() {
+		t.Fatal("expected HasActiveDisc() == true after LoadPceDisc")
+	}
+	d.StopDisc()
+	if d.HasActiveDisc() {
+		t.Fatal("expected HasActiveDisc() == false after StopDisc")
+	}
+	// Verify System Card sent to slot 0 and SD slot 0 mounted read-only.
+	var sawSlot0, sawMount bool
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 && cmd[1] == 0 {
+			sawSlot0 = true
+		}
+	}
+	for _, cmd := range io.userCmds {
+		if len(cmd) >= 2 && cmd[0]&0xff == 0x1c {
+			sawMount = true
+		}
+	}
+	if !sawSlot0 || !sawMount {
+		t.Fatalf("sawSlot0=%v sawMount=%v", sawSlot0, sawMount)
 	}
 }

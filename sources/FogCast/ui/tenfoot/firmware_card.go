@@ -206,6 +206,15 @@ func (a *App) firmwareSetupAction(coreID string) string {
 // machine is running, or the host cannot be asked; it is shown again on the
 // next opening rather than recorded as seen.
 func (a *App) openFirmwareCardLocked(action rooms.Action) {
+	// A console can need a BIOS even though its package takes no ROM.
+	// Open the same card as Settings on request. Some systems only need
+	// this for particular media (PC Engine CD), so don't interrupt entry.
+	if spec, ok := protocol.SystemBIOSForCore(action.CoreID); ok {
+		if !action.FirstUse {
+			a.openSystemBIOSCardLocked(string(spec.System))
+		}
+		return
+	}
 	family := strings.TrimSpace(action.FamilyID)
 	if family == "" || a.client == nil || a.firmwareCard.Open || a.firmwareCard.Loading {
 		return
@@ -565,7 +574,7 @@ func planFirmwareCard(snap Snapshot, c firmwareCardContent, inner int, l retroLo
 		return gfx.WrapTextWeight(text, l.px(firmwareCardText, body), width, lines, body)
 	}
 	for _, text := range c.Body {
-		p.body = append(p.body, wrap(text, inner, 3))
+		p.body = append(p.body, wrap(text, inner, 5))
 	}
 	for _, text := range c.Licence {
 		p.licences = append(p.licences, wrap(text, inner-12*l.s, 4))

@@ -120,7 +120,7 @@ SHA-256) and, for free software, `sources` (each corresponding source
 archive). Format 2 replaced format 1's single `origin` and `source` when the
 FreeDOS disk, made from two packages, joined; a host reads only its own
 format, so roll a host back with the objects staged for it. FogCast's
-[`internal/bundledfirmware`](../sources/FogCast/internal/bundledfirmware/bundledfirmware.go)
+[`bundledfirmware`](../sources/FogCast/bundledfirmware/bundledfirmware.go)
 reads it strictly: unknown fields, a missing field, a bad digest or size, a
 bad RIFF/sfbk header on a SoundFont, a symlink, a second firmware object for
 the same core and ROM, a second disk for the same core, or a second SoundFont
@@ -375,9 +375,11 @@ the separate digest for compare-and-swap. A real saved selection remains in
 Settings › Firmware lists each v1 family as Built in, Ready (a file of the
 player's own is in a BIOS folder; for the Amigas, one that starts that model)
 or Needs your files, and opens the family's card. An installed package says
-whether it takes a file; the catalog's file for the core counts only while no
-model is installed, the installed cores can't be read, or the package doesn't
-tell. A package with its firmware in the bitstream reads Built in. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+whether it takes a file; the catalog's file for the core counts only while the
+installed cores can't be read, or the package doesn't tell. A package with its
+firmware in the bitstream reads Built in. Only installed cores have a row: a
+removed core's saved catalog entry doesn't keep one. With nothing to list, one
+row says that no systems need firmware files. The systems whose BIOS the host reads by itself (Neo Geo, N64,
 PlayStation and so on) have a row and a card too, which shows each file as
 found or missing and adds one the same way. While network folders are still
 being read the card says so instead of calling a file missing. Home family tiles route into each family's

@@ -533,7 +533,6 @@ def reviewed_hps_parameter_changes(inputs):
         if scanout.get("linux_dma", {}).get("coherent_arena") is True:
             expected = {hps_ip: {"f2sdram_SMMU": {"before": "false", "after": "true"},
                                  "f2s_SMMU": {"before": "false", "after": "true"},
-                                 "f2s_address_width": {"before": "40", "after": "32"},
                                  "H2F_Width": {"before": "128", "after": "0"}}}
         else:
             expected = {hps_ip: {"f2sdram_SMMU": {"before": "false", "after": "true"},

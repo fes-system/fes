@@ -45,7 +45,7 @@ LOCK_CLEAR = {ARCH + 'lock_sync_inst|' + pin for pin in ('din_s1', 'dreg[0]', 'd
 CAL_IP = BANK + '|emif_arch_top|io0.calip_0|cal_0|cal_arch_0|'
 HARD_FROM = ARCH + 'wrapper_fahmc_wide|gen_hmc_c2p_fa.fa_c2p_hmc~hmc_fa_reg'
 HARD_TO = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
-IP_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
+IP_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc'
 IP_PATH = 'fes_fpga_ddr/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/' + IP_SDC
 CDC_ROW = [LEVEL, META, REF, BUS, 'Asynchronous transfer', '']
 PCM_SOURCE = 'fes_audio_inst|audio|held_sample'
@@ -64,13 +64,13 @@ REPORTS = {'topology.tsv', 'paths.tsv', 'mode-copies.tsv', *(f'calibration-{i}.r
 # RRESP and connects the port reset to EMIF independently of guest reset.
 PINNED = {
     'fes_fpga_ddr/nds_emif.sv': '0d2c8f8247717b0905730f8e57a86cfc7579883797e9ebf7c8d3b6ea60a1de95',
-    'fes_fpga_ddr/nds_emif_board.v': '1265b5968a4ba7245082bd009f6d451911dc33051a489f8c2aae13d528815198',
+    'fes_fpga_ddr/nds_emif_board.v': 'ebf0ca5bc32cb840bb73947a5f266f65fde201eea56f5a593d9d3d24a1da9308',
     'fes_fpga_ddr/fes_mister_lpddr_calibration.v': 'f9cd325706d911a88dab832a6fafd03b4f070a283452a84e8357a60ec0531800',
     'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
     'fes_mailbox/fes_de25_scanout_board.v': '2e14ffb7a5dc7e38b70a4f1cd3a28c2451b8420eb8c0fec2d174125740d8e74e',
     'fes_mailbox/nds-clocks.sdc': '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef',
     'fes_mailbox/clocks.sdc': '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
-    IP_PATH: '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
+    IP_PATH: 'd77974aa3f7146c7e07d8d54742ab53aaa447c733792448612d4c3bd0cb0931b',
 }
 
 

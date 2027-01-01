@@ -6,6 +6,8 @@ package mistershell
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"sort"
@@ -28,11 +30,13 @@ const (
 	// PceCdDiscOffset is the byte offset where cooked disc sectors begin.
 	PceCdDiscOffset = 8 + PceCdBiosBytes
 
-	pceCdReadRequest   uint16 = 0x34
-	pceCdSendStatus    uint16 = 0x35
-	pceCheckCondition  uint16 = 1
-	pceReadTickMs      uint64 = 16
-	pceFinalSectorWait uint64 = 40
+	pceCdReadRequest    uint16 = 0x34
+	pceCdSendStatus     uint16 = 0x35
+	pceCheckCondition   uint16 = 1
+	pceReadTickMs       uint64 = 16
+	pceFinalSectorWait  uint64 = 40
+	pceDiscBlockBytes          = 512
+	pceDiscSectorStride        = 4096
 )
 
 type pceAudioState uint8
@@ -129,6 +133,10 @@ type PceCd struct {
 	sectors uint32
 	tracks  []CDTrack
 	raw     *RawCDFile
+	iso     io.ReaderAt
+	isoClos io.Closer
+	isoOff  int64
+	isoSize uint64
 	disc    []byte
 
 	lba            uint32
@@ -172,7 +180,7 @@ func OpenPceCdRaw(
 	size int64,
 	digest string,
 ) ([]byte, *PceCd, error) {
-	firmware, raw, err := OpenRawCD(ctx, PceCdRawMagic, PceCdBiosBytes, src, closer, size, digest, nil)
+	firmware, raw, err := openRawCD(ctx, PceCdRawMagic, PceCdBiosBytes, src, closer, size, digest, nil, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -186,12 +194,238 @@ func OpenPceCdRaw(
 	}, nil
 }
 
-// Close releases any underlying raw CD file handle.
-func (p *PceCd) Close() error {
-	if p == nil || p.raw == nil {
+// OpenPceCdIso opens a plain ISO image wrapped behind a FESBOOT1 System Card
+// envelope (matching FogCast's readPceISO stream format for library ISOs).
+func OpenPceCdIso(
+	ctx context.Context,
+	src io.ReaderAt,
+	closer io.Closer,
+	size int64,
+	digest string,
+) ([]byte, *PceCd, error) {
+	if ctx == nil || src == nil || size <= 0 || size > PceCdMaximumBytes {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: invalid PC Engine ISO launch stream", computer.ErrArgument)
+	}
+	var hdr [16]byte
+	if _, err := readExactAt(src, hdr[:], 0); err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO header read failed", computer.ErrArgument)
+	}
+	if string(hdr[:8]) != "FESBOOT1" {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO requires FESBOOT1 System Card envelope", computer.ErrArgument)
+	}
+	count := uint32(hdr[8]) | uint32(hdr[9])<<8 | uint32(hdr[10])<<16 | uint32(hdr[11])<<24
+	if count != 1 {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO expects one System Card ROM", computer.ErrArgument)
+	}
+	off := int64(12)
+	var entry [8]byte
+	if _, err := readExactAt(src, entry[:], off); err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO boot entry read failed", computer.ErrArgument)
+	}
+	slot := uint32(entry[0]) | uint32(entry[1])<<8 | uint32(entry[2])<<16 | uint32(entry[3])<<24
+	biosLen := int64(uint32(entry[4]) | uint32(entry[5])<<8 | uint32(entry[6])<<16 | uint32(entry[7])<<24)
+	off += 8
+	if slot != 0 || biosLen != PceCdBiosBytes || off+biosLen >= size {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: invalid PC Engine ISO System Card entry", computer.ErrArgument)
+	}
+	bios := make([]byte, biosLen)
+	if _, err := readExactAt(src, bios, off); err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO System Card read failed", computer.ErrArgument)
+	}
+	isoOff := off + biosLen
+	isoSize := size - isoOff
+	if isoSize <= 0 || isoSize%PceCdSectorBytes != 0 {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("%w: PC Engine ISO payload must be a multiple of 2048 bytes", computer.ErrArgument)
+	}
+	if digest != "" {
+		h := sha256.New()
+		buf := make([]byte, 64<<10)
+		for at := int64(0); at < isoSize; {
+			if err := ctx.Err(); err != nil {
+				if closer != nil {
+					_ = closer.Close()
+				}
+				return nil, nil, err
+			}
+			n := int64(len(buf))
+			if isoSize-at < n {
+				n = isoSize - at
+			}
+			if _, err := readExactAt(src, buf[:n], isoOff+at); err != nil {
+				if closer != nil {
+					_ = closer.Close()
+				}
+				return nil, nil, fmt.Errorf("%w: PC Engine ISO read failed", computer.ErrArgument)
+			}
+			_, _ = h.Write(buf[:n])
+			at += n
+		}
+		if hex.EncodeToString(h.Sum(nil)) != digest {
+			if closer != nil {
+				_ = closer.Close()
+			}
+			return nil, nil, fmt.Errorf("%w: PC Engine ISO digest mismatch", computer.ErrArgument)
+		}
+	}
+	return bios, &PceCd{
+		sectors: uint32(isoSize / PceCdSectorBytes),
+		iso:     src,
+		isoClos: closer,
+		isoOff:  isoOff,
+		isoSize: uint64(isoSize),
+	}, nil
+}
+
+// Size returns the SD-mapped byte length matching MisterPceDisc::size():
+// isoSize for plain ISOs, or 512 + sectors*4096 for raw FESPCD2 discs.
+func (p *PceCd) Size() uint64 {
+	if p == nil {
+		return 0
+	}
+	if p.iso != nil {
+		return p.isoSize
+	}
+	if p.raw != nil {
+		return pceDiscBlockBytes + uint64(p.sectors)*pceDiscSectorStride
+	}
+	return uint64(p.sectors) * PceCdSectorBytes
+}
+
+func (p *PceCd) blockBytes(_ uint, coreBlock int) int { return coreBlock }
+func (p *PceCd) takesBurst(slot uint) bool            { return slot == 0 }
+
+func (p *PceCd) writeSD(uint, uint32, int, []byte) error {
+	return fmt.Errorf("%w: PC Engine CD drive is read-only", ErrProtocol)
+}
+
+// readSD serves the DE25 RTL PC Engine CD SD bridge matching MisterPceDisc::ReadSd.
+func (p *PceCd) readSD(slot uint, lba uint32, block int, data []byte) error {
+	size := p.Size()
+	offset := uint64(lba) * pceDiscBlockBytes
+	if slot != 0 || block != pceDiscBlockBytes || len(data) == 0 || len(data)%pceDiscBlockBytes != 0 ||
+		offset >= size || uint64(len(data)) > size-offset {
+		return fmt.Errorf("%w: invalid PC Engine CD block request", ErrProtocol)
+	}
+	if p.iso != nil {
+		_, err := readExactAt(p.iso, data, p.isoOff+int64(offset))
+		return err
+	}
+	for i := range data {
+		data[i] = 0
+	}
+	if p.raw == nil {
+		// Cooked in-memory FESPCD1 disc fallback for unit tests.
+		if int(offset) >= len(p.disc) {
+			return fmt.Errorf("%w: PC Engine CD block out of range", ErrProtocol)
+		}
+		n := len(p.disc) - int(offset)
+		if n > len(data) {
+			n = len(data)
+		}
+		copy(data, p.disc[offset:int(offset)+n])
 		return nil
 	}
-	return p.raw.Close()
+	putWord := func(idx int, v uint32) {
+		data[4*idx] = byte(v)
+		data[4*idx+1] = byte(v >> 8)
+		data[4*idx+2] = byte(v >> 16)
+		data[4*idx+3] = byte(v >> 24)
+	}
+	if lba == 0 {
+		if len(data) != pceDiscBlockBytes {
+			return fmt.Errorf("%w: invalid PC Engine CD TOC request", ErrProtocol)
+		}
+		putWord(0, uint32(len(p.tracks))<<24|p.sectors)
+		positions := p.raw.Positions()
+		next := 0
+		for i, tr := range p.tracks {
+			first := next
+			for next < len(positions) && positions[next].Track == uint32(i+1) {
+				pt := positions[next]
+				pw := pt.Sector | uint32(pt.Index)<<24
+				if pt.Emphasis {
+					pw |= 0x80000000
+				}
+				putWord(100+next, pw)
+				next++
+			}
+			w := tr.Start | uint32(next-first)<<24
+			if tr.Data {
+				w |= 0x80000000
+			}
+			putWord(i+1, w)
+		}
+		return nil
+	}
+	sector := uint32((offset - pceDiscBlockBytes) / pceDiscSectorStride)
+	at := int((offset - pceDiscBlockBytes) % pceDiscSectorStride)
+	if len(data) > pceDiscSectorStride-at {
+		return fmt.Errorf("%w: PC Engine CD read crosses sector stride", ErrProtocol)
+	}
+	idx := sort.Search(len(p.tracks), func(i int) bool { return sector < p.tracks[i].Pregap }) - 1
+	if idx < 0 {
+		return nil
+	}
+	tr := p.tracks[idx]
+	bytes := RawSectorBytes
+	srcOff := at
+	if tr.Data {
+		bytes = PceCdSectorBytes
+		srcOff += 16
+	}
+	if sector < tr.Start || at >= bytes {
+		return nil
+	}
+	n := bytes - at
+	if n > len(data) {
+		n = len(data)
+	}
+	if !p.raw.Read(sector, data[:n], srcOff) {
+		return fmt.Errorf("%w: PC Engine CD sector read failed", ErrProtocol)
+	}
+	return nil
+}
+
+// Close releases any underlying raw CD or ISO file handle.
+func (p *PceCd) Close() error {
+	if p == nil {
+		return nil
+	}
+	var err error
+	if p.raw != nil {
+		err = p.raw.Close()
+	}
+	if p.isoClos != nil {
+		if cerr := p.isoClos.Close(); err == nil {
+			err = cerr
+		}
+		p.isoClos = nil
+	}
+	return err
 }
 
 func (p *PceCd) trackIndex(lba uint32) int {
@@ -558,6 +792,11 @@ func (p *PceCd) Poll(ctx context.Context, d *Driver, nowMs uint64, deadline time
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return p.pollLocked(ctx, d, nowMs, deadline)
+}
+
+// pollLocked expects d.mu to be held by the caller.
+func (p *PceCd) pollLocked(ctx context.Context, d *Driver, nowMs uint64, deadline time.Time) error {
 	response, err := d.exchange(ctx, targetUserIO, []uint16{pceCdReadRequest, 0, 0, 0, 0, 0, 0, 0}, deadline)
 	if err != nil {
 		return err

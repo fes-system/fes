@@ -15,6 +15,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/sources/software/contentpage"
@@ -32,7 +33,20 @@ type BIOSProvider interface {
 	OnBIOSUpdated(ctx context.Context)
 }
 
-func (s *Server) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, error) {
+// BIOSStore shares card access and the publish lock between local Tenfoot
+// and the optional content page. The latter also publishes game files.
+type BIOSStore struct {
+	storage   Storage
+	bios      BIOSProvider
+	publishMu sync.Mutex
+}
+
+// NewBIOSStore creates a card store without starting any network services.
+func NewBIOSStore(storage Storage, bios BIOSProvider) *BIOSStore {
+	return &BIOSStore{storage: storage, bios: bios}
+}
+
+func (s *BIOSStore) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, error) {
 	if s.bios == nil {
 		return nil, nil
 	}
@@ -48,16 +62,14 @@ func (s *Server) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, error) 
 		if d.Core.System != "" {
 			offered[protocol.System(d.Core.System)] = true
 		}
-		for _, sb := range protocol.SystemBIOSes {
-			if slices.Contains(sb.Cores, d.Core.ID) {
-				offered[sb.System] = true
-			}
+		if spec, ok := protocol.SystemBIOSForCore(d.Core.ID); ok {
+			offered[spec.System] = true
 		}
 	}
 	return contentpage.ComputeBIOSNeeds(descriptors, offered, nil), nil
 }
 
-func (s *Server) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) {
+func (s *BIOSStore) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) {
 	if s.bios == nil {
 		return nil, nil
 	}
@@ -65,8 +77,12 @@ func (s *Server) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) 
 	if err != nil || len(needs) == 0 {
 		return []contentpage.BIOSItem{}, err
 	}
+	return s.biosItems(ctx, needs)
+}
+
+func (s *BIOSStore) biosItems(ctx context.Context, needs []contentpage.BIOSNeed) ([]contentpage.BIOSItem, error) {
 	out := make([]contentpage.BIOSItem, 0, len(needs))
-	_ = s.bios.WithDataFS(ctx, func(fsys fs.FS) error {
+	err := s.bios.WithDataFS(ctx, func(fsys fs.FS) error {
 		shared := make(map[protocol.System][]string)
 		for _, root := range []string{"BIOS", "games/BIOS"} {
 			classified, err := systems.SortBIOSFolderFS(fsys, root)
@@ -131,10 +147,10 @@ func (s *Server) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) 
 		}
 		return nil
 	})
-	return out, nil
+	return out, err
 }
 
-func (s *Server) uploadBIOS(w http.ResponseWriter, r *http.Request) {
+func (s *BIOSStore) uploadBIOS(w http.ResponseWriter, r *http.Request) {
 	if s.bios == nil {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "BIOS uploads are not configured")
 		return
@@ -170,29 +186,11 @@ func (s *Server) uploadBIOS(w http.ResponseWriter, r *http.Request) {
 			writeError(w, bioErr.Status, bioErr.Code, bioErr.Message)
 			return
 		}
-		var total int64
-		for _, f := range files {
-			total += int64(len(f.Data))
-		}
-		if st, err := s.storage.StorageStatus(r.Context()); err == nil && st.DiskTotalBytes > 0 {
-			if total > st.DiskFreeBytes-contentpage.ReserveBytes {
-				writeError(w, http.StatusInsufficientStorage, "NO_SPACE", "the card does not have room for this file")
-				return
-			}
-		}
-		if err := s.storage.MkdirAll(r.Context(), relBIOSDir); err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL", "could not make the BIOS folder")
+		names, problem := s.saveBIOSParts(r.Context(), relBIOSDir, files)
+		if problem != nil {
+			writeError(w, problem.Status, problem.Code, problem.Message)
 			return
 		}
-		names := make([]string, 0, len(files))
-		for _, f := range files {
-			if err := s.writeBIOSFile(r.Context(), relBIOSDir, f.Name, bytes.NewReader(f.Data), int64(len(f.Data)), true); err != nil {
-				writeError(w, http.StatusInternalServerError, "UPLOAD_FAILED", "the upload did not finish")
-				return
-			}
-			names = append(names, f.Name)
-		}
-		s.bios.OnBIOSUpdated(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"name": strings.Join(names, ", "), "names": names, "folder": fesDir, "auto": true})
 		return
 	}
@@ -241,7 +239,35 @@ func (s *Server) uploadBIOS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) writeBIOSFile(ctx context.Context, relDir, name string, r io.Reader, size int64, replace bool) error {
+// saveBIOSParts stages and publishes the contents of a single system pick.
+// Refresh even after a partial write so a retry sees the files already saved.
+func (s *BIOSStore) saveBIOSParts(ctx context.Context, dir string, files []contentpage.BIOSFile) ([]string, *contentpage.BIOSError) {
+	var total int64
+	for _, f := range files {
+		total += int64(len(f.Data))
+	}
+	if st, err := s.storage.StorageStatus(ctx); err == nil && st.DiskTotalBytes > 0 && total > st.DiskFreeBytes-contentpage.ReserveBytes {
+		return nil, &contentpage.BIOSError{Status: http.StatusInsufficientStorage, Code: "NO_SPACE", Message: "the card does not have room for this file"}
+	}
+	if err := s.storage.MkdirAll(ctx, dir); err != nil {
+		return nil, &contentpage.BIOSError{Status: http.StatusInternalServerError, Code: "INTERNAL", Message: "could not make the BIOS folder"}
+	}
+	names := make([]string, 0, len(files))
+	defer func() {
+		if len(names) > 0 {
+			s.bios.OnBIOSUpdated(ctx)
+		}
+	}()
+	for _, f := range files {
+		if err := s.writeBIOSFile(ctx, dir, f.Name, bytes.NewReader(f.Data), int64(len(f.Data)), true); err != nil {
+			return nil, &contentpage.BIOSError{Status: http.StatusInternalServerError, Code: "UPLOAD_FAILED", Message: "could not save the BIOS file on the card"}
+		}
+		names = append(names, f.Name)
+	}
+	return names, nil
+}
+
+func (s *BIOSStore) writeBIOSFile(ctx context.Context, relDir, name string, r io.Reader, size int64, replace bool) error {
 	var nonce [8]byte
 	_, _ = rand.Read(nonce[:])
 	partRel := path.Join(relDir, ".fes-upload-"+hex.EncodeToString(nonce[:])+".part")

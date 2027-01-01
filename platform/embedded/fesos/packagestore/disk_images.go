@@ -294,29 +294,52 @@ func (s *Store) stageDiskImageStreamLocked(
 		}
 	}()
 
+	// Coalesce small TCP read chunks into full 256 KiB block-aligned writes so
+	// ext4 does not rewrite the inode/superblock and partial 4 KiB blocks for
+	// every incoming TCP window.
+	const diskStageWriteBytes = 256 << 10
 	hash := sha256.New()
-	chunk := make([]byte, 64<<10)
+	chunk := make([]byte, diskStageWriteBytes)
 	var total, sinceSync int64
+	buffered := 0
 	stalled := 0
+	flushChunk := func() error {
+		if buffered == 0 {
+			return nil
+		}
+		if _, writeErr := hash.Write(chunk[:buffered]); writeErr != nil {
+			return writeErr
+		}
+		if _, writeErr := sf.Write(chunk[:buffered]); writeErr != nil {
+			return s.mapStorageWriteErrLocked(writeErr)
+		}
+		sinceSync += int64(buffered)
+		buffered = 0
+		if sinceSync >= stagedDiskSyncInterval {
+			sinceSync = 0
+			if syncErr := sf.Sync(); syncErr != nil {
+				return s.mapStorageWriteErrLocked(syncErr)
+			}
+		}
+		return nil
+	}
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return protocol.DiskImageStatus{}, errors.Join(ErrTransferFailed, ctxErr)
 		}
-		n, readErr := io.LimitReader(body, size+1-total).Read(chunk)
+		remaining := size + 1 - total
+		dst := chunk[buffered:]
+		if int64(len(dst)) > remaining {
+			dst = dst[:remaining]
+		}
+		n, readErr := body.Read(dst)
 		if n > 0 {
 			stalled = 0
-			if _, writeErr := hash.Write(chunk[:n]); writeErr != nil {
-				return protocol.DiskImageStatus{}, writeErr
-			}
-			if _, writeErr := sf.Write(chunk[:n]); writeErr != nil {
-				return protocol.DiskImageStatus{}, s.mapStorageWriteErrLocked(writeErr)
-			}
 			total += int64(n)
-			sinceSync += int64(n)
-			if sinceSync >= stagedDiskSyncInterval {
-				sinceSync = 0
-				if syncErr := sf.Sync(); syncErr != nil {
-					return protocol.DiskImageStatus{}, s.mapStorageWriteErrLocked(syncErr)
+			buffered += n
+			if buffered == len(chunk) {
+				if err := flushChunk(); err != nil {
+					return protocol.DiskImageStatus{}, err
 				}
 			}
 		} else if readErr == nil {
@@ -337,6 +360,12 @@ func (s *Store) stageDiskImageStreamLocked(
 		if total > size {
 			return protocol.DiskImageStatus{}, ErrDigestMismatch
 		}
+	}
+	if total > size {
+		return protocol.DiskImageStatus{}, ErrDigestMismatch
+	}
+	if err := flushChunk(); err != nil {
+		return protocol.DiskImageStatus{}, err
 	}
 	if total < size {
 		return protocol.DiskImageStatus{}, ErrTransferFailed

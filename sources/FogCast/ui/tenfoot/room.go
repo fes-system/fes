@@ -82,7 +82,14 @@ func (a *App) openRoomLocked(id string) {
 	a.openRoomWithSelectionLocked(id, "")
 }
 
-func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreID ...string) {
+// roomModel is the core a room opens on. only means that core itself: a
+// family's room then does not return to the model last browsed.
+type roomModel struct {
+	coreID string
+	only   bool
+}
+
+func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialModel ...roomModel) {
 	pack, ok := a.roomsIndex.Find(id)
 	if !ok || !pack.Valid() {
 		a.roomErr = fmt.Sprintf("room %s is not installed", id)
@@ -90,19 +97,19 @@ func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreI
 		return
 	}
 	if pack.Revision != "" {
-		a.openInstalledRoomLocked(pack, false, initialGameID, initialCoreID...)
+		a.openInstalledRoomLocked(pack, false, initialGameID, initialModel...)
 		return
 	}
-	a.openValidRoomLocked(pack, initialGameID, initialCoreID...)
+	a.openValidRoomLocked(pack, initialGameID, initialModel...)
 }
 
 // openValidRoomLocked replaces the current room with pack. It reports
 // false only when rooms.New fails; a script error still leaves the
 // instance up so the existing error panel can show it.
-func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) bool {
+func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialModel ...roomModel) bool {
 	a.closeRoomLocked()
 	a.closeRoomOverlaysLocked()
-	inst, err := a.newRoomInstanceLocked(pack, initialGameID, initialCoreID...)
+	inst, err := a.newRoomInstanceLocked(pack, initialGameID, initialModel...)
 	if err != nil {
 		a.roomErr = err.Error()
 		a.status = a.roomErr
@@ -468,15 +475,15 @@ func settingsWord(kind InputKind) string {
 	}
 }
 
-func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) (*rooms.Instance, error) {
+func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initialModel ...roomModel) (*rooms.Instance, error) {
 	// Every room instance, including an installed room's update trial, is
 	// created here. Drop queued grid covers before its scripts load, so
 	// workers do not decode hidden covers during its first callbacks.
 	// queueVisibleWork repeats this each frame while a room is on screen.
 	w, h := a.roomContentSizeLocked(pack.ID)
-	coreID := ""
-	if len(initialCoreID) > 0 {
-		coreID = initialCoreID[0]
+	var model roomModel
+	if len(initialModel) > 0 {
+		model = initialModel[0]
 	}
 	releaseLabel := a.ndsReleaseLabelLocked(pack.ID)
 	return rooms.New(pack, rooms.Options{
@@ -497,7 +504,8 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		DevMode:                a.shownDevMode,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
-		InitialCoreID:          coreID,
+		InitialCoreID:          model.coreID,
+		InitialModel:           model.only,
 		SessionDisplayRequired: a.needsSessionDisplayLocked(),
 		StorePath:              a.roomStorePathLocked(pack.ID),
 		LocalShell:             a.localShell != nil,

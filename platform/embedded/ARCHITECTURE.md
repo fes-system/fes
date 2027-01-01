@@ -163,6 +163,26 @@ flowchart LR
 | Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `FATPackageStore`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`, plus `SNTPSyncer` on `cmd/fpgaload`) + `shell`/`sshd` (opt-in SSH server, simple shell, SCP & SFTP v3, `FES/SSH.JSON`, hardware RNG required on Nano) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4, periodic `SNTPSyncer`) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`/`ssh_port`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
 | Board & core services | `board` (`de25nano` / `qemuvirt`), `arm64map`, `gic`, `dmaops`, `fpgairq`, `wdt`, `rtc`, `psci`, `serial` | ARMv8 sysregs, GIC-600/GICv3, MMIO, EL3 PSCI/SMCs | All packages above |
 
+### Local BIOS files
+
+Tenfoot also needs the BIOS of consoles that require game media. At startup
+and after a package change, the native backend checks the selected MiSTer
+packages in the FAT32 store and the FESDATA3 library. The manifest must match
+the selected core ID and the DE25 shell contract. A matching FAT32 selection
+takes precedence. These packages appear in the local inventory with their
+original `mister.*` IDs. They have no standalone launch entry. Only the normal
+loader can admit a package for execution.
+
+On DE25, `cmd/fpgaload` connects Tenfoot's `NativeBIOSStore` to
+`contentpage.BIOSStore` when FESDATA3 is writable. The picker can browse
+`games`, `BIOS` and `firmware` on that partition. It snapshots directory
+entries and reads the selected file under the SD lease, then releases the
+lease before matching or writing. FogCast's shared picker checks the file
+against the installed packages. The store writes each matching part to a
+temporary file in the system's BIOS folder and publishes it under the same
+lock as a games page upload. It then refreshes the backend's BIOS inventory.
+Local selection works without a network or a running games page.
+
 ---
 
 ## 3. Core Launch, Play, and Return Flow

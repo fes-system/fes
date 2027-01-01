@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/internal/smbdiscover"
+	"github.com/fes-system/fes/sources/software/smbdiscover"
 )
 
 func TestShareRoutesFindServersAndListShares(t *testing.T) {

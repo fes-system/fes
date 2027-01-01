@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -133,6 +134,10 @@ func listFirmwarePickerDir(path string) ([]FirmwarePickerRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	return firmwarePickerRows(path, entries, pickerSkipsPath), nil
+}
+
+func firmwarePickerRows(path string, entries []fs.DirEntry, skip func(string) bool) []FirmwarePickerRow {
 	parent := filepath.Dir(path)
 	rows := []FirmwarePickerRow{{
 		Name: "..",
@@ -146,7 +151,7 @@ func listFirmwarePickerDir(path string) ([]FirmwarePickerRow, error) {
 			continue
 		}
 		full := filepath.Join(path, name)
-		if pickerSkipsPath(full) {
+		if skip != nil && skip(full) {
 			continue
 		}
 		info, err := entry.Info()
@@ -169,7 +174,7 @@ func listFirmwarePickerDir(path string) ([]FirmwarePickerRow, error) {
 	}
 	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name) })
 	sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
-	return append(append(rows, dirs...), files...), nil
+	return append(append(rows, dirs...), files...)
 }
 
 func firmwarePickerRowLabel(row FirmwarePickerRow) string {

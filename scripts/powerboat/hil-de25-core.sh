@@ -512,6 +512,14 @@ new_frames = old_frames + """
             names = ("10-core-raw", "11-core-raw")
             for name in names:
                 grab(name, 1, video=raw_url)
+        if core_id == "fes.amiga" or core_id.startswith("fes.amiga-"):
+            # The Amiga's own diagnostic takes some seconds, then shows its result.
+            import runpy
+            unfinished = runpy.run_path(tool)["amiga_unfinished"]
+            wait_until = time.monotonic() + 90
+            while time.monotonic() < wait_until and any(unfinished(str(FR / (n + ".png"))) for n in names):
+                for name in names:
+                    grab(name, 3)
         frames = [str(FR / (n + ".png")) for n in names if (FR / (n + ".png")).is_file()]
         flags = ["--pcxt-fes-xt"] if core_id == "fes.pcxt-dos" else []
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *flags, *frames], capture_output=True, text=True, timeout=180)

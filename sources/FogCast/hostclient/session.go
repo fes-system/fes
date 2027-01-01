@@ -297,7 +297,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		result.System = strings.TrimSpace(*wire.System)
 	}
 	switch wire.MediaSystem {
-	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform:
+	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform, protocol.PceCDPlatform:
 		result.MediaSystem = wire.MediaSystem
 	default:
 		return SessionResult{}, errors.New("invalid session media_system")

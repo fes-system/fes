@@ -6,7 +6,7 @@ module holly_depth_sample_stream (
     input logic [31:0] pixel_x, pixel_y, x0, y0, q0, gradient_x, gradient_y,
     input logic [15:0] tag,
     output logic out_valid, input logic out_ready,
-    output logic [31:0] depth, output logic [15:0] out_tag, output logic busy
+    output logic [31:0] depth, output logic [15:0] out_tag, output logic busy, output logic [9:0] next_position
 );
     logic [3:0] valid;
     logic [15:0] tags [4];
@@ -21,6 +21,7 @@ module holly_depth_sample_stream (
     logic [15:0] held_tag;
     logic [31:0] held_depth, pipeline_depth;
     wire advance=!parked;
+    assign next_position = parked ? tags[3][9:0] : tags[2][9:0];
     wire [2:0] ena={3{advance}};
     assign in_ready=run && advance;
     assign out_valid=run && (parked || valid[3]);

@@ -326,6 +326,9 @@ struct CapturedFrameMeta {
 	unsigned stride_words = 0;
 };
 
+bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta& frame,
+	std::string* out);
+
 bool ReadDirectFrame(const CpuHdmiMapping& mapping, const volatile std::uint32_t* trailer,
 	CapturedFrameMeta* out)
 {
@@ -440,7 +443,8 @@ bool ChooseStripeCandidate(const CpuHdmiMapping& mapping, std::uint32_t initial[
 
 class LinuxCpuHdmiBackend final : public CpuHdmiBackend {
 public:
-	explicit LinuxCpuHdmiBackend(Hardware& hardware) : hardware_(hardware) {}
+	explicit LinuxCpuHdmiBackend(Hardware& hardware, bool require_capture)
+		: hardware_(hardware), require_capture_(require_capture) {}
 	~LinuxCpuHdmiBackend() override { Close(); }
 	std::uint32_t RefreshHz() const override { return hardware_.DisplayRefreshHz(); }
 
@@ -451,23 +455,35 @@ public:
 		Close();
 		int cap_fd = -1;
 		Error error = hardware_.DuplicateNativeCaptureWindow(&cap_fd);
-		if (!error.ok()) return error;
-		if (cap_fd < 0) return {ErrorCode::io_failed, "capture window descriptor missing", "capture"};
-		void* cap_map = mmap(nullptr, kCaptureViewBytes, PROT_READ, MAP_SHARED,
-			cap_fd, static_cast<off_t>(kCaptureWindowOffset));
-		if (cap_map == MAP_FAILED) {
-			close(cap_fd);
-			return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
+		if (!error.ok() || cap_fd < 0) {
+			if (require_capture_) {
+				return !error.ok() ? error : Error{ErrorCode::io_failed, "capture window descriptor missing", "capture"};
+			}
+			cap_fd = -1;
 		}
-		capture_view_ = cap_map;
-
-		direct_view_ = mmap(nullptr, kDirectBytes, PROT_READ, MAP_SHARED, cap_fd,
-			static_cast<off_t>(kDirectBegin));
-		close(cap_fd);
-		if (direct_view_ == MAP_FAILED) {
-			direct_view_ = nullptr;
-			Close();
-			return {ErrorCode::io_failed, "failed to map direct frames", "capture"};
+		if (cap_fd >= 0) {
+			void* cap_map = mmap(nullptr, kCaptureViewBytes, PROT_READ, MAP_SHARED,
+				cap_fd, static_cast<off_t>(kCaptureWindowOffset));
+			if (cap_map == MAP_FAILED) {
+				close(cap_fd);
+				if (require_capture_) {
+					return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
+				}
+			} else {
+				capture_view_ = cap_map;
+				void* direct_map = mmap(nullptr, kDirectBytes, PROT_READ, MAP_SHARED, cap_fd,
+					static_cast<off_t>(kDirectBegin));
+				close(cap_fd);
+				if (direct_map == MAP_FAILED) {
+					if (require_capture_) {
+						Close();
+						return {ErrorCode::io_failed, "failed to map direct frames", "capture"};
+					}
+					direct_view_ = nullptr;
+				} else {
+					direct_view_ = direct_map;
+				}
+			}
 		}
 
 		int scan_fd = -1;
@@ -489,14 +505,21 @@ public:
 		}
 		scanout_view_ = scan_map;
 
-		auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
-		auto* scan_bytes = static_cast<std::uint8_t*>(scanout_view_);
-		for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
-			const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
-			mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
-			mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
-				slot_base + kCaptureTrailerOffset);
+		if (capture_view_) {
+			auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
+			for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+				const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
+				mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
+				mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
+					slot_base + kCaptureTrailerOffset);
+			}
+		} else {
+			for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+				mapping->capture_slots[i] = nullptr;
+				mapping->capture_trailers[i] = nullptr;
+			}
 		}
+		auto* scan_bytes = static_cast<std::uint8_t*>(scanout_view_);
 		for (unsigned i = 0; i < kScanoutSlotCount; ++i) {
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
@@ -591,6 +614,7 @@ public:
 
 private:
 	Hardware& hardware_;
+	bool require_capture_ = true;
 #if defined(__linux__)
 	void* capture_view_ = nullptr;
 	void* direct_view_ = nullptr;
@@ -601,9 +625,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware)
+std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware, bool require_capture)
 {
-	return std::unique_ptr<CpuHdmiBackend>(new LinuxCpuHdmiBackend(hardware));
+	return std::unique_ptr<CpuHdmiBackend>(new LinuxCpuHdmiBackend(hardware, require_capture));
 }
 
 CpuHdmiScaler::CpuHdmiScaler()
@@ -2798,11 +2822,67 @@ void LinuxAppCoreSlotSession::FulfillPresenterFrameCapture(FrameCaptureSource so
 {
 	*out = {};
 	std::lock_guard<std::mutex> plock(presenter_mu_);
-	if (!has_custom_presenter_.load(std::memory_order_acquire) || !presenter_has_raw_) {
+	if (!has_custom_presenter_.load(std::memory_order_acquire)) {
 		out->error = {ErrorCode::io_failed, "custom presenter frame unavailable", "capture"};
 		return;
 	}
 	const bool want_display = (source == FrameCaptureSource::display);
+	timespec ts{};
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	const std::uint64_t now_ns = static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+		static_cast<std::uint64_t>(ts.tv_nsec);
+
+	// Prefer a committed tear-free FPGA raw capture slot (FVC1/FV56/FV24/FVI1/FVD1)
+	// for source=raw/auto, matching FesOS SlotSession.CapturePresenterFrame.
+	if (!want_display) {
+		CapturedFrameMeta newest;
+		bool found = false;
+		for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+			const volatile std::uint32_t* trailer = presenter_mapping_.capture_trailers[i];
+			const volatile std::uint32_t* slot = presenter_mapping_.capture_slots[i];
+			if (!trailer || !slot) continue;
+			const std::uint32_t seq = LoadTrailerSequence(trailer);
+			if (seq == 0) continue;
+			if (found && !IsNewerSequence(seq, newest.sequence)) continue;
+			WindowReadFence();
+			CpuHdmiCaptureFormat fmt = CpuHdmiCaptureFormat::bgrx8888;
+			if (!CaptureFormatFromMagic(trailer[4], &fmt)) continue;
+			if (fmt == CpuHdmiCaptureFormat::direct) {
+				CapturedFrameMeta direct;
+				if (!ReadDirectFrame(presenter_mapping_, trailer, &direct)) continue;
+				direct.slot_index = i;
+				direct.sequence = seq;
+				direct.format = fmt;
+				newest = direct;
+				found = true;
+				continue;
+			}
+			const std::uint32_t dims = trailer[1];
+			const unsigned w = dims & 0x3FFu;
+			const unsigned h = (dims >> 16) & 0x3FFu;
+			if (w == 0 || w > CpuHdmiScaler::kMaxSourceWidth ||
+				h == 0 || h > CpuHdmiScaler::kMaxSourceHeight)
+				continue;
+			newest = {i, seq, w, h, false, h, fmt, slot, CaptureStrideWordsForFormat(fmt)};
+			found = true;
+		}
+		if (found && CaptureRawFrameRgb24(presenter_mapping_, newest, &out->rgb24)) {
+			out->source = "raw";
+			out->capture_format = CaptureFormatName(newest.format);
+			out->width = newest.width;
+			out->height = newest.height;
+			out->stride = newest.width * 3u;
+			out->sequence = newest.sequence;
+			out->monotonic_ns = now_ns;
+			return;
+		}
+		out->rgb24.clear();
+	}
+
+	if (!presenter_has_raw_) {
+		out->error = {ErrorCode::io_failed, "custom presenter frame unavailable", "capture"};
+		return;
+	}
 	const std::uint32_t* pixels = nullptr;
 	bool cropped = false;
 	if (want_display && presenter_mapping_.scanout_slots[presenter_hw_front_slot_] != nullptr) {
@@ -2819,10 +2899,7 @@ void LinuxAppCoreSlotSession::FulfillPresenterFrameCapture(FrameCaptureSource so
 	out->height = CpuHdmiScaler::kOutHeight;
 	out->stride = CpuHdmiScaler::kOutWidth * 3u;
 	out->sequence = presenter_disp_seq_;
-	timespec ts{};
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	out->monotonic_ns = static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
-		static_cast<std::uint64_t>(ts.tv_nsec);
+	out->monotonic_ns = now_ns;
 	out->rgb24.assign(static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight * 3u, 0);
 	if (cropped) {
 		for (unsigned y = 0; y < CpuHdmiScaler::kOutHeight; ++y) {
@@ -2846,6 +2923,42 @@ void LinuxAppCoreSlotSession::FulfillPresenterFrameCapture(FrameCaptureSource so
 			dst[i * 3u + 2u] = static_cast<char>(px & 0xFFu);
 		}
 	}
+}
+
+bool LinuxAppCoreSlotSession::MapNdsTouchPixel(int x, int y, unsigned* pixel_x, unsigned* pixel_y) const
+{
+	MenuRect bottom{
+		native::kNdsStacked.x,
+		native::kNdsStacked.y + native::kNdsStacked.h / 2,
+		native::kNdsStacked.w,
+		native::kNdsStacked.h - native::kNdsStacked.h / 2,
+	};
+	constexpr std::size_t kTouchRectOff = 0x400u;
+	constexpr std::uint32_t kTouchRectMagic = 0x46544348u; // "FTCH"
+	if (shared_parent_map_ != nullptr && shared_bytes_ >= kTouchRectOff + 16u) {
+		const volatile std::uint8_t* p = shared_parent_map_ + kTouchRectOff;
+		for (int attempt = 0; attempt < 4; ++attempt) {
+			std::uint32_t magic = 0, seq1 = 0, seq2 = 0;
+			std::uint16_t rx = 0, ry = 0, rw = 0, rh = 0;
+			seq1 = __atomic_load_n(reinterpret_cast<const volatile std::uint32_t*>(p + 4), __ATOMIC_ACQUIRE);
+			if (seq1 == 0 || (seq1 & 1u) != 0) break;
+			magic = __atomic_load_n(reinterpret_cast<const volatile std::uint32_t*>(p + 0), __ATOMIC_RELAXED);
+			rx = __atomic_load_n(reinterpret_cast<const volatile std::uint16_t*>(p + 8), __ATOMIC_RELAXED);
+			ry = __atomic_load_n(reinterpret_cast<const volatile std::uint16_t*>(p + 10), __ATOMIC_RELAXED);
+			rw = __atomic_load_n(reinterpret_cast<const volatile std::uint16_t*>(p + 12), __ATOMIC_RELAXED);
+			rh = __atomic_load_n(reinterpret_cast<const volatile std::uint16_t*>(p + 14), __ATOMIC_RELAXED);
+			seq2 = __atomic_load_n(reinterpret_cast<const volatile std::uint32_t*>(p + 4), __ATOMIC_ACQUIRE);
+			if (seq1 == seq2) {
+				if (magic == kTouchRectMagic && rw > 0 && rh > 0 &&
+					static_cast<unsigned>(rx) + rw <= CpuHdmiScaler::kOutWidth &&
+					static_cast<unsigned>(ry) + rh <= CpuHdmiScaler::kOutHeight) {
+					bottom = {rx, ry, rw, rh};
+				}
+				break;
+			}
+		}
+	}
+	return native::De25NdsTouchPixelInBottomRect(bottom, x, y, pixel_x, pixel_y);
 }
 
 Error LinuxAppCoreSlotSession::QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result)
@@ -4085,9 +4198,10 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		case CpuHdmiCaptureFormat::index8: {
 			const unsigned packed_words = (frame.width + 3u) >> 2;
 			LoadCaptureRow(src_row, row_buf, packed_words);
-			const auto* idx_bytes = reinterpret_cast<const std::uint8_t*>(row_buf);
 			for (unsigned x = 0; x < frame.width; ++x) {
-				const std::uint32_t pixel = palette[idx_bytes[x]];
+				const std::uint8_t idx = static_cast<std::uint8_t>(
+					(row_buf[x >> 2] >> ((x & 3u) * 8u)) & 0xFFu);
+				const std::uint32_t pixel = palette[idx];
 				*dst++ = static_cast<char>(pixel >> 16);
 				*dst++ = static_cast<char>(pixel >> 8);
 				*dst++ = static_cast<char>(pixel);
@@ -4097,9 +4211,9 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		case CpuHdmiCaptureFormat::rgb565: {
 			const unsigned packed_words = (frame.width + 1u) >> 1;
 			LoadCaptureRow(src_row, row_buf, packed_words);
-			const auto* px16 = reinterpret_cast<const std::uint16_t*>(row_buf);
 			for (unsigned x = 0; x < frame.width; ++x) {
-				const std::uint16_t v = px16[x];
+				const std::uint16_t v = static_cast<std::uint16_t>(
+					(row_buf[x >> 1] >> ((x & 1u) * 16u)) & 0xFFFFu);
 				const std::uint32_t r5 = (v >> 11) & 0x1Fu;
 				const std::uint32_t g6 = (v >> 5) & 0x3Fu;
 				const std::uint32_t b5 = v & 0x1Fu;
@@ -4112,7 +4226,7 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		case CpuHdmiCaptureFormat::bgr888: {
 			const unsigned packed_words = (frame.width * 3u + 3u) / 4u;
 			LoadCaptureRow(src_row, row_buf, packed_words);
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(row_buf);
+			const auto* bytes = reinterpret_cast<const unsigned char*>(row_buf);
 			for (unsigned x = 0; x < frame.width; ++x) {
 				const auto* p = bytes + x * 3u;
 				*dst++ = static_cast<char>(p[2]);

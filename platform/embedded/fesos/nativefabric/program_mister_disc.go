@@ -49,6 +49,65 @@ func (p *programService) loadMisterBackupLocked(ctx context.Context, id protocol
 	return payload, existingRev, nil
 }
 
+func (s *ProgramService) loadMisterPceCdDisc(
+	ctx context.Context,
+	session ProgramSession,
+	bios []byte,
+	disc *mistershell.PceCd,
+	binding protocol.DevelopmentMediaBinding,
+	cleanup func(),
+) (result error) {
+	ownedCleanup := cleanup
+	defer func() {
+		if ownedCleanup != nil {
+			ownedCleanup()
+		}
+	}()
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || view.Identity.CoreID != protocol.MisterFesPCECore || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	if p.misterDirectSystem != "" || m.HasActiveDisc() {
+		return fmt.Errorf("%w: media already loaded", computer.ErrArgument)
+	}
+	if binding.GameID == "" || binding.BaseMediaID == "" {
+		return fmt.Errorf("%w: PC Engine CD requires a bound library disc", computer.ErrArgument)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := m.LoadPceDisc(bounded, bios, disc); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.misterDiscCleanup = ownedCleanup
+	ownedCleanup = nil
+	p.viewMu.Lock()
+	p.misterDirectSystem = protocol.PceCDPlatform
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      int(disc.Size()),
+		sha256:     binding.BaseMediaID,
+		baseSHA256: binding.BaseMediaID,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 func (s *ProgramService) loadMisterPsxDisc(
 	ctx context.Context,
 	session ProgramSession,

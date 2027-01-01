@@ -125,14 +125,18 @@ func TestDirectFrameOverlay(t *testing.T) {
 		src[i] = 0x55C08040
 	}
 	view := &OverlayView{Pixels: uintptr(unsafe.Pointer(&over[0])), StrideWords: OutWidth, LeftNonEmpty: true}
-	view.RowCenterNonEmpty[100] = 1
-	over[100*OutWidth+640] = 0x80402010 // half covered
-	over[200*OutWidth+5] = 0xFF010203   // in the left side strip
-	copyDirectFrame(uintptr(unsafe.Pointer(&src[0])), OutWidth, uintptr(unsafe.Pointer(&out[0])), view)
+	view.RowCenterNonEmpty[100], view.RowCenterNonEmpty[500] = 1, 1
+	over[100*OutWidth+640], over[500*OutWidth+640] = 0x80402010, 0x80402010 // half covered
+	over[200*OutWidth+5] = 0xFF010203                                       // in the left side strip
+	s := NewScaler(nil)
+	defer s.Close()
+	if err := s.CopyDirectFrame(uintptr(unsafe.Pointer(&src[0])), OutWidth, uintptr(unsafe.Pointer(&out[0])), view); err != nil {
+		t.Fatal(err)
+	}
 	for i, got := range out {
 		want := uint32(0xFFC08040)
 		switch i {
-		case 100*OutWidth + 640:
+		case 100*OutWidth + 640, 500*OutWidth + 640:
 			// (256 - 128 - 1) / 256 of the picture under the overlay's colour
 			want = 0xFF000000 | (0x40+0xC0*127>>8)<<16 | (0x20+0x80*127>>8)<<8 | (0x10 + 0x40*127>>8)
 		case 200*OutWidth + 5:

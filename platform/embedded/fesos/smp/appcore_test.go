@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"encoding/binary"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -488,5 +489,44 @@ func TestCustomPresenterOverlayAndCapture(t *testing.T) {
 	}
 	if JITTeardownCount() != td0+1 || jb[0] != 0 {
 		t.Fatalf("JIT teardown failed: count=%d want=%d jb[0]=%#x", JITTeardownCount(), td0+1, jb[0])
+	}
+}
+
+func TestDecodePresenterTouchBottomRect(t *testing.T) {
+	shared := make([]byte, 0x420)
+	if _, _, _, _, ok := DecodePresenterTouchBottomRect(shared); ok {
+		t.Fatal("expected zeroed shared arena to return ok=false")
+	}
+	rec := shared[presenterTouchRectOffset : presenterTouchRectOffset+presenterTouchRectBytes]
+	// Valid seqlocked Top-Focus bottom LCD: {864, 216, 384, 288}
+	binary.LittleEndian.PutUint32(rec[0:4], presenterTouchRectMagic)
+	binary.LittleEndian.PutUint32(rec[4:8], 2)
+	binary.LittleEndian.PutUint16(rec[8:10], 864)
+	binary.LittleEndian.PutUint16(rec[10:12], 216)
+	binary.LittleEndian.PutUint16(rec[12:14], 384)
+	binary.LittleEndian.PutUint16(rec[14:16], 288)
+	x, y, w, h, ok := DecodePresenterTouchBottomRect(shared)
+	if !ok || x != 864 || y != 216 || w != 384 || h != 288 {
+		t.Fatalf("valid rect got (%d,%d,%d,%d,%v)", x, y, w, h, ok)
+	}
+	// Odd seq (update in flight) must be rejected.
+	binary.LittleEndian.PutUint32(rec[4:8], 3)
+	if _, _, _, _, ok := DecodePresenterTouchBottomRect(shared); ok {
+		t.Fatal("expected odd-seq rect rejected")
+	}
+	// Out-of-bounds rect (>1280x720) must be rejected.
+	binary.LittleEndian.PutUint32(rec[4:8], 4)
+	binary.LittleEndian.PutUint16(rec[12:14], 500)
+	if _, _, _, _, ok := DecodePresenterTouchBottomRect(shared); ok {
+		t.Fatal("expected out-of-bounds rect rejected")
+	}
+	// Default fallback on SlotSession when shared rect is absent/invalid.
+	orig := appActiveSharedSlice
+	appActiveSharedSlice = nil
+	defer func() { appActiveSharedSlice = orig }()
+	sess := &SlotSession{isPresenter: true}
+	x, y, w, h, ok = sess.PresenterTouchBottomRect()
+	if !ok || x != 400 || y != 360 || w != 480 || h != 360 {
+		t.Fatalf("fallback rect got (%d,%d,%d,%d,%v), want (400,360,480,360,true)", x, y, w, h, ok)
 	}
 }

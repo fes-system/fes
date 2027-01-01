@@ -78,8 +78,8 @@ init_check_custom:
 	WORD	$0xd518cce1		// MSR ICC_IGRPEN1_EL1, X1
 	ISB	$15
 
-	// Allow EL0t to read CNTPCT_EL0/CNTFRQ_EL0 while trapping timer control to EL1.
-	MOVD	$1, R1
+	// Allow EL0t to read CNTPCT_EL0/CNTVCT_EL0/CNTFRQ_EL0 + enable WFE event stream (EVNTI=15), trapping timer control to EL1.
+	MOVD	$0xf7, R1
 	WORD	$0xd518e101		// MSR CNTKCTL_EL1, X1
 	// Enable SCTLR_EL1.{UCI (26), nTWE (18), UCT (15)} for EL0t userspace.
 	WORD	$0xd5381001		// MRS X1, SCTLR_EL1
@@ -316,13 +316,18 @@ TEXT ·appStepHDMIHelper(SB),NOSPLIT|NOFRAME,$0
 	BEQ	helper_idle
 	MOVD	0x08(R19), R0		// argsAddr
 	CBZ	R0, helper_ack
-	MOVD	0x10(R19), R2		// opKind (0=scale, 1=composite)
+	MOVD	0x10(R19), R2		// opKind (0=scale, 1=composite, 3=full_frame)
 	CMP	$1, R2
 	BEQ	helper_composite
+	CMP	$3, R2
+	BEQ	helper_full_frame
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	helper_store
 helper_composite:
 	BL	·kernelCpuHdmiCompositeBand(SB)
+	B	helper_store
+helper_full_frame:
+	BL	·kernelCpuHdmiCompositeFullFrame(SB)
 helper_store:
 	MOVD	R0, 0x48(R19)		// result
 helper_ack:
@@ -362,7 +367,7 @@ TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
 	MOVD	0x10(R19), R6		// bandBAddr
 	MOVD	0x18(R19), R7		// helperActive
 	MOVD	0x20(R19), R21		// helperMBAddr
-	MOVD	0x28(R19), R23		// opKind (0=scale, 1=composite, 2=overlay_convert)
+	MOVD	0x28(R19), R23		// opKind (0=scale, 1=composite, 2=overlay_convert, 3=full_frame)
 	MOVD	$0, R22			// helperSeq = 0 (0 == not dispatched)
 
 	CBZ	R7, pri_run_a
@@ -384,6 +389,8 @@ pri_run_a:
 	BEQ	pri_a_composite
 	CMP	$2, R23
 	BEQ	pri_a_convert
+	CMP	$3, R23
+	BEQ	pri_a_full_frame
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	pri_a_done
 pri_a_composite:
@@ -391,6 +398,9 @@ pri_a_composite:
 	B	pri_a_done
 pri_a_convert:
 	BL	·kernelCpuHdmiOverlayConvert(SB)
+	B	pri_a_done
+pri_a_full_frame:
+	BL	·kernelCpuHdmiCompositeFullFrame(SB)
 pri_a_done:
 	MOVD	R0, 0x48(R19)
 pri_after_a:
@@ -401,6 +411,8 @@ pri_after_a:
 	BEQ	pri_b_composite
 	CMP	$2, R23
 	BEQ	pri_b_convert
+	CMP	$3, R23
+	BEQ	pri_b_full_frame
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	pri_b_done
 pri_b_composite:
@@ -408,6 +420,9 @@ pri_b_composite:
 	B	pri_b_done
 pri_b_convert:
 	BL	·kernelCpuHdmiOverlayConvert(SB)
+	B	pri_b_done
+pri_b_full_frame:
+	BL	·kernelCpuHdmiCompositeFullFrame(SB)
 pri_b_done:
 	MOVD	0x48(R19), R1
 	ADD	R0, R1
@@ -900,8 +915,8 @@ el0_present_revoked:
 	CBZ	R10, el0_present_signal
 	MOVD	$1, R10
 	MOVD	R10, 0xc8(R11)		// mb.didComposite = 1
-	// Save GP (X1..X18, X29, X30) + FPCR/FPSR + Q0..Q31 (768 bytes) before calling NEON compositor.
-	SUB	$768, RSP
+	// Save GP (X1..X28, X29, X30) + FPCR/FPSR + Q0..Q31 (800 bytes) before calling NEON compositor.
+	SUB	$800, RSP
 	MOVD	R1, 0x00(RSP)
 	MOVD	R2, 0x08(RSP)
 	MOVD	R3, 0x10(RSP)
@@ -923,6 +938,15 @@ el0_present_revoked:
 	MOVD	R19, 0x90(RSP)
 	MOVD	R29, 0x98(RSP)
 	MOVD	R30, 0xa0(RSP)
+	MOVD	R20, 0x2c0(RSP)
+	MOVD	R21, 0x2c8(RSP)
+	MOVD	R22, 0x2d0(RSP)
+	MOVD	R23, 0x2d8(RSP)
+	MOVD	R24, 0x2e0(RSP)
+	MOVD	R25, 0x2e8(RSP)
+	MOVD	R26, 0x2f0(RSP)
+	WORD	$0xf9017ffb		// STR X27, [SP, #0x2f8]
+	WORD	$0xf90183fc		// STR X28, [SP, #0x300]
 	WORD	$0xd53b440a		// MRS X10, FPCR
 	MOVD	R10, 0xa8(RSP)
 	WORD	$0xd53b442a		// MRS X10, FPSR
@@ -964,6 +988,15 @@ el0_present_revoked:
 	WORD	$0xacc16d5a		// LDP Q26, Q27, [X10], #32
 	WORD	$0xacc1755c		// LDP Q28, Q29, [X10], #32
 	WORD	$0xacc17d5e		// LDP Q30, Q31, [X10], #32
+	WORD	$0xf94183fc		// LDR X28, [SP, #0x300]
+	WORD	$0xf9417ffb		// LDR X27, [SP, #0x2f8]
+	MOVD	0x2f0(RSP), R26
+	MOVD	0x2e8(RSP), R25
+	MOVD	0x2e0(RSP), R24
+	MOVD	0x2d8(RSP), R23
+	MOVD	0x2d0(RSP), R22
+	MOVD	0x2c8(RSP), R21
+	MOVD	0x2c0(RSP), R20
 	MOVD	0xb0(RSP), R10
 	WORD	$0xd51b442a		// MSR FPSR, X10
 	MOVD	0xa8(RSP), R10
@@ -989,7 +1022,7 @@ el0_present_revoked:
 	MOVD	0x10(RSP), R3
 	MOVD	0x08(RSP), R2
 	MOVD	0x00(RSP), R1
-	ADD	$768, RSP
+	ADD	$800, RSP
 
 el0_present_signal:
 	// Signal Core 0 presenter service via reqSeq++.

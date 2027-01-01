@@ -277,7 +277,7 @@ module fes_de25_mister_shell #(
     (* preserve, dont_merge *) reg [15:0] core_left = 16'd0, core_right = 16'd0;
     (* preserve, dont_merge *) reg core_signed = 1'b0;
     (* preserve, dont_merge *) reg [1:0] core_mix = 2'd0;
-    (* preserve, dont_merge *) reg audio_toggle = 1'b0;
+    (* preserve, dont_merge, dont_replicate *) reg audio_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_ack_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_toggle_sync = 2'b00;
     (* preserve, dont_merge *) reg audio_seen = 1'b0;

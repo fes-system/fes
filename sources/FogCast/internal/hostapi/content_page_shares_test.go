@@ -12,7 +12,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
-	"github.com/fes-system/fes/sources/software/internal/smbdiscover"
+	"github.com/fes-system/fes/sources/software/smbdiscover"
 )
 
 // shareContentFake is a kit host: the content page fake plus shares.

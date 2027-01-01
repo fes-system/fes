@@ -589,6 +589,25 @@ func TestCoreScreenRemembersModelAndGameOnUnload(t *testing.T) {
 	stepUntil(t, again, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") })
 }
 
+// A model's own tile opens that model, with or without a machine entry,
+// whichever model was browsed last.
+func TestCoreScreenOpenedForOneModelStaysOnIt(t *testing.T) {
+	machine := preparedComputer("spectrum", "ZX Spectrum 48K", "fes.spectrum")
+	machine.CoreEntryKind = "machine"
+	games := append(spectrumGames(), machine)
+	for _, gameID := range []string{"", machine.ID} {
+		path := filepath.Join(t.TempDir(), "room.json")
+		r := loadCoreScreen(t, &fakeServices{games: games}, "harbour", "fes.spectrum", Options{StorePath: path})
+		stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") })
+		r.Close()
+		again := loadCoreScreen(t, &fakeServices{games: games}, gameID, "fes.spectrum", Options{StorePath: path, InitialModel: true})
+		f := stepUntil(t, again, coreScreenSettled)
+		if frameHas(f, "GAMES FOR THE +2A/+3") || !frameHas(f, "GAMES FOR THE 48K") {
+			t.Fatalf("game %q opened another model:\n%s", gameID, frameText(f))
+		}
+	}
+}
+
 func TestCoreScreenDrawsOverARunningGame(t *testing.T) {
 	r := loadCoreScreen(t, &fakeServices{games: spectrumGames()}, "", "fes.spectrum", Options{})
 	stepUntil(t, r, coreScreenSettled)
@@ -1250,6 +1269,27 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	}
 }
 
+// A folder game's file is what its drive takes at the start, so the drive
+// row names it and offers no choice that Confirm would not answer.
+func TestCoreScreenOffersNoDiskChoiceForAFolderGame(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.zx81", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if frameHas(f, "Nothing chosen") {
+		t.Fatalf("the drive does not name the folder game:\n%s", frameText(f))
+	}
+	r.Input("up")
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && !frameHas(f, "A Start") })
+	if frameHas(f, "Choose a") {
+		t.Fatalf("the drive offers a choice:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("drive row acted: %+v", acts)
+	}
+}
+
 // A ZX81 that starts the tapes in its games folder names its drive a
 // cassette, as its catalog row says ("Cassette .p"), not a cartridge.
 func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
@@ -1389,6 +1429,45 @@ func TestCoreScreenTakesFirmwareFromTheBIOSFolder(t *testing.T) {
 			if frameHas(f, "Needs its firmware files") != tc.asks {
 				t.Fatalf("firmware ask = %v:\n%s", !tc.asks, frameText(f))
 			}
+		})
+	}
+}
+
+// A disc system whose BIOS is missing isn't called ready, on its own page or
+// on Home. Its package looks startable, as the host reads the BIOS.
+func TestASystemWithoutItsBIOSIsNotReady(t *testing.T) {
+	psx := localcores.Core{CoreID: "mister.psx", PackageID: coreZXID, Name: "PlayStation", ABI: "mister.shell", Needs: "media", Launchable: true}
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: psx.CoreID, FamilyID: "psx", Label: "PlayStation", System: "psx", CoreClass: corecatalog.ClassConsole,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "PlayStation", Media: "Disc"}}}
+	}
+	for _, missing := range [][]string{nil, {psx.CoreID}} {
+		svc := &homeServices{missingBIOS: missing}
+		word, other := "Ready", "Needs BIOS"
+		if missing != nil {
+			word, other = other, word
+		}
+		options := Options{Local: &fakeLocalCores{cores: []localcores.Core{psx}}, CorePresentations: presented}
+		r := loadCoreScreen(t, svc, "", psx.CoreID, options)
+		f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, word) })
+		if !frameHas(f, word) || frameHas(f, other) {
+			t.Fatalf("missing %v, system page:\n%s", missing, frameText(f))
+		}
+
+		options.Services, options.Width, options.Height = svc, 1280, 720
+		options.StorePath = filepath.Join(t.TempDir(), "home.state.json")
+		home := newRoom(t, examplePack(t, "example.home"), options)
+		if err := home.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(home.Close)
+		home.Input("filter_next")
+		stepUntil(t, home, func(f Frame) bool { return frameHas(f, "Consoles  1") })
+		home.Hover("class:2")
+		home.Input("right")
+		stepUntil(t, home, func(Frame) bool {
+			d := home.Destination()
+			return d.CoreID == psx.CoreID && d.Availability != AvailChecking && (d.Status == "Add your PlayStation BIOS to play") == (missing != nil)
 		})
 	}
 }

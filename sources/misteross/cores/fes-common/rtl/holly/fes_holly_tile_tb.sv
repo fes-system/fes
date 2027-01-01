@@ -21,9 +21,19 @@ module fes_holly_tile_tb;
     logic [27:0] unused_tag_data;
     wire unused_prefetch_grant, unused_prefetch_return;
     wire unused_shadow_ready, unused_draw_ready;
+    wire context_ready;
+    always @(posedge clk) if (!reset && cmd_op == 1 && !cmd_blend)
+        assert (context_ready == cmd_ready);
+    wire unused_p_cleared;
+    wire unused_z_ready;
+    wire [10:0] unused_z_floor;
     fes_holly_tile dut (
         .argb1555(1'b0), .fb_alpha_threshold('0),
-        .draw_fast(1'b0), .draw_address('0), .draw_ready(unused_draw_ready),
+        .tag_rows(2'd0), .z_floor(unused_z_floor),
+        .p_prime('0), .p_commit('0), .p_fragment('0), .p_clear_depth('0),
+        .early_test('0), .p_cleared(unused_p_cleared), .z_ready(unused_z_ready),
+        .context_fast(1'b0), .context_address({cmd_y,cmd_x}), .context_ready,
+        .draw_fast(1'b0), .draw_blend(1'b0), .draw_address('0), .draw_ready(unused_draw_ready),
         .modifier_fragment(1'b0), .modifier_or(1'b0), .shadow_seed(1'b0), .shadow_receiver(1'b0),
         .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),
         .shadow_command_ready(unused_shadow_ready),

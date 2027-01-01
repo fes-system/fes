@@ -28,7 +28,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
         localparam logic [31:0] CD_PAIR = {16'sd191, -16'sd701};
         localparam logic [31:0] SECOND = {-16'sd3261, 16'sd3039};
         bit second = 0;
-        int samples, dma_writes, min_period = 100000, max_period;
+        int samples, dma_writes, min_period, max_period;
         int cycles, previous;
 
         if (I2S_AUDIO) begin : stereo
@@ -41,6 +41,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
                 .CLOCK0_50(sdram_clk), .ninit_done(sdram_reset), .clk,
                 .pcm_reset(reset), .pcm_valid, .pcm_left, .pcm_right,
                 .HDMI_MCLK(mclk), .HDMI_SCLK(bclk), .HDMI_LRCLK(lrclk), .HDMI_I2S(i2s),
+                .monitor_tick(), .monitor_pcm(),
                 .rate_underflow(underflow), .rate_overflow(overflow)
             );
 
@@ -135,7 +136,8 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
                 assert ({pcm_left, pcm_right} == (second ? SECOND : FIRST))
                     else $fatal(1, "AICA SDRAM sample %0d was %0d, %0d", samples, pcm_left, pcm_right);
                 if (samples != 0) begin
-                    if (cycles - previous < min_period) min_period <= cycles - previous;
+                    if (samples == 1 || cycles - previous < min_period)
+                        min_period <= cycles - previous;
                     if (cycles - previous > max_period) max_period <= cycles - previous;
                 end
                 previous <= cycles;

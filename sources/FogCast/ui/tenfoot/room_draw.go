@@ -521,6 +521,11 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 			drawLabel(dev, labels, used, fmt.Sprintf("launch-ov-reason-%d", i), x+20, bodyY+i*launchReasonStep, panelW-40, launchReasonSize, line)
 		}
 	}
+	if copy.BIOSAction != "" {
+		button := launchBIOSButton(panel)
+		fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 42, 78, 118, 255)
+		drawLabel(dev, labels, used, "launch-ov-bios", button.X+12, button.Y+8, button.W-24, 16, snap.padHint(copy.BIOSAction))
+	}
 	if copy.Hint != "" {
 		drawLabel(dev, labels, used, "launch-ov-hint", x+20, y+panelH-28, panelW-40, 14, snap.padHint(copy.Hint))
 	}

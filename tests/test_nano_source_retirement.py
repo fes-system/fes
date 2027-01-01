@@ -79,6 +79,7 @@ class SourceRetirementTests(unittest.TestCase):
         # window and bridge-target callbacks, with only device I/O injected.
         source = (FW / "nano_cold_platform.c").read_text()
         functions = (
+            ('static int fabric_reset_ok(', None),
             ('static int fabric_owns(', None), ('static int fabric_read(', None),
             ('static int fabric_write(', None), ('static int probe_read(', None),
             ('static int probe_write(', None), ('static int spectrum_scanout_owns(',None),
@@ -92,6 +93,7 @@ class SourceRetirementTests(unittest.TestCase):
             ('static struct fes_nano_fabric_stop new_fabric_stop(', None),
             ('int fes_nano_platform_window_prepare(', None),
             ('int fes_nano_platform_ddr_target(', None),
+            ('int fes_nano_platform_coherent_target(', None),
             ('int fes_nano_platform_control_target(', None),
             ('int fes_nano_platform_configuration_diagnostic_ready(', None),
             ('static int configuration_complete(', 'production_configuration_complete'))

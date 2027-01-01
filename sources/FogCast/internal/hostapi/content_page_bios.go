@@ -53,9 +53,10 @@ type contentAmigaBIOS interface {
 	ForAnotherAmiga(coreID string, data []byte) bool
 }
 
-// biosNeeds are the installed cores' firmware ROMs on systems the page
-// offers.
-func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, error) {
+// biosNeeds lists installed cores' files. The loopback picker also knows
+// the system BIOSes by core ID, even before Tenfoot sends its first list
+// of playable systems to the LAN games page.
+func (p *ContentPage) biosNeeds(ctx context.Context, forPicker bool) ([]contentpage.BIOSNeed, error) {
 	service, ok := p.service.(ContentBIOSService)
 	if !ok {
 		return nil, nil
@@ -68,6 +69,11 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, er
 	for _, system := range p.pageSystems() {
 		offered[system] = true
 	}
+	if forPicker {
+		for _, spec := range protocol.SystemBIOSes {
+			offered[spec.System] = true
+		}
+	}
 	descriptors := make([]corepackage.Descriptor, len(packages))
 	for i, pkg := range packages {
 		descriptors[i] = pkg.Descriptor
@@ -79,9 +85,16 @@ func (p *ContentPage) biosNeeds(ctx context.Context) ([]contentpage.BIOSNeed, er
 }
 
 func (p *ContentPage) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) {
-	needs, err := p.biosNeeds(ctx)
-	if err != nil || len(needs) == 0 {
-		return []contentpage.BIOSItem{}, err
+	needs, err := p.biosNeeds(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return p.biosItems(ctx, needs), nil
+}
+
+func (p *ContentPage) biosItems(ctx context.Context, needs []contentpage.BIOSNeed) []contentpage.BIOSItem {
+	if len(needs) == 0 {
+		return []contentpage.BIOSItem{}
 	}
 	builtIn := map[[2]string]string{}
 	if service, ok := p.service.(ContentBIOSService); ok {
@@ -143,7 +156,7 @@ func (p *ContentPage) biosState(ctx context.Context) ([]contentpage.BIOSItem, er
 		}
 		out = append(out, item)
 	}
-	return out, nil
+	return out
 }
 
 // uploadBIOS takes PUT /api/bios?core=&rom=&name=: one firmware file, plain
@@ -155,7 +168,7 @@ func (p *ContentPage) uploadBIOS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	needs, err := p.biosNeeds(r.Context())
+	needs, err := p.biosNeeds(r.Context(), false)
 	if err != nil {
 		writeSessionError(w, err)
 		return

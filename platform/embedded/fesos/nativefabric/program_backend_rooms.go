@@ -408,6 +408,11 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 			offset = idx
 		}
 	}
+	if around := strings.TrimSpace(r.URL.Query().Get("around")); around != "" {
+		if i := slices.IndexFunc(all, func(g hostclient.Game) bool { return g.ID == around }); i >= 0 {
+			offset = i / limit * limit
+		}
+	}
 	total := len(all)
 	if offset > total {
 		offset = total
@@ -553,6 +558,11 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 			Inputs:       []string{"keyboard", "gamepad"},
 			FirmwareSize: b.firmwareSizes[coreID],
 		})
+	}
+	for _, c := range b.biosCores {
+		if _, exists := seen[c.CoreID]; !exists {
+			cores = append(cores, c)
+		}
 	}
 	b.viewMu.RUnlock()
 	return programResponse(r, http.StatusOK, map[string]any{"cores": cores})

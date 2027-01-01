@@ -36,6 +36,8 @@ const (
 	FesDe25Model3LoaderCfgStep21                   uint32 = 0x4
 	FesDe25Model3LoaderCfgVrom64                   uint32 = 0x8
 	FesDe25Model3LoaderCfgSki                      uint32 = 0x10
+	FesDe25Model3LoaderCfgDsb2                     uint32 = 0x20
+	FesDe25Model3LoaderCfgDsb232m                  uint32 = 0x40
 	FesDe25Model3LoaderSecKeyOffset                uint32 = 0xac
 	FesDe25Model3LoaderCmdRun                      uint32 = 0x52554e21
 	FesDe25Model3LoaderCmdStop                     uint32 = 0x53544f50
@@ -48,6 +50,10 @@ const (
 	FesDe25Model3LoaderBankBBytes                  uint32 = 0x10000000
 	FesDe25Model3LoaderBankBVromHiOffset           uint32 = 0x20000000
 	FesDe25Model3LoaderBankBVromHiBytes            uint32 = 0x2000000
+	FesDe25Model3LoaderBankBDsb2PrgOffset          uint32 = 0x6280000
+	FesDe25Model3LoaderBankBDsb2PrgBytes           uint32 = 0x20000
+	FesDe25Model3LoaderBankBDsb2MpegOffset         uint32 = 0x22000000
+	FesDe25Model3LoaderBankBDsb2MpegBytes          uint32 = 0x2000000
 	FesDe25Model3LoaderBackupRamOffset             uint32 = 0x1000000
 	FesDe25Model3LoaderBackupRamBytes              uint32 = 0x20000
 	FesDe25Model3LoaderSecurityRamOffset           uint32 = 0x1020000

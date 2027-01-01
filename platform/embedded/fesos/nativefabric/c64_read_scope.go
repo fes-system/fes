@@ -34,8 +34,12 @@ func (c *computerIO) validScopeAperture() bool {
 		return false
 	}
 	if c.standardScanout {
+		mask := c.dataMask
+		if mask == 0 {
+			mask = scanoutDataBridgeResetBit
+		}
 		return !c.want.MastersContained &&
-			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|scanoutDataBridgeResetBit)
+			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|mask)
 	}
 	return c.want.MastersContained &&
 		c.want.ResetMask == g.FesEmbeddedBridgeMask&^g.FesEmbeddedBridgeControlMask

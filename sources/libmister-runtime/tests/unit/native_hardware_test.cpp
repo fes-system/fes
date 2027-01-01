@@ -7692,9 +7692,12 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  Runtime runtime(hardware,base.log);assert(runtime.Start(menu.path,menu_package.package_id).ok());
  // The runtime tells a host that it delivers this package's firmware.
  bool advertised=false;
- for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
+ bool coherent_advertised=false;
+ for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces) {
   if(abi.id=="fes.computer"&&interface.id=="fes.fabric.firmware-upload"&&interface.major==1&&interface.minor==0)advertised=true;
- assert(advertised&&hardware.capabilities().rom_linking==0);
+  if(abi.id=="fes.core"&&abi.major==2&&abi.minor==0&&interface.id=="fes.fabric.de25-coherent-arena"&&interface.major==1&&interface.minor==0)coherent_advertised=true;
+ }
+ assert(advertised&&coherent_advertised&&hardware.capabilities().rom_linking==0);
 	// pc386 is in the table, but nothing behind an HPS DDR window is
 	// advertised until this runtime has a window backend.
 	for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)

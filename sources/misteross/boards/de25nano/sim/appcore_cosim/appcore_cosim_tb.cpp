@@ -63,7 +63,7 @@ void tick(CosimEnv* env) {
     // Update responder outputs after the rising edge.
     if (aw_hs) {
         assert(top->m_awmmusecsid == 0 && top->m_awmmusid == 14);
-        assert(top->m_awdomain == 1 && top->m_awsnoop == 0 && top->m_awcache == 0xf);
+        assert(top->m_awdomain == 2 && top->m_awsnoop == 0 && top->m_awcache == 0xf && top->m_awprot == 3 && top->m_awuser == 0x0c);
         assert(aw_addr_s >= kCoherentBase && aw_addr_s + 64u <= kCoherentBase + kCoherentBytes);
         env->aw_active = true;
         env->aw_addr = aw_addr_s;
@@ -87,7 +87,7 @@ void tick(CosimEnv* env) {
     }
     if (ar_hs) {
         assert(top->m_armmusecsid == 0 && top->m_armmusid == 14);
-        assert(top->m_ardomain == 1 && top->m_arsnoop == 1 && top->m_arcache == 0xf);
+        assert(top->m_ardomain == 2 && top->m_arsnoop == 0 && top->m_arcache == 0xf && top->m_arprot == 3 && top->m_aruser == 0x0c);
         assert(ar_addr_s >= kCoherentBase && ar_addr_s + 64u <= kCoherentBase + kCoherentBytes);
         env->ar_active = true;
         env->ar_addr = ar_addr_s;

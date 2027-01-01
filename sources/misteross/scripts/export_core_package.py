@@ -25,10 +25,13 @@ from scripts.source_repository import canonical_repository
 from scripts.input_identity import (POLICIES as IDENTITY_POLICIES, functional_key, validate_identities,
                                     with_identities, manifest_toolchain)
 from scripts.core_package import (
+    APPCORE_ELF_FILE,
+    MAX_APPCORE_ELF_BYTES,
     MAX_MANIFEST_SIZE,
     MAX_ROM_MAP_SIZE,
     MAX_ARCHIVE_SIZE_V3,
     encode_manifest,
+    validate_appcore_member,
     validate_rom_map,
     MAX_PAYLOAD_SIZE,
     PackageError,
@@ -542,12 +545,14 @@ def _verify_build_evidence(payload: Path, record: bytes, fields: dict, manifest_
     return root
 
 
-def _archive_bytes(manifest: bytes, payload: bytes, rom_map: bytes | None = None) -> bytes:
+def _archive_bytes(manifest: bytes, payload: bytes, rom_map: bytes | None = None,
+                   appcore: bytes | None = None) -> bytes:
     def member(name: str, data: bytes) -> bytes:
         return _ustar_header(name, len(data)) + data + b"\0" * ((-len(data)) % 512)
 
     return (member("manifest.toml", manifest) + member("core.rbf", payload)
-            + (member("rom-map.json", rom_map) if rom_map is not None else b"") + b"\0" * 1024)
+            + (member("rom-map.json", rom_map) if rom_map is not None else b"")
+            + (member(APPCORE_ELF_FILE, appcore) if appcore is not None else b"") + b"\0" * 1024)
 
 
 def _write_sealed(path: Path, data: bytes) -> None:
@@ -578,7 +583,7 @@ def _is_read_only(path: Path) -> bool:
     return stat.S_IMODE(path.stat().st_mode) & 0o222 == 0
 
 
-def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: bytes, payload: bytes, archive_bytes: bytes, record: bytes, rom_map: bytes | None = None, *, root: Path | None = None) -> Path:
+def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: bytes, payload: bytes, archive_bytes: bytes, record: bytes, rom_map: bytes | None = None, appcore: bytes | None = None, *, root: Path | None = None) -> Path:
     if not all(path.exists() and not path.is_symlink() for path in (directory, archive, evidence)):
         raise PackageExportError("existing package export is incomplete or contains a symlink")
     if not all(_is_read_only(path) for path in (directory, archive, evidence)):
@@ -586,12 +591,14 @@ def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: by
     members = (directory / "manifest.toml", directory / "core.rbf")
     if rom_map is not None:
         members += (directory / "rom-map.json",)
+    if appcore is not None:
+        members += (directory / APPCORE_ELF_FILE,)
     if not all(path.exists() and not path.is_symlink() and _is_read_only(path) for path in members):
         raise PackageExportError("existing package members are missing, linked, or writable")
     package = read_package(directory)
-    if package.manifest_bytes != manifest or package.payload_bytes != payload or package.rom_map_bytes != rom_map:
+    if package.manifest_bytes != manifest or package.payload_bytes != payload or package.rom_map_bytes != rom_map or package.appcore_bytes != appcore:
         raise PackageExportError("existing package directory differs")
-    if _snapshot_regular(archive, MAX_ARCHIVE_SIZE_V3 if rom_map is not None else 33 * 1024 * 1024, "existing archive") != archive_bytes:
+    if _snapshot_regular(archive, MAX_ARCHIVE_SIZE_V3 if rom_map is not None or appcore is not None else 33 * 1024 * 1024, "existing archive") != archive_bytes:
         raise PackageExportError("existing package archive differs")
     original = _snapshot_regular(evidence, MAX_BUILD_RECORD_SIZE, "existing build evidence")
     current = _decode_build_record(record)
@@ -647,7 +654,7 @@ def _publish_record_evidence(directory: Path, record: bytes) -> bool:
 
 def export_package(manifest: bytes, payload: Path, destination: Path, *,
                    rom_map: Path | None = None, rom_id: str | None = None,
-                   rom_role: str | None = None) -> Path:
+                   rom_role: str | None = None, appcore: Path | None = None) -> Path:
     """Verify pinned build inputs and publish a content-addressed directory and archive."""
 
     if not isinstance(manifest, bytes):
@@ -673,6 +680,13 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
             raise PackageExportError("ROM map is required exactly for format-3/4 packages")
         if map_snapshot is not None:
             validate_rom_map(map_snapshot, manifest_fields)
+        wants_appcore = manifest_fields["format"] == 6 and "binary" in manifest_fields.get("cpu", {})
+        if wants_appcore != (appcore is not None):
+            raise PackageExportError("appcore.elf is required exactly for format-6 manifests with [cpu.binary]")
+        appcore_snapshot = None
+        if appcore is not None:
+            appcore_snapshot = _snapshot_regular(Path(appcore), MAX_APPCORE_ELF_BYTES, "appcore.elf")
+            validate_appcore_member(manifest_fields, appcore_snapshot, PackageError)
     except PackageError as exc:
         raise PackageExportError(str(exc)) from exc
     record_path = payload.with_name("build-inputs.json")
@@ -681,7 +695,7 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
     root = _verify_build_evidence(payload, record, record_fields, manifest_fields)
 
     package_id = package_identity(manifest, snapshot, map_snapshot,
-                                  format_version=manifest_fields["format"])
+                                  format_version=manifest_fields["format"], appcore=appcore_snapshot)
     store = Path(destination)
     store.mkdir(parents=True, exist_ok=True)
     if store.is_symlink() or not store.is_dir():
@@ -689,9 +703,9 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
     directory = store / package_id
     archive = directory.with_suffix(".fcore")
     evidence = directory.with_suffix(".build-inputs.json")
-    archive_data = _archive_bytes(manifest, snapshot, map_snapshot)
+    archive_data = _archive_bytes(manifest, snapshot, map_snapshot, appcore_snapshot)
     if any(path.exists() or path.is_symlink() for path in (directory, archive, evidence)):
-        return _reuse_existing(directory, archive, evidence, manifest, snapshot, archive_data, record, map_snapshot, root=root)
+        return _reuse_existing(directory, archive, evidence, manifest, snapshot, archive_data, record, map_snapshot, appcore_snapshot, root=root)
 
     staging = Path(tempfile.mkdtemp(prefix=".export-files-", dir=store))
     staged_directory = Path(tempfile.mkdtemp(prefix=".export-package-", dir=store))
@@ -703,6 +717,8 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
         _write_sealed(staged_directory / "core.rbf", snapshot)
         if map_snapshot is not None:
             _write_sealed(staged_directory / "rom-map.json", map_snapshot)
+        if appcore_snapshot is not None:
+            _write_sealed(staged_directory / APPCORE_ELF_FILE, appcore_snapshot)
         staged_directory.chmod(0o555)
         _write_sealed(staged_archive, archive_data)
         _write_sealed(staged_evidence, record)
@@ -751,11 +767,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rom-map", type=Path, help="producer ROM map; never uploaded ROM content")
     parser.add_argument("--rom-id", help="ROM identifier; opts a format-2 manifest into format 3")
     parser.add_argument("--rom-role", choices=("firmware", "cartridge"))
+    parser.add_argument("--appcore", type=Path, help="format-6 validated appcore.elf")
     arguments = parser.parse_args(argv)
     try:
         manifest = _snapshot_regular(arguments.manifest, MAX_MANIFEST_SIZE, "manifest")
         print(export_package(manifest, arguments.rbf, arguments.output, rom_map=arguments.rom_map,
-                             rom_id=arguments.rom_id, rom_role=arguments.rom_role))
+                             rom_id=arguments.rom_id, rom_role=arguments.rom_role, appcore=arguments.appcore))
     except (OSError, PackageExportError, PackageError) as exc:
         print(f"export-core-package: {exc}", file=sys.stderr)
         return 1

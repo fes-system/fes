@@ -7,7 +7,7 @@ module fes_sh4_fp_dot (
     input  logic        toward_zero,
     input  logic        flush_denormals,
     input  logic [31:0] lhs, rhs,
-    output logic        ready, done,
+    output logic        ready, done, local_done,
     output logic [31:0] value,
     output logic [5:0]  causes,
     output logic        tail_request,
@@ -213,7 +213,6 @@ module fes_sh4_fp_dot (
     // A finite tail is already registered in the shared packer.
     // Present it directly to the CPU row register. Only zero, NaN and
     // infinity use the local result. tail_pending excludes a collision.
-    logic local_done;
     logic [31:0] local_value;
     logic [5:0] local_causes;
     assign done = local_done || tail_done;
@@ -296,11 +295,11 @@ module fes_sh4_fp_dot_finish (
     input logic toward_zero_in, flush_denormals_in,
     input logic signed [32:0] accum,
     input logic signed [9:0] max_exp,
-    output logic ready, zero, done,
+    output logic ready, zero, done, pack_valid,
     output logic [31:0] value,
     output logic [1:0] causes
 );
-    logic busy, pack_valid, toward_zero, flush_denormals, negative;
+    logic busy, toward_zero, flush_denormals, negative;
     logic q_negative, q_zero_round, q_flush, q_loss;
     logic signed [9:0] result_exp, normalized_exp, rounded_exp, packed_exp;
     logic [31:0] magnitude;
@@ -313,10 +312,7 @@ module fes_sh4_fp_dot_finish (
     // extreme underflow and cancellation require further shifts.
     wire finish = result_exp >= 1 && (result_exp <= 2 || |magnitude[31:28]);
     assign ready = !busy || finish;
-    // Match local_done in the two row units. A synchronous reset
-    // discards this result at the consumer and clears pack_valid on
-    // the same edge. Keep reset out of the CPU completion decision.
-    assign done = pack_valid;
+    assign done = !reset && pack_valid;
     assign zero = accum == 0;
     assign carry = rounded_value[24];
     assign tiny = rounded_exp == 1 && !(carry || rounded_value[23]);
@@ -391,11 +387,12 @@ module fes_sh4_fp_dot_pair (
     input logic [1:0] start,
     input logic [1:0] lane,
     input logic [1:0][31:0] lhs, rhs,
-    output logic [1:0] ready, done,
+    output logic [1:0] ready, done, presented,
     output logic [1:0][31:0] value,
     output logic [1:0][5:0] causes
 );
     logic [1:0] req, offer, accept;
+    logic pack_valid;
     logic [1:0][32:0] sum;
     logic [1:0][9:0] exp;
     logic choose, owner, pack_owner, fin_ready, zero, fin_done;
@@ -414,12 +411,17 @@ module fes_sh4_fp_dot_pair (
     fes_sh4_fp_dot_finish finish_unit (
         .clk,.reset,.start(|accept),.toward_zero_in(toward_zero),.flush_denormals_in(flush_denormals),
         .accum($signed(sum[choose])),.max_exp($signed(exp[choose])),
-        .ready(fin_ready),.zero,.done(fin_done),.value(fin_value),.causes(fin_causes)
+        .ready(fin_ready),.zero,.done(fin_done),.pack_valid,.value(fin_value),.causes(fin_causes)
     );
     for (genvar n=0;n<2;n++) begin : worker
+        // The pack register and its owner change on the same edge.
+        // Decode can inspect these registered offers before reset
+        // qualifies the reply. Only done can publish a row.
+        logic local_done;
+        assign presented[n] = local_done || (pack_valid && (pack_owner == 1'(n)));
         fes_sh4_fp_dot head_unit (
             .clk,.reset,.start(start[n]),.lane,.toward_zero,.flush_denormals,.lhs(lhs[n]),.rhs(rhs[n]),
-            .ready(ready[n]),.done(done[n]),.value(value[n]),.causes(causes[n]),
+            .ready(ready[n]),.done(done[n]),.local_done,.value(value[n]),.causes(causes[n]),
             .tail_request(req[n]),.tail_sum(sum[n]),.tail_exp(exp[n]),
             .tail_offer(offer[n]),.tail_accept(accept[n]),
             .tail_zero(zero),.tail_done(fin_done && (pack_owner == 1'(n))),.tail_value(fin_value),.tail_causes(fin_causes)

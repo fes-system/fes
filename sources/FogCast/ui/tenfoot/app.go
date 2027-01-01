@@ -108,8 +108,10 @@ type App struct {
 	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
-	driveRootsGen           int
-	driveSettings           driveSettingsState
+	// gamesMounts names the mounts of network shares and USB games drives, by path.
+	gamesMounts   map[string]string
+	driveRootsGen int
+	driveSettings driveSettingsState
 
 	coreLibrary coreLibraryState
 	client      *Client
@@ -633,8 +635,9 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
-	// biosFiles is the host's list of BIOS files, on an FES.
-	biosFiles biosFilesState
+	// biosFiles is the inventory from the Linux host or the local FesOS card.
+	biosFiles  biosFilesState
+	nativeBIOS NativeBIOSStore
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool

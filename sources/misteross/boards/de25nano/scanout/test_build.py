@@ -960,3 +960,48 @@ proc remove_instance {name} {}
         self.assertNotIn('remove_connection subsys_hps.fpga2hps', coh_script)
         self.assertNotIn('string match "*subsys_hps.fpga2hps*"', coh_script)
         self.assertIn("Keep clk_100.out_clk/subsys_hps.fpga2hps_clk", coh_script)
+        import inspect
+        self.assertIn("coherent_arena", inspect.signature(self.helper.verify_managed_fabric).parameters)
+        self.assertIn("coherent_arena", inspect.signature(self.helper._managed_fabric_graph).parameters)
+        with tempfile.TemporaryDirectory() as temp:
+            proj = Path(temp)
+            (proj / "custom_ip/f2sdram_adapter").mkdir(parents=True)
+            (proj / "hps_subsys").mkdir(parents=True)
+            (proj / "jtag_subsys").mkdir(parents=True)
+            adapter_src = (
+                "add_interface_port axi4_man man_aruser aruser Output 8\n"
+                "add_interface_port axi4_man man_awuser awuser Output 8\n"
+                "output wire \\[7:0\\] man_aruser,\n"
+                "output wire \\[7:0\\] man_awuser,\n"
+                "assign man_aruser = 8'hE0;\n"
+                "assign man_awuser = 8'hE0;\n"
+                "set_interface_property axi4_man readIssuingCapability 1\n"
+                "set_interface_property axi4_man combinedIssuingCapability 1\n"
+                "set_interface_property axi4_sub readAcceptanceCapability 1\n"
+                "set_interface_property axi4_sub combinedAcceptanceCapability 1\n"
+            )
+            (proj / "custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl").write_text(adapter_src)
+            defn = (
+                "`define FES_DE25_SCANOUT_SMMU_STREAM_ID 32'h0000000c\n"
+                "`define FES_DE25_SCANOUT_SMMU_SID_SHIFT 32'h00000009\n"
+                "`define FES_DE25_SCANOUT_SMMU_SECURE_BIT 32'h00000008\n"
+                "`define FES_DE25_SCANOUT_SMMU_USER_BITS 32'h00000019\n"
+            )
+            class _HPS:
+                @staticmethod
+                def tcl_word(p):
+                    return str(p)
+            _, profile, changes = self.helper.configure(proj, defn, _HPS(), managed_fabric=True, coherent_arena=True)
+            self.assertIs(profile.get("coherent_arena"), True)
+            hps_build = B.load(B.HERE.parent / "hps/build.py", "hps_coherent_param_check")
+            inputs = {
+                "allowed_hps_parameter_changes": changes,
+                "f2sdram_master_profile": "scanout-only",
+                "scanout": {
+                    "managed_fabric": self.helper.MANAGED_FABRIC,
+                    "build_identity_scheme": "canonical-functional-record-v2",
+                    "hps_initialization": "HPS FIRST",
+                    "linux_dma": profile,
+                },
+            }
+            self.assertEqual(hps_build.reviewed_hps_parameter_changes(inputs), changes)
