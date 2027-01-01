@@ -68,6 +68,12 @@ typedef void     (*sh4_sleep_fn)(void *user);
  * Field offsets are kept plain and predictable so the AArch64 JIT can load
  * and store registers directly using offsetof(sh4_state_t, ...).
  */
+#ifdef __cplusplus
+#define SH4_ALIGN16 alignas(16)
+#else
+#define SH4_ALIGN16 _Alignas(16)
+#endif
+
 typedef struct sh4_state {
     uint32_t r[16];
     uint32_t r_bank[8];
@@ -86,8 +92,8 @@ typedef struct sh4_state {
     uint32_t fpscr;
     uint32_t fpul;
 
-    _Alignas(16) uint32_t fr[16];
-    _Alignas(16) uint32_t xf[16];
+    SH4_ALIGN16 uint32_t fr[16];
+    SH4_ALIGN16 uint32_t xf[16];
 
     uint32_t sq[2][8];
     uint32_t qacr0;

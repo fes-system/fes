@@ -26,9 +26,18 @@ typedef struct sh4_runtime {
 
 static sh4_runtime_t g_rt;
 
+static int mmio_wait_idle(sh4_runtime_t *rt) {
+    for (uint32_t i = 0u; i < 65536u; ++i) {
+        if (!(rt->mmio[FES_SH4_MMIO_STATUS / 4u] & FES_SH4_MMIO_STATUS_BUSY)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static uint32_t mmio_bus_read(void *user, uint32_t phys_addr, uint32_t size) {
     sh4_runtime_t *rt = (sh4_runtime_t *)user;
-    if (!rt || !rt->mmio) {
+    if (!rt || !rt->mmio || !mmio_wait_idle(rt)) {
         return 0u;
     }
     uint32_t sz_bits = (size == 1u) ? FES_SH4_MMIO_CTRL_SIZE_B :
@@ -36,17 +45,15 @@ static uint32_t mmio_bus_read(void *user, uint32_t phys_addr, uint32_t size) {
                                       FES_SH4_MMIO_CTRL_SIZE_L;
     rt->mmio[FES_SH4_MMIO_ADDR / 4u] = phys_addr;
     rt->mmio[FES_SH4_MMIO_CTRL / 4u] = FES_SH4_MMIO_CTRL_GO | sz_bits;
-    for (uint32_t i = 0u; i < 65536u; ++i) {
-        if (!(rt->mmio[FES_SH4_MMIO_STATUS / 4u] & FES_SH4_MMIO_STATUS_BUSY)) {
-            return rt->mmio[FES_SH4_MMIO_RDATA / 4u];
-        }
+    if (!mmio_wait_idle(rt)) {
+        return 0u;
     }
-    return 0u;
+    return rt->mmio[FES_SH4_MMIO_RDATA / 4u];
 }
 
 static void mmio_bus_write(void *user, uint32_t phys_addr, uint32_t value, uint32_t size) {
     sh4_runtime_t *rt = (sh4_runtime_t *)user;
-    if (!rt || !rt->mmio) {
+    if (!rt || !rt->mmio || !mmio_wait_idle(rt)) {
         return;
     }
     uint32_t sz_bits = (size == 1u) ? FES_SH4_MMIO_CTRL_SIZE_B :
@@ -55,20 +62,44 @@ static void mmio_bus_write(void *user, uint32_t phys_addr, uint32_t value, uint3
     rt->mmio[FES_SH4_MMIO_ADDR / 4u]  = phys_addr;
     rt->mmio[FES_SH4_MMIO_WDATA / 4u] = value;
     rt->mmio[FES_SH4_MMIO_CTRL / 4u]  = FES_SH4_MMIO_CTRL_GO | FES_SH4_MMIO_CTRL_WRITE | sz_bits;
-    for (uint32_t i = 0u; i < 65536u; ++i) {
-        if (!(rt->mmio[FES_SH4_MMIO_STATUS / 4u] & FES_SH4_MMIO_STATUS_BUSY)) {
-            return;
-        }
-    }
+    (void)mmio_wait_idle(rt);
+}
+
+static uint32_t mmio_reg_read(void *user, uint32_t byte_off) {
+    sh4_runtime_t *rt = (sh4_runtime_t *)user;
+    return rt->mmio[byte_off / 4u];
+}
+
+static void mmio_reg_write(void *user, uint32_t byte_off, uint32_t val) {
+    sh4_runtime_t *rt = (sh4_runtime_t *)user;
+    rt->mmio[byte_off / 4u] = val;
 }
 
 static void mmio_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]) {
     sh4_runtime_t *rt = (sh4_runtime_t *)user;
-    (void)dst_addr;
-    (void)words;
-    if (rt && rt->mmio) {
-        rt->mmio[FES_SH4_MMIO_SQ_FLUSH / 4u] = 1u;
+    if (!rt || !rt->mmio || !words) {
+        return;
     }
+    fes_sh4_coherent_t *coh = rt->cpu.coherent;
+    if (coh) {
+        /* Drain pending coherent-ring entries through ADDR + SQ_BUF[0..7] + SQ_FLUSH. */
+        for (;;) {
+            uint32_t tail = __atomic_load_n(&coh->sq_tail, __ATOMIC_RELAXED);
+            uint32_t head = __atomic_load_n(&coh->sq_head, __ATOMIC_ACQUIRE);
+            if (tail == head) {
+                break;
+            }
+            const fes_sh4_sq_entry_t *e = &coh->sq_ring[tail & FES_SH4_SQ_RING_MASK];
+            if (fes_sh4_mmio_submit_sq(mmio_reg_write, mmio_reg_read, rt,
+                                       e->dst_addr, e->words, 65536u) != 0) {
+                break;
+            }
+            __atomic_store_n(&coh->sq_tail, tail + 1u, __ATOMIC_RELEASE);
+        }
+        return;
+    }
+    (void)fes_sh4_mmio_submit_sq(mmio_reg_write, mmio_reg_read, rt,
+                                 dst_addr, words, 65536u);
 }
 
 static void poll_coherent_irq(sh4_runtime_t *rt) {

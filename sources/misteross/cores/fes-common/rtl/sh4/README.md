@@ -934,8 +934,11 @@ Pinout, programming and on-board behavior require a board-level design.
 ### Combined SH-4 and Holly diagnostic
 
 `fit-holly` elaborates the external-memory SH-4 and the RTL Holly frame
-renderer in one project at 200 MHz. Its reports are in
-`out/sh4/fit-holly/output_files`. The store-queue, channel-2 and Sort-DMA TA aperture
+renderer in one project at 200 MHz, staging the City sampler and ROMs via
+`../holly/sim/stage_city.py` together with `caption_ip/dsp_add.ip` and
+`caption_ip/dsp_mul.ip` from `boards/de25nano/dreamcast/caption_ip`. Its
+reports are in `out/sh4/fit-holly/output_files` (override with `BUILD_DIR`).
+The store-queue, channel-2 and Sort-DMA TA aperture
 streams enter the Holly packet decoder over the existing ready/valid
 interface. Non-TA aperture writes still go to the external VRAM endpoint.
 List completion and frame completion assert the corresponding Holly normal
@@ -948,6 +951,40 @@ write to be accepted.
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios-model BIOS_HOLLY=1
+```
+
+### Experimental hybrid SH-4 AppCore bridge (non-shipping)
+
+`fit-holly-hybrid` and `hybrid-holly-cosim` form an experimental, non-shipping
+comparison and co-simulation lane for offloading the SH-4 CPU to a DE25
+Cortex-A76 AppCore (`fes.appcore.v1`) via `fes_sh4_bridge.sv`. These targets
+do **not** replace or modify the sealed `fes.dreamcast` build, and they leave
+the canonical `fes_sh7091.sv` and `fes_sh4_bram_system.sv` files untouched in
+the source tree so sealed SHA256 digests stay pinned. At build or simulation
+time, `stage_hybrid.py` writes bridge-enabled copies of those two files into
+the output directory and replaces `fes_sh4` with `fes_sh4_bridge`.
+
+- **`fit-holly-hybrid`**: Runs an apples-to-apples Agilex 5 (`A5EB013BB23BE4SCS`)
+  Quartus Pro 26.3 comparison fit through `scripts/quartus_jobs.py`, using the
+  same 200 MHz `clk` constraint, City sampler, `caption_ip` DSP IPs, and ROMs
+  as `fit-holly`, while omitting `SH4_CPU_RTL` in favor of `fes_sh4_bridge.sv`.
+  Outputs land in `out/sh4/fit-holly-hybrid/output_files` (override with
+  `BUILD_DIR`).
+- **`hybrid-holly-cosim`**: Stages the hybrid wrappers and City sampler,
+  compiles the freestanding C11 AppCore sources under `../../cpu/sh4_appcore/`
+  separately with `-std=c11 -Wall -Wextra -Werror`, and links them into a
+  Verilated `fes_sh4_bram_system` (`EXTERNAL_MEMORY=1`, `INTERNAL_HOLLY=1`)
+  driven by `hybrid_holly_cosim.cpp` using `hybrid_holly_cosim.vlt` (scoped
+  waivers for 5 pre-existing Holly City files whose line numbers drifted past
+  `sim/dreamcast-replay.vlt`; zero waivers apply to `fes_sh4_bridge.sv`).
+  Outputs land in `out/sh4/hybrid-holly-cosim`. On listed build hosts, run it
+  through `scripts/verilator_jobs.py` (or `tests/test_sh4_hybrid_holly.py`).
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly-hybrid
+python3 sources/misteross/scripts/verilator_jobs.py remote --host auto \
+  --label dc-hybrid-holly-cosim --cap-minutes 15 -- \
+  make -C cores/fes-common/rtl/sh4 VERILATOR=/data/fes-verilator/bin/verilator hybrid-holly-cosim
 ```
 
 The combined BIOS probe stops after the first full RTL frame by default.
