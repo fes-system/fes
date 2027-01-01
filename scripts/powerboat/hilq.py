@@ -820,7 +820,7 @@ def main():
             e.update(build="none", run="none")
         e.update(kind=kind, why=why, title=p["title"][:70], prefer=o.get("prefer"), needs_video=o.get("needs_video"), needs_serial=o.get("needs_serial"), prio=o.get("priority", 9),
                  seal_producer=o.get("seal_producer") or (None if kind in ("de25-fesos", "mixed-fesos") else (de25_producer(files, labels) or seal_producer(files))),
-                 kit_target=de25_kit_target(files, labels))
+                 kit_target=o.get("kit_target") or de25_kit_target(files, labels))
         if is_pc386:
             pc386_advance(e)
             if e["pc386_lane"] == "DE10":
