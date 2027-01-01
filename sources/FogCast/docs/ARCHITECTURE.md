@@ -684,6 +684,10 @@ direct-media binding so mounted `CD-ROM` and `MEGA-CD` badges appear while
 to the launch; other launches make the copy themselves. See
 [PlayStation discs](core-package-library.md#playstation-discs).
 
+The same call copies the hard disk and the CD of a core entry, each under its
+own digest, so the menu shows progress for them too. The launch checks the kit
+for both and sends only what is missing.
+
 A disc in an `amiga-cd32` games folder is copied to the same store in the same
 way, as a plain ISO or as the FESCD01 image of a CUE. Its title is a kit host
 entry without media: the catalog keeps the scanned disc's id beside the entry

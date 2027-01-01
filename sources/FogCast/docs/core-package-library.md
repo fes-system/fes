@@ -1417,9 +1417,10 @@ predates these routes answers the probe with 404, which the host reports as
 ignores `X-FogCast-Library-Game`, and its runtime's own refusal of the
 package comes back instead.
 
-The kit's own menu copies the hard disk and the CD of an entry with `POST /api/v1/session/disc` before the
-launch, as it does for a [disc](#playstation-discs), and shows the progress. A
-launch without that call makes the copy itself.
+The kit's own menu copies the hard disk and the CD of an entry with
+`POST /api/v1/session/disc` before the launch, as it does for a
+[disc](#playstation-discs), and shows the progress. A launch without that call
+makes the copies itself.
 
 ### PlayStation discs
 
