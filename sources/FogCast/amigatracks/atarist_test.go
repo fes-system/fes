@@ -140,6 +140,27 @@ func TestAtariSTDiskBecomesRawTracksWhenItNeedsThem(t *testing.T) {
 	}
 }
 
+// A drive reads noise where a protection left a stretch of the track without
+// transitions, and nowhere else.
+func TestAtariSTSilenceIsNoise(t *testing.T) {
+	blank := stTrack(0, 0, 9, func(int) []byte { return make([]byte, stSector) })
+	elements := [][]byte{plain(bytes.Repeat([]byte{0x4e}, 20)...), sync(make([]uint16, 64)...), plain(bytes.Repeat([]byte{0x4e}, 20)...)}
+	blank.blocks[8] = block{cells: 2*8*20 + 1024 + 2*8*20, gap: 2 * 8 * 40, gapDefault: 0x4e, data: stream(elements...)}
+	image, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, blank), true)
+	if err != nil || len(image) != ImageBytes {
+		t.Fatalf("%d bytes, %v", len(image), err)
+	}
+	noisy := 0
+	for beat := range int(binary.BigEndian.Uint16(image[4:])) {
+		if image[16*(beat+1)+14]&0x80 != 0 {
+			noisy++
+		}
+	}
+	if noisy < 1024/beatCells || noisy > 1024/beatCells+2 {
+		t.Fatalf("%d beats with noise", noisy)
+	}
+}
+
 // Some disks start on both computers.
 func TestIPFOfAnotherComputerIsRefused(t *testing.T) {
 	boot := stTrack(0, 0, 9, func(int) []byte { return make([]byte, stSector) })
