@@ -806,8 +806,8 @@ func TestPairingRejectsUnsupportedPeripheralConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Keyboards, combo devices, remotes, and non-HID classes are rejected fail-closed.
-	for i, cod := range []uint32{0x000540, 0x00050c, 0x0005c0, 0x00058c, 0x002548, 0x5a020c} {
+	// Remotes, pointing-remote combos, gamepad-with-keyboard-flag, and non-HID classes are rejected fail-closed.
+	for i, cod := range []uint32{0x00050c, 0x00058c, 0x002548, 0x5a020c} {
 		peer := BDAddr{0x66, 0x55, 0x44, 0x33, 0x22, byte(i + 1)}
 		req := append([]byte{hci.EventConnectionRequest, 10}, peer[:]...)
 		req = append(req, byte(cod), byte(cod>>8), byte(cod>>16), 0x01)
@@ -841,6 +841,26 @@ func TestPairingRejectsUnsupportedPeripheralConnection(t *testing.T) {
 	if got := bus.lastParams[hci.OpcodeAcceptConnectionRequest]; len(got) < 6 || !bytes.Equal(got[:6], mouse[:]) {
 		t.Fatalf("expected mouse CoD to be accepted during pairing, got %x", got)
 	}
+	keyboard, _ := ParseBDAddr("77:66:55:44:33:24")
+	kbReq := append([]byte{hci.EventConnectionRequest, 10}, keyboard[:]...)
+	kbReq = append(kbReq, 0x40, 0x05, 0x00, 0x01)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, kbReq)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeAcceptConnectionRequest]; len(got) < 6 || !bytes.Equal(got[:6], keyboard[:]) {
+		t.Fatalf("expected keyboard CoD to be accepted during pairing, got %x", got)
+	}
+	combo, _ := ParseBDAddr("77:66:55:44:33:25")
+	comboReq := append([]byte{hci.EventConnectionRequest, 10}, combo[:]...)
+	comboReq = append(comboReq, 0xc0, 0x05, 0x00, 0x01)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, comboReq)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeAcceptConnectionRequest]; len(got) < 6 || !bytes.Equal(got[:6], combo[:]) {
+		t.Fatalf("expected keyboard+mouse combo CoD to be accepted during pairing, got %x", got)
+	}
 }
 
 func TestPairingInquiryConnectsOnlyGamepadJoystickOrMouse(t *testing.T) {
@@ -853,10 +873,11 @@ func TestPairingInquiryConnectsOnlyGamepadJoystickOrMouse(t *testing.T) {
 		{name: "joystick", cod: 0x002504, want: true},
 		{name: "mouse", cod: 0x000580, want: true},
 		{name: "mouse minor class", cod: 0x002580, want: true},
-		{name: "keyboard", cod: 0x000540},
+		{name: "keyboard", cod: 0x000540, want: true},
+		{name: "keyboard minor class", cod: 0x002540, want: true},
+		{name: "keyboard and mouse", cod: 0x0005c0, want: true},
 		{name: "remote control", cod: 0x00050c},
 		{name: "pointing remote combo", cod: 0x00058c},
-		{name: "keyboard and mouse", cod: 0x0005c0},
 		{name: "gamepad with keyboard flag", cod: 0x002548},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
