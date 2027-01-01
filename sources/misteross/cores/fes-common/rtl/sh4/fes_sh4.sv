@@ -188,6 +188,7 @@ module fes_sh4 #(
     logic exception_present, exception_tlb_multiple;
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
+    logic critical_operand, overlap_operand;
     logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
 `ifdef FES_DC_NO_USER_BREAK
     logic exception_from_trap, exception_tlb_miss;
@@ -1423,6 +1424,12 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (decode_edge) begin
             op <= fp_format_error ? BAD : resolved_op;
+            // Bind the reply classes to the decoded operation. Keep the
+            // actual request, slot and cache state live at completion.
+            critical_operand <= !fp_format_error && resolved_op == LOAD &&
+                                !dec_sys_load && !dec_control_transfer && !(dec_fp_mem && dec_fp_pair);
+            overlap_operand <= !fp_format_error && (resolved_op == LOAD || resolved_op == STORE) &&
+                               !dec_sys_load && !dec_system_store;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
             // Keep the opcode comparison off the registered FR read path.
@@ -1537,8 +1544,15 @@ module fes_sh4 #(
     // On the last write the low pair is already resident. A floating
     // successor can sample another pair on that edge. The second operand
     // is read in EXECUTE, strictly after the upper write and FPSCR update.
-    wire matrix_handoff = matrix_high && fetch_instruction[15:12] == 4'hf &&
-                          fr_candidate != {matrix_target, 1'b1};
+    // Compare the source pair in parallel with decoding its selector.
+    // FTRV reads the upper pair, FIPR the lower pair. Other subop D
+    // instructions use Rn, and the remaining instructions use Rm.
+    wire matrix_hits_n = fetch_instruction[11:10] == matrix_target &&
+                         (fetch_instruction[9:0] == 10'h1fd ||
+                          (fetch_instruction[7:0] != 8'hed && fetch_instruction[9]));
+    wire matrix_hits_m = fetch_instruction[7:5] == {matrix_target, 1'b1};
+    wire matrix_hits = fetch_instruction[3:0] == 4'hd ? matrix_hits_n : matrix_hits_m;
+    wire matrix_handoff = matrix_high && fetch_instruction[15:12] == 4'hf && !matrix_hits;
     wire matrix_block = matrix_pending && !matrix_next_ok && !matrix_handoff && !matrix_scalar;
     always_ff @(posedge clk) begin
         if (core_reset || matrix_high)
@@ -2672,10 +2686,9 @@ gapc_cpu_roles gapc_roles (
     wire next_fmov = (ir & 16'hf00f) == 16'hf009 && (fetch_instruction & 16'hf00e) == 16'hf008 && !fpscr[20];
     wire next_mov = ir[15:12] == 4'h5 && n != ir[7:4] && fetch_instruction[15:12] == 4'h5 &&
                     ir[3:0] != 15 && fetch_instruction[3:0] == ir[3:0] + 4'd1;
-    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && op == LOAD &&
+    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && critical_operand &&
         !ubc_enabled && !mmu_enabled && !oc_ram_mode && !oc_index_mode && oc_enable &&
-        !in_slot && !(fp_mem && fp_pair) && !control_transfer && !sys_load &&
-        data_wait_memory;
+        !in_slot && data_wait_memory;
     assign data_complete = dc_complete || critical_load;
     wire adjacent = dc_address[4:2] != 3'd7 && ir[7:4] == fetch_instruction[7:4] && (next_fmov || next_mov);
     wire refill_next = (critical_load || refill_chain) && data_bus_response && adjacent;
@@ -3163,8 +3176,8 @@ gapc_cpu_roles gapc_roles (
     // For ordinary direct cached accesses, a completed miss has the
     // same writeback contract as a hit. DONE releases the cache on the
     // same edge and a successor can use the RAMs in EXECUTE.
-    wire overlap_wait = in_stage(stage, DATA_WAIT) && data_cacheable && data_wait_memory &&
-                        !sys_load && (op == LOAD || op == STORE) && !system_store;
+    wire overlap_wait = in_stage(stage, DATA_WAIT) && data_cacheable &&
+                        data_wait_memory && overlap_operand;
     wire pipe_done = overlap_wait && data_complete;
     assign pipe_load = !(fp_mem && fp_pair) &&
                        (pipe_done || chain_load || chain_store || sq_writeback);
@@ -3238,8 +3251,12 @@ gapc_cpu_roles gapc_roles (
     (* keep *) wire decode_candidate = issue_window && (other_class || vector_decode);
     // Check both late replies in parallel. Neither a tag lookup nor
     // the last normalization step gates the other issue classes.
+    // FP_WAIT excludes the DATA_WAIT critical word. A prior refill
+    // may still occupy the cache, so retain its exact release rules.
+    (* keep *) wire background_ready = data_ready || (refill_busy && (fill_simple || dc_complete)) ||
+                                       (refill_chain && data_bus_response && adjacent);
     (* keep *) wire scalar_ready = scalar_wait && issue_window && opcode_ready &&
-                                   fr_available && (normal_ready || refill_next);
+                                   fr_available && background_ready;
     wire issue_resident = resident_candidate && fr_available && opcode_ready;
     wire other_ready = fr_available && opcode_ready && (normal_ready || refill_next);
     (* keep *) wire plain_ready = in_stage(stage, EXECUTE) && br_local_plain &&
@@ -3338,6 +3355,14 @@ gapc_cpu_roles gapc_roles (
                     assert (!fp_pair && op != FLOAT_VECTOR && fp_write_number[0] != fp_decode_register[0]);
             end
             assert (prev_matches == (pipe_number[3:1] == fr_candidate));
+            assert (matrix_hits == (fr_candidate == {matrix_target, 1'b1}));
+            if (in_stage(stage, DATA_WAIT)) begin
+                assert (critical_operand == (op == LOAD && !sys_load && !control_transfer &&
+                                             !(fp_mem && fp_pair)));
+                assert (overlap_operand == ((op == LOAD || op == STORE) && !sys_load && !system_store));
+            end
+            if (in_stage(stage, FP_WAIT))
+                assert (background_ready == (normal_ready || refill_next));
             assert (current_matches == (n[3:1] == fr_candidate || n[3:1] == fetch_instruction[11:9] ||
                                         fetch_instruction[3:0] == 4'he || fetch_vector));
         end
