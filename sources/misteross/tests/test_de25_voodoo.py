@@ -408,11 +408,45 @@ class ReplayFitTests(unittest.TestCase):
                      "fetch|selected.op[1]~3" + placed, "fetch|insn.literal[12]",
                      "fetch|insn.literal[7]~DUPLICATEACLR_dff",
                      "fpu|left[11]", "fpu|right[10]~_Duplicate0" + placed,
-                     "fpu|operation[2]", "fpu|round_mode[1]~ENA_dff",
+                     "fpu|operation[2]", "fpu|round_mode[2]~ENA_dff",
                      "fpu|normal|i54~2" + placed, "fpu|top[3]~DUPLICATE" + placed,
                      "fpu|top[2]~_" + placed[1:], "fpu|rounding|valid[1]~_Duplicate_8"):
             with self.subTest(leaf=leaf), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + leaf])
+        retimed = [
+            "checked[15]~RTM_Duplicate", "checked[10]~RTM_19DUPLICATE",
+            "checked[1]~RTM_7_Duplicate_88", "checking~RTM", "add_5~1hyper_reg",
+            "over_end~1" + placed, "gpr[1][27]~RTM_232" + placed,
+            "i1636~" + placed[1:], "result[0]~10" + placed,
+            "fpu|left[0]", "fpu|right[6]", "fpu|right[3]~RTM", "fpu|left[67]~RTMENA_dff",
+            "fpu|right[35]~_Duplicate0RTM", "fpu|control[10]~DUPLICATE" + placed,
+            "fpu|round_mode[1]~ENA_dff", "fpu|top[2]", "fpu|top[1]~RTM_3",
+            "fpu|top[1]~RTMUX" + placed, "fpu|names[1][1]~RTMUX" + placed,
+            "fpu|names[3][0]~DUPLICATE", "fpu|i3431~2xsyn" + placed,
+            "fpu|first[64]~10xsyn" + placed, "fpu|source[0]~206" + placed,
+            "fpu|i2500~69" + placed, "fpu|i2582~78" + placed,
+        ]
+        paths = [sync, "header[13][19]~RTMUX" + placed, "header[15][24]~RTM"]
+        counts = {g["name"]: g["rows"] for g in
+                  review(paths + ["processor|" + n for n in retimed])[0]["groups"]}
+        self.assertEqual(sum(counts.values()), len(paths) + len(retimed))
+        self.assertEqual(counts["guest-retimed-access"], 4)
+        self.assertEqual(counts["guest-retimed-limits"], 2)
+        self.assertEqual(counts["guest-x87-selection"], 4)
+        self.assertEqual(counts["guest-x87-retimed"], 3)
+        with self.assertRaises(machine_findings.BuildError):
+            review(paths + ["processor|add_5~1hyper_reg"] * 2)
+        for node in ("header[15][25]~RTM", "header[13][18]~RTMUX" + placed,
+                     "fifo|checked[1]~RTM", "link|checking~RTM"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
+        for node in ("checked[32]~RTM", "checking~RTMENA_dff", "gpr[0][27]~RTM",
+                     "i1637~" + placed[1:], "add_5~2hyper_reg", "fpu|left[0]~RTM",
+                     "fpu|left[10]~_Duplicate0RTM", "fpu|right[64]~_Duplicate0RTM",
+                     "fpu|control[12]~" + placed[1:], "fpu|top[3]", "fpu|names[8][0]~DUPLICATE",
+                     "fpu|i2500~79" + placed, "fpu|source[1]~206" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
@@ -472,7 +506,7 @@ class ReplayFitTests(unittest.TestCase):
                        ["state.IDLE~DUPLICATE_1"], ["state.WRITE"]):
             with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
                 review([sync], raster)
-        for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
+        for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]~_Duplicate0",
                       passthrough.replace("1570", "1572"), passthrough.replace("I31", "Z21"),
                       "processor|fetch|insn.op[4]~RTM_X", "processor|fetch|insn.op[1]~RTM",
                       "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "Y55"),
