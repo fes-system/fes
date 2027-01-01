@@ -20,6 +20,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/romsource"
+	"github.com/fes-system/fes/sources/software/whdload"
 )
 
 func zipOf(t *testing.T, files map[string][]byte) []byte {
@@ -164,11 +165,26 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	a1200 := pkg
 	pkg = old
 	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
-	pkg = importAmigaHardDiskPackage(t, s, "fes.amiga-4000-fast")
-	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
-		return []localcores.Core{{CoreID: "fes.amiga-4000-fast", PackageID: pkg}}, nil
+	// Both A4000s start it. The one with a 68040 needs GuardRAM for that.
+	for _, id := range []string{"fes.amiga-4000", "fes.amiga-4000-ntsc", "fes.amiga-4000-fast", "fes.amiga-4000-fast-ntsc"} {
+		a4000 := importAmigaHardDiskPackage(t, s, id)
+		s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+			return []localcores.Core{{CoreID: id, PackageID: a4000}}, nil
+		}
+		entry, err := s.KitHostEntry(ctx, a4000, games["Turrican"].ID)
+		if err != nil || len(entry.Media) != 1 {
+			t.Fatalf("%s: entry=%+v err=%v", id, entry, err)
+		}
+		_, reader, err := store.OpenCoreMedia(ctx, entry.Media[0].MediaID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil || bytes.Contains(image, whdload.GuardRAM.Data) != strings.Contains(id, "-fast") {
+			t.Errorf("%s: wrong image, err=%v", id, err)
+		}
 	}
-	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
 
 	// Chosen alone, as on its own page, it names the installed one that can.
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
