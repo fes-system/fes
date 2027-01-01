@@ -1,47 +1,75 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // fes_de25_sh4_hybrid_mmio: DE25 Format-6 AppCore MMIO endpoint (64 KiB @ 0x2002_0000)
-// for fes.dreamcast-hybrid silicon bring-up.
+// for fes.dreamcast-hybrid Milestone 4 (real Holly PVR/TA + 8 MiB HPS LPDDR4 VRAM).
 //
-// Wires the exact same Qsys interfaces as fes_appcore_mmio_page_hw.tcl:
-//   - avs     : 64 KiB byte-addressed Avalon-MM slave (readLatency=1)
-//   - coh     : 64-byte ACE5-Lite streaming command conduit -> fes_de25_coherent_arena
-//   - hold_in : synchronized ext_hold -> core_hold (gated by exec_reset)
-//   - irq     : tied low (doorbells travel coherently over ACE5-Lite)
+// Wires:
+//   - avs      : 64 KiB byte-addressed Avalon-MM slave (readLatency=1)
+//   - coh      : 64-byte ACE5-Lite streaming command conduit -> fes_de25_coherent_arena
+//   - window   : 64-byte control slave -> fes_de25_hps_window_control (0x10400)
+//   - win      : 128-bit Avalon-MM HPS-window master -> f2sdram (8 MiB Dreamcast VRAM)
+//   - hold_in  : synchronized ext_hold -> core_hold (gated by exec_reset)
+//   - irq      : tied low (doorbells travel coherently over ACE5-Lite)
 //
 // Internally integrates:
-//   - fes_sh4_sq_dma  (autonomous Tier-B coherent-L3 SQ ring drain & IRQ doorbell)
-//   - fes_sh4_bridge  (plane-1a SH-4 bus bridge)
-//   - fes_sh7091_tmu  (real SH7091 timers)
-//   - fes_sh7091_intc (real SH7091 interrupt controller)
-//   - Compact PVR/TA register & Store Queue burst checksum sink
+//   - fes_sh4_sq_dma          (autonomous Tier-B coherent-L3 SQ ring drain & IRQ doorbell)
+//   - fes_sh4_bram_system     (staged hybrid: fes_sh4_bridge + fes_sh7091 + real Holly PVR/TA)
+//   - fes_holly_vram_window   (Holly 32b/256b/row <-> 128b Avalon-MM HPS window + 1-line cache)
+//   - fes_de25_hps_window_control
 module fes_de25_sh4_hybrid_mmio (
-    input  wire        clk,
-    input  wire        rst_n,
-    input  wire [15:0] avs_address,
-    input  wire        avs_read,
-    input  wire        avs_write,
-    input  wire [31:0] avs_writedata,
-    output wire [31:0] avs_readdata,
-    output wire        avs_waitrequest,
+    input  wire         clk,
+    input  wire         rst_n,
 
-    input  wire        ext_hold,
-    output wire        core_hold,
+    // 64 KiB core-private MMIO slave (LWH2F @ 0x2002_0000).
+    input  wire [15:0]  avs_address,
+    input  wire         avs_read,
+    input  wire         avs_write,
+    input  wire [31:0]  avs_writedata,
+    output wire [31:0]  avs_readdata,
+    output wire         avs_waitrequest,
 
-    output wire        coh_req_valid,
-    output wire        coh_req_write,
-    output wire        coh_req_doorbell,
-    output wire [31:0] coh_req_offset,
-    input  wire        coh_req_ready,
-    input  wire        coh_rsp_valid,
-    input  wire        coh_rsp_fault,
-    input  wire [3:0]  coh_buf_addr,
-    output wire [31:0] coh_buf_rdata,
-    input  wire        coh_buf_we,
-    input  wire [31:0] coh_buf_wdata,
-    input  wire        coh_aw_handshake_pulse,
+    // fes.fabric.de25-hps-window 1.0 control slave (LWH2F @ 0x10400).
+    input  wire [5:0]   window_address,
+    input  wire         window_read,
+    input  wire         window_write,
+    input  wire [3:0]   window_byteenable,
+    input  wire [31:0]  window_writedata,
+    output wire [31:0]  window_readdata,
+    output wire         window_readdatavalid,
+    output wire         window_writeresponsevalid,
+    output wire [1:0]   window_response,
+    output wire         window_waitrequest,
 
-    output wire        irq_out
+    // 128-bit Avalon-MM HPS-window master -> fes_win_cdc -> f2sdram (8 MiB VRAM).
+    output wire [31:0]  win_address,
+    output wire [7:0]   win_burstcount,
+    output wire         win_read,
+    output wire         win_write,
+    output wire [15:0]  win_byteenable,
+    output wire [127:0] win_writedata,
+    input  wire         win_waitrequest,
+    input  wire [127:0] win_readdata,
+    input  wire         win_readdatavalid,
+    input  wire         win_writeresponsevalid,
+    input  wire [1:0]   win_response,
+
+    input  wire         ext_hold,
+    output wire         core_hold,
+
+    output wire         coh_req_valid,
+    output wire         coh_req_write,
+    output wire         coh_req_doorbell,
+    output wire [31:0]  coh_req_offset,
+    input  wire         coh_req_ready,
+    input  wire         coh_rsp_valid,
+    input  wire         coh_rsp_fault,
+    input  wire [3:0]   coh_buf_addr,
+    output wire [31:0]  coh_buf_rdata,
+    input  wire         coh_buf_we,
+    input  wire [31:0]  coh_buf_wdata,
+    input  wire         coh_aw_handshake_pulse,
+
+    output wire         irq_out
 );
     wire reset = ~rst_n;
 
@@ -56,20 +84,83 @@ module fes_de25_sh4_hybrid_mmio (
     end
     assign core_hold = ext_hold_sync[1];
 
-    // Host MMIO decode: words 0x00..0x3F (byte offsets 0x00..0xFC).
-    wire mmio_sel   = (avs_address[15:8] == 8'd0);
-    wire mmio_write = avs_write && mmio_sel;
-    wire mmio_read  = avs_read  && mmio_sel;
+    // HPS-window control block (same 100 MHz clk domain as fes_holly_vram_window).
+    wire        win_grant_valid;
+    wire [31:0] win_grant_base;
+    wire        win_fault_clear;
+    wire        vram_drained;
+
+    fes_de25_hps_window_control u_win_ctrl (
+        .clk_sys            (clk),
+        .reset_n            (rst_n),
+        .address            (window_address),
+        .read               (window_read),
+        .write              (window_write),
+        .byteenable         (window_byteenable),
+        .writedata          (window_writedata),
+        .readdata           (window_readdata),
+        .readdatavalid      (window_readdatavalid),
+        .writeresponsevalid (window_writeresponsevalid),
+        .response           (window_response),
+        .waitrequest        (window_waitrequest),
+        .machine_clk        (clk),
+        .machine_reset_n    (rst_n),
+        .grant_valid        (win_grant_valid),
+        .grant_base         (win_grant_base),
+        .fault_clear        (win_fault_clear),
+        .machine_drained    (vram_drained),
+        .machine_held       (core_hold),
+        .fault_port         (3'd0),
+        .fault_no_grant     (1'b0),
+        .fault_outside      (1'b0)
+    );
+
+    // Host MMIO decode:
+    //   0x00..0x5F (word 0x00..0x17) -> fes_sh4_sq_dma
+    //   0x60..0x6C (word 0x18..0x1B) -> Holly/VRAM telemetry (RO)
+    wire mmio_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] <= 6'h17);
+    wire telem_sel     = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h18) && (avs_address[7:2] <= 6'h1B);
+    wire mmio_write    = avs_write && mmio_sel;
+    wire mmio_read     = avs_read  && mmio_sel;
 
     wire [31:0] mmio_rdata;
     wire        mmio_rvalid;
+    reg         telem_rvalid;
+    reg  [31:0] telem_rdata;
     reg         mmio_oob_rvalid;
 
+    wire [31:0] vram_rd_count;
+    wire [31:0] vram_wr_count;
+    wire [31:0] vram_row_count;
+    wire [31:0] vram_cache_hits;
+    wire        holly_frame_done;
+    wire        holly_scene_fault;
+    reg  [29:0] frame_done_count;
+
     always @(posedge clk) begin
-        if (reset) mmio_oob_rvalid <= 1'b0;
-        else       mmio_oob_rvalid <= avs_read && !mmio_sel;
+        if (reset) begin
+            telem_rvalid     <= 1'b0;
+            telem_rdata      <= 32'd0;
+            mmio_oob_rvalid  <= 1'b0;
+            frame_done_count <= 30'd0;
+        end else begin
+            telem_rvalid    <= avs_read && telem_sel;
+            mmio_oob_rvalid <= avs_read && !mmio_sel && !telem_sel;
+            if (holly_frame_done)
+                frame_done_count <= frame_done_count + 30'd1;
+            if (avs_read && telem_sel) begin
+                case (avs_address[7:2])
+                    6'h18: telem_rdata <= vram_row_count;
+                    6'h19: telem_rdata <= vram_cache_hits;
+                    6'h1A: telem_rdata <= vram_rd_count;
+                    default: telem_rdata <= {holly_scene_fault, win_grant_valid, frame_done_count};
+                endcase
+            end
+        end
     end
-    assign avs_readdata = (mmio_rvalid && !mmio_oob_rvalid) ? mmio_rdata : 32'd0;
+
+    assign avs_readdata = telem_rvalid ? telem_rdata :
+                          (mmio_rvalid && !mmio_oob_rvalid) ? mmio_rdata : 32'd0;
 
     // Downstream fes_sh4_sq_dma <-> fes_sh4_bridge wires.
     wire        bridge_write;
@@ -80,83 +171,49 @@ module fes_de25_sh4_hybrid_mmio (
     wire        bridge_rvalid;
     wire [31:0] bridge_status;
 
-    // SH-4 bus wires between fes_sh4_bridge and TMU/INTC/PVR sink.
-    wire        mem_valid;
-    wire        mem_sq;
-    wire [3:0]  mem_rmask;
-    wire [3:0]  mem_wstrb;
-    wire [31:0] mem_addr;
-    wire [31:0] mem_wdata;
-    wire        mem_rvalid;
-    wire [31:0] mem_rdata;
-    wire        irq_ack;
+    // Holly <-> fes_holly_vram_window wires.
+    wire         pvr_mem_valid;
+    wire         pvr_mem_write;
+    wire         framebuffer_write;
+    wire         framebuffer_read;
+    wire [1:0]   framebuffer_read_beat;
+    wire [127:0] framebuffer_row_beat;
+    wire [4:0]   framebuffer_last_lane;
+    wire [28:0]  pvr_mem_address;
+    wire [3:0]   pvr_mem_mask;
+    wire [31:0]  pvr_mem_wdata;
+    wire         pvr_mem_ready;
+    wire [31:0]  pvr_mem_rdata;
+    wire [255:0] texture_line;
+    wire         pvr_row_inflight;
+    wire         pvr_row_retire;
+    wire [6:0]   vram_win_burstcount;
+    assign win_burstcount = {1'b0, vram_win_burstcount};
 
-    wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse, mem_addr[1:0]};
-
-    wire [15:0] cpu_above_mask;
-    wire [11:0] cpu_event;
-    wire [3:0]  timer_irq;
-
-    // TMU & INTC responder wires.
-    wire        tmu_selected;
-    wire        tmu_rvalid;
-    wire [31:0] tmu_rdata;
-    wire        intc_selected;
-    wire        intc_rvalid;
-    wire [31:0] intc_rdata;
-
-    wire pvr_sel = mem_valid && !mem_sq && (mem_addr[28:8] == 21'h005f80);
-    wire sq_sel  = mem_valid && mem_sq;
-
-    reg [31:0] pvr_border;
-    reg [31:0] ta_word_count;
-    reg [31:0] ta_checksum;
-    reg        local_rvalid;
-    reg [31:0] local_rdata;
-
-    wire bus_read_req  = mem_valid && !mem_sq && (mem_wstrb == 4'h0);
-    wire unmapped_read = bus_read_req && !tmu_selected && !intc_selected && !pvr_sel;
+    // External RAM stub (appcore runs SH-4 CPU on Cortex-A76; FPGA handles Holly/VRAM/TMU/INTC).
+    wire        ext_mem_valid;
+    wire [3:0]  ext_mem_wstrb;
+    reg         ext_mem_rvalid;
+    reg         pvr_ref_tick;
+    wire        pvr_vblank;
+    reg         prev_pvr_vblank;
 
     always @(posedge clk) begin
         if (reset) begin
-            pvr_border    <= 32'd0;
-            ta_word_count <= 32'd0;
-            ta_checksum   <= 32'd0;
-            local_rvalid  <= 1'b0;
-            local_rdata   <= 32'd0;
+            ext_mem_rvalid  <= 1'b0;
+            pvr_ref_tick    <= 1'b0;
+            prev_pvr_vblank <= 1'b0;
         end else begin
-            local_rvalid <= 1'b0;
-
-            if (sq_sel) begin
-                ta_word_count <= ta_word_count + 32'd1;
-                ta_checksum   <= {ta_checksum[30:0], ta_checksum[31]} ^ mem_wdata;
-            end else if (pvr_sel && mem_wstrb != 4'h0) begin
-                case (mem_addr[7:2])
-                    6'h10: pvr_border    <= mem_wdata; // 0x40
-                    6'h11: ta_word_count <= 32'd0;     // 0x44 (write resets)
-                    6'h12: ta_checksum   <= 32'd0;     // 0x48 (write resets)
-                    default: ;
-                endcase
-            end else if (pvr_sel && mem_rmask != 4'h0) begin
-                local_rvalid <= 1'b1;
-                case (mem_addr[7:2])
-                    6'h00:   local_rdata <= 32'h17fd_11db; // PVR_ID
-                    6'h01:   local_rdata <= 32'h0000_0011; // PVR_REV
-                    6'h10:   local_rdata <= pvr_border;    // 0x40
-                    6'h11:   local_rdata <= ta_word_count; // 0x44
-                    6'h12:   local_rdata <= ta_checksum;   // 0x48
-                    default: local_rdata <= 32'd0;
-                endcase
-            end else if (unmapped_read) begin
-                local_rvalid <= 1'b1;
-                local_rdata  <= 32'd0;
-            end
+            ext_mem_rvalid  <= ext_mem_valid && (ext_mem_wstrb == 4'h0);
+            pvr_ref_tick    <= ~pvr_ref_tick;
+            prev_pvr_vblank <= pvr_vblank;
         end
     end
+    wire vblank_rise = pvr_vblank && !prev_pvr_vblank;
 
-    assign mem_rvalid = tmu_rvalid || intc_rvalid || local_rvalid;
-    assign mem_rdata  = tmu_rvalid  ? tmu_rdata  :
-                        intc_rvalid ? intc_rdata : local_rdata;
+    wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse,
+                       win_fault_clear, win_writeresponsevalid, win_response,
+                       vram_wr_count};
 
     fes_sh4_sq_dma u_sq_dma (
         .clk              (clk),
@@ -174,8 +231,8 @@ module fes_de25_sh4_hybrid_mmio (
         .bridge_rdata     (bridge_rdata),
         .bridge_rvalid    (bridge_rvalid),
         .bridge_status    (bridge_status),
-        .vblank_pulse     (1'b0),
-        .ta_done_pulse    (1'b0),
+        .vblank_pulse     (vblank_rise),
+        .ta_done_pulse    (holly_frame_done),
         .coh_req_valid    (coh_req_valid),
         .coh_req_write    (coh_req_write),
         .coh_req_doorbell (coh_req_doorbell),
@@ -189,115 +246,271 @@ module fes_de25_sh4_hybrid_mmio (
         .coh_buf_wdata    (coh_buf_wdata)
     );
 
+    fes_holly_vram_window #(
+        .VRAM_OFFSET(32'h0000_0000)
+    ) u_vram_win (
+        .clk                   (clk),
+        .reset                 (reset),
+        .grant_valid           (win_grant_valid),
+        .grant_base            (win_grant_base),
+        .core_hold             (core_hold),
+        .drained               (vram_drained),
+        .pvr_mem_valid         (pvr_mem_valid),
+        .pvr_mem_write         (pvr_mem_write),
+        .framebuffer_write     (framebuffer_write),
+        .pvr_mem_address       (pvr_mem_address),
+        .pvr_mem_mask          (pvr_mem_mask),
+        .pvr_mem_wdata         (pvr_mem_wdata),
+        .pvr_mem_ready         (pvr_mem_ready),
+        .pvr_mem_rdata         (pvr_mem_rdata),
+        .texture_line          (texture_line),
+        .framebuffer_read      (framebuffer_read),
+        .framebuffer_read_beat (framebuffer_read_beat),
+        .framebuffer_row_beat  (framebuffer_row_beat),
+        .framebuffer_last_lane (framebuffer_last_lane),
+        .pvr_row_inflight      (pvr_row_inflight),
+        .pvr_row_retire        (pvr_row_retire),
+        .win_address           (win_address),
+        .win_read              (win_read),
+        .win_write             (win_write),
+        .win_burstcount        (vram_win_burstcount),
+        .win_byteenable        (win_byteenable),
+        .win_writedata         (win_writedata),
+        .win_waitrequest       (win_waitrequest),
+        .win_readdata          (win_readdata),
+        .win_readdatavalid     (win_readdatavalid),
+        .rd_count              (vram_rd_count),
+        .wr_count              (vram_wr_count),
+        .row_count             (vram_row_count),
+        .cache_hits            (vram_cache_hits)
+    );
+
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_sh4_bridge #(
-        .POST_TA_SQ(1'b0)
-    ) u_bridge (
-        .clk                      (clk),
-        .reset                    (reset),
-        .manual_reset             (1'b0),
-        .peripheral_restart_ready (1'b1),
-        .peripheral_restart_pending (),
-        .peripheral_restart       (),
-        .irq_above_mask           (cpu_above_mask),
-        .irq_event                (cpu_event),
-        .nmi                      (1'b0),
-        .nmi_while_blocked        (1'b0),
-        .standby                  (1'b0),
-        .standby_ready            (1'b1),
-        .sleeping                 (),
-        .standby_wake             (),
-        .irq_ack                  (irq_ack),
-        .nmi_ack                  (),
-        .mem_valid                (mem_valid),
-        .mem_lock                 (),
-        .mem_sq                   (mem_sq),
-        .mem_read_line            (),
-        .mem_rmask                (mem_rmask),
-        .mem_ready                (1'b1),
-        .mem_sq_ready             (1'b1),
-        .sq_draining              (1'b0),
-        .sq_bus_edge              (1'b0),
-        .sq_tap_index             (4'd0),
-        .sq_tap_data              (),
-        .mem_addr                 (mem_addr),
-        .mem_io_page              (),
-        .mem_wstrb                (mem_wstrb),
-        .mem_wdata                (mem_wdata),
-        .mem_preview              (),
-        .mem_victim               (),
-        .mem_rvalid               (mem_rvalid),
-        .mem_r_last               (1'b1),
-        .mem_double               (1'b0),
-        .mem_second               (32'd0),
-        .mem_rdata                (mem_rdata),
-        .retired                  (),
-        .retired_pc               (),
-        .fault                    (),
-        .fault_pc                 (),
-        .bridge_write             (bridge_write),
-        .bridge_read              (bridge_read),
-        .bridge_addr              (bridge_addr),
-        .bridge_wdata             (bridge_wdata),
-        .bridge_rdata             (bridge_rdata),
-        .bridge_rvalid            (bridge_rvalid),
-        .bridge_status            (bridge_status)
-    );
-
-    fes_sh7091_tmu u_tmu (
-        .clk                (clk),
-        .reset              (reset),
-        .stopped            (1'b0),
-        .bus_standby        (1'b0),
-        .peripheral_tick    (1'b1),
-        .rtc_tick           (1'b0),
-        .tclk               (1'b0),
-        .request            (mem_valid && !mem_sq),
-        .address            (mem_addr[31:2]),
-        .rmask              (mem_rmask),
-        .wstrb              (mem_wstrb),
-        .wdata              (mem_wdata),
-        .selected           (tmu_selected),
-        .rvalid             (tmu_rvalid),
-        .rdata              (tmu_rdata),
-        .timer_irq          (timer_irq),
-        .tclk_output_enable (),
-        .capture_dma        (),
-        .capture_value      (),
-        .capture_ack        (1'b0)
-    );
-
-    fes_sh7091_intc u_intc (
-        .clk                (clk),
-        .reset              (reset),
-        .bus_tick           (1'b1),
-        .standby            (1'b0),
-        .nmi                (1'b0),
-        .nmi_ack            (1'b0),
-        .nmi_request        (),
-        .nmi_block_override (),
-        .request            (mem_valid && !mem_sq),
-        .address            (mem_addr[31:2]),
-        .rmask              (mem_rmask),
-        .wstrb              (mem_wstrb),
-        .wdata              (mem_wdata[15:0]),
-        .selected           (intc_selected),
-        .rvalid             (intc_rvalid),
-        .rdata              (intc_rdata),
-        .ext_level          (4'd0),
-        .ext_event          (12'd0),
-        .timer_irq          (timer_irq),
-        .refresh_irq        (2'd0),
-        .dma_irq            (5'd0),
-        .rtc_irq            (3'd0),
-        .sci_irq            (4'd0),
-        .scif_irq           (4'd0),
-        .gpio_irq           (1'b0),
-        .watchdog_irq       (1'b0),
-        .cpu_ack            (irq_ack),
-        .cpu_above_mask     (cpu_above_mask),
-        .cpu_event          (cpu_event),
-        .ext_ack            ()
+    fes_sh4_bram_system #(
+        .EXTERNAL_MEMORY(1'b1),
+        .INTERNAL_HOLLY(1'b1)
+    ) u_sys (
+        .clk                       (clk),
+        .cpu_clk                   (clk),
+        .reset                     (reset),
+        .rtc_tick                  (1'b0),
+        .bus_tick                  (1'b1),
+        .watchdog_tick             (1'b1),
+        .peripheral_tick           (1'b1),
+        .ext_mem_valid             (ext_mem_valid),
+        .ext_mem_read_line         (),
+        .ext_mem_narrow            (),
+        .ext_mem_read_aligned      (),
+        .ext_mem_held              (),
+        .ext_mem_held_addr         (),
+        .ext_mem_ready             (1'b1),
+        .ext_mem_line_done         (1'b0),
+        .ext_mem_rvalid            (ext_mem_rvalid),
+        .ext_mem_r_last            (1'b1),
+        .ext_mem_pair              (1'b0),
+        .ext_mem_first             (32'd0),
+        .ext_mem_partner           (32'd0),
+        .ext_mem_full              (1'b0),
+        .ext_mem_payload           (64'd0),
+        .ext_mem_rmask             (),
+        .ext_mem_wstrb             (ext_mem_wstrb),
+        .ext_mem_addr              (),
+        .ext_mem_wdata             (),
+        .ext_mem_map               (),
+        .ext_mem_preview           (),
+        .ext_mem_victim            (),
+        .ext_mem_bundle            (),
+        .ext_mem_rdata             (32'd0),
+        .sci_rxd                   (1'b1),
+        .sci_sck                   (1'b1),
+        .scif_rxd                  (1'b1),
+        .scif_cts_n                (1'b1),
+        .scif_tick                 (1'b0),
+        .sci_txd                   (),
+        .sci_txd_enable            (),
+        .sci_sck_out               (),
+        .sci_sck_enable            (),
+        .scif_txd                  (),
+        .scif_txd_enable           (),
+        .scif_rts_n                (),
+        .gpio_in                   (20'd0),
+        .gpio_out                  (),
+        .gpio_oe                   (),
+        .gpio_pullup               (),
+        .ddt_valid                 (1'b0),
+        .ddt_kind                  (2'd0),
+        .ddt_command               (64'd0),
+        .ddt_ready                 (),
+        .device_valid              (),
+        .device_write              (),
+        .device_last               (),
+        .device_channel            (),
+        .device_mask               (),
+        .device_wdata              (),
+        .device_ready              (1'b1),
+        .device_rdata              (32'd0),
+        .pvr_valid                 (),
+        .pvr_last                  (),
+        .pvr_lmmode                (),
+        .pvr_ready                 (1'b1),
+        .pvr_address               (),
+        .pvr_data                  (),
+        .pvr_accept                (),
+        .holly_frame_valid         (),
+        .holly_frame_accept        (),
+        .holly_frame_done          (holly_frame_done),
+        .holly_scene_fault         (holly_scene_fault),
+        .holly_frame_ready         (1'b1),
+        .holly_frame_x             (),
+        .holly_primitive_count     (),
+        .holly_frame_y             (),
+        .holly_frame_color         (),
+        .pvr_mem_valid             (pvr_mem_valid),
+        .pvr_mem_write             (pvr_mem_write),
+        .pvr_mem_pio               (),
+        .pvr_mem_last              (),
+        .pvr_mem_address           (pvr_mem_address),
+        .pvr_mem_mask              (pvr_mem_mask),
+        .pvr_mem_wdata             (pvr_mem_wdata),
+        .pvr_mem_pack_next         (2'd0),
+        .pvr_mem_pack_prefetch     (2'd0),
+        .pvr_mem_pack_data         (),
+        .pvr_mem_pack_mask         (),
+        .pvr_hint_valid            (),
+        .pvr_hint_address          (),
+        .pvr_hint_taken            (1'b0),
+        .pvr_bin_select            (),
+        .pvr_texture_select        (),
+        .pvr_bin_pending           (1'b0),
+        .pvr_bin_done              (1'b0),
+        .pvr_bin_unretired         (1'b0),
+        .pvr_row_inflight          (pvr_row_inflight),
+        .pvr_row_retire            (pvr_row_retire),
+        .pvr_mem_ready             (pvr_mem_ready),
+        .pvr_mem_rdata             (pvr_mem_rdata),
+        .texture_line              (texture_line),
+        .pvr_region_offer          (1'b0),
+        .pvr_texture_offer         (1'b0),
+        .pvr_region_line_tag       (19'd0),
+        .pvr_region_line_available (1'b0),
+        .pvr_region_snoop          (1'b0),
+        .pvr_region_snoop_line     (18'd0),
+        .pvr_sdram_config          (),
+        .pvr_sdram_refresh         (),
+        .pvr_sdram_arb_config      (),
+        .pvr_ta_progress           (1'b0),
+        .pvr_ta_next_opb           (32'd0),
+        .pvr_ta_itp_current        (32'd0),
+        .pvr_render_update         (),
+        .pvr_render_word           (),
+        .pvr_render_data           (),
+        .pvr_reference_tick        (pvr_ref_tick),
+        .pvr_soft_reset            (),
+        .pvr_pixel_tick            (),
+        .pvr_hblank                (),
+        .pvr_vblank                (pvr_vblank),
+        .pvr_hsync                 (),
+        .pvr_vsync                 (),
+        .pvr_field_number          (),
+        .pvr_raster_x              (),
+        .pvr_raster_y              (),
+        .pvr_video_start_x         (),
+        .pvr_video_start_y         (),
+        .pvr_fb_read_control       (),
+        .pvr_fb_read_size          (),
+        .pvr_video_control         (),
+        .pvr_scaler_control        (),
+        .trace_video_events        (),
+        .pvr_fb_read_address       (),
+        .pvr_border_color          (),
+        .holly_normal_event        (22'd0),
+        .holly_external_level      (4'd0),
+        .holly_error_event         (32'd0),
+        .dbreq_mask                (),
+        .root_bus_split            (),
+        .bavl_wait                 (),
+        .c2_priority               (),
+        .c2_max_burst              (),
+        .pvr_dma_trigger           (),
+        .g2_dma_trigger            (),
+        .maple_tx_valid            (),
+        .maple_tx_last             (),
+        .maple_cancel              (),
+        .maple_tx_ready            (1'b1),
+        .maple_port                (),
+        .maple_tx_operation        (),
+        .maple_tx_data             (),
+        .maple_system_control      (),
+        .maple_rx_valid            (1'b0),
+        .maple_rx_last             (1'b0),
+        .maple_rx_ready            (),
+        .maple_rx_data             (32'd0),
+        .gd_dma_active             (),
+        .gd_dma_read               (),
+        .gd_dmarq                  (1'b0),
+        .gd_rx_valid               (1'b0),
+        .gd_tx_ready               (1'b1),
+        .gd_task_ready             (1'b1),
+        .gd_rx_ready               (),
+        .gd_tx_valid               (),
+        .gd_rx_data                (32'd0),
+        .gd_tx_data                (),
+        .g1_config_write           (),
+        .g1_config_word            (),
+        .g1_config_data            (),
+        .g2_hardware_trigger       (4'd0),
+        .g2_valid                  (),
+        .g2_write                  (),
+        .g2_pio                    (),
+        .g2_last                   (),
+        .g2_channel                (),
+        .g2_address                (),
+        .g2_mask                   (),
+        .g2_wdata                  (),
+        .g2_ready                  (1'b0),
+        .g2_rdata                  (32'd0),
+        .g2_timeout                (5'd0),
+        .g2_retire_pending         (1'b0),
+        .g2_retired                (1'b0),
+        .g2_ds_timeout             (),
+        .g2_tr_timeout             (),
+        .g2_modem_timeout          (),
+        .g2_modem_wait             (),
+        .irq_level                 (4'd0),
+        .irq_event                 (12'd0),
+        .nmi                       (1'b0),
+        .nmi_while_blocked         (1'b0),
+        .irq_ack                   (),
+        .load_we                   (1'b0),
+        .load_word_addr            (9'd0),
+        .load_data                 (32'd0),
+        .frequency_control         (),
+        .frequency_change          (),
+        .processor_status          (),
+        .standby                   (),
+        .deep_sleep                (),
+        .peripheral_high_z         (),
+        .peripheral_pullup         (),
+        .retired                   (),
+        .retired_pc                (),
+        .fault                     (),
+        .fault_pc                  (),
+        .framebuffer_write         (framebuffer_write),
+        .framebuffer_read          (framebuffer_read),
+        .framebuffer_read_beat     (framebuffer_read_beat),
+        .framebuffer_row_beat      (framebuffer_row_beat),
+        .framebuffer_last_lane     (framebuffer_last_lane),
+        .trace_render              (),
+        .trace_ta                  (),
+        .trace_fb_register         (),
+        .bridge_write              (bridge_write),
+        .bridge_read               (bridge_read),
+        .bridge_addr               (bridge_addr),
+        .bridge_wdata              (bridge_wdata),
+        .bridge_rdata              (bridge_rdata),
+        .bridge_rvalid             (bridge_rvalid),
+        .bridge_status             (bridge_status),
+        .trace_c2dma               ()
     );
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule

@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #define DC_HYB_STATE_OFFSET 0x500u
+#define DC_HYB_TILE_OFFSET  0x600u
 #define DC_HYB_STATE_MAGIC  0x44434859u /* "DCHY" */
 
 #define DC_HYB_STATUS_IDLE 0u
@@ -25,21 +26,44 @@
 #define DC_HYB_STATUS_PASS 2u
 #define DC_HYB_STATUS_FAIL 3u
 
-#define DC_HYB_SQ_BURSTS 64u
+#define DC_HYB_SQ_BURSTS 5u
 
-/* SH7091 on-chip registers wired inside fes_de25_sh4_hybrid_mmio. */
+/* Holly/VRAM read-only telemetry registers inside fes_de25_sh4_hybrid_mmio. */
+#define FES_SH4_MMIO_VRAM_ROWS  0x60u
+#define FES_SH4_MMIO_VRAM_HITS  0x64u
+#define FES_SH4_MMIO_VRAM_RDS   0x68u
+#define FES_SH4_MMIO_HOLLY_STAT 0x6Cu
+
+/* SH7091 on-chip registers wired inside fes_sh7091. */
 #define TMU_TSTR  0xFFD80004u
 #define TMU_TCOR0 0xFFD80008u
 #define TMU_TCNT0 0xFFD8000Cu
 #define TMU_TCR0  0xFFD80010u
 #define INTC_IPRA 0xFFD00004u
 
-/* PVR/TA bring-up registers inside fes_de25_sh4_hybrid_mmio. */
-#define PVR_ID          0xA05F8000u
-#define PVR_REV         0xA05F8004u
-#define PVR_BORDER      0xA05F8040u
-#define TA_WORD_COUNT   0xA05F8044u
-#define TA_CHECKSUM     0xA05F8048u
+/* Real Holly PVR/TA registers (P2 uncached aliases). */
+#define PVR_ID            0xA05F8000u
+#define PVR_REV           0xA05F8004u
+#define PVR_SOFTRESET     0xA05F8008u
+#define PVR_STARTRENDER   0xA05F8014u
+#define PVR_PARAM_BASE    0xA05F8020u
+#define PVR_REGION_BASE   0xA05F802Cu
+#define PVR_FB_W_CTRL     0xA05F8048u
+#define PVR_FB_W_LINESTR  0xA05F804Cu
+#define PVR_FB_W_SOF1     0xA05F8060u
+#define PVR_FB_X_CLIP     0xA05F8068u
+#define PVR_FB_Y_CLIP     0xA05F806Cu
+#define PVR_ISP_BACKGND_D 0xA05F8088u
+#define PVR_ISP_BACKGND_T 0xA05F808Cu
+#define PVR_TA_OL_BASE    0xA05F8124u
+#define PVR_TA_ISP_BASE   0xA05F8128u
+#define PVR_TA_OL_LIMIT   0xA05F812Cu
+#define PVR_TA_ISP_LIMIT  0xA05F8130u
+#define PVR_TA_TILE_CLIP  0xA05F813Cu
+#define PVR_TA_ALLOC_CTRL 0xA05F8140u
+#define PVR_TA_LIST_INIT  0xA05F8144u
+#define PVR_TA_NEXT_OPB_I 0xA05F8164u
+#define PVR_VRAM_P2_BASE  0xA5000000u
 
 typedef struct dc_hyb_state {
     uint32_t magic;
@@ -69,6 +93,7 @@ static sh4_jit_ctx_t g_jit;
 static uint8_t       g_guest_ram[4096];
 static uint32_t      g_done_once;
 static uint32_t      g_diag_cst0, g_diag_t64, g_diag_reg, g_diag2_b0;
+static uint32_t      g_diag_rows, g_diag_hits, g_diag_rds, g_diag_hstat;
 
 static inline uint64_t hyb_now_ticks(void) {
 #if defined(__aarch64__)
@@ -372,6 +397,10 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     g_diag_t64 = 0u;
     g_diag_reg = 0u;
     g_diag2_b0 = 0u;
+    g_diag_rows = 0u;
+    g_diag_hits = 0u;
+    g_diag_rds = 0u;
+    g_diag_hstat = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u];
 
     uint32_t pvr_id = bus_read_cb(&g_bus, PVR_ID, 4u);
     out->pvr_id = pvr_id;
@@ -380,12 +409,24 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         return 0;
     }
 
-    /* Reset TA word counter & checksum inside fes_de25_sh4_hybrid_mmio. */
-    bus_write_cb(&g_bus, TA_WORD_COUNT, 0u, 4u);
-    bus_write_cb(&g_bus, TA_CHECKSUM, 0u, 4u);
-    bus_write_cb(&g_bus, PVR_BORDER, 0x00123456u, 4u);
+    /* Require HPS LPDDR4 VRAM window grant (bit 30 of HOLLY_STAT). */
+    if ((g_diag_hstat & (1u << 30)) == 0u) {
+        out->err_code = 32u;
+        return 0;
+    }
 
-    /* Configure SH-4 state for Store Queue PREF -> coherent L3 ring. */
+    /* Release Holly soft reset and initialize TA. */
+    bus_write_cb(&g_bus, PVR_SOFTRESET, 0u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_OL_BASE, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_ISP_BASE, 0x00080000u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_OL_LIMIT, 0x0007FFFFu, 4u);
+    bus_write_cb(&g_bus, PVR_TA_ISP_LIMIT, 0x001FFFFFu, 4u);
+    bus_write_cb(&g_bus, PVR_TA_TILE_CLIP, 0x000E0013u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_ALLOC_CTRL, 0x00000001u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_NEXT_OPB_I, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_LIST_INIT, 0x80000000u, 4u);
+
+    /* Configure SH-4 state for Store Queue PREF -> coherent L3 ring -> real Holly TA. */
     sh4_reset(&g_cpu);
     g_cpu.ram = g_guest_ram;
     g_cpu.ram_size = sizeof(g_guest_ram);
@@ -398,16 +439,20 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     sh4_write32(&g_cpu, SH4_MMIO_QACR0, 0x10u);
     sh4_write32(&g_cpu, SH4_MMIO_QACR1, 0x10u);
 
-    /* Compute expected rotate-XOR checksum matching fes_de25_sh4_hybrid_mmio.sv. */
-    uint32_t exp_csum = 0u;
+    const uint32_t packets[DC_HYB_SQ_BURSTS][8] = {
+        {0x80800000u, 0xC0000000u, 0x20000000u, 0x00000000u, 0u, 0u, 0u, 0u},
+        {0xE0000000u, sh4_f32_to_u32(100.0f), sh4_f32_to_u32(100.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFFFF0000u, 0u},
+        {0xE0000000u, sh4_f32_to_u32(200.0f), sh4_f32_to_u32(100.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFF00FF00u, 0u},
+        {0xF0000000u, sh4_f32_to_u32(150.0f), sh4_f32_to_u32(200.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFF0000FFu, 0u},
+        {0x00000000u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
+    };
+
     const uint32_t base_tail = __atomic_load_n(&coh->sq_tail, __ATOMIC_ACQUIRE);
     const uint64_t t0 = hyb_now_ticks();
     for (uint32_t b = 0u; b < DC_HYB_SQ_BURSTS; ++b) {
         uint32_t sq_addr = SH4_SQ_BASE + ((b & 1u) * 32u);
         for (uint32_t w = 0u; w < 8u; ++w) {
-            uint32_t val = ((b + 1u) * 0x9E3779B9u) ^ ((w + 1u) * 0x85EBCA6Bu);
-            sh4_write32(&g_cpu, sq_addr + (w * 4u), val);
-            exp_csum = ((exp_csum << 1) | (exp_csum >> 31)) ^ val;
+            sh4_write32(&g_cpu, sq_addr + (w * 4u), packets[b][w]);
         }
         g_cpu.r[4] = sq_addr;
         emit_u16(g_guest_ram, 0x200u, 0x0483u); /* PREF @R4 */
@@ -415,28 +460,116 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         (void)sh4_step_one(&g_cpu);
     }
 
-    /* Interlock on DMA completion via ordinary PVR_ID read. */
+    /* Interlock on SQ DMA drain via PVR_ID read. */
     (void)bus_read_cb(&g_bus, PVR_ID, 4u);
+
+    /* Clear 32x32 framebuffer tile at VRAM 0x0020_0000. */
+    const uint32_t fb_base     = 0x00200000u;
+    const uint32_t region_base = 0x00040000u;
+    const uint32_t opb_base    = 0x00040100u;
+    const uint32_t isp_base    = 0x00040200u;
+    for (uint32_t y = 0u; y < 32u; ++y) {
+        for (uint32_t x = 0u; x < 16u; ++x) {
+            bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + fb_base + y * 1280u + x * 4u, 0u, 4u);
+        }
+    }
+
+    /* Seed 5-word Region Array entry (tile 0,0) + OPB + ISP/TSP triangle into HPS LPDDR4 VRAM. */
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x00u, 0xA0000000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x04u, opb_base, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x08u, 0x80000000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x0Cu, 0x80000000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x10u, 0x80000000u, 4u);
+
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + opb_base + 0x00u, 0x40200000u | (isp_base >> 2), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + opb_base + 0x04u, 0xF0000000u, 4u);
+
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x00u, 0xC8800000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x04u, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x08u, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x0Cu, sh4_f32_to_u32(0.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x10u, sh4_f32_to_u32(0.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x14u, sh4_f32_to_u32(1.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x18u, 0xFFFF0000u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x1Cu, sh4_f32_to_u32(31.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x20u, sh4_f32_to_u32(0.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x24u, sh4_f32_to_u32(1.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x28u, 0xFF00FF00u, 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x2Cu, sh4_f32_to_u32(0.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x30u, sh4_f32_to_u32(31.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x34u, sh4_f32_to_u32(1.0f), 4u);
+    bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x38u, 0xFF0000FFu, 4u);
+
+    /* Configure Holly framebuffer targeting 640x480 RGB565 at 0x0020_0000 and kick STARTRENDER. */
+    bus_write_cb(&g_bus, PVR_PARAM_BASE, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, PVR_REGION_BASE, region_base, 4u);
+    bus_write_cb(&g_bus, PVR_FB_W_CTRL, 0x00000001u, 4u);
+    bus_write_cb(&g_bus, PVR_FB_W_LINESTR, 160u, 4u);
+    bus_write_cb(&g_bus, PVR_FB_W_SOF1, fb_base, 4u);
+    bus_write_cb(&g_bus, PVR_FB_X_CLIP, (639u << 16) | 0u, 4u);
+    bus_write_cb(&g_bus, PVR_FB_Y_CLIP, (479u << 16) | 0u, 4u);
+    bus_write_cb(&g_bus, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f), 4u);
+    bus_write_cb(&g_bus, PVR_ISP_BACKGND_T, 0x00000000u, 4u);
+
+    const uint32_t done0 = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u] & 0x3FFFFFFFu;
+    const uint32_t rows0 = mmio[FES_SH4_MMIO_VRAM_ROWS / 4u];
+    const uint32_t hits0 = mmio[FES_SH4_MMIO_VRAM_HITS / 4u];
+    const uint32_t rds0  = mmio[FES_SH4_MMIO_VRAM_RDS / 4u];
+
+    bus_write_cb(&g_bus, PVR_STARTRENDER, 1u, 4u);
+
+    uint32_t hstat = 0u;
+    for (uint32_t i = 0u; i < 4000000u; ++i) {
+        hstat = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u];
+        if ((hstat & 0x3FFFFFFFu) != done0) {
+            break;
+        }
+    }
     const uint64_t t1 = hyb_now_ticks();
     out->sq_drain_ns = hyb_ticks_to_ns(t1 - t0, ctx->cntfrq_hz);
 
-    uint32_t got_tail  = mmio[FES_SH4_MMIO_COH_SQ_TAIL / 4u];
-    uint32_t got_words = bus_read_cb(&g_bus, TA_WORD_COUNT, 4u);
-    uint32_t got_csum  = bus_read_cb(&g_bus, TA_CHECKSUM, 4u);
-    uint32_t got_cst   = mmio[FES_SH4_MMIO_COH_STATUS / 4u];
+    g_diag_rows  = mmio[FES_SH4_MMIO_VRAM_ROWS / 4u] - rows0;
+    g_diag_hits  = mmio[FES_SH4_MMIO_VRAM_HITS / 4u] - hits0;
+    g_diag_rds   = mmio[FES_SH4_MMIO_VRAM_RDS / 4u] - rds0;
+    g_diag_hstat = hstat;
+
+    /* Read back the 32x32 RGB565 tile from HPS LPDDR4 VRAM and store in shared_mem for perf1. */
+    uint16_t *tile = (ctx->shared_mem && ctx->shared_bytes >= DC_HYB_TILE_OFFSET + 2048u)
+                     ? (uint16_t *)((uint8_t *)ctx->shared_mem + DC_HYB_TILE_OFFSET) : 0;
+    uint32_t nz_px = 0u;
+    uint32_t csum = 0u;
+    for (uint32_t y = 0u; y < 32u; ++y) {
+        for (uint32_t x = 0u; x < 16u; ++x) {
+            uint32_t w = bus_read_cb(&g_bus, PVR_VRAM_P2_BASE + fb_base + y * 1280u + x * 4u, 4u);
+            uint16_t p0 = (uint16_t)(w & 0xFFFFu);
+            uint16_t p1 = (uint16_t)(w >> 16);
+            if (p0 != 0u) ++nz_px;
+            if (p1 != 0u) ++nz_px;
+            csum = ((csum << 1) | (csum >> 31)) ^ w;
+            if (tile) {
+                tile[y * 32u + x * 2u]      = p0;
+                tile[y * 32u + x * 2u + 1u] = p1;
+            }
+        }
+    }
+
+    uint32_t got_tail = mmio[FES_SH4_MMIO_COH_SQ_TAIL / 4u];
+    uint32_t got_cst  = mmio[FES_SH4_MMIO_COH_STATUS / 4u];
     g_diag_reg = mmio[FES_SH4_MMIO_COH_DIAG / 4u];
     g_diag2_b0 = mmio[FES_SH4_MMIO_COH_DIAG2 / 4u];
     g_diag_t64 = __atomic_load_n(&coh->sq_tail, __ATOMIC_ACQUIRE);
 
-    out->ta_words = got_words;
-    out->ta_csum_got = got_csum;
-    out->ta_csum_exp = exp_csum;
+    out->ta_words = nz_px;
+    out->ta_csum_got = csum;
+    out->ta_csum_exp = 465u;
     out->_pad = got_cst;
 
     if ((got_tail - base_tail) != DC_HYB_SQ_BURSTS ||
-        got_words != (DC_HYB_SQ_BURSTS * 8u) ||
-        got_csum != exp_csum ||
-        (got_cst & FES_SH4_COH_STATUS_FAULT) != 0u) {
+        (got_cst & FES_SH4_COH_STATUS_FAULT) != 0u ||
+        (hstat & (1u << 31)) != 0u ||
+        (hstat & 0x3FFFFFFFu) == done0 ||
+        g_diag_rows == 0u ||
+        nz_px != 465u) {
         out->err_code = 31u;
         return 0;
     }
@@ -479,6 +612,10 @@ static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
         p = app_str(p, "DC_HYBRID_DIAG cst0="); p = app_hex32(p, g_diag_cst0);
         p = app_str(p, " diag=");               p = app_hex32(p, g_diag_reg);
         p = app_str(p, " diag2=");              p = app_hex32(p, g_diag2_b0);
+        p = app_str(p, " rows=");               p = app_u64(p, g_diag_rows);
+        p = app_str(p, " hits=");               p = app_u64(p, g_diag_hits);
+        p = app_str(p, " rds=");                p = app_u64(p, g_diag_rds);
+        p = app_str(p, " hstat=");              p = app_hex32(p, g_diag_hstat);
         p = app_str(p, " t64=");                p = app_u64(p, g_diag_t64);
         *p++ = '\n';
         hyb_log(ctx, msg, (uint32_t)(p - msg));
@@ -508,6 +645,27 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
                           (status == DC_HYB_STATUS_FAIL) ? 0xFF4A0E0Eu : 0xFF0F2547u;
             for (uint32_t i = 0u; i < 1280u * 720u; ++i) {
                 fb[i] = bg;
+            }
+            /* Render the real Holly-rasterized 32x32 RGB565 triangle scaled 8x (256x256) in center. */
+            if (status == DC_HYB_STATUS_PASS && ctx->shared_mem &&
+                ctx->shared_bytes >= DC_HYB_TILE_OFFSET + 2048u) {
+                const uint16_t *tile = (const uint16_t *)((const uint8_t *)ctx->shared_mem + DC_HYB_TILE_OFFSET);
+                const uint32_t ox = (1280u - 256u) / 2u;
+                const uint32_t oy = (720u - 256u) / 2u;
+                for (uint32_t ty = 0u; ty < 32u; ++ty) {
+                    for (uint32_t tx = 0u; tx < 32u; ++tx) {
+                        uint16_t c = tile[ty * 32u + tx];
+                        if (c == 0u) continue;
+                        uint32_t r = ((c >> 11) & 0x1Fu) * 255u / 31u;
+                        uint32_t g = ((c >> 5)  & 0x3Fu) * 255u / 63u;
+                        uint32_t b =  (c        & 0x1Fu) * 255u / 31u;
+                        uint32_t argb = 0xFF000000u | (r << 16) | (g << 8) | b;
+                        for (uint32_t sy = 0u; sy < 8u; ++sy) {
+                            uint32_t *rowp = fb + (oy + ty * 8u + sy) * 1280u + ox + tx * 8u;
+                            for (uint32_t sx = 0u; sx < 8u; ++sx) rowp[sx] = argb;
+                        }
+                    }
+                }
             }
             if (st) {
                 st->pres_frames += 1u;
