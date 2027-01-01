@@ -287,11 +287,13 @@ func (s *contentPageStorage) WithDataFS(ctx context.Context, fn func(fsys fs.FS)
 
 func (s *contentPageStorage) OnBIOSUpdated(ctx context.Context) {
 	var sizes map[string][]int64
+	var missing []string
 	if s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
-		sizes = nativefabric.ScanFESData3BIOSSizes(runCtx, vol)
+		sizes, missing = nativefabric.ScanFESData3BIOSSizesAndMissing(runCtx, vol)
 		return nil
 	}) == nil {
 		s.backend.SetBIOSSizes(sizes)
+		s.backend.SetMissingBIOS(missing)
 	}
 }
 
