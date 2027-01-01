@@ -283,6 +283,37 @@ class HilqSealDispatchTests(unittest.TestCase):
         self.assertFalse(self.hilq.pc386_pr("pc386: faster simulation jobs", [tool]))
         self.assertTrue(self.hilq.pc386_pr("pc386: fix", [tool, "sources/misteross/cores/fes-pc386/rtl/cpu.v"]))
 
+    def test_misteross_sim_testbenches_alone_need_no_kit(self) -> None:
+        sim_paths = [
+            "sources/misteross/cores/fes-common/sim/arm/arm_tb.cpp",
+            "sources/misteross/cores/fes-pc386/sim/lockstep_tb.cpp",
+            "sources/misteross/sim/smoke_tb.sv",
+        ]
+        for path in sim_paths:
+            with self.subTest(path=path):
+                self.assertTrue(self.hilq.EXEMPT_PATH.search(path))
+                kind, _ = self.hilq.classify({
+                    "title": "arm: add unit testbench",
+                    "isDraft": False,
+                    "labels": [],
+                    "files": [{"path": path}, {"path": "sources/misteross/cores/fes-common/rtl/arm/README.md"}],
+                })
+                self.assertEqual(kind, "exempt")
+        self.assertFalse(self.hilq.pc386_pr("pc386: tighten sim check", ["sources/misteross/cores/fes-pc386/sim/lockstep_tb.cpp"]))
+        self.assertFalse(self.hilq.EXEMPT_PATH.search("sources/misteross/cores/fes-common/rtl/simple_bus.sv"))
+        self.assertEqual(
+            self.hilq.classify({
+                "title": "arm: fix alu and testbench",
+                "isDraft": False,
+                "labels": [],
+                "files": [
+                    {"path": "sources/misteross/cores/fes-common/sim/arm/arm_tb.cpp"},
+                    {"path": "sources/misteross/cores/fes-common/rtl/arm/alu.sv"},
+                ],
+            })[0],
+            "core",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
