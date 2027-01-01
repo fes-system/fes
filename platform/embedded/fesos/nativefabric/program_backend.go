@@ -675,6 +675,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		Expected    *programPlay `json:"expected_session"`
 		Retain      bool         `json:"retain_lease"`
 		ReleaseIdle bool         `json:"release_idle"`
+		// Load asks the host to type a computer's load command. FesOS doesn't
+		// type it yet (issue 1667), so the player does.
+		Load bool `json:"load"`
 	}
 	// Token validation rejects duplicate keys, including nested play identity.
 	if len(bytes.TrimSpace(data)) > 0 {
