@@ -34,6 +34,22 @@ SOURCES = {
         '10748faa01025cee69c530e2a2ae8a5dfa5930eb01555ff3b93cf8934a5f30be',
     'cores/fes-common/rtl/i386/fes_x87_slow.sv':
         '9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31',
+    'cores/fes-common/rtl/i386/fes_x87_pkg.sv':
+        'aa2f5d66497645cdd648dbff864843505226e2ac40576c21c3582c9b15b08500',
+    'boards/de25nano/voodoo/ia32/fes_ia32_pkg.sv':
+        '01b85c1a9e5bf3279bbc6e474cf9ca82953ae86c446ec76c055b93fbda7c8217',
+    'boards/de25nano/voodoo/ia32/fes_ia32_decode.sv':
+        '3d8811cbc78d0f914f7aa00581a2891a63c195eb70fc56ab14ffcac16d59b462',
+    'boards/de25nano/voodoo/ia32/fes_ia32_alu.sv':
+        '4152b0502e2033a2baa8ded08e14539e2fa5205c8b86beb5d1cd9df3d9703fd1',
+    'boards/de25nano/voodoo/ia32/fes_ia32_divide.sv':
+        '17dff7a650e2679493538e57249974b16e38727c346e72a598dff2df7daf3eb6',
+    'boards/de25nano/voodoo/ia32/fes_ia32_fdiv53.sv':
+        'e6c211346a44170ce85981f31f783690b6ef6422d63f4550eb14613e7a92471a',
+    'boards/de25nano/voodoo/ia32/fes_ia32_cd.sv':
+        '05f919c3f05f7f4be06f433780126c338e2b38dcc4b486b712f575bbb5560e18',
+    'boards/de25nano/voodoo/ia32/fes_ia32_ring.sv':
+        '3cb3e359fc9f9db4f8593a3f88605b47bb2ed2aad5f1dc0cb01db495e57da8b9',
     'boards/de25nano/voodoo/fes_sst1_raster.sv':
         '85d6af750af8c424ab1266537df01c07813becd3dba3cd1f73efd4371ce3aab7',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
@@ -49,23 +65,23 @@ TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')
 RAM = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk0'
 CPU = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk2'
-# TMC-20602 measures placement spread. The ec11adae5 fit reported 10
-# checkpoint GPR bits, 32 working GPR bits, 12 fetch controls, 3 sequencer
-# bits and 52 retimed datapath registers. Quartus renumbers the copies on
-# placement. Match only these groups in the single cpu_clk domain. The
-# link synchronizer retains its separate counted basis and SDC checks.
+# TMC-20602 reports the placement spread of a register's loads. With
+# identical CPU RTL, de202f3d7, 4342d0b6c, c0b9dccc6 and 8fd6e3940 reported
+# 816, 712, 854 and 593 rows. As on the P5, group copies by their source
+# function and record their count on each fit. A location in a previous
+# placement cannot identify a register in this one. Only the named internal
+# cpu_clk paths below qualify. The two CDC directions are checked separately.
 GUEST = E + re.escape('guest|')
-PLACED = r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|[RC]\d+)_X\d+_Y\d+_N\d+_I\d+_dff'
+PROCESSOR = GUEST + re.escape('processor|')
+LOCATION = r'_X\d+_Y\d+_N\d+_I\d+_dff'
+MUX = r'BLOCK_INPUT_MUX_PASSTHROUGH' + LOCATION
+PLACED = r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|[RC]\d+)' + LOCATION
 COPY = r'(?:~(?:DUPLICATE(?:ENA_dff|_' + PLACED + r')?|ENA_dff|' + PLACED + r'))?'
-GPR = r'(?:header\[(?:[4-9]|1[01])\]|processor\|gpr\[[0-7]\])\[(?:[0-9]|[12]\d|3[01])\]'
-ISSUE = (r'processor\|(?:state\.(?:ISSUE|EXECUTE)|fetch\|(?:valid|'
-         r'insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string)))')
-# The 94f572774 fit also placed an unnumbered xsyn mux. The 633046820
-# fit identified the high write mask and x87 result distribution.
-DATAPATH = (r'processor\|(?:(?:i\d+|add_\d+|left\[\d+\])~\d+(?:xsyn(?:_\d+)?)?|'
-            r'i\d+~xsyn_\d+|reg_mask\[31\]~1)_' + PLACED)
-FP_RESULT = (r'processor\|fpu\|(?:rounding\|res\.slot\[[0-2]\]|'
-             r'normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY + r'|~DUPLICATE_Duplicate)')
+REPLICA = r'(?:~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate(?:_\d+)?))?'
+WORD_BIT = r'\[(?:[0-9]|[12]\d|3[01])\]'
+RAM_BIT = r'\[(?:[0-9]|1\d|2[0-4])\]'
+LINE_BIT = r'\[(?:[0-9]|1\d)\]'
+TAG_IMPL = r'fetch\|g_way\[[0-3]\]\.slots\[0\]\.tag_rtl_rtl_0\|auto_generated\|altera_syncram_impl1\|'
 FIFO_SDC = (
     'foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {',
     '    set launches [get_registers "$base|guest|fifo|$source"]',
@@ -76,163 +92,96 @@ FIFO_SDC = (
     '    set_data_delay 7.000 -from $launches -to $captures',
     '    set_max_skew 7.000 -from $launches -to $captures',
 )
-# The de202f3d7 placement distributed the checks for the parallel data
-# probe across the CPU and L1. Limit counts by function. The run return
-# crossing below is separate from the internal register distribution.
-WORD_BIT = r'\[(?:[0-9]|[12]\d|3[01])\]'
-RAM_BIT = r'\[(?:[0-9]|1\d|2[0-4])\]'
-PROBE_COPY = r'(?:~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate(?:_\d+)?))?'
 RUN_SDC = (
     '    guest_launch {guest|link|active} 1 {guest|link|active_sync[0]} {guest|link|active_sync[1]}',
     '    guest_running {guest|link|active_sync[1]} 1 {guest|link|return_sync[0]} {guest|link|return_sync[1]}',
 )
-PROBE_SPREAD = (
-    ('startup', 24, 'The START strobe loads checkpoint state into the processor.',
-     r'stage\.START~' + PLACED),
-    ('text-limits', 50, 'Header words 13 and 14 bound fetches and protect the executable from stores.',
-     r'header\[(?:13|14)\]' + RAM_BIT + r'(?:~DUPLICATE|~(?:DUPLICATE_)?' + PLACED + r')'
-     r'|header\[13\]\[(?:1[4578]|2[1-4])\]|header\[14\]\[(?:1[079]|2[0234])\]'),
-    ('tick-address', 75, 'The timer address in header word 15 qualifies polled loads and protects the timer.',
-     r'header\[15\]' + RAM_BIT + r'~(?:DUPLICATE_)?' + PLACED),
-    ('tick-bounds', 2, 'The timer alignment and high address bits feed the header and range checks.',
-     r'header\[15\](?:\[1\]~DUPLICATE|\[24\])'),
-    ('acknowledged', 1, 'The registered cache acknowledgement follows the second answer synchronizer stage.',
-     r'link\|done'),
+# Quartus names a fitted mux after either its RTL input or a generated
+# intermediate. Limit generated names to the CPU subunit and cell type,
+# including the full placement suffix. The source digests above bind the
+# decoder, arithmetic unit, instruction banks, L1 and x87 implementations.
+HOST_SPREAD = (
+    ('startup', r'stage\.START~' + PLACED,
+     'The START strobe loads checkpoint state into the processor.'),
+    ('registers', r'header\[(?:[4-9]|1[01])\]' + WORD_BIT + COPY,
+     'Header words 4 to 11 load the eight integer registers.'),
+    ('text-limits', r'header\[(?:13|14)\]' + RAM_BIT + COPY,
+     'The two 25-bit text limits bound fetches and protect the executable from stores.'),
+    ('tick-address', r'header\[15\]' + RAM_BIT + COPY,
+     'The aligned timer address qualifies polled loads and protects the timer word.'),
 )
-# The 4342d0b6c and c0b9dccc6 placements also spread bank selection,
-# L1 state and register write muxes. These are copies inside the same
-# clocked datapath. Run synchronizer fanouts are checked separately.
-TAG_IMPL = r'\.slots\[0\]\.tag_rtl_rtl_0\|auto_generated\|altera_syncram_impl1\|'
 PROCESSOR_SPREAD = (
-    ('access-check', 108, 'The registered access, width and direction select RAM, BAR or timer.',
-     r'(?:checked' + WORD_BIT + PROBE_COPY + r'|checked_size\[[01]\]|checked_size\[1\]~DUPLICATE|checked_write|'
-     r'checking(?:~(?:DUPLICATE(?:_Duplicate_[23])?|_Duplicate(?:_1)?))?)'),
-    ('bar-status', 1, 'The registered status request selects the CPU result of the link handshake.',
-     r'bar_read~DUPLICATE'),
-    ('operand-probe', 78, 'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.',
-     r'(?:probed' + WORD_BIT + PROBE_COPY + r'|expected_sp' + WORD_BIT + r'|expected_sp\[10\]~_Duplicate|'
-     r'changed\[[0-7]\]|(?:changed\[[0-2]\]~|changed\[5\]~DUPLICATE_)' + PLACED + r'|previewed(?:~_Duplicate)?)'),
-    ('memory-state', 3, 'The LOAD and WRITE control flops qualify memory completion.',
-     r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?'),
-    ('address-mux', 28, 'These fitted low address and reduction muxes distribute the proposed and issued access.',
-     r'(?:address\[0\]~(?:15[45]|(?:21[01])?xsyn)|proposed\[0\]~(?:59xsyn|65)|reduce_nor_17~0|'
-     r'reduce_or_10~2xsyn)_' + PLACED),
-    ('address-input', 7, 'These issued address muxes feed the cache lookup and the registered access check.',
-     r'address\[0\]~(?:35|53|66|79|95|111|135)_' + PLACED),
-    ('probe-input', 9, 'The base and displacement sums feed the speculative cache index and tag check.',
-     r'proposed\[0\]~(?:(?:7|11|15|19|23|25|27|33)xsyn|62)_' + PLACED),
-    ('decode-mux', 33, 'These processor-local decoder and operand selection muxes feed the execution datapath.',
-     r'(?:Decoder_0~6|Decoder_4~2|Select_85~1|Select_86~0|i6402~xsyn)_' + PLACED),
-    ('mask-mux', 2, 'The fitted internal muxes next to the GPR byte mask stay within the execution datapath.',
-     r'i1571~BLOCK_INPUT_MUX_PASSTHROUGH_X(?:49_Y31_N0_I79|50_Y30_N0_I77)_dff'),
-    ('high-mask', 4, 'These four local copies of the high GPR mask feed the write port.',
-     r'reg_mask\[31\]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X(?:49_Y31_N0_I77|55_Y30_N0_I(?:13|20)|50_Y30_N0_I72)_dff'),
-    ('destination-mux', 2, 'The byte mask and destination register index steer partial GPR writes.',
-     r'(?:reg_mask\[31\]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I45|'
-     r'reg_number\[2\]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47)_dff'),
-    ('write-port', 7, 'The fitted GPR write muxes distribute the high byte enable and destination bit two.',
-     r'(?:reg_mask\[31\]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X(?:55_Y30_N0_I(?:36|63)|57_Y30_N0_I21|58_Y31_N0_I(?:0|72))|'
-     r'reg_number\[2\]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I(?:2|76))_dff'),
-    ('address-fields', 9, 'Base, index enable and width fields select and bound simple operand probes.',
-     r'fetch\|insn\.(?:(?:base\[[0-2]\]|width\[[01]\])' + COPY + r'|use_base(?:~DUPLICATE)?|use_index~(?:DUPLICATE)?ENA_dff)'),
-    ('preview-select', 3, 'The fourth bank select and index flag qualify the next simple operand.',
-     r'fetch\|(?:select\[3\]~4|preview\.use_index~1)_' + PLACED),
-    ('repeat-input', 1, 'The preview repeat bit selects string iteration on dispatch.',
-     r'fetch\|preview\.repeat_string~1_' + PLACED),
-    ('preview-base', 4, 'The decoded base register and enable select the speculative GPR value.',
-     r'fetch\|preview\.(?:base\[0\]~[024]|use_base~0)_' + PLACED),
-    ('even-select', 6, 'The first and third bank hit signals select the proposed address.',
-     r'fetch\|(?:select\[0\]~8|select\[2\]~2)_' + PLACED),
-    ('even-tag', 8, 'The first and third decoded instruction RAMs select their read data with these muxes.',
-     r'fetch\|g_way\[[02]\]' + TAG_IMPL + r'mux4\|rtl~(?:2[89]|3[01])_' + PLACED),
-    ('fourth-tag', 6, 'Index and tag RAM muxes from the fourth instruction bank feed the same lookup.',
-     r'fetch\|g_way\[3\]' + TAG_IMPL + r'(?:ram_block2a(?:4[24]|12[24])~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED),
-    ('line-tag', 12, 'Bits 19 to 10 identify the current line in each write-back cache way.',
-     r'cache\|current\[1\d\](?:~DUPLICATE)?'),
-    ('line-tag-mux', 2, 'Copies of the tag compare inputs select L1 hits.',
-     r'cache\|current\[1[08]\]~' + PLACED),
-    ('split-store', 11, 'The high byte strobes and second line controls steer split writes and select the word.',
-     r'cache\|(?:strobe\[3[2-8]\]~(?:DUPLICATE)?ENA_dff|offset\[2\]~DUPLICATEENA_dff|offset\[1\]~DUPLICATE|'
-     r'second|(?:second~|writing~0_)' + PLACED + r')'),
-    ('line-bypass', 6, 'The look, peek and write controls qualify forwarding from the just-written way.',
-     r'cache\|(?:state\.LOOK(?:~DUPLICATE)?|bypass_way\[[01]\]|(?:update~|peek~0_)' + PLACED + r')'),
-    ('line-state', 2, 'The L1 state machine admits probes and selects the refill and write-back paths.',
-     r'cache\|(?:state\.IDLE~DUPLICATE|state~10)_' + PLACED),
-    ('line-data', 8, 'These fitted L1 muxes feed the cache lookup and data alignment logic.',
-     r'cache\|(?:i1701770~[0-35]xsyn|i1702485~1)_' + PLACED),
-    ('line-mux', 19, 'L1-local comparison, shift and data selection muxes control access to a cache line.',
-     r'cache\|(?:Mux_560~0|i1701770~6|i1702591~[06]|reduce_nor_3~(?:[0-46]|[68]xsyn)|shift_left_1~[0-3])_' + PLACED),
-    ('line-address', 6, 'The folded set index and current line tag select the 32-byte cache entry.',
-     r'cache\|current(?:\[(?:5|9|11|18|19)\]~DUPLICATEENA_dff|\[6\]~' + PLACED + r')'),
-    ('line-byte', 4, 'Word alignment, split-line selection and the byte 16 strobe steer line updates.',
-     r'cache\|(?:offset\[0\]|offset\[1\]~DUPLICATEENA_dff|strobe\[16\]~ENA_dff|second~DUPLICATE_' + PLACED + r')'),
-    ('line-lookup', 7, 'The LOOK state controls hit, miss and split-line handling.',
-     r'cache\|state\.LOOK~(?:DUPLICATE_)?' + PLACED),
-    ('line-select', 10, 'These cache-local mux and reduction replicas distribute the L1 access controls.',
-     r'cache\|(?:i1702480~[02]|reduce_nor_3~[78])_' + PLACED),
-    ('line-add', 7, 'These adder inputs belong to the cache line selection and increment logic.',
-     r'cache\|add_2~(?:[1-6]1|76)_' + PLACED),
+    ('gpr', r'gpr\[[0-7]\]' + WORD_BIT + COPY,
+     'The eight working registers feed operand selection, address calculation and speculation.'),
+    ('retimed-ecx', r'gpr\[1\]\[(?:21|29|30)\]~RTM(?:_\d+)?(?:DUPLICATE)?(?:ENA_dff|_' + PLACED + r')?',
+     'Retimed ECX bits 21, 29 and 30 feed address and operand selection.'),
+    ('write-port', r'(?:i157[01]~|(?:reg_mask\[31\]~0|reg_number\[2\]~4)_)' + MUX,
+     'The mask and destination index distribute partial GPR writes.'),
+    ('execute', r'state\.(?:ISSUE|EXECUTE)' + COPY,
+     'The ISSUE and EXECUTE strobes control dispatch and retirement.'),
+    ('datapath', r'(?:(?:i\d+|add_\d+|left' + WORD_BIT + r')~\d+(?:xsyn(?:_\d+)?)?|'
+     r'i\d+~xsyn(?:_\d+)?|reg_mask\[31\]~1)_' + PLACED,
+     'Retimed operand, high mask, adder and synthesized input muxes feed the execution units.'),
+    ('decode-mux', r'(?:Decoder_\d+|Select_\d+)~\d+_' + PLACED,
+     'Decoder and operand selection muxes feed the execution datapath.'),
+    ('access-check', r'(?:(?:checked' + WORD_BIT + r'|checked_size\[[01]\]|checking)' + REPLICA + r'|checked_write(?:~DUPLICATE)?)',
+     'Registered address, width and direction select RAM, BAR or timer.'),
+    ('operand-probe', r'(?:(?:probed|expected_sp)' + WORD_BIT + REPLICA + r'|changed\[[0-7]\]' + COPY +
+     r'|previewed(?:~_Duplicate)?)',
+     'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.'),
+    ('memory-state', r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?',
+     'The LOAD and WRITE control flops qualify memory completion.'),
+    ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn)|reduce_nor_17~0|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
+     'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
+    ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
+     'The decoded opcode and memory and repeat flags control instruction dispatch.'),
+    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[24]\]~RTM(?:_\d+|DUPLICATE)?)',
+     'Retimed copies of valid and opcode bits 2 and 4 feed issue control.'),
+    ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
+     'Base, index enable and width fields select and bound simple operand probes.'),
+    ('preview', r'fetch\|(?:select\[[0-3]\]|preview\.(?:base\[[0-2]\]|repeat_string|use_base|use_index))~\d+_' + PLACED,
+     'Instruction bank hit and decoded base and index controls select the speculative address.'),
+    ('bank-tag', TAG_IMPL + r'(?:mux4\|rtl~(?:2[89]|3[01])_|ram_block2a\d+~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED,
+     'Only the four inferred instruction tag memories supply these index and read muxes.'),
+    ('cache-line', r'cache\|current' + LINE_BIT + COPY,
+     'The folded set index and current line tag select the 32-byte cache entry.'),
+    ('cache-store', r'cache\|(?:strobe\[(?:16|3[2-9])\]' + COPY + r'|offset\[[0-4]\]' + COPY +
+     r'|second' + COPY + r'|writing~0_' + PLACED + r')',
+     'The byte strobes, offset and second line controls steer split writes and select the word.'),
+    ('cache-bypass', r'cache\|(?:state\.LOOK' + COPY + r'|bypass_way\[[01]\]|(?:update~|peek~0_)' + PLACED + r')',
+     'Lookup, peek and write controls qualify forwarding from the just-written way.'),
+    ('cache-state', r'cache\|(?:state\.IDLE~DUPLICATE|state~10)_' + PLACED,
+     'The L1 state machine admits probes and selects the refill and write-back paths.'),
+    ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
+     'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
+    ('stack-selection', r'fpu\|(?:top\[1\]~RTM(?:_1DUPLICATE)?|top\[2\]~DUPLICATE)_Duplicate(?:_\d+)?',
+     'The x87 TOP bits index the physical register map.'),
+    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~2xsyn)_' + MUX,
+     'Fitted x87 input muxes distribute stack and forwarded result selection.'),
+    ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY +
+     r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)',
+     'The destination index and short-pipeline valid bit select result forwarding and write-back.'),
 )
 BASES = (
-    *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': count, 'minimum': 0, 'sdc': (),
+    *(advisory('TMC-20602', 'guest-' + name, 0, prefix + pattern,
+               reason + ' The register and its consumers stay timed on cpu_clk.')
+      for prefix, groups in ((GUEST, HOST_SPREAD), (PROCESSOR, PROCESSOR_SPREAD))
+      for name, pattern, reason in groups),
+    dict(advisory('TMC-20602', 'guest-run-fanout', 0,
+                  GUEST + re.escape('link|active_sync[1]~') + MUX,
+                  'Fitted input muxes distribute the final run stage to synchronous reset loads. '
+                  'Only the final stage fanout is covered. Its launch and return chains retain '
+                  'the separate SDC checks and the source register keeps its exact count.'),
+         sdc=RUN_SDC),
+    *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
        'qualifier': reason + ' The register and its consumers stay timed on cpu_clk.',
-       'match': {0: prefix + '(?:' + pattern + ')'}}
-      for prefix, groups in ((GUEST, PROBE_SPREAD), (GUEST + re.escape('processor|'), PROCESSOR_SPREAD))
-      for name, count, reason, pattern in groups),
-    {'rule': 'TMC-20602', 'name': 'guest-run-mux', 'count': 1, 'minimum': 0, 'sdc': RUN_SDC,
-     'qualifier': ('This fitted mux distributes the final synchronized run stage to CPU reset consumers. '
-                   'The launch and return synchronizer chains retain their separate timing constraints.'),
-     'match': {0: GUEST + re.escape('link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X73_Y30_N0_I12_dff')}},
-    {'rule': 'TMC-20602', 'name': 'guest-run-fanout', 'count': 2, 'minimum': 0, 'sdc': RUN_SDC,
-     'qualifier': ('These two input muxes distribute the final run stage to synchronous CPU reset loads. '
-                   'The asynchronous first stage and the return crossing retain their separate checks.'),
-     'match': {0: GUEST + re.escape('link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_') +
-               r'(?:X63_Y28_N0_I4|X61_Y33_N0_I72)_dff'}},
-    {'rule': 'TMC-20602', 'name': 'guest-run-lookup', 'count': 3, 'minimum': 0, 'sdc': RUN_SDC,
-     'qualifier': ('The c0b9dccc6 fit distributed the final run stage to three synchronous reset muxes. '
-                   'Only the synchronous fanout is covered. Both synchronizer paths retain their SDC checks.'),
-     'match': {0: GUEST + re.escape('link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_') +
-               r'(?:X78_Y3[12]_N0_I28|X76_Y34_N0_I37)_dff'}},
-    # f8ad63ea5 and b902113d7 each reported one passthrough on i1570.
-    # The two locations are alternatives for the same CPU cell.
-    {'rule': 'TMC-20602', 'name': 'guest-passthrough', 'count': 1, 'minimum': 0, 'sdc': (),
-     'qualifier': ('The fitted input mux is entirely inside fes_ia32, a single cpu_clk '
-                   'domain. The register spread affects placement. All paths remain timed.'),
-     'match': {0: GUEST + re.escape('processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_') +
-               r'(?:X61_Y31_N0_I31|X54_Y32_N0_I16)_dff'}},
-    # The b902113d7 and b663951a6 fits distributed up to seven high
-    # mask copies and seven retimed fetch controls in one placement.
-    {'rule': 'TMC-20602', 'name': 'guest-mask-copies', 'count': 7, 'minimum': 0, 'sdc': (),
-     'qualifier': ('The high GPR byte enable selects destination bits on cpu_clk. '
-                   'These local input mux registers stay inside that clock domain.'),
-     'match': {0: GUEST + re.escape('processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_') +
-               r'(?:X54_Y32_N0_I21|X53_Y30_N0_I(?:21|69)|X48_Y32_N0_I13|X50_Y32_N0_I(?:44|13|0)|'
-               r'X55_Y(?:27_N0_I15|31_N0_I13))_dff'}},
-    {'rule': 'TMC-20602', 'name': 'guest-retimed-dispatch', 'count': 7, 'minimum': 0, 'sdc': (),
-     'qualifier': ('Retimed copies of fetch valid and opcode bits 2 and 4 feed '
-                   'issue control. Fetch and all consumers remain timed on cpu_clk.'),
-     'match': {0: GUEST + re.escape('processor|fetch|') +
-               r'(?:valid~RTM|insn\.op\[2\]~RTM(?:DUPLICATE)?|insn\.op\[4\]~RTM(?:_[12346]|DUPLICATE)?)'}},
-    # In b663951a6 the fitter also retimed ECX and duplicated stack
-    # and result selection controls. Keep the limits per CPU function.
-    *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': count, 'minimum': 0, 'sdc': (),
-       'qualifier': reason + ' The register and its consumers stay timed on cpu_clk.',
-       'match': {0: GUEST + re.escape('processor|') + pattern}}
-      for name, count, reason, pattern in (
-          ('retimed-ecx', 14, 'Retimed ECX bits 21, 29 and 30 feed address and operand selection.',
-           r'gpr\[1\]\[(?:21|29|30)\]~RTM(?:_\d+)?(?:DUPLICATE)?(?:ENA_dff|_' + PLACED + r')?'),
-          ('store-dispatch', 1, 'The decoded destination flag steers memory operations.',
-           r'fetch\|insn\.dst_mem~DUPLICATE_Duplicate_2'),
-          ('stack-selection', 6, 'The x87 TOP bits index the physical register map.',
-           r'fpu\|(?:top\[1\]~RTM(?:_1DUPLICATE)?|top\[2\]~DUPLICATE)_Duplicate(?:_\d+)?'),
-          ('rounded-valid', 1, 'Stage two marks the final result of the common x87 rounding pipeline.',
-           r'fpu\|rounding\|valid\[2\]'),
-          ('short-destination', 2, 'The short x87 pipeline carries the destination alongside the result.',
-           r'fpu\|normal\|(?:slot\[1\]~DUPLICATE_Duplicate_4|slot\[2\]~_Duplicate)'),
-          ('stack-mux', 5, 'Fitted x87 input muxes distribute the stack and forwarded result selection.',
-           r'fpu\|(?:short_head~0_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I38|'
-           r'Mux_0~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I(?:22|74)|'
-           r'Mux_1~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I(?:20|37))_dff'),
+       'match': {0: GUEST + re.escape(node)}}
+      for name, node, reason in (
+          ('acknowledged', 'link|done', 'The cache acknowledgement follows the second answer synchronizer.'),
+          ('bar-status', 'processor|bar_read~DUPLICATE', 'The status request selects the CPU result of the link.'),
+          ('store-dispatch', 'processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2',
+           'The decoded destination flag steers memory operations.'),
+          ('rounded-valid', 'processor|fpu|rounding|valid[2]', 'Stage two marks the final x87 rounding result.'),
       )),
     *({'rule': 'TMC-20602', 'name': 'guest-slow-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
        'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
@@ -249,20 +198,6 @@ BASES = (
                    'Both the launch and the receiving registers remain timed on cpu_clk.'),
      'match': {0: GUEST + re.escape('stage.START')}},
     *(b for b in pilot.BASES if b['name'] != 'held-status-snapshot'),
-    advisory('TMC-20602', 'guest-gpr-distribution', 0, GUEST + GPR + COPY,
-             'Checkpoint words 4..11 load the eight integer registers on cpu_clk. Their '
-             'values feed operand and address selection on that same clock. All paths stay timed.'),
-    advisory('TMC-20602', 'guest-issue-distribution', 0, GUEST + ISSUE + COPY,
-             'The valid, opcode, memory and repeat fields and ISSUE/EXECUTE state bits '
-             'control instruction dispatch and retirement. Every consumer is on cpu_clk.'),
-    advisory('TMC-20602', 'guest-datapath-placement', 0, GUEST + DATAPATH,
-             'Retimed operand, write mask, adder and synthesized input mux registers in the CPU datapath. '
-             'The fitter spreads their loads across the register file and execution units. '
-             'The placement cells are internal to the CPU and remain timed on cpu_clk.'),
-    advisory('TMC-20602', 'guest-x87-result-distribution', 0, GUEST + FP_RESULT,
-             'The physical destination indices and final short-pipeline valid bit select '
-             'the register file write and forward the result to dependent x87 operands. '
-             'Both pipelines and every consumer run on cpu_clk and remain timed.'),
     *({'rule': 'CDC-50008', 'name': 'guest-fifo-' + pointer, 'count': 1, 'sdc': FIFO_SDC,
        'qualifier': ('Registered 11-bit Gray pointers advance by at most one entry per source '
                      'clock. Each bit crosses two destination flops. Flight and skew are bounded '

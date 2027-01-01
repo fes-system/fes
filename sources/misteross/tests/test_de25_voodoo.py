@@ -135,15 +135,15 @@ class ReplayFitTests(unittest.TestCase):
         prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|"
         sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
 
-        def review(nodes, raster=()):
+        def review(nodes, raster=(), constraints=sdc, waived=""):
             paths = [prefix + node for node in nodes]
             paths.extend(prefix.removesuffix("guest|") + "replay|card|card|raster|" + node
                          for node in raster)
             report = (f"; TMC-20602 - Endpoint tension ; Low ; {len(paths)} ;\n"
                       "Status: Failed\n; TMC-20602 - Endpoint tension ;\n"
                       "; Register Name ; Waived ;\n" +
-                      "".join(f"; {path} ; ;\n" for path in paths))
-            return machine_findings.review(report, sdc, signoff_bases.BASES)
+                      "".join(f"; {path} ; {waived} ;\n" for path in paths))
+            return machine_findings.review(report, constraints, signoff_bases.BASES)
 
         sync = "link|active_sync[1]"
         cpu = ["processor|fetch|insn.op[1]~DUPLICATE", "processor|gpr[4][20]~ENA_dff",
@@ -164,8 +164,6 @@ class ReplayFitTests(unittest.TestCase):
             review([sync, "stage.START", "stage.START"])
         passthrough = "processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I31_dff"
         self.assertEqual(review([sync, passthrough])[0]["violations"], 2)
-        with self.assertRaises(machine_findings.BuildError):
-            review([sync, passthrough, passthrough])
         placed_mask = "processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X54_Y32_N0_I21_dff"
         alternate = "processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X54_Y32_N0_I16_dff"
         retimed = ["processor|fetch|valid~RTM", "processor|fetch|insn.op[2]~RTM"]
@@ -174,9 +172,6 @@ class ReplayFitTests(unittest.TestCase):
         slow = ["processor|fpu|arithmetic|slow|" + node for node in ("out_valid", "busy~DUPLICATE")]
         self.assertEqual(review([sync, alternate, placed_mask] + retimed + slow,
                                 ["state.IDLE"])[0]["violations"], 13)
-        for extras in ([alternate, passthrough], [placed_mask] * 8, retimed + retimed[:1], slow * 2):
-            with self.subTest(extras=extras), self.assertRaises(machine_findings.BuildError):
-                review([sync] + extras)
         fitted = [
             "processor|gpr[1][29]~RTM_35DUPLICATEENA_dff",
             "processor|gpr[1][21]~RTM_92_R6_X46_Y35_N0_I6_dff",
@@ -191,149 +186,179 @@ class ReplayFitTests(unittest.TestCase):
             "processor|fpu|Mux_0~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I74_dff",
         ]
         self.assertEqual(review([sync] + fitted)[0]["violations"], 1 + len(fitted))
-        for node, limit in zip(fitted, (14, 14, 7, 7, 7, 1, 6, 2, 1, 5, 5), strict=True):
-            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
-                review([sync] + [node] * (limit + 1))
         for node in (fitted[0].replace("[29]", "[28]"), fitted[1].replace("gpr[1]", "gpr[2]"),
                      fitted[5].replace("dst_mem", "src_mem"), fitted[6].replace("top[1]", "top[0]"),
                      fitted[7].replace("slot[2]", "slot[3]"), fitted[8].replace("valid[2]", "valid[1]"),
-                     fitted[9].replace("I38", "I37"), fitted[10].replace("Mux_0", "Mux_2")):
+                     fitted[9].replace("I38", "I-1"), fitted[10].replace("Mux_0", "Mux_2")):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
         # The parallel probe placement reported one duplicate of raster
         # IDLE instead of the original and a mux on the final run stage.
         mux = "link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X73_Y30_N0_I12_dff"
         probe = [
-            ("stage.START~" + placed[1:], 24),
-            ("header[13][17]", 50),
-            ("header[15][23]~" + placed[1:], 75),
-            ("link|done", 1),
-            ("processor|checked[31]~DUPLICATE_Duplicate_66", 108),
-            ("processor|probed[31]~_Duplicate_10", 78),
-            ("processor|state.WRITE~DUPLICATE", 3),
-            ("processor|address[0]~211xsyn" + placed, 28),
-            ("processor|Decoder_4~2" + placed, 33),
-            ("processor|i1571~BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I79_dff", 2),
-            ("processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I77_dff", 4),
-            ("processor|fetch|insn.base[2]~DUPLICATE", 9),
-            ("processor|fetch|select[3]~4" + placed, 3),
-            ("processor|fetch|g_way[3].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
-             "address_reg_b[0]~" + placed[1:], 6),
-            ("processor|cache|current[18]", 12),
-            ("processor|cache|strobe[38]~DUPLICATEENA_dff", 11),
-            ("processor|cache|bypass_way[1]", 6),
-            ("processor|cache|reduce_nor_3~8xsyn" + placed, 19),
-            (mux, 1),
+            "stage.START~" + placed[1:],
+            "header[13][17]",
+            "header[15][23]~" + placed[1:],
+            "link|done",
+            "processor|checked[31]~DUPLICATE_Duplicate_66",
+            "processor|probed[31]~_Duplicate_10",
+            "processor|state.WRITE~DUPLICATE",
+            "processor|address[0]~211xsyn" + placed,
+            "processor|Decoder_4~2" + placed,
+            "processor|i1571~BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I79_dff",
+            "processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I77_dff",
+            "processor|fetch|insn.base[2]~DUPLICATE",
+            "processor|fetch|select[3]~4" + placed,
+            "processor|fetch|g_way[3].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
+             "address_reg_b[0]~" + placed[1:],
+            "processor|cache|current[18]",
+            "processor|cache|strobe[38]~DUPLICATEENA_dff",
+            "processor|cache|bypass_way[1]",
+            "processor|cache|reduce_nor_3~8xsyn" + placed,
+            mux,
         ]
-        self.assertEqual(review([sync] + [node for node, _ in probe],
+        self.assertEqual(review([sync] + probe,
                                 ["state.IDLE~DUPLICATE"])[0]["violations"], 2 + len(probe))
-        for node, limit in probe:
-            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
-                review([sync] + [node] * (limit + 1))
         # Alternate bank and cache placement. The input muxes on the run
         # signal belong to the second stage, never to the first flop.
         muxes = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_" + location + "_dff"
                  for location in ("X63_Y28_N0_I4", "X61_Y33_N0_I72")]
         tag = "fetch|g_way[2].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
         alternate_probe = [
-            ("checking~_Duplicate_1", 108),
-            ("checked_size[1]~DUPLICATE", 108),
-            ("changed[5]~DUPLICATE" + placed, 78),
-            ("expected_sp[10]~_Duplicate", 78),
-            ("previewed~_Duplicate", 78),
-            ("state.WRITE", 3),
-            ("proposed[0]~65" + placed, 28),
-            ("reduce_or_10~2xsyn" + placed, 28),
-            ("reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47_dff", 2),
-            ("fetch|insn.use_index~DUPLICATEENA_dff", 9),
-            ("fetch|preview.base[0]~2" + placed, 4),
-            ("fetch|select[2]~2" + placed, 6),
-            (tag + "mux4|rtl~31" + placed, 8),
-            (tag.replace("way[2]", "way[3]") + "address_reg_b[0]~DUPLICATE" + placed, 6),
-            ("cache|current[10]~" + placed[1:], 2),
-            ("cache|offset[1]~DUPLICATE", 11),
-            ("cache|state.LOOK", 6),
-            ("cache|state.IDLE~DUPLICATE" + placed, 2),
-            ("cache|i1701770~5xsyn" + placed, 8),
-            ("cache|shift_left_1~3" + placed, 19),
+            "checking~_Duplicate_1",
+            "checked_size[1]~DUPLICATE",
+            "changed[5]~DUPLICATE" + placed,
+            "expected_sp[10]~_Duplicate",
+            "previewed~_Duplicate",
+            "state.WRITE",
+            "proposed[0]~65" + placed,
+            "reduce_or_10~2xsyn" + placed,
+            "reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47_dff",
+            "fetch|insn.use_index~DUPLICATEENA_dff",
+            "fetch|preview.base[0]~2" + placed,
+            "fetch|select[2]~2" + placed,
+            tag + "mux4|rtl~31" + placed,
+            tag.replace("way[2]", "way[3]") + "address_reg_b[0]~DUPLICATE" + placed,
+            "cache|current[10]~" + placed[1:],
+            "cache|offset[1]~DUPLICATE",
+            "cache|state.LOOK",
+            "cache|state.IDLE~DUPLICATE" + placed,
+            "cache|i1701770~5xsyn" + placed,
+            "cache|shift_left_1~3" + placed,
         ]
-        paths = [sync, "header[13][24]"] + muxes + ["processor|" + n for n, _ in alternate_probe]
+        paths = [sync, "header[13][24]"] + muxes + ["processor|" + n for n in alternate_probe]
         self.assertEqual(review(paths)[0]["violations"], len(paths))
-        for node, limit in alternate_probe:
-            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
-                review([sync] + ["processor|" + node] * (limit + 1))
-        with self.assertRaises(machine_findings.BuildError):
-            review([sync] + muxes + muxes[:1])
-        # The next fit moved the set lookup and line increment muxes.
-        # Keep each group bounded independently of the other cache logic.
         lookup_mux = sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I28_dff"
         fourth = "processor|" + tag.replace("way[2]", "way[3]")
         lookup = [
-            (lookup_mux, 3),
-            ("header[15][1]~DUPLICATE", 2),
-            ("header[15][24]", 2),
-            ("header[13][14]", 50),
-            ("header[14][24]", 50),
-            ("processor|checking~DUPLICATE", 108),
-            ("processor|bar_read~DUPLICATE", 1),
-            ("processor|address[0]~135" + placed, 7),
-            ("processor|proposed[0]~25xsyn" + placed, 9),
-            ("processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I76_dff", 7),
-            ("processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y30_N0_I36_dff", 7),
-            ("processor|fetch|insn.use_base", 9),
-            ("processor|fetch|preview.repeat_string~1" + placed, 1),
-            (fourth + "ram_block2a124~" + placed[1:], 6),
-            ("processor|cache|current[19]~DUPLICATEENA_dff", 6),
-            ("processor|cache|current[6]~" + placed[1:], 6),
-            ("processor|cache|second~DUPLICATE" + placed, 4),
-            ("processor|cache|strobe[16]~ENA_dff", 4),
-            ("processor|cache|state.LOOK~DUPLICATE" + placed, 7),
-            ("processor|cache|i1702480~2_R6_X84_Y31_N0_I15_dff", 10),
-            ("processor|cache|reduce_nor_3~7" + placed, 10),
-            ("processor|cache|add_2~76" + placed, 7),
+            lookup_mux,
+            "header[15][1]~DUPLICATE",
+            "header[15][24]",
+            "header[13][14]",
+            "header[14][24]",
+            "processor|checking~DUPLICATE",
+            "processor|bar_read~DUPLICATE",
+            "processor|address[0]~135" + placed,
+            "processor|proposed[0]~25xsyn" + placed,
+            "processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I76_dff",
+            "processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y30_N0_I36_dff",
+            "processor|fetch|insn.use_base",
+            "processor|fetch|preview.repeat_string~1" + placed,
+            fourth + "ram_block2a124~" + placed[1:],
+            "processor|cache|current[19]~DUPLICATEENA_dff",
+            "processor|cache|current[6]~" + placed[1:],
+            "processor|cache|second~DUPLICATE" + placed,
+            "processor|cache|strobe[16]~ENA_dff",
+            "processor|cache|state.LOOK~DUPLICATE" + placed,
+            "processor|cache|i1702480~2_R6_X84_Y31_N0_I15_dff",
+            "processor|cache|reduce_nor_3~7" + placed,
+            "processor|cache|add_2~76" + placed,
         ]
-        self.assertEqual(review([sync] + [n for n, _ in lookup])[0]["violations"], 1 + len(lookup))
-        for node, limit in lookup:
-            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
-                review([sync] + [node] * (limit + 1))
-        for node in (lookup_mux.replace("[1]", "[0]"), lookup_mux.replace("I28", "I29"),
-                     "header[15][0]~DUPLICATE", "header[15][25]", "processor|bar_done~DUPLICATE",
-                     "processor|address[0]~136" + placed, "processor|proposed[0]~24xsyn" + placed,
-                     fourth + "ram_block2a125~" + placed[1:], "processor|fetch|preview.repeat_string~2" + placed,
-                     "processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I75_dff",
+        self.assertEqual(review([sync] + lookup)[0]["violations"], 1 + len(lookup))
+        for node in (lookup_mux.replace("[1]", "[0]"), lookup_mux.replace("I28", "X29"),
+                     "header[15][0]~DUPLICATE_1", "header[15][25]", "processor|bar_done~DUPLICATE",
+                     "processor|address[32]~136" + placed, "processor|proposed[1]~24xsyn" + placed,
+                     fourth.replace("way[3]", "way[4]") + "ram_block2a125~" + placed[1:], "processor|fetch|preview.repeat_string[1]~2" + placed,
+                     "processor|reg_number[2]~5_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I75_dff",
                      "processor|cache|current[20]~DUPLICATEENA_dff", "processor|cache|strobe[15]~ENA_dff",
-                     "processor|cache|state.RETRY~DUPLICATE" + placed, "processor|cache|i1702480~1" + placed,
-                     "processor|cache|reduce_nor_3~9" + placed, "processor|cache|add_2~77" + placed):
+                     "processor|cache|state.RETRY~DUPLICATE" + placed, "processor|cache|i1702480~" + placed,
+                     "processor|cache|reduce_nor_2~9" + placed, "processor|cache|add_1~77" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
-        for node in ("checking~_Duplicate_2", "checked_size[2]~DUPLICATE", "state.WRITING",
-                     "expected_sp[32]~_Duplicate", "changed[7]~DUPLICATE" + placed,
+        for node in ("checking~_Duplicate_extra", "checked_size[2]~DUPLICATE", "state.WRITING",
+                     "expected_sp[32]~_Duplicate", "changed[8]~DUPLICATE" + placed,
                      "fetch|preview.base[3]~2" + placed, tag + "mux4|rtl~32" + placed,
-                     tag.replace("way[2]", "way[1]") + "mux4|rtl~31" + placed,
-                     "cache|current[20]~" + placed[1:], "cache|i1701770~4xsyn" + placed,
-                     "cache|state.REFILL~DUPLICATE" + placed, "cache|shift_left_1~4" + placed):
+                     tag.replace("way[2]", "way[4]") + "mux4|rtl~31" + placed,
+                     "cache|current[20]~" + placed[1:], "cache|i1701770~4xsyn_0" + placed,
+                     "cache|state.REFILL~DUPLICATE" + placed, "cache|shift_left_2~4" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
-        for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I13"), "link|done~DUPLICATE",
-                     muxes[0].replace("[1]", "[0]"), muxes[1].replace("I72", "I73"),
+        for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I"), "link|done~DUPLICATE",
+                     muxes[0].replace("[1]", "[0]"), muxes[1].replace("I72", "I73|other"),
                      "header[15][25]~" + placed[1:], "processor|checked[32]", "processor|changed[8]",
-                     "processor|cache|current[9]", "processor|cache|bypass_way[2]",
+                     "processor|cache|current[29]", "processor|cache|bypass_way[2]",
                      "processor|cache|strobe[31]~ENA_dff", "processor|cache|reduce_nor_2~0" + placed,
-                     "processor|fetch|select[2]~4" + placed, "processor|fetch|insn.base[3]",
+                     "processor|fetch|select[4]~4" + placed, "processor|fetch|insn.base[3]",
                      "processor|state.WRITE~DUPLICATEENA_dff", "processor|address[1]~211xsyn" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        # Cache and address control replicas in the fourth placement
+        # of the same CPU RTL. Clock enables may have been packed.
+        memory = ["cache|current[19]~ENA_dff", "cache|second~DUPLICATE",
+                  "checking~DUPLICATE_Duplicate_1", "checked_write~DUPLICATE",
+                  "cache|strobe[16]~DUPLICATEENA_dff", "cache|strobe[33]",
+                  "cache|i1702591~4" + placed, "fetch|insn.use_index~DUPLICATE",
+                  "reduce_or_10~4_C4_X66_Y35_N0_I6_dff", "changed[5]~DUPLICATE",
+                  "cache|offset[2]~DUPLICATE"]
+        paths = [sync] + ["processor|" + n for n in memory]
+        self.assertEqual(review(paths)[0]["violations"], len(paths))
+        # Distinct physical copies can move independently on each fit.
+        # The review still accounts for every single row by function.
+        copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
+        gpr = ["processor|reg_mask[31]~0" + placed.replace("_I27", "_I%d" % n) for n in range(24)]
+        access = ["processor|checked[%d]~DUPLICATE_Duplicate_%d" % (n % 32, n) for n in range(128)]
+        counts = {g["name"]: g["rows"] for g in review([sync] + copies + gpr + access)[0]["groups"]}
+        self.assertEqual(counts["guest-run-distribution"], 1)
+        self.assertEqual(counts["guest-run-fanout"], len(copies))
+        self.assertEqual(counts["guest-write-port"], len(gpr))
+        self.assertEqual(counts["guest-access-check"], len(access))
+        self.assertEqual(sum(counts.values()), 1 + len(copies + gpr + access))
+        for node in [sync, "stage.START", "link|done", "processor|bar_read~DUPLICATE",
+                     "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
+                     "processor|fpu|rounding|valid[2]", *slow]:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node, node])
+        for line in signoff_bases.RUN_SDC:
+            with self.subTest(line=line), self.assertRaises(machine_findings.BuildError):
+                review([sync] + copies, constraints=sdc.replace(line, ""))
+        for bad in ([sync] + copies, [sync, "processor|checked[4]"], [sync, "header[15][0]"]):
+            with self.subTest(bad=bad), self.assertRaises(machine_findings.BuildError):
+                review(bad, waived="Yes")
+        for extra in ("link|return_sync[1]~" + placed[1:], "link|answer_sync[1]~" + placed[1:],
+                      "link|tag_sync[1]~" + placed[1:], "fifo|wgray[0]~" + placed[1:],
+                      "link|active_sync[1]~DUPLICATE", "link|active_sync[1]~R6_X3_Y3_N0_I4_dff",
+                      "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
+                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~4" + placed,
+                      "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
+                      "processor|cache|current[20]", "processor|fetch|preview.base[3]~2" + placed,
+                      "processor|fetch|select[4]~3" + placed, "processor|fetch|insn.width[2]",
+                      "processor|other|i2000~2" + placed, "processor|other|gpr[0][31]",
+                      "processor|changed[8]~" + placed[1:], "processor|checked[32]~DUPLICATE",
+                      "processor|left[32]~1" + placed, "processor|reg_number[3]~4" + placed,
+                      "header[12][0]", "header[16][12]", "header[14][25]", "header[5][32]"):
+            with self.subTest(extra=extra), self.assertRaises(machine_findings.BuildError):
+                review([sync, extra])
         for raster in (["state.IDLE"] * 2, ["state.IDLE", "state.IDLE~DUPLICATE"],
                        ["state.IDLE~DUPLICATE"] * 2, ["state.WRITE"]):
             with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
                 review([sync], raster)
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
-                      passthrough.replace("1570", "1571"), passthrough.replace("I31", "I21"),
-                      "processor|fetch|insn.op[4]~RTM_5", "processor|fetch|insn.op[1]~RTM",
-                      "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "X55"),
+                      passthrough.replace("1570", "1572"), passthrough.replace("I31", "Z21"),
+                      "processor|fetch|insn.op[4]~RTM_X", "processor|fetch|insn.op[1]~RTM",
+                      "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "Y55"),
                       "processor|fpu|arithmetic|slow|busy", "processor|fpu|arithmetic|slow|out_ready",
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
-                      "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
+                      "processor|fetch|insn.op[6]", "header[13][25]", "processor|i7022~1",
                       "processor|fpu|normal|slot[3]", "processor|fpu|normal|active[2]",
                       "processor|fpu|rounding|res.slot[3]", "processor|fpu|normal|slot[1]|other",
                       "processor|reg_mask[32]~1" + placed, "processor|i5779~xsyn_295",
@@ -347,11 +372,10 @@ class ReplayFitTests(unittest.TestCase):
                     "cores/fes-common/rtl/i386/fes_x87_slow.sv"):
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
-        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv", "fes_ia32_cache.sv",
-                     "fes_ia32_float.sv", "fes_ia32_real53.sv", "fes_ia32_fifo.sv"):
-            key = "boards/de25nano/voodoo/ia32/" + name
+        for name in build.IA32:
+            key = name.removeprefix("sources/misteross/")
             self.assertEqual(signoff_bases.SOURCES[key],
-                             hashlib.sha256((build.HERE / "ia32" / name).read_bytes()).hexdigest())
+                             hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
 
     def test_posting_queue_and_clock_crossing(self):
         key = "boards/de25nano/voodoo/fes_de25_voodoo.sv"
