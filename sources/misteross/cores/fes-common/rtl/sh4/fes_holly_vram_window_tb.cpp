@@ -226,6 +226,7 @@ int main(int argc, char **argv) {
         rig.tick();
         if (rig.dut.pvr_row_retire) retired = true;
     }
+    rig.tick(); // clock the retire edge before dropping framebuffer_write
     rig.dut.pvr_mem_valid = 0;
     rig.dut.framebuffer_write = 0;
     rig.dut.pvr_mem_write = 0;
