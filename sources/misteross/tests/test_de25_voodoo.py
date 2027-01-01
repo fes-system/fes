@@ -811,6 +811,19 @@ class ReplayFitTests(unittest.TestCase):
                      rounded + "R6_X33_Y44_N0_I2"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # The expanded literal is wider than the 24-bit packed field.
+        enables = [f"processor|fetch|insn.literal[{bit}]~{copy}ENA_dff"
+                   for bit in range(32) for copy in ("", "DUPLICATE")]
+        checks = ["processor|over_end~4" + placed, "processor|read_status~" + placed[1:]]
+        counts = {g["name"]: g["rows"] for g in review([sync] + checks + enables)[0]["groups"]}
+        self.assertEqual(counts["guest-memory-limit"], 1)
+        self.assertEqual(counts["guest-status-select"], 1)
+        self.assertEqual(counts["guest-bank-literal"], 64)
+        for node in ("fetch|insn.literal[32]~ENA_dff", "fetch|insn.literal[23]~ACLR_dff",
+                     "fetch|selected.data[23]~ENA_dff", "read_status~_Duplicate" + placed,
+                     "read_status~BLOCK_INPUT_MUX_PASSTHROUGH", "over_end~0" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

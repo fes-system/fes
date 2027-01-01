@@ -186,7 +186,9 @@ PROCESSOR_SPREAD = (
     # 101388 for the R4, R6 and input mux copies of reduce_or_11.
     # a8c647172 places over_end~2 alongside ~1 and ~5 and gives
     # bad_memory~16 the same 6967 endpoints centred at (46, 35).
-    ('memory-limit', r'(?:over_end~[1235]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
+    # In 6dac6a0e2 the fourth mux and checked[18], [20] and [25]
+    # have 6087 endpoints and total distance 113383.
+    ('memory-limit', r'(?:over_end~[1-5]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
      'The last eight bytes of guest RAM and the high address bits qualify the checked access.'),
     # 0d45d4e3e reports 6846 endpoints centred at (46, 36) for
     # LessThan_1 and bad_memory. Both timer muxes below share 6863
@@ -195,7 +197,7 @@ PROCESSOR_SPREAD = (
      'Address range and overlap comparisons reject out-of-range loads and protected writes.'),
     ('timer-check', r'(?:reduce_nor_24~|Mux_379~0_)' + MUX,
      'The timer address comparison selects the polled load and protects the tick word from stores.'),
-    ('status-select', r'read_status~DUPLICATE_' + MUX,
+    ('status-select', r'read_status~(?:DUPLICATE_)?' + MUX,
      'The CPU status request selects the registered result following the write-back drain.'),
     ('return-data', r'(?:loaded' + WORD_BIT + r'(?:' + COPY + r'|' + REPLICA + r'|' + RETIMED_INPUT +
      r')|result\[0\]~16_C4' + LOCATION + r')',
@@ -243,8 +245,11 @@ PROCESSOR_SPREAD = (
     # signed displacement and the low half as a separate literal.
     ('bank-operand', r'fetch\|selected\.(?:data' + PACKED_BIT + r'|format\[[01]\])~' + SYNTH_COPY + r'_' + MUX,
      'The selected data and format determine how expand_op reconstructs the operand pair.'),
-    ('bank-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~(?:DUPLICATE)?SCLR_dff)',
-     'The expanded low literal bits drive immediate operands.'),
+    # The enable is on the expanded 32-bit operand. Format 0 sign
+    # extends bit 23 and format 3 restores all eight extension bits.
+    ('bank-literal', r'fetch\|insn\.literal(?:' + WORD_BIT + r'~(?:DUPLICATE)?ENA_dff|'
+     r'\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~(?:DUPLICATE)?SCLR_dff))',
+     'The immediate operand enables and low literal bits drive the decoded instruction.'),
     ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED +
      r'(?:(?:ENA|SCLR)_dff)?|~RTMUX_' + PLACED + r')',
      'Retimed low literal bits, their enables, synchronous clears and input muxes distribute the immediate.'),
