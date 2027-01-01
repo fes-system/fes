@@ -251,7 +251,7 @@ func TestOnlyALargeFolderGetsBuffersAndANote(t *testing.T) {
 		if got := int(binary.BigEndian.Uint32(image[blockSize+128+4*11:])); got != want {
 			t.Errorf("%d files: %d buffers, want %d", files, got, want)
 		}
-		if note := strings.Contains((&Game{files: list}).startup(), "Echo"); note != (files > largeFolder) {
+		if note := strings.Contains((&Game{files: list}).startup(false), "Echo"); note != (files > largeFolder) {
 			t.Errorf("%d files: note %v", files, note)
 		}
 	}
