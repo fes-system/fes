@@ -97,6 +97,30 @@ func TestWorkerDirectFrames(t *testing.T) {
 			captured()
 			direct(64)
 
+			// The core has begun the next picture: the last one is still readable.
+			b.capTrailers[seq%3][trailerSeqWord].Store(0)
+			b.frames[16]++
+			raw, err := w.CaptureFrame(context.Background(), "raw")
+			if v := b.frames[16] - 1; err != nil || raw.Sequence != seq || [3]byte(raw.RGB24) != [3]byte{byte(v >> 16), byte(v >> 8), byte(v)} {
+				t.Fatalf("raw frame during a change: sequence %d, want %d: %v", raw.Sequence, seq, err)
+			}
+			direct(0)
+
+			// With the menu over it, raw is still the core's picture.
+			menu := make([]uint32, OutWidth*OutHeight)
+			menu[0] = 0xFFCC3344
+			mp := unsafe.Pointer(&menu[0])
+			smp.RegisterCpuHdmiHostBuffer(mp, uintptr(len(menu))*4)
+			defer smp.UnregisterCpuHdmiHostBuffer(mp)
+			w.SetOverlay(&OverlayView{Pixels: uintptr(mp), StrideWords: OutWidth, LeftNonEmpty: true})
+			for source, v := range map[string]uint32{"raw": b.frames[0], "display": menu[0]} {
+				waitUntil(t, 5*time.Second, func() bool {
+					f, err := w.CaptureFrame(context.Background(), source)
+					return err == nil && [3]byte(f.RGB24) == [3]byte{byte(v >> 16), byte(v >> 8), byte(v)}
+				}, source+" under the menu")
+			}
+			w.SetOverlay(nil)
+
 			presented := w.Status().FramesPresented
 			for _, bad := range [][3]uint32{{0, 5120, dims}, {DirectWindowOffset + 4, 5120, dims}, {DirectWindowOffset, 5056, dims},
 				{DirectWindowOffset, 5124, dims}, {0x10000000 - 5120*719, 5120, dims}, {DirectWindowOffset, 0xFFFFFFC0, dims},
@@ -145,5 +169,26 @@ func TestDirectFrameOverlay(t *testing.T) {
 		if got != want {
 			t.Fatalf("pixel %d = %08x, want %08x", i, got, want)
 		}
+	}
+}
+
+func TestRacedDirectCapture(t *testing.T) {
+	b := &racingBackend{fakeWorkerBackend: newFakeWorkerBackend(t), seqReads: 1}
+	src := make([]uint32, OutWidth*OutHeight)
+	src[0], src[len(src)-1] = 0xFF112233, 0xFF445566
+	p := unsafe.Pointer(&src[0])
+	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(src))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	b.capTrailers[0][trailerSeqWord].Store(1)
+	b.capTrailers[0][trailerMagicWord].Store(CaptureMagicDirect)
+	s := NewScaler(nil)
+	defer s.Close()
+	frame := capturedFrame{sequence: 1, format: FormatDirect, pixels: uintptr(p), strideWords: OutWidth}
+	if _, ok := captureDirectFrameRGB24(b, s, frame); ok {
+		t.Fatal("a raced frame was taken")
+	}
+	got, ok := captureDirectFrameRGB24(b, s, frame)
+	if !ok || string(got.RGB24[:3]) != "\x11\x22\x33" || string(got.RGB24[len(got.RGB24)-3:]) != "\x44\x55\x66" {
+		t.Fatalf("the retry failed (ok=%v)", ok)
 	}
 }
