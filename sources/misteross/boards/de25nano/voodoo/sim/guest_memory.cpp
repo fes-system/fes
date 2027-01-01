@@ -158,9 +158,12 @@ void queue_test() {
         if (count) {
             d.app_ready=1;
             send(5ull<<54);
-            for (unsigned i=0; i<=count; ++i) send(uint64_t(0x128)<<32);
-            tick();
-            tick();
+            for (unsigned i=0; i<=count; ++i) {
+                send(uint64_t(0x128)<<32);
+                // A cold queue has one swap credit. Let it return.
+                tick();
+                tick();
+            }
             d.app_ready=0;
         }
         for (unsigned i=0; i<64; ++i) send(uint64_t(0x104)<<32);
@@ -171,19 +174,67 @@ void queue_test() {
         }
         restart();
     }
-    // Eight tiny frames, then wait for a credit, without using DDR.
-    for (unsigned i=0; i<8; i++) send((uint64_t(0x128)<<32)|i);
-    for (unsigned i=0; i<20; i++) {
+    constexpr unsigned ceiling = 6, decay = 2;
+    auto submit = [](unsigned hint) {
+        d.app_ready = 1;
+        uint64_t marker = (hint==2 ? 5ull : 4ull)<<54 | uint64_t(hint)<<52;
+        for (unsigned i=0; i<12; ++i) send(marker|i);
+        send(uint64_t(0x128)<<32);
         tick();
-        check(!d.posted_ready && !d.win_read && !d.win_write, "unbounded swap queue");
-    }
-    d.app_ready = 1;
-    for (unsigned i=0; i<8; i++) {
-        check(d.app_valid && d.app_word==((uint64_t(0x128)<<32)|i), "lost local swap");
         tick();
+        d.app_ready = 0;
+    };
+    auto capacity = [](unsigned depth) {
+        for (unsigned i=0; i<depth; i++) send((uint64_t(0x128)<<32)|i);
+        for (unsigned i=0; i<20; i++) {
+            tick();
+            check(!d.posted_ready && !d.win_read && !d.win_write, "wrong swap credit count");
+        }
+        d.app_ready = 1;
+        for (unsigned i=0; i<depth; i++) {
+            check(d.app_valid && d.app_word==((uint64_t(0x128)<<32)|i), "lost local swap");
+            tick();
+        }
+        check(!d.app_valid && d.posted_ready, "swap credits lost");
+        d.app_ready = 0;
+    };
+    capacity(1);
+    for (unsigned i=1; i+1<ceiling; ++i) submit(2);
+    capacity(ceiling-1);
+    submit(2);
+    submit(2);
+    capacity(ceiling);
+    for (unsigned i=1; i<decay; ++i) submit(1);
+    submit(0);
+    for (unsigned i=1; i<decay; ++i) submit(1);
+    capacity(ceiling);
+    for (unsigned i=0; i<decay; ++i) submit(1);
+    capacity(ceiling-1);
+    for (unsigned i=0; i<decay*ceiling; ++i) submit(1);
+    capacity(1);
+    for (unsigned i=1; i<ceiling; ++i) submit(2);
+    // Drop a credit on the final queued packet. Previously accepted
+    // packets remain intact even with more pending swaps than credits.
+    for (unsigned i=0; i<ceiling-1; ++i) send(uint64_t(0x128)<<32);
+    for (unsigned i=0; i<decay; ++i) {
+        if (i) {
+            d.app_ready=1;
+            tick();
+            d.app_ready=0;
+        }
+        send((4ull<<54)|(1ull<<52));
+        send(uint64_t(0x128)<<32);
     }
-    check(!d.app_valid && d.posted_ready, "swap credits lost");
+    d.app_ready=1;
+    tick();
+    check(!d.posted_ready, "premature credit after a decrease");
+    tick();
+    check(d.posted_ready, "missing credit after a decrease");
+    for (unsigned i=0; i<ceiling+decay; ++i) tick();
+    check(!d.app_valid, "held record after a decrease");
     restart();
+    capacity(1);
+    for (unsigned i=1; i<ceiling; ++i) submit(2);
 
     // Back up across the entire 2 MiB aperture, resume from an odd
     // column and wrap both pointers. Only the synthesised controller

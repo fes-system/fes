@@ -266,7 +266,7 @@ class ReplayFitTests(unittest.TestCase):
             "header[13][14]",
             "header[14][24]",
             "processor|checking~DUPLICATE",
-            "processor|bar_read~DUPLICATE",
+            "processor|read_status~DUPLICATE",
             "processor|address[0]~135" + placed,
             "processor|proposed[0]~25xsyn" + placed,
             "processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I76_dff",
@@ -322,7 +322,7 @@ class ReplayFitTests(unittest.TestCase):
         paths = [sync] + ["processor|" + n for n in memory]
         self.assertEqual(review(paths)[0]["violations"], len(paths))
         # Both the status request itself and a copy can be reported.
-        request = "processor|bar_read"
+        request = "processor|read_status"
         byte24 = "processor|cache|strobe[24]~DUPLICATEENA_dff"
         counts = {g["name"]: g["rows"] for g in
                   review([sync, request, request + "~DUPLICATE", byte24])[0]["groups"]}
@@ -370,7 +370,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-write-port"], len(gpr))
         self.assertEqual(counts["guest-access-check"], len(access))
         self.assertEqual(sum(counts.values()), 1 + len(copies + gpr + access))
-        for node in [sync, "stage.START", "link|done", request, byte24, adder, device, "processor|bar_read~DUPLICATE",
+        for node in [sync, "stage.START", "link|done", request, byte24, adder, device, "processor|read_status~DUPLICATE",
                      "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
                      "processor|fpu|rounding|valid[2]", *slow]:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
@@ -387,7 +387,7 @@ class ReplayFitTests(unittest.TestCase):
                       "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
                       "processor|checked_write~_Duplicate", "processor|reduce_or_11~4" + placed,
                       "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
-                      "processor|bar_read~ENA_dff", "link|bar_read", "processor|cache|strobe[24]",
+                      "processor|bar_read", "processor|read_status~ENA_dff", "link|read_status", "processor|cache|strobe[24]",
                       "processor|cache|strobe[23]~DUPLICATEENA_dff",
                       "processor|cache|current[20]", "processor|fetch|preview.base[3]~2" + placed,
                       "processor|fetch|select[4]~3" + placed, "processor|fetch|insn.width[2]",
@@ -455,7 +455,11 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(params["posting_fifo_words"], 1024)
         self.assertEqual(params["posting_ring_offset"], params["guest_memory_offset"] + params["guest_memory_bytes"])
         self.assertEqual(params["posting_ring_bytes"], 2 << 20)
-        self.assertEqual(params["posting_ring_swaps"], 8)
+        self.assertEqual(params["posting_ring_swaps"], 6)
+        self.assertEqual(params["posting_ring_start_swaps"], 1)
+        self.assertEqual(params["posting_ring_light_cycles"], 18 << 16)
+        self.assertEqual(params["posting_ring_heavy_cycles"], 27 << 16)
+        self.assertEqual(params["posting_ring_light_draws"], 2)
         self.assertEqual(params["f2sdram_data_width"], 128)
         self.assertEqual(params["machine_clock_hz"], 62666667)
         self.assertEqual(params["machine_clock_hz"], build.FPGA_DDR_HZ)

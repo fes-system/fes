@@ -85,16 +85,23 @@ module fes_ia32_host #(
     // queue when the processor used over five eighths of one refresh.
     // Backpressure on a post cannot by itself trigger more buffering.
     localparam integer BUDGET = (HZ / 60) * 5 / 8;
-    logic [$clog2(BUDGET+1)-1:0] allowance;
-    logic expensive;
+    // A saturating service count excludes backpressure, just like
+    // the measured CPU time minus blocked posts. Latch its class at
+    // acceptance, then carry it on all twelve words of the snapshot.
+    localparam integer SERVICE_BITS = $clog2(HZ/60+1);
+    logic [SERVICE_BITS-1:0] service;
+    wire [4:0] cost = service[SERVICE_BITS-1 -: 5];
+    logic expensive, increase, decrease;
     always_ff @(posedge cpu_clk) begin
         if (stage == START || completed) begin
-            allowance <= $bits(allowance)'(BUDGET);
-            expensive <= completed && allowance == 0;
-        end else if (stage == EXECUTE && (!posted || bar_ready) && allowance != 0)
-            allowance <= allowance - 1'b1;
+            service <= 0;
+            expensive <= completed && service >= SERVICE_BITS'(BUDGET);
+            increase <= cost >= 5'd27;
+            decrease <= cost < 5'd18;
+        end else if (stage == EXECUTE && (!posted || bar_ready) && !(&service))
+            service <= service + 1'b1;
     end
-    wire [56:0] data = packet > 1 ? {2'b10,expensive,21'b0,last,sample[31:0]} :
+    wire [56:0] data = packet > 1 ? {2'b10,expensive,increase,decrease,19'b0,last,sample[31:0]} :
                        packet == 1 ? {1'b0,saved} :
                        send_error ? {2'b11,15'b0,fault == 0 ? 8'd10 : fault,
                                      fault == 0 ? header[1] : pc} :

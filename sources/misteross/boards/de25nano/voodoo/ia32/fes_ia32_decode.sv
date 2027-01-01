@@ -77,7 +77,8 @@ module fes_ia32_decode (
         d.cc = op[3:0];
         d.base = base;
         d.use_base = m && !absolute;
-        d.index = sib[5:3];
+        // Preserve the SIB no-index code even without an SIB byte.
+        d.index = indexed ? sib[5:3] : 3'd4;
         d.use_index = indexed && sib[5:3] != 4;
         d.scale = sib[7:6];
         d.disp = disp;

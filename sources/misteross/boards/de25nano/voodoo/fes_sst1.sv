@@ -206,7 +206,8 @@ module fes_sst1 (
                     (!packed_rgb && level <= 8 && aspect <= 1);
     wire [7:0] load_s = packed_rgb ? addr[8:1] : sequential ? addr[7:0] : {addr[8:3],2'b00};
     wire [7:0] load_t = addr[16:9];
-    wire [21:0] destination = tex.base + ((({14'b0,load_t} << tex.log_width) + {14'b0,load_s}) << packed_rgb);
+    wire [21:0] load_byte = tex.base + ((({14'b0,load_t} << tex.log_width) + {14'b0,load_s}) << packed_rgb);
+    wire [21:0] destination = fes_sst1_pkg::tile(load_byte);
     wire [3:0] load_mask = packed_rgb || tex.log_width >= 2 ? 4'hf :
                            tex.log_width == 1 ? 4'h3 : 4'h1;
     wire bad_load = !(eight_bit || packed_rgb) || !lod_supported || !shape_ok ||

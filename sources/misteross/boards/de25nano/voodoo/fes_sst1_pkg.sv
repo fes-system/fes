@@ -48,4 +48,10 @@ package fes_sst1_pkg;
     function automatic logic [2:0] threshold(input logic [1:0] px, py);
         return {px[0]^py[0],py[0],px[1]^py[1]};
     endfunction
+    // Tile the physical TMU window in groups of four 256-byte rows.
+    // The logical address is computed first, including mip offset,
+    // texel width and wrap. Adjacent aligned dwords remain intact.
+    function automatic logic [21:0] tile(input logic [21:0] a);
+        return {a[21:10],a[7:3],a[9:8],a[2:0]};
+    endfunction
 endpackage

@@ -7,13 +7,13 @@ module fes_ia32_cache (
     input logic [11:0] sweep_index,
     input logic start, write, cancel,
     input logic [24:0] preview,
-    input logic consume, quick_write,
+    input logic consume, quick_write, fp_word,
     input logic [31:0] issue_word,
     output logic preview_hit, real_word,
     input fes_ia32_pkg::width_t width,
     input logic [24:0] address,
     input logic [63:0] wdata,
-    output logic done, missed,
+    output logic done, missed, draining,
     output logic [63:0] rdata,
     output logic [255:0] line,
     output logic request, store,
@@ -23,7 +23,7 @@ module fes_ia32_cache (
     input logic [255:0] reply
 );
     import fes_ia32_pkg::*;
-    typedef enum logic [2:0] {IDLE, LOOK, EVICT, REFILL, RETRY} state_t;
+    typedef enum logic [2:0] {IDLE, LOOK, DRAIN, REFILL, RETRY} state_t;
     state_t state;
     // Two 32 KiB ways. Split the high address into 1 MiB and 32 KiB
     // strides and fold them into separate halves of the set number.
@@ -71,15 +71,25 @@ module fes_ia32_cache (
     // reject a different tag in the set while either way is written.
     wire peek = !sweep && ((state == IDLE && !start) || done);
     assign preview_hit = previewed && match;
-    assign request = state == EVICT || state == REFILL;
-    assign store = state == EVICT;
-    // Tags, data and replacement bit hold until the transaction
-    // completes. Reconstruct the original address on dirty evictions.
+    // Read the requested line first. Hold a dirty victim in one
+    // write-back slot as the refill replaces it. Local hits can
+    // continue while that slot owns the bus. A later miss waits for
+    // the write response, even if it would replace a clean line.
     wire [9:0] set_number = set_of(current);
-    assign block = store ? {tag[victim].tag,set_number ^ fold(tag[victim].tag)} : current;
-    assign payload = lines[victim];
-
+    wire [19:0] evicted = {tag[victim].tag,set_number ^ fold(tag[victim].tag)};
+    logic [19:0] saved_block;
     wire fill = state == REFILL && ack;
+    assign request = store || state == REFILL;
+    assign draining = state == DRAIN;
+    assign block = store ? saved_block : current;
+    always_ff @(posedge clk) begin
+        if (reset) store <= 0;
+        else if (ack) store <= state == REFILL && dirty;
+        if (fill) begin
+            saved_block <= evicted;
+            payload <= lines[victim];
+        end
+    end
     wire update = (hit && writing) || quick_write;
     wire [9:0] ram_index = sweep ? sweep_index[9:0] : set_number;
     wire [31:0] mask = second ? {24'b0,strobe[39:32]} : strobe[31:0];
@@ -95,8 +105,11 @@ module fes_ia32_cache (
     // Separate byte memories waste half a block at this set depth.
     // A quick store is an aligned word at the current issue stage.
     // Its data may have changed since the tag and byte enables were
-    // read. Use the live value in IDLE and the retained one in LOOK.
-    wire [63:0] bytes = state == IDLE ? {2{issue_word}} : rotated;
+    // read. Aligned x87 singles use the same path one cycle later,
+    // with an explicit lookup and a value held through any refill.
+    // Share the store alignment mux across all four 64-bit slices.
+    (* keep *) wire [63:0] bytes;
+    assign bytes = state == IDLE || fp_word ? {2{issue_word}} : rotated;
     wire [255:0] merged;
     for (genvar n=0; n<32; n++) begin : g_byte
         assign merged[8*n +: 8] = mask[n] ? bytes[8*(n%8) +: 8] : line[8*n +: 8];
@@ -157,14 +170,14 @@ module fes_ia32_cache (
                 state <= LOOK;
             end
             LOOK: if (cancel) state <= IDLE;
-                else if (!match) state <= dirty ? EVICT : REFILL;
+                else if (!match) state <= store && !ack ? DRAIN : REFILL;
                 else if (cross_line) begin
                     second <= 1;
                     current <= current + 1'b1;
                     lower <= line[255:192];
                     state <= RETRY;
                 end else state <= IDLE;
-            EVICT: if (ack) state <= REFILL;
+            DRAIN: if (ack) state <= REFILL;
             REFILL: if (ack) state <= RETRY;
             RETRY: state <= LOOK;
             default: state <= IDLE;
@@ -176,9 +189,12 @@ module fes_ia32_cache (
         if (bypass) assert (state == IDLE && previewed && $onehot(bypass_way));
         if (start) assert (state == IDLE && !sweep);
         if (state == LOOK) assert (!(&match_way));
-        if (store) assert (dirty && block != current);
+        if (fill && dirty) assert (evicted != current);
+        if (store) assert (state != REFILL);
+        if (draining) assert (store);
         if (ack) assert (request);
         if (update) assert (|mask);
+        if (update && fp_word) assert (writing && offset[1:0] == 0 && !second && !quick_write);
         if ((done || preview_hit) && offset[1:0] == 0 && !second)
             assert (real_word == (|rdata[30:23] && !(&rdata[30:23])));
     end

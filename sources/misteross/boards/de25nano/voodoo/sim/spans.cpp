@@ -27,6 +27,7 @@ int main() {
         d.negative=i&1;
         d.x0=gen()%300; d.x1=d.x0+1+gen()%(640-d.x0);
         d.y0=gen()%464; d.y1=d.y0+1+gen()%16;
+        if (i%113==0) { d.y0=0; d.y1=480; }
         std::array<int,3> x{}, y{};
         d.vx=d.vy=0;
         for (int k=0;k<3;++k) {
@@ -47,7 +48,7 @@ int main() {
         d.start=1; tick(); d.start=0;
         check(!d.valid);
         if (i%47==0) {
-            tick(); tick();
+            for (unsigned j=0;j<i%12;++j) tick();
             d.reset=1; tick(); d.reset=0;
             for (int n=0;n<9;++n) { tick(); check(!d.valid); }
             continue;
@@ -68,8 +69,11 @@ int main() {
                     else right=std::min(right,bound);
                 }
             }
-            for (int k=0;k<(row==d.y0?6:5);++k) {check(!d.valid);tick();}
+            // Six clocks to the first result. Each successful transfer
+            // exposes the next row immediately, even after a stall.
+            if (row==d.y0) for (int k=0;k<6;++k) {check(!d.valid);tick();}
             unsigned hold=gen()%4;
+            if (i%113==0 && (i&1)) hold=0;
             for (unsigned k=0;k<=hold;++k) {
                 check(d.valid && d.row==row && d.left==left && d.right==right);
                 d.take=k==hold; tick(); d.take=0;
@@ -78,7 +82,7 @@ int main() {
         }
         check(!d.valid);
     }
-    check(rows>130000 && empty>50000 && rows-empty>10000 && stalled>150000);
+    check(rows>195000 && empty>50000 && rows-empty>10000 && stalled>150000);
     std::cout << "PASS span edges " << rows << " rows, " << empty << " empty and "
               << stalled << " stalled cycles\n";
 }

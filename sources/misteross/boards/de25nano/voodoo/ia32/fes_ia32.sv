@@ -52,12 +52,17 @@ module fes_ia32 (
     logic consume, quick_write;
     // Read the architectural store value on issue, after any preceding
     // register update. The earlier probe selects only the destination.
-    wire [31:0] issue_word = u.immediate ? u.literal : gpr[u.rs];
+    logic [63:0] fp_store;
+    logic [31:0] post_data;
+    logic fp_word;
+    wire [31:0] issue_word = fp_word ? fp_store[31:0] : u.immediate ? u.literal : gpr[u.rs];
+    assign bar_data = fp_word ? fp_store[31:0] : post_data;
     logic [31:0] proposed;
     assign condition = branch(u.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
     assign running = state != OFF && state != SWEEP && state != LAUNCH && state != FAIL;
     assign fetched = state == DECODE;
-    assign waiting_bus = request;
+    logic draining, read_status;
+    assign bar_read = read_status && !store;
     for (genvar n=0; n<8; n++) begin : g_debug
         assign debug_regs[32*n +: 32] = gpr[n];
     end
@@ -96,8 +101,8 @@ module fes_ia32 (
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
-        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,.real_word,
-        .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
+        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,.fp_word,.real_word,
+        .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),.draining,
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
 
@@ -135,7 +140,6 @@ module fes_ia32 (
     logic fp_valid, fp_ready, fp_invalid;
 
     logic [15:0] fp_status;
-    logic [63:0] fp_store;
     assign waiting_fp = fp_valid && !fp_ready;
     fes_ia32_float fpu (
         .clk,.reset,.init(start),.initial_status,.initial_control,
@@ -183,18 +187,43 @@ module fes_ia32 (
     logic checking, checked_write;
     logic [31:0] checked;
     width_t checked_size;
-    wire [31:0] past = checked + (32'd1 << checked_size);
+    // Compare each protected boundary with the start of the access.
+    // The width can affect only its final eight bytes. Checking the
+    // short distance avoids a full-width add followed by a compare.
+    wire [3:0] byte_count = 4'd1 << checked_size;
+    function automatic logic inside_access(input logic [25:0] distance_to_start);
+        return distance_to_start[25:3] == 0 &&
+               {1'b0,distance_to_start[2:0]} < byte_count;
+    endfunction
+    wire [25:0] to_code = {1'b0,text_lo} - {1'b0,checked[24:0]};
+    wire [25:0] to_tick = {1'b0,clock_addr} - {1'b0,checked[24:0]};
+    wire hits_code = checked[24:0] < text_hi && (to_code[25] || inside_access(to_code));
+    // Distances -1 through -3 start inside the four-byte timer.
+    wire hits_clock = (&to_tick[25:2] && |to_tick[1:0]) || inside_access(to_tick);
+    wire over_end = &checked[24:3] && {1'b0,checked[2:0]} + byte_count > 4'd8;
     wire device = checking && checked[31:24] == 8'hd0 && (state == LOAD || state == WRITE);
     wire timer = checking && checked == {7'd0,clock_addr} && state == LOAD;
     wire bad_device = device && (checked[1:0] != 0 || (!checked_write && checked[23:0] != 0));
     // Both the address and data are already registered in WRITE.
     // Only a blocked post needs to keep the transaction for another cycle.
     wire post_now = state == WRITE && device && !bad_device && checked_size == DWORD;
-    assign posted = post_now || state == POST;
-    wire protected_write = checked_write &&
-        ((checked[24:0] < text_hi && past > {7'b0,text_lo}) ||
-         (checked < {7'd0,clock_addr}+4 && past > {7'd0,clock_addr}));
-    wire bad_memory = checked[31:25] != 0 || past > 32'h02000000 || protected_write;
+    // A buffered eviction may overlap L1 hits, but cannot be
+    // overtaken by a status read or a posted write. Count only
+    // the time a pending write-back blocks the CPU.
+    wire posting = post_now || state == POST;
+    assign posted = posting && !store;
+    assign waiting_bus = request && (!store || draining || read_status || posting);
+    wire bad_memory = checked[31:25] != 0 || over_end ||
+                      (checked_write && (hits_code || hits_clock));
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && checking) begin
+        logic [32:0] past;
+        past = {1'b0,checked} + (33'd1 << checked_size);
+        assert (bad_memory == (past > 33'h02000000 || (checked_write &&
+                ((checked < {7'd0,text_hi} && past > {8'd0,text_lo}) ||
+                 (checked < {7'd0,clock_addr}+4 && past > {8'd0,clock_addr})))));
+    end
+    // synthesis translate_on
     assign cancel = checking && (device || timer || bad_memory);
     wire [63:0] fetched_word = bar_read ? {32'd0,bar_status} : timer ? {32'd0,clock_value} : rdata;
     wire load_ready = cache_done || (timer && checking) || (bar_read && bar_done);
@@ -302,7 +331,7 @@ module fes_ia32 (
                     else next = ISSUE;
                 end
             SAVE_FP: begin wdata = fp_store; do_store = 1; end
-            WRITE,POST: if (posted && !bar_ready) next = POST;
+            WRITE,POST: if (posting && (store || !bar_ready)) next = POST;
             else if (posted || cache_done) begin
                 retire = 1;
                 if (u.op == CALL) begin jump = 1; target = branch_addr; end
@@ -417,8 +446,12 @@ module fes_ia32 (
                         if (fp.op == F_SSW) begin
                             dst = 0; result = {16'd0,fp_status}; out_width = WORD; write_reg = 1;
                         end
-                        if (u.dst_mem) next = SAVE_FP;
-                        else retire = 1;
+                        // An aligned single can round while its tag is
+                        // read. All other widths and alignments still
+                        // use the ordinary rotation and split path.
+                        if (!u.dst_mem) retire = 1;
+                        else if (u.width == DWORD && ea[1:0] == 0) do_store = 1;
+                        else next = SAVE_FP;
                     end
                 end
                 INT31: if (eax[15:0] == 16'h0300 && gpr[3][7:0] == 8'h2f && ecx[15:0] == 0) begin
@@ -475,7 +508,7 @@ module fes_ia32 (
             fault <= 0;
             sweep_index <= 0;
             checking <= 0;
-            bar_read <= 0;
+            read_status <= 0;
         end else begin
             // End execution on acceptance of the final BAR write. This
             // keeps the host state out of every instruction's issue path.
@@ -483,8 +516,8 @@ module fes_ia32 (
             if (state == SWEEP) sweep_index <= sweep_index + 1'b1;
             if (error != 0) fault <= error;
             checking <= cache_start;
-            if (checking && device && !checked_write && !bad_device && checked_size == DWORD) bar_read <= 1;
-            else if (bar_done) bar_read <= 0;
+            if (checking && device && !checked_write && !bad_device && checked_size == DWORD) read_status <= 1;
+            else if (bar_read && bar_done) read_status <= 0;
         end
         checked <= address;
         checked_write <= cache_write;
@@ -496,8 +529,12 @@ module fes_ia32 (
         if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
         // Only a checked preview hit or completed LOAD reaches a consumer.
         if (state == LOAD || consume) loaded <= fetched_word;
+        // The FPU holds the stored value until the next real store.
+        // No other instruction can issue on a cache miss or a full BAR.
+        if (reset || retire) fp_word <= 0;
+        else if (do_store) fp_word <= u.op == FLOAT && state != SAVE_FP;
         if (do_store) begin
-            bar_data <= wdata[31:0]; bar_addr <= address[23:0];
+            post_data <= wdata[31:0]; bar_addr <= address[23:0];
             branch_addr <= dest;
         end
         mul_a <= $signed(u.op == IMUL3 ? right : left);
@@ -552,6 +589,11 @@ module fes_ia32 (
         if (div_start) assert (!div_busy);
         if (retire) assert (valid && executable && |u.len && successor <= {7'd0,text_hi});
         if (posted) assert (bar_addr[1:0] == 0);
+        if (bar_read || posted) assert (!request);
+        if (draining) assert (store && request);
+        if (fp_word && state != FAIL)
+            assert ((state == WRITE || state == POST) && valid && u.dst_mem &&
+                    u.op == FLOAT && u.width == DWORD && bar_addr[1:0] == 0);
     end
     // synthesis translate_on
 endmodule

@@ -273,8 +273,8 @@ static void keyed_palette_test() {
 }
 
 static void pipelined_palette_test() {
-    // Cross both a colour beat and a texture cache line. The four
-    // neighbours at (32,1) use four different lines and palette entries.
+    // The four neighbours at (32,1) use two physical tiles. Moving
+    // the same samples to (32,4) straddles both tile boundaries.
     Stream s = {{0x110,0x4601}, {0x118,96}, {0x11c,48}, {0x130,65535}, {0x124,0},
                 {0x104,0x0d422429}, {0x134,0x00ff00}, {0x110,0x146fb},
                 {0x130,0}, {0xb34,0xffff0000}, {0xb50,0xff00ff00},
@@ -284,15 +284,20 @@ static void pipelined_palette_test() {
                 {0x98,0}, {0x9c,ieee(48)}, {0xa0,ieee(255)}, {0xa4,ieee(255)},
                 {0xa8,ieee(255)}, {0xbc,ieee(.5)}, {0xb4,ieee(15)},
                 {0xb8,ieee(.25)}, {0xd4,ieee(.03125)}, {0xf8,ieee(.015625)}, {0x100,0}};
-    for (bool stress : {false,true}) {
+    for (bool across : {false,true}) for (bool stress : {false,true}) {
+        auto shifted = s;
+        if (across) for (auto& command : shifted) {
+            if (command.addr >= 0x800000) command.addr += 3*512;
+            if (command.addr == 0xb8) command.data = ieee(1.75);
+        }
         Bench b;
-        b.run(s,stress);
-        b.require_success(s);
-        verify_pixels(s,b);
-        check(b.ram.tex_reads >= 4 && b.cycles < 15000, "P8 pipeline throughput");
+        b.run(shifted,stress);
+        b.require_success(shifted);
+        verify_pixels(shifted,b);
+        check(b.ram.tex_reads == (across ? 4u : 2u) && b.cycles < 15000, "P8 pipeline throughput");
     }
     // Change a palette entry with hot lines, then upload new indices.
-    // Exercise both directions of the transition to wide serial division.
+    // Cross both clamp edges while interpolating the projected S coordinate.
     s.insert(s.end(),{{0xb50,0xff0000ff}, {0x100,0}, {0x800020,0xfefefefe},
                       {0xb4,ieee(-2)}, {0xd4,ieee(2)}, {0x100,0},
                       {0xb4,ieee(160)}, {0xd4,ieee(-2)}, {0x100,0}});
@@ -312,7 +317,7 @@ static void banked_palette_test() {
     for (unsigned y : {0,1,2,3,4,64,128,255}) {
         unsigned word = y & 1 ? 0x01000302 : 0x03020100;
         if (y == 64 || y == 128) word ^= y == 64 ? 0x01010101 : 0x02020202;
-        for (unsigned x : {0,28,32,252}) s.push_back({0x800000 + 512*y + x,word});
+        for (unsigned x : {0,28,32,220,224,252}) s.push_back({0x800000 + 512*y + x,word});
     }
     unsigned left = 0;
     auto sample = [&](float u, float v) {
@@ -320,9 +325,8 @@ static void banked_palette_test() {
                           {0xb4,ieee(u/2)}, {0xb8,ieee(v/2)}, {0x100,0}});
         left += 4;
     };
-    // A centred texel at x=31 must not fetch the next line. Rows 0
-    // and 64 coexist. The high row bit folds row 128 into the next
-    // column group, so all three neighbourhoods stay resident.
+    // A centred texel at x=31 must not fetch the next tile. Rows 0
+    // and 64 occupy different sets. Row 128 shares the set of row 0.
     sample(31.5, .5);
     sample(31.5, 64.5);
     sample(31.5, .5);
@@ -331,26 +335,30 @@ static void banked_palette_test() {
     sample(32.25, 1.25);
     sample(30.75, 1.75);
     sample(31.75, 1.75);
+    // The 32-byte base offset carries into the row at x=224.
+    sample(223.75, 3.75);
+    sample(223.75, 2.75);
     sample(32.75, .75);
     sample(0, 0);
     sample(255.9375, 255.9375);
     s.push_back({0xb38,0x81ff00ff});
     sample(255.9375, 255.9375);
-    // Four cold lines in two validity words. Both words must preserve
+    // Touch four tiles in two validity words. Both words must preserve
     // their older hits. An upload then invalidates even matching tags.
     sample(31.75, 3.75);
     sample(32.25, 4.25);
+    sample(223.75, 4.25);
     sample(32.25, 1.25);
     s.push_back({0x800000 + 512*3 + 28,0x03030303});
     sample(31.75, 3.75);
-    // Three 4 KiB-spaced texture bases share a set. A, B and C fill,
+    // Three 32 KiB-spaced texture bases share a set. A, B and C fill,
     // a hit on A does not promote it, then A and B have to refill.
     for (unsigned i=0; i<3; ++i) {
-        s.push_back({0x30c,4 + 512*i});
+        s.push_back({0x30c,4 + 4096*i});
         s.push_back({0x800000,i * 0x01010101});
     }
     for (unsigned i : {0,1,0,2,1,0,1,0,1}) {
-        s.push_back({0x30c,4 + 512*i});
+        s.push_back({0x30c,4 + 4096*i});
         sample(.5, .5);
     }
     for (bool stress : {false,true}) {
@@ -358,7 +366,60 @@ static void banked_palette_test() {
         b.run(s,stress);
         b.require_success(s);
         verify_pixels(s,b);
-        check(b.ram.tex_reads == 22, "P8 bank selection, validity or zero-weight fetch");
+        check(b.ram.tex_reads == 21, "P8 bank selection, validity or zero-weight fetch");
+    }
+}
+
+static void clamped_edges_test() {
+    // All four corners have distinct colours. Exercise both clamps
+    // and both filters as a single triangle crosses the final texel.
+    Stream s = {{0x110,0x4200}, {0x104,0x08000001}, {0x300,0x8c2615c9},
+                {0xb34,0x80ff0000}, {0xb38,0x8000ff00},
+                {0xb34,0x810000ff}, {0xb38,0x81ffffff},
+                {0x800000,0}, {0x8000fc,0x01010101},
+                {0x81fe00,0x02020202}, {0x81fefc,0x03030303},
+                {0x8c,0}, {0x94,0}, {0x9c,ieee(16)}, {0xbc,ieee(.5)}};
+    unsigned left = 0;
+    for (unsigned filter : {0x8c2615c9u,0x8c2615cfu}) {
+        for (float t : {-256.f, 128.f, 640.f}) {
+            for (float u : {-128.f, 127.5f, 256.f}) {
+                s.insert(s.end(),{{0x300,filter}, {0x88,ieee(left)}, {0x90,ieee(left+32)},
+                                  {0x98,ieee(left)}, {0xb4,ieee(u)}, {0xb8,ieee(t)},
+                                  {0xd4,ieee(.0625)}, {0x100,0}});
+                left += 32;
+            }
+        }
+    }
+    // W=4096 in the interpolator, then half as large. Run the same
+    // out-of-range projection through the pipeline and serial divider.
+    for (float w : {0x1p-22f, 0x1p-23f}) {
+        s.insert(s.end(),{{0x88,ieee(left)}, {0x90,ieee(left+4)}, {0x98,ieee(left)},
+                          {0xb4,ieee(256*w)}, {0xb8,ieee(256*w)},
+                          {0xd4,0}, {0xbc,ieee(w)}, {0x100,0}});
+        left += 4;
+    }
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.cycles < 42000, "clamped P8 samples serialized");
+    }
+}
+
+static void blend_lanes_test() {
+    // Mix a colour gradient over the old destination, crossing partial
+    // beats and transparent, fractional and fully opaque alpha values.
+    Stream s = {{0x110,0x4201}, {0x118,96}, {0x11c,48}, {0x148,0x21347a}, {0x124,0},
+                {8,16}, {12,0}, {16,96*16}, {20,0}, {24,16}, {28,48*16},
+                {0x104,0x0142610a}, {0x10c,0x45110}, {0x20,12<<12}, {0x40,2<<12},
+                {0x30,0}, {0x50,4<<12}, {0x80,0}, {0x30,127<<12}, {0x50,0}, {0x80,0}};
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.dst_reads && b.cycles < 29000, "untextured blend did not reuse destination");
     }
 }
 
@@ -625,7 +686,7 @@ static void span_test() {
         check(b.ram.pixels == 16*98, "thin triangles lost an edge or a partial beat");
         // Bound setup, covered samples, drain and command overhead
         // independently of the hundreds of clipped pixels per row.
-        if (!stress) check(b.cycles < 16*28*14, "span setup exceeded cycle budget");
+        if (!stress) check(b.cycles < 16*28*11, "span setup exceeded cycle budget");
     }
 }
 
@@ -841,8 +902,8 @@ static void axi_test() {
     error.require_success(clear);
     check(error.front() == 1, "AXI fault did not clear on reset");
 
-    // A whole beat and a repeated partial lane at end-of-stream. There
-    // is deliberately no command to force the last line to memory.
+    // Four aligned eight-byte segments and a repeated partial lane at
+    // end-of-stream. There is no command to force the last tile out.
     Stream load = {{0x300, 0x80000200}};
     for (unsigned i = 0; i < 9; ++i) load.push_back({0x800000+4*i, i});
     load.push_back({0x800020, 0x76543210});
@@ -850,7 +911,7 @@ static void axi_test() {
     packed.run(load, false);
     packed.require_success(load);
     verify_pixels(load,packed);
-    check(packed.uploads == 10 && packed.ram.upload_beats == 2, "texture write combining");
+    check(packed.uploads == 10 && packed.ram.upload_beats == 5, "texture write combining");
 }
 
 static void reset_test() {
@@ -921,6 +982,8 @@ void selftest() {
     pipelined_palette_test();
     banked_palette_test();
     point_palette_test();
+    clamped_edges_test();
+    blend_lanes_test();
     split_queue_test();
     depth_prefetch_test();
     cleared_depth_test();

@@ -356,11 +356,15 @@ module fes_sst1_raster (
     wire [7:0] alpha = a < 0 ? 8'd0 : a >= (255 << 16) ? 8'd255 : a[23:16];
     logic [2:0][7:0] shade;
     wire [23:0] iter_rgb = {shade[0],shade[1],shade[2]};
+    // An untextured blend may start as the previous lane retires
+    // into the same beat. A flush still fences the next read.
+    wire sampler_slot = !retire || (!tex.enable && !out_pixel.flush);
+    wire serial = sample_needed && !fast && !fast_busy && sampler_slot && !wr_valid && !held;
     fes_sst1_texture sampler (
         .clk, .reset(sampler_reset), .start, .invalidate, .multiply(prepare), .load(load_span),
         .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
-        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && !held),
+        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(serial),
         .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(rd_addr[22] ? texture_ready : read_ready),
@@ -454,6 +458,8 @@ module fes_sst1_raster (
         if (returned || z_local) assert (!filled[deposit]);
         if (returned) assert (in_flight != 0);
         assert (in_flight <= 2);
+        if (serial && retire)
+            assert (!tex.enable && tex.blend && !out_pixel.flush && out_pixel.beat == beat && advance);
         if (scan && z_test)
             assert (cursor != put && reserved_addr[cursor] == beat - colour_base + z_base);
         if (finish_line) assert (get != cursor && reserved_addr[get] == out_z);

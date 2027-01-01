@@ -15,13 +15,13 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_link.sv':
         '9439e9f69df8a39334f5c4b4e9fe5cf6af084e5cfd07acf846935a722fd87164',
     'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
-        '76b2838a82b3bc70a61b2f234728627a4818362c19b83dbd28409666e3a7f463',
+        'ed77a6c0fe3d1e446ffd2a06ffacf1e0972bde2c22c6480e8ac57f63b4c46e1b',
     'boards/de25nano/voodoo/ia32/fes_ia32.sv':
-        '4e7897d5f065fa804ac5e152e387f63a95ee735b62d678a58200e77a22567641',
+        '2042c73caadc917e72c4438431efa051e3ee95b848840784aeafa70c8d734ab7',
     'boards/de25nano/voodoo/ia32/fes_ia32_cache.sv':
-        'c20d1d90cfe281b9bf65cfb3f8375b40919751718b2e43035db188f1c2091a50',
+        '9ecaa9456eae4c854e69a4a26d6ef8a42bc4acb82f9b428d4a090061f533ab9d',
     'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
-        'b62aacc9f9738da8a1d8c76f60e1b69dca3c561d870cf80e5c8507d0de3be124',
+        '90eafe73c2beccacc3af53a82179b072c7890d579b3d00e5d1cdedd002f5911a',
     'boards/de25nano/voodoo/ia32/fes_ia32_float.sv':
         '79231cc8faf7167d80deb02d24e6ab07accd9a9a4257b95c8ca30ce06d1c98d2',
     'boards/de25nano/voodoo/ia32/fes_ia32_real53.sv':
@@ -39,7 +39,7 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_pkg.sv':
         '01b85c1a9e5bf3279bbc6e474cf9ca82953ae86c446ec76c055b93fbda7c8217',
     'boards/de25nano/voodoo/ia32/fes_ia32_decode.sv':
-        '3d8811cbc78d0f914f7aa00581a2891a63c195eb70fc56ab14ffcac16d59b462',
+        'a3b8eba360192b5a30987558c603d14471cbc3c9f533e6bcd8b06d95cd36b310',
     'boards/de25nano/voodoo/ia32/fes_ia32_alu.sv':
         '4152b0502e2033a2baa8ded08e14539e2fa5205c8b86beb5d1cd9df3d9703fd1',
     'boards/de25nano/voodoo/ia32/fes_ia32_divide.sv':
@@ -49,9 +49,9 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_cd.sv':
         '05f919c3f05f7f4be06f433780126c338e2b38dcc4b486b712f575bbb5560e18',
     'boards/de25nano/voodoo/ia32/fes_ia32_ring.sv':
-        '3cb3e359fc9f9db4f8593a3f88605b47bb2ed2aad5f1dc0cb01db495e57da8b9',
+        'dbe69d32d67240fde4f179cccda87f0139e39e301b54782e3857c306e5ce9d26',
     'boards/de25nano/voodoo/fes_sst1_raster.sv':
-        '85d6af750af8c424ab1266537df01c07813becd3dba3cd1f73efd4371ce3aab7',
+        '505ff64300defd15e50cbe7e9077382ca9775e002639e8f0ea39976508487899',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
@@ -194,8 +194,8 @@ BASES = (
           # each have 21 loads, sink centre (52, 36) and spread 6333.
           ('adder-copy', 'processor|add_6~16hyper_reg',
            'This retimed copy of the processor adder feeds the same datapath as the fitted input mux.'),
-          ('bar-request', 'processor|bar_read', 'The CPU holds a status read until the link acknowledges it.'),
-          ('bar-status', 'processor|bar_read~DUPLICATE', 'The status request selects the CPU result of the link.'),
+          ('bar-request', 'processor|read_status', 'The CPU holds the status request across a pending write-back and until acknowledgement.'),
+          ('bar-status', 'processor|read_status~DUPLICATE', 'The status request selects the CPU result of the link.'),
           ('cache-byte-24', 'processor|cache|strobe[24]~DUPLICATEENA_dff',
            'This copy enables byte 24 on the first 32-byte line of a cache write.'),
           ('store-dispatch', 'processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2',

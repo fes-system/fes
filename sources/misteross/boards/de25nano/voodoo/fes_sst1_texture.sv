@@ -68,13 +68,21 @@ module fes_sst1_texture (
     wire [63:0] denominator = {8'b0,reciprocal} << selected;
     wire [51:0] absolute [2];
     wire short_divide = {12'b0,absolute[0]} < denominator && {12'b0,absolute[1]} < denominator;
-    // Feed the clamped level-zero pipeline from the same iterators.
-    // Outside this range retain full signed division and wrap semantics.
+    // For clamped 256-square P8, both taps above the high edge use
+    // texel 255. When W >= 4096, floor(4096*(W-1)/W) is exactly 4095.
+    // Limit the numerator before entering the 12-bit quotient pipeline.
+    // Keep tiny denominators and possible signed quotient wrap on the
+    // serial path unless both coordinates already fit.
+    wire inside_s = {absolute[0],4'b0} < reciprocal;
+    wire inside_t = {absolute[1],4'b0} < reciprocal;
+    wire no_wrap = {18'd0,absolute[0][51:14]} < reciprocal &&
+                   {18'd0,absolute[1][51:14]} < reciprocal;
     assign projectable = reciprocal > 0 && ~|reciprocal[55:44] &&
-                         {absolute[0],4'b0} < reciprocal && {absolute[1],4'b0} < reciprocal;
+                         ((inside_s && inside_t) || (|reciprocal[43:12] && no_wrap));
     assign denom = reciprocal[43:0];
-    assign s_fixed = plane[0][51] ? 0 : {plane[0][39:0],4'b0};
-    assign t_fixed = plane[1][51] ? 0 : {plane[1][39:0],4'b0};
+    wire [43:0] last_fixed = denom - 44'd1;
+    assign s_fixed = plane[0][51] ? 0 : inside_s ? {plane[0][39:0],4'b0} : last_fixed;
+    assign t_fixed = plane[1][51] ? 0 : inside_t ? {plane[1][39:0],4'b0} : last_fixed;
     for (genvar n=0; n<2; n++) begin : g_divide
         assign absolute[n] = plane[n][51] ? -plane[n] : plane[n];
         wire [65:0] trial = {remainder[n],dividend[n][67:66]};
@@ -121,7 +129,8 @@ module fes_sst1_texture (
     endfunction
     wire [7:0] s = index_of(u[31:4],tap[0],tex.clamp_s,log_w);
     wire [7:0] t = index_of(v[31:4],tap[1],tex.clamp_t,log_h);
-    wire [21:0] location = base + ((({14'b0,t} << log_w) + {14'b0,s}) << tex.rgb565);
+    wire [21:0] tap_byte = base + ((({14'b0,t} << log_w) + {14'b0,s}) << tex.rgb565);
+    wire [21:0] location = fes_sst1_pkg::tile(tap_byte);
     logic [4:0] byte_index;
     // Agilex 5 MLABs store the shallow, wide array. The entire physical
     // line address is tagged so unaligned texture bases cannot alias.
@@ -202,17 +211,33 @@ module fes_sst1_texture (
         return 8'(value >> 8);
     endfunction
 
+    // Untextured blends have an interpolated foreground at issue.
+    // Reuse the same mixer for a cached destination and a later read.
+    wire [2:0][7:0] foreground = state == IDLE ? iter_rgb : source;
+    wire [2:0][7:0] mixed;
+    for (genvar n=0; n<3; n++) begin : g_mix
+        assign mixed[n] = blend(foreground[n],expanded[n],alpha,n == 1 ? dither >> 1 : dither);
+    end
+    wire opaque_or_empty = !tex.blend || (tex.factors == 8'h51 && (alpha == 0 || alpha == 255));
+    wire cached = have_dest && last_dest == dest;
     always_ff @(posedge clk) begin
         if (reset || start || invalidate) begin
             state <= IDLE;
             if (reset || invalidate) valid <= 0;
             have_dest <= 0;
         end else case (state)
-            IDLE: if (sample) state <= PREPARE;
-            PREPARE: if (!tex.enable) begin
-                source <= iter_rgb;
-                state <= BACKGROUND;
-            end else begin
+            IDLE: if (sample) begin
+                if (tex.enable) state <= PREPARE;
+                else if (opaque_or_empty || cached) begin
+                    rgb <= opaque_or_empty ? iter_rgb : mixed;
+                    state <= DONE;
+                end else begin
+                    source <= iter_rgb;
+                    rd_addr <= {2'b0,dest};
+                    state <= REQUEST;
+                end
+            end
+            PREPARE: begin
                 u <= 32'(plane[0] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 v <= 32'(plane[1] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 tap <= 0;
@@ -233,7 +258,7 @@ module fes_sst1_texture (
             ADDRESS: begin
                 rd_addr <= {1'b1,location[21:5]};
                 byte_index <= location[4:0];
-                slot <= {t[2:0],location[6:5]};
+                slot <= location[9:5];
                 state <= LOOKUP;
             end
             LOOKUP: state <= valid[slot] && cache[slot][272:256] == rd_addr[21:5] ? TAP : REQUEST;
@@ -276,18 +301,17 @@ module fes_sst1_texture (
                 state <= BACKGROUND;
             end
             BACKGROUND: begin
-                if (!tex.blend || (tex.factors == 8'h51 && (alpha == 0 || alpha == 255))) begin
+                if (opaque_or_empty) begin
                     rgb <= source;
                     state <= DONE;
-                end else if (have_dest && last_dest == dest) state <= COMBINE;
+                end else if (cached) state <= COMBINE;
                 else begin
                     rd_addr <= {2'b0,dest};
                     state <= REQUEST;
                 end
             end
             COMBINE: begin
-                for (int i=0; i<3; i++)
-                    rgb[8*i +: 8] <= blend(source[i],expanded[i],alpha,i == 1 ? dither >> 1 : dither);
+                rgb <= mixed;
                 state <= DONE;
             end
             DONE: state <= IDLE;

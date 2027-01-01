@@ -22,6 +22,14 @@ struct Axi {
 
     Memory fb = Memory(fb_words, untouched);
     Textures texture = Textures(bank, 0xa5);
+    // Keep the oracle in linear byte order. Expand each 32-byte
+    // physical line into four segments of eight consecutive bytes.
+    static unsigned linear(unsigned byte) {
+        const unsigned block = byte / 1024;
+        const unsigned column = (byte / 32) % 32;
+        const unsigned row = (byte / 8) % 4;
+        return block*1024 + row*256 + column*8 + byte%8;
+    }
     struct Burst {
         unsigned due;
         std::vector<Beat> beats;
@@ -69,7 +77,7 @@ struct Axi {
             for (unsigned i = 0; i < 8; ++i) {
                 unsigned mask = (b.mask >> (4*i)) & 15;
                 if (!mask) continue;
-                for (unsigned j = 0; j < 4; ++j) if (mask & (1u<<j)) texture[b.addr-bank + 4*i+j] = b.data[i] >> (8*j);
+                for (unsigned j = 0; j < 4; ++j) if (mask & (1u<<j)) texture[linear(b.addr-bank + 4*i+j)] = b.data[i] >> (8*j);
             }
             return;
         }
@@ -133,7 +141,7 @@ struct Axi {
             if (tmu) ++tex_reads;
             else ++dst_reads;
             for (unsigned i = 0; i < 8; ++i) {
-                if (tmu) active.data[i] = le32(&texture[active.addr-bank + i*4]);
+                if (tmu) active.data[i] = le32(&texture[linear(active.addr-bank + i*4)]);
                 else {
                     unsigned index = active.addr/2 + i*2;
                     active.data[i] = fb[index] | (uint32_t(fb[index+1]) << 16);

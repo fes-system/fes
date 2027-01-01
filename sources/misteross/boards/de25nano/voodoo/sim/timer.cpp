@@ -130,7 +130,10 @@ static void test_timer(bool fast) {
             }
             if (d.completed) {
                 ++submitted;
-                costs.push_back(service >= 125000000/60*5/8 ? 4u : 0u);
+                unsigned coarse = std::min(service >> 16, 31u);
+                unsigned hint = (service >= 125000000/60*5/8 ? 4u : 0u) |
+                                (coarse >= 27 ? 2u : 0u) | (coarse < 18 ? 1u : 0u);
+                costs.push_back(hint);
                 service = 0;
             } else if (!d.blocked) {
                 ++service;

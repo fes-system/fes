@@ -31,9 +31,14 @@ module fes_ia32_ring (
     assign want_write = run && packed_block && !full;
     assign block = want_read ? head[11:0] : tail[11:0];
 
-    // Consume no more than eight queued swaps even for tiny frames.
-    // The limit counts whole packets from ingress through the output
-    // register. The stream and clock-crossing FIFO have separate credits.
+    // Start with a single swap credit. Add one after a CPU-heavy
+    // draw, up to MAX_CREDITS. Remove one after 2 consecutive light
+    // draws. Credits cover ingress through the output register. The
+    // stream and clock-crossing FIFO have separate limits.
+    localparam logic [3:0] MAX_CREDITS = 4'd6;
+    logic [3:0] credits;
+    logic [1:0] hint;
+    logic [1-1:0] quiet;
     function automatic logic swap(input logic [2:0] kind, input logic [13:0] addr);
         return kind == 0 && (addr[13:10] == 0 || addr[10]) && addr[9:0] == 10'h128;
     endfunction
@@ -43,7 +48,7 @@ module fes_ia32_ring (
     // offered to the bus always completes, even after the window shuts.
     logic [3:0] window;
     wire last_slot = put[5:0] + 6'd1 == get[5:0];
-    assign in_ready = run && !packed_block && !pending[3] && (window != 0 || !last_slot);
+    assign in_ready = run && !packed_block && pending < credits && (window != 0 || !last_slot);
     wire push = in_ready && in_valid;
     wire add_frame = push && swap(in_word[56:54],in_word[45:32]);
     wire drop_frame = out_valid && out_ready && swap(out_word[56:54],out_word[45:32]);
@@ -77,12 +82,25 @@ module fes_ia32_ring (
             out_valid <= 0;
             pending <= 0;
             window <= 0;
+            credits <= 1;
+            hint <= 0;
+            quiet <= 0;
         end else begin
             if (push) put <= put + 1'b1;
             // Each snapshot precedes its own swap. Count down from
             // nine to include the triggering swap and eight more.
             if (push && in_word[56:54] == 3'b101) window <= 9;
             else if (add_frame && window != 0) window <= window - 1'b1;
+            // Latch the class as the snapshot arrives. Change the
+            // limit once at the swap, even if a marker stalled. A
+            // smaller limit blocks admission until older packets drain.
+            if (push && in_word[56:55] == 2'b10) hint <= in_word[53:52];
+            if (add_frame) begin
+                hint <= 0;
+                quiet <= hint[0] ? quiet + 1'b1 : '0;
+                if (hint[1] && credits < MAX_CREDITS) credits <= credits + 1'b1;
+                else if (hint[0] && &quiet && credits > 1) credits <= credits - 1'b1;
+            end
             if (forward) get <= get + 1'b1;
             if (add_frame != drop_frame) pending <= add_frame ? pending + 1'b1 : pending - 1'b1;
             if (written) begin
@@ -106,7 +124,10 @@ module fes_ia32_ring (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset && run) begin
-        assert (pending <= 8 && (!drop_frame || pending != 0));
+        assert (pending <= MAX_CREDITS && (!drop_frame || pending != 0));
+        assert (credits > 0 && credits <= MAX_CREDITS);
+        if (push) assert (pending < credits);
+        if (add_frame) assert (hint != 3);
         if (writing || written) assert (packed_block && !full && !forward && !push);
         if (push && forward) assert (put[5:0] != at);
         if (push && last_slot) assert (window != 0);

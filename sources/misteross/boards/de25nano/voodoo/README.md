@@ -189,7 +189,11 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   final handshake. The renderer consumes that beat one clock later.
 * The lower 4 MiB hold two linear 640×480 RGB565 surfaces and a 16-bit
   auxiliary surface at byte offsets 0, 614400 and 1228800. The upper 4 MiB
-  hold TMU0 data. The standalone bench models both ranges on AXI.
+  hold TMU0 data. Within each 1,024-byte region the texture port
+  groups four 256-byte rows into 32 tiles. Each beat contains the same
+  eight columns from all four rows. Downloads and all texture formats
+  use this mapping after computing the logical byte address. The
+  standalone AXI model reconstructs linear bytes for comparison.
   In the managed design, address bit 22 selects the independent
   [texture port](fes_sst1_sdram.sv). Colour, blend reads, Z and display
   stay on FPGA LPDDR4 B. The shared issue point accepts one line at a
@@ -221,8 +225,11 @@ The [span generator](fes_sst1_spans.sv) intersects the three edges at
 pixel centres with the clipped row. Each edge solves its integer limit
 in five radix-four steps in parallel with the other edges. Each step
 compares one, two and three times the current divisor and subtracts
-the largest multiple that fits. The [row test](sim/spans.cpp) checks
-the limits against independent signed division with random stalls.
+the largest multiple that fits. After six clocks the first result is
+ready. Each transfer can then expose a new row on the next clock. A
+stall holds the complete pipeline. The [row test](sim/spans.cpp)
+checks the limits against independent signed division with random
+stalls, full-height triangles and resets during setup and delivery.
 Increasing edges include a tie and decreasing edges exclude it.
 Horizontal edges either include the whole row or reject it. The generator
 can prepare the next row while the current span runs. Empty rows never
@@ -288,16 +295,23 @@ supply constant RGB and alpha for source-alpha blending.
 
 For opaque point and bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
 accepts one scan step per advancing clock. It handles clamped 256×256
-textures with a 32-byte aligned base, fixed level zero and perspective
-coordinates within the 8.4 texel range. Six radix-4 stages compute both
-coordinates. A two-way cache holds 2,048 lines of 32 bytes and supplies
-four palette indices in parallel. Each set uses the texture page and
-the upper row bit as well as the tile coordinates. A miss uses a free
-slot first and then replaces the older fill.
-The low bits of X and Y select four independent banks. Each fill splits
-32 adjacent indices between even and odd columns of one row parity.
-Column banks share validity and replacement bits for a row. Fills
-reuse that mask and retry the lookup after the data and mask writes.
+textures with a 32-byte aligned base and fixed level zero. For positive W
+that fits in 44 bits, six radix-4 stages compute both 8.4 coordinates.
+At the high edge, saturating the divider input to W minus one gives
+4095 for W of at least 4096. Both clamped taps then select texel 255.
+Smaller W with an out-of-range coordinate and any risk of signed
+quotient overflow use full division.
+
+The two-way cache holds 2,048 tiles of 32 bytes. A tile contains
+eight P8 texels on each of four adjacent rows. The low ten tile
+address bits select a set. A miss takes a free slot or replaces
+the older fill. Each of the four banks holds the seven high tag bits
+and eight bytes per slot, selected by physical row and column parity.
+A base displacement can carry into the next row at one of two adjacent
+columns. The lookup and palette routing both include that carry.
+One fill updates all banks and the shared validity and replacement
+mask, then retries the lookup.
+
 Point samples use the centre of the selected texel so both axes reuse
 one index without fetching neighbouring cache lines. Bilinear samples
 also reuse an index at clamps and zero-weight neighbours. Palette
@@ -307,6 +321,10 @@ texel centres and point-sampled line boundaries.
 Two-entry queues isolate projection, filtering and beat packing. Each stage holds the lane, beat
 address, depth and colour until the next stage accepts them. The final pixel
 retires before the next triangle starts.
+
+Untextured blends use the interpolated foreground at issue and reuse a
+destination beat within a primitive. A neighbour can start as the previous
+lane retires into that beat. Flushing a beat still fences the next read.
 
 Other projected P8 samples drain the pipeline and use the same general
 sampler as intensity and YIQ. Its two parallel radix-4
@@ -514,23 +532,30 @@ disc streaming stay outside this experiment. A trap terminates the run.
 
 The CPU runs at 125 MHz from the TMU PLL's third output. The decode
 cache holds 16,384 entries in four independently indexed banks. Each
-bank folds a different address slice into the low 12 bits. Each 80-bit
+bank folds a different address slice into the low 12 bits. Each 70-bit
 entry holds the high 13 address bits, a nonzero length and a decoded
-instruction with a displacement, an immediate or a signed 16-bit
-displacement and an unsigned 16-bit immediate. A wider pair uses both
-of the first two banks. Both tags must match, so evicting either half
-forces a fresh decode. The first empty slot wins. Full sets use a
+instruction. Its operand field takes a signed 24-bit displacement or
+literal, or a signed 12-bit displacement alongside an unsigned 12-bit
+literal. A wider instruction uses both of the first two banks. Both
+tags must match, so evicting either half forces a fresh decode. For
+single-bank instructions the first empty slot wins. Full sets use a
 round-robin victim indexed by the first bank.
-The CPU checks instruction bounds before
-filling from the immutable executable range. It resolves direct branch
-targets at fill time. Direct jumps and calls predict the target. For
-conditional jumps a 4,096-bit table records the last retired direction.
+The CPU checks instruction bounds before filling from the immutable
+executable range. It resolves direct branch targets at fill time.
+Single-bank direct jumps and calls predict the target. For conditional
+jumps a 4,096-bit table records the last retired direction. Wider branches
+use the full target at execution.
 Speculative lookups can neither issue memory requests nor raise faults.
 
 A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag
 and folded set number before writing back the full line.
+It reads the requested line first and saves the dirty victim in a
+one-line write buffer when the read completes. Hits can proceed during
+write-back. The next miss, status read or BAR write waits for the write
+response. The CPU bus wait counter only charges those blocked cycles
+and foreground reads.
 
 Eight spare bits in each 20-bit tag record which aligned 32-bit words
 have a normal single-precision exponent. Refills and partial writes
@@ -565,6 +590,10 @@ stack pointer on issue. A write forwards the merged data to the next
 access to that line. A conflicting tag in the same set, a stale address,
 an indexed address, a split access, the timer, the BAR or a cache miss
 sends the operation through the normal checked path.
+An aligned single-precision x87 store looks up the destination while the
+FPU rounds the value. The checked write uses that result on the following
+clock and holds it through a miss or a stalled post. Unaligned and wider
+stores wait for the full result before the first lookup.
 Speculative reads cannot start a refill, dirty a line or
 change replacement state.
 
@@ -596,8 +625,17 @@ burst. The 4,096 blocks are reused in order after the last read beat.
 Capture and guest memory take priority between bursts. A stalled or
 partly transferred burst must drain even on hold. Errors stop playback.
 
-At most eight swaps can wait in this queue. The crossing FIFO and
-the 2,048-entry command FIFO can hold more work on either side. A
+The queue starts with room for one pending swap. A draw that uses at
+least 1,769,472 CPU clocks (about 14.16 ms) adds room for one more,
+up to six swaps. After two consecutive draws below 1,179,648 clocks
+(about 9.44 ms), the limit falls by one to a minimum of one. The CPU
+counts cycles before accepting the swap, excluding blocked posts.
+The queue changes the limit once per swap,
+independently of the DDR spill window. Reducing the limit stops new
+admissions until enough queued swaps drain.
+
+The crossing FIFO and the 2,048-entry command FIFO can hold more
+work on either side. A
 fast producer can therefore finish several draws before presentation.
 Use the normal timer to measure game pacing. The two-tick throughput
 test measures rendering capacity and can build up substantial latency.

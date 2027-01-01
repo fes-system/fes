@@ -33,7 +33,7 @@ module fes_ia32_fetch (
     logic active, reload;
     logic [1:0] victim, replace_way;
     // A length of zero means invalid. This leaves 13 tag bits in an
-    // 80-bit slot. A wide instruction takes both banks zero and one.
+    // 70-bit slot. A wide instruction takes both banks zero and one.
     // Evicting either half forces a fresh decode of both.
     typedef struct packed {
         logic [12:0] tag;
@@ -41,46 +41,63 @@ module fes_ia32_fetch (
         width_t width;
         logic [3:0] len;
         logic [2:0] rd, rs;
-        logic src_mem, dst_mem, immediate, word_dest, repeat_string;
-        logic use_base, use_index;
+        logic src_mem, dst_mem, immediate, word_dest;
+        logic use_base;
         logic [2:0] base, index;
         logic [1:0] scale;
         logic [1:0] format;
-        logic [31:0] data;
+        logic [23:0] data;
     } compact_t;
     compact_t bank [4], selected;
-    wire signed_short = decoded.disp == sign_word(decoded.disp[15:0]);
-    wire pair = signed_short && !(|decoded.literal[31:16]);
-    wire wide = |decoded.disp && |decoded.literal && !pair;
+    // A 24-bit operand holds a sign-extended value or a signed
+    // 12-bit displacement alongside a 12-bit literal. The latter
+    // includes the x87 control bits for short memory operands.
+    wire [31:0] single_data = decoded.disp | decoded.literal;
+    wire pair = |decoded.disp && |decoded.literal;
+    wire wide = pair ? (decoded.disp[31:12] != {20{decoded.disp[11]}} || |decoded.literal[31:12]) :
+                       (single_data[31:24] != {8{single_data[23]}});
+    typedef struct packed {logic [7:0] upper; logic [31:0] disp;} extension_t;
     function automatic compact_t pack_op(input decoded_t x, input logic other);
         logic conditional;
         compact_t c;
         conditional = x.op == JCC || x.op == SETCC;
         // Jcc and SETcc have neither a source register nor a word
-        // destination. Store the four condition bits in those fields.
+        // destination. String ops have no displacement or literal.
         c = {pc[24:12],x.op,x.width,sweep ? 4'd0 : x.len,x.rd,
              conditional ? x.cc[2:0] : x.rs,x.src_mem,x.dst_mem,x.immediate,
-             conditional ? x.cc[3] : x.word_dest,x.repeat_string,
-             x.use_base,x.use_index,x.base,x.index,x.scale,2'd0,x.literal};
-        if (!(|x.literal)) begin
+             conditional ? x.cc[3] : x.word_dest,x.use_base,x.base,x.index,x.scale,
+             2'd0,x.literal[23:0]};
+        if (wide) begin
+            c.format = 3;
+            // Keep the tag, valid length and format on both halves.
+            // Bank one does not need its own register fields.
+            if (other)
+                {c.rd,c.rs,c.base,c.index,c.scale,c.src_mem,c.dst_mem,c.data} =
+                    {x.literal[31:24],x.disp};
+        end else if (pair) begin
+            c.format = 2;
+            c.data = {x.disp[11:0],x.literal[11:0]};
+        end else if (|x.disp || x.repeat_string) begin
             c.format = 1;
-            c.data = x.disp;
-        end else if (|x.disp) begin
-            c.format = pair ? 2 : 3;
-            c.data = pair ? {x.disp[15:0],x.literal[15:0]} : other ? x.disp : x.literal;
+            c.data = x.disp[23:0];
         end
         return c;
     endfunction
-    function automatic decoded_t expand_op(input compact_t c, input logic [31:0] displacement);
+    function automatic extension_t extension(input compact_t c);
+        return {c.rd,c.rs,c.base,c.index,c.scale,c.src_mem,c.dst_mem,c.data};
+    endfunction
+    function automatic decoded_t expand_op(input compact_t c, input extension_t extra);
         decoded_t x;
+        logic repeated;
+        repeated = (c.op == MOVS || c.op == STOS) && c.format == 1;
         x = {c.op,c.width,c.len,c.word_dest,c.rs,c.rd,c.rs,
-             c.src_mem,c.dst_mem,c.immediate,c.word_dest,c.repeat_string,
-             c.use_base,c.use_index,c.base,c.index,c.scale,64'b0};
+             c.src_mem,c.dst_mem,c.immediate,c.word_dest,repeated,
+             c.use_base,c.index != 4,c.base,c.index,c.scale,64'b0};
         case (c.format)
-            0: x.literal = c.data;
-            1: x.disp = c.data;
-            2: begin x.disp = sign_word(c.data[31:16]); x.literal = {16'd0,c.data[15:0]}; end
-            3: begin x.disp = displacement; x.literal = c.data; end
+            0: x.literal = {{8{c.data[23]}},c.data};
+            1: x.disp = {{8{c.data[23]}},c.data};
+            2: begin x.disp = {{20{c.data[23]}},c.data[23:12]}; x.literal = {20'd0,c.data[11:0]}; end
+            3: begin x.disp = extra.disp; x.literal = {extra.upper,c.data}; end
         endcase
         return x;
     endfunction
@@ -93,8 +110,8 @@ module fes_ia32_fetch (
     assign select[0] = same[0];
     assign select[1] = same[1] && bank[1].format != 3;
     assign select[3:2] = same[3:2];
-    assign selected = (bank[0] & {80{select[0]}}) | (bank[1] & {80{select[1]}}) |
-                      (bank[2] & {80{select[2]}}) | (bank[3] & {80{select[3]}});
+    assign selected = (bank[0] & {70{select[0]}}) | (bank[1] & {70{select[1]}}) |
+                      (bank[2] & {70{select[2]}}) | (bank[3] & {70{select[3]}});
     wire hit = ~|probing[31:25] &&
                (|select[3:1] || (same[0] && bank[0].format != 3) || paired);
     wire available = !valid || accept;
@@ -102,14 +119,14 @@ module fes_ia32_fetch (
     wire redirect = jump ^ (accept && predicted);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
-    assign preview = expand_op(selected,bank[1].data);
+    assign preview = expand_op(selected,extension(bank[1]));
     // Run each speculative base read and displacement add in parallel
     // with its tag compare. The tag winner selects the sum. Indexed
     // operands do not consume the speculative probe.
     wire [31:0] proposed [4];
     for (genvar n=0; n<4; n++) begin : g_address
         decoded_t candidate;
-        assign candidate = expand_op(bank[n],bank[1].data);
+        assign candidate = expand_op(bank[n],extension(bank[1]));
         wire [31:0] base = candidate.use_base ? gpr[candidate.base] : 0;
         assign proposed[n] = base + candidate.disp;
     end
@@ -121,10 +138,11 @@ module fes_ia32_fetch (
     // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
     wire [31:0] sequential = probing + {28'd0,selected.len};
-    wire predict = selected.immediate && ((selected.op == JCC && taken) ||
+    // A wide branch uses the full registered target at execution.
+    wire predict = selected.format == 0 && selected.immediate && ((selected.op == JCC && taken) ||
                                           selected.op == JMP || selected.op == CALL);
     wire [31:0] address = redirect ? (jump ? target : successor) :
-                           reload ? pc : predict ? selected.data : sequential;
+                           reload ? pc : predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
     wire [11:0] write_index = sweep ? sweep_index[11:0] : index(0,pc[24:0]);
     // Prefer an empty slot. Advance the round-robin victim on a fill,
@@ -192,9 +210,9 @@ module fes_ia32_fetch (
         decoded_t x;
         compact_t other;
         other = pack_op(decoded,1'b1);
-        x = expand_op(pack_op(decoded,1'b0),other.data);
+        x = expand_op(pack_op(decoded,1'b0),extension(other));
         assert (!lookup && |decoded.len && (wide == (other.format == 3)));
-        assert ($bits(compact_t) == 80);
+        assert ($bits(compact_t) == 70);
         if (decoded.op == JCC || decoded.op == SETCC) begin
             x.rs = decoded.rs;
             x.word_dest = decoded.word_dest;

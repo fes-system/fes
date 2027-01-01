@@ -120,31 +120,35 @@ module fes_sst1_p8 (
         end
     end
 
-    // Bank by {y[0],x[0]}. Adjacent texels use different banks. A clamp
-    // or a zero weight can repeat a tap, so route its index to both
-    // palette ports and suppress the unused bank's miss. Each 32-byte
-    // fill writes the even and odd columns of just one row parity.
+    // Each 32-byte tile contains eight P8 texels on four rows.
+    // All four parity banks fill together. An offset of up to 224
+    // columns from the texture base can move just one of two X
+    // neighbours into the next physical row. Include that carry in
+    // both the lookup and the permutation back to bilinear order.
+    function automatic logic row_phase(input logic [3:0] origin, input logic [2:0] column);
+        return 1'((origin + {1'b0,column}) >> 3);
+    endfunction
     logic [31:0] rows;
     // Two 32 KiB ways. Update validity and replacement only at fill.
-    // The two X parities of a row always point into the same mask.
+    // The 10-bit index covers all but the top seven bits of the tile number.
     typedef struct packed {logic [31:0] replace, valid1, valid0;} mask_t;
     (* ramstyle = "MLAB, no_rw_check" *) mask_t present [32];
-    mask_t masks [2];
-    logic [8:0] slot [4];
-    logic [16:0] tag [4];
+    mask_t masks [4];
+    logic [9:0] slot [4];
+    logic [6:0] tag [4];
     logic [3:0] missing;
     logic [7:0] indices [4];
     logic waiting, refill;
     wire [1:0] first = missing[0] ? 0 : missing[1] ? 1 : missing[2] ? 2 : 3;
     assign miss = lookup[1] && (refill || |missing);
     assign request = miss && !waiting && !refill;
-    assign address = tag[first];
-    wire [8:0] fill_slot = slot[first];
-    wire [4:0] row = fill_slot[8:4];
+    assign address = {tag[first],slot[first]};
+    wire [9:0] fill_slot = slot[first];
+    wire [4:0] row = fill_slot[9:5];
     // Reuse the held lookup for the fill. Reading present[row] during
     // its update would need a separate old-data port in logic.
-    wire mask_t previous = rows[row] ? masks[first[1]] : '0;
-    wire [4:0] member = {fill_slot[3:0],first[1]};
+    wire mask_t previous = rows[row] ? masks[first] : '0;
+    wire [4:0] member = fill_slot[4:0];
     wire [31:0] update_bit = 32'd1 << member;
     wire victim = previous.valid0[member] && (!previous.valid1[member] || previous.replace[member]);
     always_ff @(posedge clk) begin
@@ -173,49 +177,45 @@ module fes_sst1_p8 (
     logic [2:0][7:0] tap [4];
     for (genvar i=0; i<4; i++) begin : g_read
         wire [7:0] x = coord[0][coord[0][0][0] ^ i[0]];
-        wire [7:0] y = coord[1][coord[1][0][0] ^ i[1]];
-        // Mix the 64 KiB page and the top row bit into the index.
-        // Keep X within its eight-line group for the shared row mask.
-        wire [8:0] set_index = {y[6:1] ^ base[16:11],x[7:5] ^ {2'b0,y[7]}};
-        wire [8:0] read_slot = step ? set_index : slot[i];
-        // One 32-bit mask covers four rows of eight lines. Both X
-        // banks on this Y read the same word even across a line edge.
-        if (i%2 == 0) begin : g_mask
-            always_ff @(posedge clk) masks[i/2] <= present[read_slot[8:4]];
-        end
+        wire phase = row_phase(base[3:0],x[7:5]);
+        wire [7:0] y = coord[1][coord[1][0][0] ^ i[1] ^ phase];
+        wire [21:0] location = fes_sst1_pkg::tile({base,5'b0} + {6'd0,y,x});
+        wire [9:0] read_slot = step ? location[14:5] : slot[i];
+        always_ff @(posedge clk) masks[i] <= present[read_slot[9:5]];
         logic used;
-        logic [3:0] lane;
-        logic [144:0] line [2];
+        logic [2:0] lane;
+        logic [70:0] line [2];
         logic [7:0] value [2];
-        wire [127:0] half_line;
-        for (genvar j=0; j<16; j++) begin : g_bytes
-            assign half_line[8*j +: 8] = data[16*j+8*(i%2) +: 8];
+        wire [63:0] piece;
+        for (genvar j=0; j<8; j++) begin : g_bytes
+            localparam int L = (j/4)*16 + (i/2)*8 + (j%4)*2 + i%2;
+            assign piece[8*j +: 8] = data[8*L +: 8];
         end
         for (genvar n=0; n<2; n++) begin : g_way
-            (* ramstyle = "M20K, no_rw_check" *) logic [144:0] cache [512];
+            (* ramstyle = "M20K, no_rw_check" *) logic [70:0] cache [1024];
             always_ff @(posedge clk) begin
-                if (waiting && response && first[1] == i[1] && victim == n[0])
-                    cache[fill_slot] <= {address,half_line};
+                if (waiting && response && victim == n[0])
+                    cache[fill_slot] <= {address[16:10],piece};
                 line[n] <= cache[read_slot];
             end
             assign value[n] = line[n][8*lane +: 8];
         end
-        wire [4:0] bit_index = {slot[i][3:0],i[1]};
-        wire hit0 = masks[i/2].valid0[bit_index] && line[0][144:128] == tag[i];
-        wire hit1 = masks[i/2].valid1[bit_index] && line[1][144:128] == tag[i];
-        assign missing[i] = used && (!rows[slot[i][8:4]] || !(hit0 || hit1));
+        wire [4:0] bit_index = slot[i][4:0];
+        wire hit0 = masks[i].valid0[bit_index] && line[0][70:64] == tag[i];
+        wire hit1 = masks[i].valid1[bit_index] && line[1][70:64] == tag[i];
+        assign missing[i] = used && (!rows[slot[i][9:5]] || !(hit0 || hit1));
         // synthesis translate_off
-        always_ff @(posedge clk) if (!reset && !refill && lookup[1] && used && rows[slot[i][8:4]])
+        always_ff @(posedge clk) if (!reset && !refill && lookup[1] && used && rows[slot[i][9:5]])
             assert (!(hit0 && hit1));
         // synthesis translate_on
         logic [1:0] bank, source;
         always_ff @(posedge clk) if (step) begin
-            used <= x[0] == i[0] && y[0] == i[1];
-            slot[i] <= set_index;
-            lane <= x[4:1];
-            tag[i] <= base + {6'b0,y,x[7:5]};
+            used <= location[0] == i[0] && location[3] == i[1];
+            slot[i] <= location[14:5];
+            lane <= {location[4],location[2:1]};
+            tag[i] <= location[21:15];
             indices[i] <= hit1 ? value[1] : value[0];
-            bank <= {coord[1][i/2][0],coord[0][i%2][0]};
+            bank <= {coord[1][i/2][0] ^ row_phase(base[3:0],coord[0][i%2][7:5]),coord[0][i%2][0]};
             source <= bank;
         end
         // One synchronous read port per neighbour. Palette writes occur

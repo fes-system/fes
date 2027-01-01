@@ -24,7 +24,7 @@ static void check(bool ok, const char* message) {
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
                  Word flags = 0x202, bool check_replacements = false,
                  unsigned expected_decodes = 0, unsigned abort_division = 0,
-                 unsigned loop_budget = 0) {
+                 unsigned loop_budget = 0, bool overlap = false) {
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -49,6 +49,8 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     unsigned delay = 0, stall = 0, evictions = 0;
     Word block = 0;
     bool store = false;
+    bool retired_on_store = false, blocked_by_store = false;
+    unsigned status_reads = 0;
     std::array<Word, 8> payload{};
     Write held{};
     unsigned visits = 0, reset_at = 100001, iteration = 0, previous = 0;
@@ -78,6 +80,10 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         }
         decodes += !u.reset && u.fetched;
         if (u.fault) {
+            if (overlap) {
+                check(retired_on_store && blocked_by_store, "missing write-back overlap or serialization");
+                check(status_reads == 1 && evictions == 3, "missing status read or eviction");
+            }
             if (abort_division) check(t > reset_at + 1, "did not restart after division");
             if (loop_budget) check(iteration == 64, "missed hot loop");
             if (expected_decodes)
@@ -97,7 +103,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (!delay) {
                 block = u.block;
                 store = u.store;
-                delay = 3 + t % 17;
+                delay = store && overlap ? 195 : 3 + t % 17;
                 std::copy_n(&u.payload[0], 8, payload.begin());
             }
             check(u.block == block && u.store == store, "unstable memory request");
@@ -117,6 +123,12 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
                 u.eval();
             }
         }
+        if (u.request && u.store) {
+            check(!u.posted && !u.bar_read, "BAR overtook dirty data");
+            retired_on_store |= u.retire && !u.waiting_bus;
+            blocked_by_store |= u.waiting_bus;
+        }
+        if (u.bar_read && u.bar_done) ++status_reads;
         check(!stall || u.posted, "lost BAR write");
         if (u.posted) {
             Write actual{u.bar_addr, u.bar_data};
@@ -247,7 +259,10 @@ static void decode_conflicts() {
 static void packed_operands() {
     const Write cases[] = {
         {0, 0xabcdef00}, {0x40004, 0}, {0xffff8010, 0xff01},
-        {0xfffffff8, 0xff8000f9}, {0x40008, 0x92345abc}
+        {0xfffffff8, 0xff8000f9}, {0x40008, 0x92345abc},
+        {0, 0x7fffff}, {0, 0x800000}, {0, 0xff800000}, {0, 0xff7fffff},
+        {0x7ff, 0xfff}, {0x800, 0xfff}, {0xfffff800, 0xfff}, {0xfffff7ff, 0xfff},
+        {4, 0x1000}, {0x800000, 0}, {0x7fffff, 0}, {0x1555555, 0xaaaaaaaa}
     };
     constexpr Word a = 0x100 - 0x1e, b = 0x2140 - 0x1e;
     for (auto [displacement, literal] : cases) {
@@ -468,6 +483,101 @@ static void real_operands() {
     }
 }
 
+// Single-precision stores to a cold line, the same word and the
+// posted BAR. Vary alignment, including a split across two lines.
+// The BAR model holds every other request for four cycles.
+static void floating_stores() {
+    Bytes code;
+    std::vector<Write> output;
+    auto word = [&](Word x) {
+        for (int i=0; i<32; i+=8) code.push_back(uint8_t(x >> i));
+    };
+    for (Word i=0; i<64; ++i) {
+        Word x = ((i & 1) << 31) | (i < 32 ? 1u << (i % 23) : 0x3f800000u + 17*i);
+        const Word dst = 0x88000 + i*64 + i%32;
+        code.insert(code.end(),{0xc7,5}); word(0x80000); word(x);
+        code.insert(code.end(),{0xd9,5}); word(0x80000);
+        for (int hit=0; hit<2; ++hit) {
+            if (hit) code.insert(code.end(),{0xd9,0xe0}); // fchs
+            code.insert(code.end(),{0xd9,0x15}); word(dst); // fst
+            code.push_back(0xa1); word(dst);
+            code.push_back(0xa3); word(0xd0000004);
+            output.emplace_back(4,x ^ (Word(hit) << 31));
+        }
+        code.insert(code.end(),{0xd9,0x1d}); word(0xd0000008); // fstp
+        output.emplace_back(8,x ^ 0x80000000u);
+    }
+    code.insert(code.end(),{0x0f,0x0b});
+    test(code,2,output);
+    // FLD dword followed by an invalid FSTP. No BAR writes may escape.
+    test({0xd9,5,0,0,8,0, 0xd9,0x1d,4,0,3,0},3);
+    test({0xd9,5,0,0,8,0, 0xd9,0x1d,5,0,0,0xd0},4);
+}
+
+// Five lines in the same folded set. A, B and C become dirty
+// victims. Check a status read and a post during long write-backs,
+// then reload A from memory as soon as the last dirty line drains.
+static void buffered_eviction() {
+    Bytes code;
+    auto word = [&](Word x) {
+        for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(x >> i));
+    };
+    auto write = [&](Word address, Word x) {
+        code.insert(code.end(),{0xc7,5}); word(address); word(x);
+    };
+    write(0x2aa0,0x11223344);
+    write(0xaea0,0x55667788);
+    write(0x122a0,0x99aabbcc);
+    code.push_back(0xa1); word(0xd0000000);
+    code.push_back(0xa3); word(0xd0000004);
+    code.push_back(0xa1); word(0x1a6a0);
+    code.push_back(0xa3); word(0xd0000008);
+    code.push_back(0xa1); word(0x23aa0);
+    code.push_back(0xa1); word(0x2aa0);
+    code.push_back(0xa3); word(0xd000000c);
+    code.insert(code.end(),{0x0f,0x0b});
+    test(code, 2, {{4,0x1234003f},{8,0},{12,0x11223344}}, 0x202, false, 0, 0, 0, true);
+}
+
+// Eight pairs of adjacent lines compete for the same two L1 sets.
+// Interleave narrow and split stores with loads of evicted lines.
+// Keep byte-level expectations independent of the cache and bus model.
+static void conflicting_lines() {
+    Bytes code;
+    std::array<std::array<uint8_t,64>,8> data{};
+    std::vector<Write> expected;
+    auto emit = [&](Word value, unsigned bytes) {
+        for (unsigned j = 0; j < bytes; ++j) code.push_back(uint8_t(value >> (j * 8)));
+    };
+    auto address = [](unsigned tag, unsigned byte) {
+        return 32 * ((tag << 10) | (0x155 ^ (tag << 5))) + byte;
+    };
+    auto read = [&](unsigned tag, unsigned offset) {
+        Word value = 0;
+        for (unsigned j = 0; j < 4; ++j) value |= Word(data[tag][offset+j]) << (j*8);
+        code.push_back(0xa1); emit(address(tag,offset),4);
+        code.push_back(0xa3); emit(0xd0000004,4);
+        expected.emplace_back(4,value);
+    };
+
+    for (unsigned i = 0; i < 384; ++i) {
+        unsigned tag = (i * 3 + i / 8) % 8;
+        unsigned offset = i % 2 ? 29 + (i / 2) % 3 : (i * 7 + i / 16) % 61;
+        unsigned bytes = 1u << ((i / 3) % 3);
+        Word value = (i+1) * 0x37a4795bu;
+        if (bytes == 2) code.push_back(0x66);
+        code.push_back(bytes == 1 ? 0xc6 : 0xc7);
+        code.push_back(5); emit(address(tag,offset),4); emit(value,bytes);
+        for (unsigned j = 0; j < bytes; ++j) data[tag][offset+j] = uint8_t(value >> (j*8));
+        if (i % 4 == 1) read(tag,offset);
+        if (i % 4 == 3) read((tag+3)%8,29 + (i / 4) % 3);
+    }
+    for (unsigned tag = 0; tag < 8; ++tag)
+        for (unsigned byte = 0; byte < 64; byte += 4) read(tag,byte);
+    code.insert(code.end(),{0x0f,0x0b});
+    test(code, 2, expected);
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -502,6 +612,9 @@ int main(int argc, char** argv) {
     four_banks();
     early_lookup();
     floating_loads();
+    floating_stores();
+    buffered_eviction();
+    conflicting_lines();
     real_operands();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
