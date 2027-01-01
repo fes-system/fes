@@ -93,6 +93,7 @@ struct CohRig {
     bool     aw_active = false;
     uint32_t aw_addr = 0;
     uint32_t wr_beats = 0;
+    uint32_t wr_line_buf[16]{};
     bool     ar_active = false;
     uint32_t ar_addr = 0;
     uint32_t rd_beats = 0;
@@ -272,12 +273,16 @@ struct CohRig {
             dut.m_bvalid = 0;
         }
         if (w_hs && aw_active) {
-            const uint32_t off = (aw_addr - kCoherentBase) + wr_beats * 32u;
-            assert(off + 32u <= kCoherentBytes);
-            std::memcpy(arena_mem + off, wdata_s, 32u);
+            assert(wr_beats < 2u);
+            std::memcpy(&wr_line_buf[wr_beats * 8u], wdata_s, 32u);
             ++wr_beats;
             if (w_last) {
                 assert(wr_beats == 2u);
+                const uint32_t off = aw_addr - kCoherentBase;
+                assert(off + 64u <= kCoherentBytes);
+                // Commit the full 64-byte cache line atomically on w_last to
+                // match Agilex 5 CCU/DSU L3 WriteUnique snoop atomicity.
+                std::memcpy(arena_mem + off, wr_line_buf, 64u);
                 dut.m_bvalid = 1;
                 dut.m_bresp = 0;
                 aw_active = false;
@@ -525,6 +530,8 @@ static bool test_tmu0_autonomous_doorbell_wake(CohRig &rig) {
     st.pc = 0x8C001000u;
     sh4_step_one(&st);
 
+    // Allow b_hs + 2-FF db_toggle_sync CDC synchronizer to update DOORBELL_COUNT.
+    for (int i = 0; i < 6; ++i) rig.tick();
     const fes_sh4_coherent_t *c = rig.coh();
     const uint32_t db_after = rig.csr_read(CSR_DOORBELL_COUNT);
     if (c->seq <= seq_before || db_after <= db_before ||
