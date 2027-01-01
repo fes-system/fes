@@ -58,6 +58,14 @@ func (a *App) padGuideAvailableLocked() bool {
 	return strings.HasPrefix(pkg.CoreID, "mister.") && !a.session.CoreMouse
 }
 
+// openPadGuideLocked shows the controls of the pad in use over the menu.
+func (a *App) openPadGuideLocked() {
+	a.padGuideOpen = true
+	a.padGuideID = a.affinity.current.ID
+	a.repeat.Clear()
+	a.hold.Clear()
+}
+
 func (a *App) padGuideSnapshotLocked() PadGuideSnapshot {
 	if !a.padGuideAvailableLocked() {
 		return PadGuideSnapshot{}

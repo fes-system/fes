@@ -23,6 +23,7 @@ const (
 	playMenuMedia    = "media"
 	playMenuNext     = "next-disk"
 	playMenuKeyboard = "keyboard"
+	playMenuControls = "controls"
 	playMenuSettings = "core-settings"
 	playMenuStop     = "stop"
 )
@@ -127,6 +128,9 @@ func (a *App) playMenuRowsLocked() []PlayMenuRow {
 	}
 	if a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != "" {
 		rows = append(rows, PlayMenuRow{ID: playMenuKeyboard, Label: "Keyboard"})
+	}
+	if a.padGuideAvailableLocked() {
+		rows = append(rows, PlayMenuRow{ID: playMenuControls, Label: "Controls"})
 	}
 	if a.canOpenLiveCoreSettingsLocked() {
 		rows = append(rows, PlayMenuRow{ID: playMenuSettings, Label: "Core settings"})
@@ -291,6 +295,8 @@ func (a *App) choosePlayMenuLocked(id string) {
 		}
 	case playMenuKeyboard:
 		a.openGuestKeyboardLocked()
+	case playMenuControls:
+		a.openPadGuideLocked()
 	case playMenuSettings:
 		a.openSettingsLocked()
 	case playMenuStop:
