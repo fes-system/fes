@@ -3411,6 +3411,33 @@ or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that
 arms or ejects through the session live-media API without relaunch or
 hold-reset `load_media`.
 
+### Loading the medium in the drive
+
+Some computers start at a prompt and wait for a command to read the tape or
+disk in the drive. With `"load": true`, `POST /api/v1/session/launch` has the
+host type it. The menu sends the field; the CLI and test tools do not, so a
+tool that types its own commands is undisturbed.
+
+`Service.LoadKeys` picks the keys from the title's media, its package and the
+model saved on the kit:
+
+| Computer | Medium | Keys |
+| --- | --- | --- |
+| ZX81, TS1000, TS1500 | `.p` | `LOAD ""` |
+| ZX80 | `.o` | `LOAD`, then `RUN` |
+| Spectrum 48K | tape | `LOAD ""` |
+| Spectrum 128K/+2, +2A/+3, Pentagon | tape | Enter, on the menu's first line |
+| C64 | disk | `LOAD"*",8,1:` and Shift+RUN/STOP |
+| C64 | tape | `LOAD:` and Shift+RUN/STOP |
+
+Spectrum snapshots and disks, the Atari ST and the PCs start by themselves,
+so nothing is typed for them. The launch answers at once. The keys follow as
+input taps 3 s later, when the computer is at its prompt. They stop when the
+session ends, when a tap is refused, or when a key press arrives through
+`/api/v1/session/input/event`. A failed load is logged and leaves the computer
+at its prompt. A tape or disk changed while the computer runs is loaded by
+the player.
+
 ## FES appliance releases
 
 The release codec and store accept DE25 only through explicit selected-board

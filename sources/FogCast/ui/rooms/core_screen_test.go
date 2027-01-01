@@ -90,7 +90,7 @@ func TestCoreScreenShowsTheComputerItsDrivesAndItsGames(t *testing.T) {
 		for _, want := range []string{
 			"ZX SPECTRUM\n", "48K\n", "128K/+2\n", "+2A/+3\n", "Pentagon\n",
 			"ZX Spectrum 48K\n", "FES\n", "Ready\n", "Memory\n", "Pad 1 is Kempston,",
-			"MEDIA\n", "Cassette\n", "(for next start)\n",
+			"MEDIA\n", "Cassette\n", "(loads by itself)\n",
 			"GAMES FOR THE 48K\n", "2 in your library\n", "Attic Rally\n", "Lunar Courier\n", "Start\n",
 			"A Start\n", "Y Menu\n", "LB/RB Model\n", "B Back\n",
 		} {

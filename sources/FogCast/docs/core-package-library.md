@@ -768,8 +768,9 @@ revert it to the original. Use a copy when experimenting. A loose file
 inserted with `change-disk` has no library binding.
 
 With `fes.media.c64-tape`, insert a C64 TAP v0/v1 in the cassette slot.
-The cassette is device 1, media unit 1. Mounting it presses PLAY. Type
-`LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
+The cassette is device 1, media unit 1. Mounting it presses PLAY. A tape or
+disk that is in the drive at the start loads and runs by itself. For one
+inserted later, type `LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
 Tape playback leaves the disk in place. Recording is unavailable on
 these packages. C64 and Spectrum both use the extension `.tap` but the
 C64 expects a `C64-TAPE-RAW` header and a stream of pulse lengths.

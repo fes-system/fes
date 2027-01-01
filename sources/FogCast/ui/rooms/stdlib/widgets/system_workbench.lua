@@ -612,7 +612,7 @@ local function picture(part)
     if extra ~= "" then text(extra, rx, sy, 8, K.text_background, rw, BODY) end
     if family().id == "fes.c64" then
       if spec().cassette then
-        text("Tape .tap  ·  LOAD then RUN", rx, bottom - 26, 8, K.secondary_background_dim, rw, BODY)
+        text("Tape .tap  ·  Loads by itself", rx, bottom - 26, 8, K.secondary_background_dim, rw, BODY)
       end
       text("Unsupported files  ·  .crt and .t64", rx, bottom - 14, 8, K.secondary_background_dim, rw, BODY)
     end
