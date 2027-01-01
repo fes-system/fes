@@ -135,8 +135,25 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [13:2] store_index;
     logic [31:0] retired_data;
     logic retired_dirty;
-    wire pending_line = finish_store && store_index[13:5] == saved_index[13:5];
-    wire pending_word = finish_store && store_index == saved_index;
+    // A prepared store hit consumes saved_index. If prepare is set,
+    // the same edge also installs prep_index. Otherwise the saved
+    // address holds. Compare the two addresses on that edge so the
+    // following load can select the merged bytes immediately.
+    logic store_same_line, store_same_word;
+    always_ff @(posedge clk) begin
+        store_same_line <= !prepare || prep_index[13:5] == saved_index[13:5];
+        store_same_word <= !prepare || prep_index == saved_index;
+    end
+    wire pending_line = finish_store && store_same_line;
+    wire pending_word = finish_store && store_same_word;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && !invalidate_all) begin
+        if (early_store)
+            assert (lookup == prepare && (!lookup || lookup_index == prep_index));
+        assert (pending_line == (finish_store && store_index[13:5] == saved_index[13:5]));
+        assert (pending_word == (finish_store && store_index == saved_index));
+    end
+`endif
     wire [13:2] update_index = finish_store ? store_index : saved_index;
     always_ff @(posedge clk) begin
         finish_store <= !reset && !invalidate_all && early_store;
