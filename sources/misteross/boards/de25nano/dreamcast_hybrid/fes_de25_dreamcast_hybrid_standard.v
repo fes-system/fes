@@ -210,7 +210,9 @@ module fes_de25_dreamcast_hybrid_standard #(
         else            bench_ticks <= bench_ticks + 64'd1;
     end
 
-    assign audio_sample = 16'sd0;
+    reg [15:0] tone_phase = 16'd0;
+    always @(posedge machine_clk) tone_phase <= tone_phase + 16'd1;
+    assign audio_sample = (!exec_reset && gamepad_buttons[4]) ? (tone_phase[15] ? 16'sd1024 : -16'sd1024) : 16'sd0;
 
     wire status_ack;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] status_ack_sync = 2'b00;
