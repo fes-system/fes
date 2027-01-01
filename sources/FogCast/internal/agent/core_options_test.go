@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -35,5 +37,26 @@ func TestCoreOptionsCoordinatorNeedsTheCurrentMisterPort(t *testing.T) {
 		if (err == nil) != tc.want || (rt.calls == 1) != tc.want || err != nil && err.Code != protocol.CodeBusy {
 			t.Errorf("%+v: err=%v calls=%d", tc, err, rt.calls)
 		}
+	}
+}
+
+// The HTTP handlers find the kept menu through the coordinator's own method.
+func TestSavedCoreOptionsReachTheRuntimeThroughTheCoordinator(t *testing.T) {
+	rt := misterruntime.NewRuntime(nil, "", 0, 0, misterruntime.WithCoreOptionsRoot(t.TempDir()))
+	var controller httpapi.DevelopmentController = agent.New(rt, time.Second, time.Second)
+	saved, ok := controller.(interface {
+		SavedCoreOptions(context.Context, protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, *protocol.APIError)
+	})
+	if !ok {
+		t.Fatal("the coordinator does not serve kept settings")
+	}
+	got, apiErr := saved.SavedCoreOptions(context.Background(), protocol.SavedCoreOptionsRequest{CoreID: "mister.pce", GameID: "demo"})
+	if apiErr != nil || got.GameID != "demo" || len(got.Options) != 0 {
+		t.Fatalf("read: %+v %v", got, apiErr)
+	}
+	// The runtime, not the coordinator, refuses a setting its menu never had.
+	_, apiErr = saved.SavedCoreOptions(context.Background(), protocol.SavedCoreOptionsRequest{CoreID: "mister.pce", Set: &protocol.CoreOptionChange{ID: 70, Value: 1}})
+	if apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("change: %v", apiErr)
 	}
 }

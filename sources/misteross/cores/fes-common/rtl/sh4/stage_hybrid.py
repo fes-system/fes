@@ -31,6 +31,7 @@ def stage_sh7091(text: str) -> str:
         "    input  logic [31:0] bridge_wdata,\n"
         "    output logic [31:0] bridge_rdata,\n"
         "    output logic        bridge_rvalid,\n"
+        "    output logic [31:0] bridge_status,\n"
         "    output logic [31:0] trace_channel2\n"
         ");",
         "fes_sh7091.sv ports",
@@ -45,7 +46,7 @@ def stage_sh7091(text: str) -> str:
         text,
         "        .retired(core_retired), .retired_pc, .fault(core_fault), .fault_pc\n    );",
         "        .retired(core_retired), .retired_pc, .fault(core_fault), .fault_pc,\n"
-        "        .bridge_write, .bridge_read, .bridge_addr, .bridge_wdata, .bridge_rdata, .bridge_rvalid\n"
+        "        .bridge_write, .bridge_read, .bridge_addr, .bridge_wdata, .bridge_rdata, .bridge_rvalid, .bridge_status\n"
         "    );",
         "fes_sh7091.sv cpu bridge ports",
     )
@@ -65,6 +66,7 @@ def stage_bram_system(text: str) -> str:
         "    input  logic [31:0] bridge_wdata,\n"
         "    output logic [31:0] bridge_rdata,\n"
         "    output logic        bridge_rvalid,\n"
+        "    output logic [31:0] bridge_status,\n"
         "    output logic [95:0] trace_c2dma\n"
         ");",
         "fes_sh4_bram_system.sv ports",
@@ -72,7 +74,7 @@ def stage_bram_system(text: str) -> str:
     text = replace_once(
         text,
         "        .retired, .retired_pc, .fault, .fault_pc, .trace_channel2\n    );",
-        "        .bridge_write, .bridge_read, .bridge_addr, .bridge_wdata, .bridge_rdata, .bridge_rvalid,\n"
+        "        .bridge_write, .bridge_read, .bridge_addr, .bridge_wdata, .bridge_rdata, .bridge_rvalid, .bridge_status,\n"
         "        .retired, .retired_pc, .fault, .fault_pc, .trace_channel2\n"
         "    );",
         "fes_sh4_bram_system.sv system_cpu bridge ports",

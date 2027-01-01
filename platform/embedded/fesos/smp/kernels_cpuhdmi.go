@@ -197,6 +197,24 @@ func KernelCpuHdmiCompositeFullFrame() Kernel {
 	}
 }
 
+// CpuHdmiCopyArgs holds KernelCpuHdmiCopy's arguments. Its offsets are fixed by
+// kernels_cpuhdmi_tamago.s: 0x00 Dst, 0x08 Src, 0x10 Words.
+type CpuHdmiCopyArgs struct {
+	Dst   uint64
+	Src   uint64
+	Words uint64
+}
+
+// KernelCpuHdmiCopy returns a Kernel that copies words as they are, taking
+// arg0 = uintptr(&CpuHdmiCopyArgs).
+func KernelCpuHdmiCopy() Kernel {
+	return Kernel{
+		Name:     "cpu_hdmi_copy",
+		Entry:    cpuHdmiCopyEntry(),
+		HostFunc: hostCpuHdmiCopy,
+	}
+}
+
 // KernelCpuHdmiScaleBand returns a Kernel taking arg0 = uintptr(&CpuHdmiScaleBandArgs).
 func KernelCpuHdmiScaleBand() Kernel {
 	return Kernel{
@@ -299,6 +317,11 @@ func (p *Pool) CompositeFullFrameBands(bandA, bandB *CpuHdmiCompositeFullFrameAr
 	return p.runCpuHdmiBands(KernelCpuHdmiCompositeFullFrame(), unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
 }
 
+// CopyCpuHdmiBands is ScaleCpuHdmiBands for KernelCpuHdmiCopy.
+func (p *Pool) CopyCpuHdmiBands(bandA, bandB *CpuHdmiCopyArgs) error {
+	return p.runCpuHdmiBands(KernelCpuHdmiCopy(), unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
 func (p *Pool) runCpuHdmiBands(k Kernel, bandA, bandB unsafe.Pointer, argBytes uintptr) error {
 	if p == nil {
 		return ErrPoolClosed
@@ -385,6 +408,22 @@ func hostCpuHdmiCompositeFullFrame(arg0, _, _, _ uint64) uint64 {
 		return 0
 	}
 	return ExecuteCpuHdmiCompositeFullFrameScalar((*CpuHdmiCompositeFullFrameArgs)(resolveHostPtr(arg0)))
+}
+
+func hostCpuHdmiCopy(arg0, _, _, _ uint64) uint64 {
+	if arg0 == 0 {
+		return 0
+	}
+	return ExecuteCpuHdmiCopyScalar((*CpuHdmiCopyArgs)(resolveHostPtr(arg0)))
+}
+
+// ExecuteCpuHdmiCopyScalar is the Go reference for KernelCpuHdmiCopy.
+func ExecuteCpuHdmiCopyScalar(a *CpuHdmiCopyArgs) uint64 {
+	if a == nil || a.Dst == 0 || a.Src == 0 || a.Words == 0 {
+		return 0
+	}
+	n := int(a.Words)
+	return uint64(copy(unsafe.Slice((*uint32)(resolveHostPtr(a.Dst)), n), unsafe.Slice((*uint32)(resolveHostPtr(a.Src)), n)))
 }
 
 // ExecuteCpuHdmiCompositeFullFrameScalar is the bit-exact Go reference for

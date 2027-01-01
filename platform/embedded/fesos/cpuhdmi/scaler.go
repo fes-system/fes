@@ -134,7 +134,8 @@ type Scaler struct {
 
 	// The workers read these by address, so they may not lie on the stack.
 	directBands [2]smp.CpuHdmiCompositeFullFrameArgs
-	picture     []uint32 // copyPicture's buffer
+	copyBands   [2]smp.CpuHdmiCopyArgs
+	picture     []uint32 // copyPicture's and copyWords's buffer
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).

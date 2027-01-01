@@ -50,8 +50,20 @@ func IsModel3Set(name string) bool {
 	return set != nil
 }
 
+// HoldsModel3 reports whether the games folders of system can hold Model 3
+// sets: their own, and the arcade ones, since a MAME collection keeps them
+// among its other zips. Model 3's games keep their own system there.
+func HoldsModel3(system protocol.System) bool {
+	return system == protocol.Model3Platform || system == protocol.ArcadePlatform
+}
+
+// holdsGamesOf reports whether a scan of root may list games of system.
+func (root Root) holdsGamesOf(system protocol.System) bool {
+	return system == root.System || system == protocol.Model3Platform && HoldsModel3(root.System)
+}
+
 func model3SetCandidate(system protocol.System, name string) *model3.Set {
-	if system != protocol.Model3Platform || !strings.EqualFold(path.Ext(name), ".zip") {
+	if !HoldsModel3(system) || !strings.EqualFold(path.Ext(name), ".zip") {
 		return nil
 	}
 	return model3.LookupSet(name)

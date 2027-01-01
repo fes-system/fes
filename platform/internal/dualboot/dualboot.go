@@ -159,6 +159,7 @@ func Rollback(bootDir string) (BootStatus, error) {
 
 // Select validates the requested OS payload on disk and atomically updates
 // FES/BOOT.CFG in bootDir for either one-shot next boot or persistent default.
+// Selecting FesOS also gives the card a boot seed, and is refused without one.
 func Select(bootDir, target string, persist bool) (SelectResult, error) {
 	if !ValidTarget(target) {
 		return SelectResult{}, fmt.Errorf("%w: %q", ErrInvalidTarget, target)
@@ -172,6 +173,11 @@ func Select(bootDir, target string, persist bool) (SelectResult, error) {
 	}
 	if target == OSLinux && !st.LinuxAvailable {
 		return SelectResult{}, fmt.Errorf("%w: linux payload invalid or missing: %s", ErrPayloadUnavailable, st.LinuxError)
+	}
+	if target == OSFesOS {
+		if _, err := EnsureBootSeed(bootDir); err != nil {
+			return SelectResult{}, err
+		}
 	}
 	cfg := Config{Default: st.Default, Next: st.Next}
 	if persist {

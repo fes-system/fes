@@ -54,6 +54,7 @@ func (a *App) hasBIOSPickerLocked() bool {
 type biosFilesState struct {
 	Known, Err bool
 	List       hostclient.BIOSFiles
+	Folders    []hostclient.BIOSFolder // nil while they are not known
 	Gen        int
 }
 
@@ -61,11 +62,13 @@ type biosFilesState struct {
 // reading network folders and the list is on screen.
 func (a *App) refreshBIOSFilesLocked() {
 	var read func(context.Context) (hostclient.BIOSFiles, error)
+	var host *Client // where the BIOS folders are listed
 	switch {
 	case a.nativeBIOS != nil:
 		read = a.nativeBIOS.BIOSFiles
 	case a.kitHost && !a.nativeLocalOnly && a.client != nil:
 		read = a.client.BIOSFiles
+		host = a.client
 	default:
 		return
 	}
@@ -78,13 +81,23 @@ func (a *App) refreshBIOSFilesLocked() {
 		for {
 			ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 			list, err := read(ctx)
+			var shared hostclient.BIOSFolders
+			var mounts map[string]string
+			if host != nil {
+				if shared, _ = host.SharedBIOSFolders(ctx, false); len(shared.Folders) > 0 {
+					mounts = gamesMountNames(ctx, host)
+				}
+			}
 			cancel()
 			a.mu.Lock()
 			if a.biosFiles.Gen != gen {
 				a.mu.Unlock()
 				return
 			}
-			a.biosFiles.Known, a.biosFiles.Err = true, err != nil
+			a.biosFiles.Known, a.biosFiles.Err, a.biosFiles.Folders = true, err != nil, shared.Folders
+			if mounts != nil {
+				a.gamesMounts = mounts
+			}
 			if err == nil {
 				a.biosFiles.List = list
 			}
@@ -95,7 +108,8 @@ func (a *App) refreshBIOSFilesLocked() {
 					a.firmwareCard.Focus = a.firmwareCard.Content.firstFocus()
 				}
 			}
-			again := err == nil && list.Reading && (a.settingsOpen || a.firmwareCard.Open)
+			reading := err == nil && list.Reading || slices.ContainsFunc(shared.Folders, func(f hostclient.BIOSFolder) bool { return f.State == "reading" })
+			again := reading && (a.settingsOpen || a.firmwareCard.Open)
 			a.mu.Unlock()
 			if !again {
 				return
@@ -209,6 +223,9 @@ func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent
 		c.Body = append(c.Body, "•  "+file.Label+": "+state+" ("+wanted+")")
 	}
 	c.Footnote = append(c.Footnote, "FES copies the file to the BIOS folder on your card.")
+	if c.AddFirst && a.hasBIOSFoldersLocked() {
+		c.Footnote = append(c.Footnote, "For a whole folder of BIOS files, use Settings › Firmware › BIOS folders.")
+	}
 	if spec.Hint != "" && c.AddFirst {
 		c.Footnote = append(c.Footnote, "Tip: "+spec.Hint+".")
 	}

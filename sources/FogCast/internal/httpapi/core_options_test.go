@@ -64,3 +64,47 @@ func TestCoreOptionsRouteRequiresLeaseAndValidRequest(t *testing.T) {
 		t.Fatalf("calls=%d last=%+v admitted=%v", c.calls, c.last, c.admitted)
 	}
 }
+
+type savedCoreOptionsHTTPController struct {
+	coreOptionsHTTPController
+	saved []protocol.SavedCoreOptionsRequest
+}
+
+func (c *savedCoreOptionsHTTPController) SavedCoreOptions(_ context.Context, req protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, *protocol.APIError) {
+	c.saved = append(c.saved, req)
+	return protocol.CoreOptions{Options: []protocol.CoreOption{}}, nil
+}
+
+func TestSavedCoreOptionsReadFreelyAndChangeUnderTheLease(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	c := &savedCoreOptionsHTTPController{}
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(c), httpapi.WithKitLease(manager))
+	const read, change = "/v1/library/core/options/inspect", "/v1/library/core/options"
+	set := `{"core_id":"mister.pce","set":{"id":70,"value":1}}`
+	for _, tc := range []struct {
+		path, body, lease string
+		want              int
+	}{
+		{read, `{"core_id":"mister.pce","game_id":"demo"}`, "", http.StatusOK},
+		{read, set, grant.Token, http.StatusBadRequest},
+		{read, `{"core_id":"../x"}`, "", http.StatusBadRequest},
+		{change, set, "", http.StatusForbidden},
+		{change, set, grant.Token, http.StatusOK},
+		{change, `{"core_id":"mister.pce"}`, grant.Token, http.StatusBadRequest},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer bearer")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(httpapi.KitLeaseHeader, tc.lease)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: status=%d want=%d %s", tc.path, tc.body, w.Code, tc.want, w.Body)
+		}
+	}
+	if len(c.saved) != 2 || c.saved[0].GameID != "demo" || c.saved[1].Set == nil {
+		t.Fatalf("requests %+v", c.saved)
+	}
+}

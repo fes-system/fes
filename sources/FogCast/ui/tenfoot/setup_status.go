@@ -32,7 +32,8 @@ func (a *App) tickSetupLocked(now time.Time) {
 }
 
 // bluetoothPairingExtender is a BluetoothController that can keep an open
-// pairing window open without restarting it (the Linux fes-bluetooth agent).
+// pairing window open without restarting it, and for the next device once one
+// has paired (the Linux fes-bluetooth agent).
 type bluetoothPairingExtender interface {
 	ExtendBluetoothPairing(duration time.Duration) error
 }
@@ -155,6 +156,9 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 	}
 	if r := a.gamesPlacesReplace; r != nil {
 		st.ReplaceID, st.ReplaceSystem, st.ReplaceRoot = r.ID, r.System, r.Root
+	}
+	if a.gamesPlacesFromSettings {
+		st.Pick = a.gamesPlacesPick
 	}
 	return st
 }

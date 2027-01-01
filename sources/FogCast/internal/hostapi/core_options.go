@@ -74,3 +74,35 @@ func (s *sessionCoordinator) coreOptions(ctx context.Context, req protocol.CoreO
 	}
 	return svc.CoreOptions(s.scoped(ctx), req, b)
 }
+
+type savedCoreOptionsService interface {
+	SavedCoreOptions(context.Context, protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, error)
+}
+
+// registerSavedCoreOptions serves the settings a port's next session starts
+// with. POST carries the whole request, a read included.
+func registerSavedCoreOptions(mux *http.ServeMux, service Service) {
+	mux.HandleFunc("POST "+savedCoreOptionsPath, func(w http.ResponseWriter, r *http.Request) {
+		s, ok := service.(savedCoreOptionsService)
+		if !ok {
+			writeError(w, 501, "UNSUPPORTED_OPERATION", "core settings are unavailable")
+			return
+		}
+		var req protocol.SavedCoreOptionsRequest
+		if decodeSingleJSON(w, r, &req) != nil {
+			return
+		}
+		if !req.Valid() {
+			writeError(w, 400, "BAD_REQUEST", protocol.CoreOptionsRequestError().Message)
+			return
+		}
+		options, err := s.SavedCoreOptions(r.Context(), req)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, options)
+	})
+}
+
+const savedCoreOptionsPath = "/api/v1/library/core-options"

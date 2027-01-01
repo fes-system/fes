@@ -12,6 +12,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Get More updated the ZX81 after the menu read the kit's inventory, so the
@@ -61,7 +62,7 @@ func TestKitHostStartsAFolderGameWithTheUpdatedCore(t *testing.T) {
 	app.localCores = &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: newPackage}}}
 	app.localInstalled = map[string]string{"fes.zx81": oldPackage}
 	app.localInstallKnown = true
-	app.startKitHostEntryLocked([]string{oldPackage}, "guess-number", "Guess Number", false, false)
+	app.startKitHostEntryLocked([]string{oldPackage}, "guess-number", "Guess Number", false, false, protocol.KitHostModel{})
 	app.mu.Unlock()
 	select {
 	case gameID := <-launched:
