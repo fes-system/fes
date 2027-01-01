@@ -366,3 +366,72 @@ func TestLinkUDPFragmentationFullEthernetFrame(t *testing.T) {
 		t.Fatalf("reassembled payload mismatch: got len=%d want %d", len(pkt.Payload), len(payload))
 	}
 }
+
+func TestUDPSendToBroadcastAndMulticastSkipsARP(t *testing.T) {
+	const localMAC = "02:11:22:33:44:55"
+	dev := newFakeUDPDevice(localMAC)
+	link, err := NewLink(nil, dev, "10.0.2.15/24", localMAC, "10.0.2.2")
+	if err != nil {
+		t.Fatalf("NewLink: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = link.Start(ctx) }()
+
+	conn, err := link.OpenUDP(0)
+	if err != nil {
+		t.Fatalf("OpenUDP: %v", err)
+	}
+	defer conn.Close()
+
+	var mu sync.Mutex
+	var arpCount int
+	var dstMACs [][6]byte
+	dev.mu.Lock()
+	dev.onTX = func(f []byte) {
+		if len(f) < 14 {
+			return
+		}
+		et := binary.BigEndian.Uint16(f[12:14])
+		mu.Lock()
+		defer mu.Unlock()
+		switch et {
+		case ethTypeARP:
+			arpCount++
+		case ethTypeIPv4:
+			if len(f) >= 24 && f[23] == ipProtoUDP {
+				var mac [6]byte
+				copy(mac[:], f[0:6])
+				dstMACs = append(dstMACs, mac)
+			}
+		}
+	}
+	dev.mu.Unlock()
+
+	targets := []struct {
+		addr string
+		want [6]byte
+	}{
+		{"255.255.255.255:137", [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
+		{"10.0.2.255:137", [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
+		{"224.0.0.251:5353", [6]byte{0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb}},
+	}
+	for _, tc := range targets {
+		if err := conn.SendTo(ctx, netip.MustParseAddrPort(tc.addr), []byte("hi")); err != nil {
+			t.Fatalf("SendTo(%s): %v", tc.addr, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if arpCount != 0 {
+		t.Fatalf("expected 0 ARP requests for broadcast/multicast, got %d", arpCount)
+	}
+	if len(dstMACs) != len(targets) {
+		t.Fatalf("got %d UDP frames, want %d", len(dstMACs), len(targets))
+	}
+	for i, tc := range targets {
+		if dstMACs[i] != tc.want {
+			t.Fatalf("target %s dstMAC = %x, want %x", tc.addr, dstMACs[i], tc.want)
+		}
+	}
+}

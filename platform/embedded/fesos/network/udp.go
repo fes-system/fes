@@ -204,7 +204,27 @@ func (l *Link) storeARP(ip [4]byte, mac [6]byte) {
 	l.state.arpCache[ip] = arpCacheEntry{mac: mac, expiresAt: now.Add(arpCacheTTL)}
 }
 
+func isSubnetBroadcast(pfx netip.Prefix, target netip.Addr) bool {
+	if !pfx.IsValid() || !pfx.Addr().Is4() || !target.Is4() || pfx.Bits() <= 0 || pfx.Bits() >= 31 {
+		return false
+	}
+	mask := uint32(0xffffffff) << uint(32-pfx.Bits())
+	ip := pfx.Masked().Addr().As4()
+	ipVal := uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])
+	bcastVal := ipVal | ^mask
+	tgt := target.As4()
+	tgtVal := uint32(tgt[0])<<24 | uint32(tgt[1])<<16 | uint32(tgt[2])<<8 | uint32(tgt[3])
+	return tgtVal == bcastVal
+}
+
 func (l *Link) resolveNextHopMAC(ctx context.Context, target netip.Addr) ([6]byte, error) {
+	if target == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || isSubnetBroadcast(l.prefix, target) {
+		return [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, nil
+	}
+	if target.IsMulticast() {
+		b := target.As4()
+		return [6]byte{0x01, 0x00, 0x5e, b[1] & 0x7f, b[2], b[3]}, nil
+	}
 	nextHop := target
 	if !l.prefix.Contains(target) {
 		if !l.gw.IsValid() || !l.gw.Is4() {
