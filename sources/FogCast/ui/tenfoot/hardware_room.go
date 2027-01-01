@@ -86,6 +86,7 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	a.repeat.Clear()
 	a.hold.Clear()

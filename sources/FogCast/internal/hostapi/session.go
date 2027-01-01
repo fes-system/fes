@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -588,6 +589,7 @@ func cloneCorePackageStatus(value *protocol.CorePackageStatus) *protocol.CorePac
 		slots.Expansions = append(slots.Expansions[:0:0], value.SlotComposition.Expansions...)
 		copy.SlotComposition = &slots
 	}
+	copy.PadActions = maps.Clone(value.PadActions)
 	if value.MediaUnits != nil {
 		copy.MediaUnits = protocol.CloneMediaUnits(value.MediaUnits)
 	}

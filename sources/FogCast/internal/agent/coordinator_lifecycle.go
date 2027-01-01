@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -181,7 +182,7 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 		ABI: protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID,
 			Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
 		BuildID: activation.Descriptor.Build.ID, ActiveInterfaces: interfaces,
-		Gamepad: activation.Gamepad, PersistenceMode: activation.PersistenceMode,
+		Gamepad: activation.Gamepad, PadActions: maps.Clone(activation.PadActions), PersistenceMode: activation.PersistenceMode,
 	}
 	identity := protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: activation.RuntimeInstance, PackageID: activation.PackageID, Generation: activation.Generation}
 	if identity.Validate() == nil {
@@ -475,6 +476,7 @@ func cloneStatus(status protocol.Status) protocol.Status {
 	copy.LastError = cloneAPIError(status.LastError)
 	if status.CorePackage != nil {
 		packageCopy := *status.CorePackage
+		packageCopy.PadActions = maps.Clone(status.CorePackage.PadActions)
 		if status.CorePackage.StaticComposition != nil {
 			staticCopy := *status.CorePackage.StaticComposition
 			packageCopy.StaticComposition = &staticCopy

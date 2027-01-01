@@ -5492,6 +5492,11 @@ std::string NativeHardware::PausedButton() const
  const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
  return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
 }
+PadActions NativeHardware::GamepadActions() const
+{
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?driver->GamepadActions():PadActions();
+}
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {
  if(!pcm48k_stereo||frames==0u)return {};

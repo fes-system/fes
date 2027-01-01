@@ -230,7 +230,7 @@ type App struct {
 	settingsTargetsDirty      bool
 	settingsDraftLibraries    []hostclient.LibraryRoot
 	settingsLibrariesDirty    bool
-	settingsFromRoom   bool
+	settingsFromRoom          bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
@@ -360,6 +360,8 @@ type App struct {
 	roomDuringPlay    bool
 	playMenu          playMenuState
 	roomSessionNotice string
+	padGuideOpen      bool
+	padGuideID        int
 	// roomAnswer and roomHeld are the last press on the room: what the
 	// launcher said back, and a Confirm waiting for its item to be checked.
 	roomAnswer roomAnswer
