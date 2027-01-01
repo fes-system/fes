@@ -78,6 +78,16 @@ system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/shdancer.zip", to = "mame/shdancer.zip" }]
 mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Shadow Dancer (World).mra", sha256 = "95e15fffe6f337661955e3b197d3d2be714ccb76457c6e8ea7bf5a8ed2cf61cc" }
 
+[cores."mister.jtoutrun"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/outrun.zip", to = "mame/outrun.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Out Run (sitdown-upright, Rev B).mra", sha256 = "8f95ec9aaa197c0e81579789909b544762caf1c6492a7cdb7f55420cfbd97331" }
+
+[cores."mister.jtharier"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/sharrier.zip", to = "mame/sharrier.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Space Harrier (Rev A, 8751 315-5163A).mra", sha256 = "2d67cfa54816f0a45ee11fa36c28350a5105477206b5e0840dde6eb0a12ea712" }
+
 [cores."mister.jts16b"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/goldnaxe.zip", to = "mame/goldnaxe.zip" }]
