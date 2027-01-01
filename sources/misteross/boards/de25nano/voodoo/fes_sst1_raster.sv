@@ -275,7 +275,18 @@ module fes_sst1_raster (
     wire last_y = y + 1'b1 >= end_y;
     wire load_span = prepared && advance && pixel_ready &&
                      (state == WAIT_SPAN || (state == SCAN && last_x && !last_y));
-    wire dispatch = span_valid && !walking && tail + 4'd1 != head;
+    // A row covers 40 depth beats. The oldest unretired beat and
+    // the next probe may be at opposite X extremes. Across 11 rows
+    // they are at most 11*40+39 beats apart in either Y direction.
+    // Wait before the next row can wrap a live 512-line cache index.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [9:0] last_safe [32];
+    logic [9:0] walk_limit;
+    wire row_safe = put == get || walk_y <= last_safe[get];
+    wire dispatch = span_valid && !walking && tail + 4'd1 != head && row_safe;
+    always_ff @(posedge clk) begin
+        if (dispatch) walk_limit <= walk_y + 10'd11;
+        if (reserve) last_safe[put] <= walk_limit;
+    end
     wire prepare = head != tail && !prepared;
     assign {span_x,span_end} = limits[head];
     always_ff @(posedge clk) begin
@@ -482,6 +493,9 @@ module fes_sst1_raster (
         if (state == DRAIN) assert (!span_valid && head == tail && !prepared);
         if (reserve) begin
             assert (walking && room && probe_addr >= z_base && probe_addr < z_base + SURFACE);
+            for (int j=0; j<32; j++)
+                if ((5'(j)-get)<(put-get))
+                    assert (reserved_addr[j][Z_BITS-1:0] != probe_addr[Z_BITS-1:0]);
             reserved_addr[put] <= probe_addr;
         end
         if (returned || z_local) assert (!filled[deposit]);

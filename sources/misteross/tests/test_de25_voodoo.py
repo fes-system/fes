@@ -681,6 +681,8 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(params["posting_ring_light_draws"], 2)
         self.assertEqual(params["card_read_credits"], 4)
         self.assertEqual(params["depth_cache_bytes"], 16 << 10)
+        stride = params["frame_width"] // 16
+        self.assertEqual(params["depth_lookahead_rows"], params["depth_cache_bytes"] // (32 * stride) - 1)
         self.assertEqual(params["span_queue_entries"], 16)
         self.assertEqual(params["span_queue_usable"], params["span_queue_entries"] - 1)
         self.assertEqual(params["f2sdram_data_width"], 128)

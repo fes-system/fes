@@ -253,8 +253,8 @@ all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. When the span solver finishes
 a row, the depth cursor starts walking its covered 16-pixel beats. A
 16-entry FIFO stores the two 10-bit endpoints of each row for later
-interpolation (320 bits). One slot stays empty. This lets depth lookup
-run up to 15 queued rows ahead while the filter or writer stalls. Empty
+interpolation (320 bits). One slot stays empty. Depth lookup can
+continue while the filter or writer stalls. Empty
 rows occupy a slot but issue no reads. Counting them keeps the interpolator
 on the right row without storing the row number.
 
@@ -265,7 +265,14 @@ can complete before any of the replies.
 After a full depth clear, a 512-line direct-mapped cache retains
 16 KiB of depth data. Each 32-byte entry has a 7-bit tag. The row
 queue lets misses start while the filter is still working on earlier
-pixels. A 19,200-bit map gives the clear value priority over old tags until
+pixels. Each reserved depth beat records the last safe row for lookup.
+The solver can advance at most 11 rows beyond the oldest unretired beat.
+At 40 beats per row, opposite ends of two such rows are at most
+479 beats apart. A twelfth row can wrap the 512-line cache and use
+a hit just before an earlier write evicts it. The limit keeps read
+traffic independent of memory stalls in both Y directions.
+
+A 19,200-bit map gives the clear value priority over old tags until
 a triangle writes that beat. The map packs 16 flags per word. A full
 clear sets whole words. Dirty updates forward the last word to both
 the next update and the lookup port on collisions. Partial depth clears

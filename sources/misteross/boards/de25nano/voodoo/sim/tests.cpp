@@ -572,6 +572,32 @@ static void cleared_depth_test() {
     verify(2);
     strip(512,12,64);
     verify(4);
+    // The thin diagonal crosses the same depth cache index on
+    // rows 0 and 13. Preload both lines, then block the first
+    // response long enough for an unbounded walk to see the old hit.
+    for (bool bottom : {false,true}) {
+        Stream slant = {{0x118,640}, {0x11c,480}, {0x130,65535}, {0x110,0x4611}, {0x124,0},
+                        {0x21c,479u<<22}, {0x110,bottom ? 0x24631u : 0x4631u}, {0x2c,100<<12}};
+        auto triangle = [&](unsigned x, unsigned y, unsigned w, unsigned tip, unsigned h) {
+            slant.insert(slant.end(),{{8,x*16}, {12,y*16}, {16,(x+w)*16}, {20,y*16},
+                                      {24,tip*16}, {28,(y+h)*16}, {0x80,0}});
+        };
+        unsigned first = bottom ? 64 : 192;
+        unsigned second = bottom ? 192 : 64;
+        triangle(first,0,16,first,1);
+        triangle(second,13,16,second,1);
+        triangle(bottom ? 64 : 208,0,8,bottom ? 224 : 48,16);
+        for (unsigned delay : {0u,120u}) {
+            Bench walk;
+            walk.rng = 0x700;
+            while (walk.ram.dst_reads == 0 && walk.cycles < 250000)
+                walk.tick(slant,true,true,true,walk.issued == slant.size() ? delay : 0);
+            walk.run(slant);
+            walk.require_success(slant);
+            verify_pixels(slant,walk);
+            check(walk.ram.dst_reads == 2, "prefetch bypassed a pending Z eviction");
+        }
+    }
     // Every lane fails the repeated equal-depth test. Each conflict
     // costs two reads, including the first return, but a second visit
     // to the same strip must hit. No failed test writes a depth lane.
