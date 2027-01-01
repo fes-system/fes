@@ -1126,7 +1126,8 @@ default DIP switches.
 
 For the games of the FES arcade ports the zip alone is enough: FES carries
 their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
-set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
+set's own file name, such as `arkanoid.zip`. With sets of several MAME versions
+in the library, FES uses the ones that hold the game's ROMs. Any other game needs its `.mra`
 in the library.
 
 For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2, Sega System 16A, 16B, 18, OutRun and Space Harrier ports,

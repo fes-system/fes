@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -140,24 +142,43 @@ func GameFiles(root Root, game Game) ([]GameFile, error) {
 		defer zips.Close()
 		mra := []byte(nil)
 		if builtin := builtinArcade(own); builtin != nil {
-			zips.selected, mra = own, builtin.mra
+			zips.selected, zips.exactCRC, mra = own, true, builtin.mra
 		} else if mra, err = directory.ReadFile(own); err != nil {
 			return nil, err
 		}
-		for _, match := range mraZIPs.FindAllSubmatch(mraComment.ReplaceAll(mra, nil), -1) {
+		mra = mraComment.ReplaceAll(mra, nil)
+		// The ROMs in none of the zips beside the game, as OpenArcade reads them.
+		var missing []uint32
+		for _, match := range mraCRCs.FindAllSubmatch(mra, -1) {
+			if crc := uint32(cNumber(string(match[1]), 16)); crc != 0 {
+				missing = append(missing, crc)
+			}
+		}
+		var names []string
+		for _, match := range mraZIPs.FindAllSubmatch(mra, -1) {
 			for _, name := range strings.Split(string(match[1]), "|") {
 				name = strings.TrimSpace(name)
 				if file, info := zips.locate(name); info != nil {
 					add(file)
-				} else if IsArcadeDeviceZIP(name) {
-					for file := range zips.inLibrary(context.Background(), path.Base(name)) {
-						if zips.holdsPartOf(mra, file) {
-							add(file)
-							break
-						}
+					if reader, err := zips.openFile(file); err == nil {
+						missing = slices.DeleteFunc(missing, func(crc uint32) bool {
+							return slices.ContainsFunc(reader.File, func(member *zip.File) bool { return member.CRC32 == crc })
+						})
 					}
 				}
+				if name = path.Base(name); zips.elsewhereToo(name) && !slices.Contains(names, name) {
+					names = append(names, name)
+				}
 			}
+		}
+		for _, name := range names {
+			missing = slices.DeleteFunc(missing, func(crc uint32) bool {
+				file, member := zips.searchLibrary(context.Background(), name, arcadePart{crc: crc})
+				if member != nil {
+					add(file)
+				}
+				return member != nil
+			})
 		}
 	case protocol.NeoGeoPlatform:
 		if set := neoGeoSetCandidate(game.System, own); set != nil && set.Parent != "" {

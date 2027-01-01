@@ -912,8 +912,9 @@ database (`src/native/mister_n64.cpp`).
 The `arcade` library lists MiSTer `.mra` files and the MAME set zips that a
 built-in MRA reads (`catalog/arcademra`, the MRAs of the FES arcade ports).
 Such a zip launches with that MRA; an `.mra` of the same name in the library
-replaces it, and a ROM that matches only by name is refused as a different MAME
-version. The scanner skips every other zip, and the games page says so when
+replaces it. A library can hold sets of several MAME versions: a ROM that the
+listed zip lacks is taken, by CRC, from any zip of the same name in the library,
+and when none has it the launch says that the zip is from another MAME version. The scanner skips every other zip, and the games page says so when
 one is uploaded. A `core_ids` window over arcade games matches the core an MRA
 names (`fogcast/arcade_games.go`), so each arcade core has its own SYSTEMS tile
 and game list although all share the `arcade` platform. A launch resolves the installed `mister.<rbf>` package from
