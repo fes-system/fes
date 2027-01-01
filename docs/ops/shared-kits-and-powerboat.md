@@ -31,8 +31,9 @@ into a script or a document.
   record names a verified `uart_dev` that exists on this host
   (`kit_join.py` binds that console automatically). It takes only jobs
   that pass `--joined-kits`. A `--needs-serial` job may use a joined kit
-  only when that verified console is present and the job also passes
-  `--joined-kits`. The pool respects its holds.
+  only when that verified console is present. An unnamed job also needs
+  `--joined-kits`; naming the kit with `--kit` is enough for that one kit.
+  The pool respects its holds.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity

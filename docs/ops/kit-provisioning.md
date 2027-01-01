@@ -115,7 +115,7 @@ checks device presence dynamically (override with
 never dispatches `--needs-serial` jobs to kits whose USB-serial console is
 missing on this host, including joined kits with no verified binding or
 whose bound device is absent. A serial job that may use a joined kit also
-passes `--joined-kits`. Check a joined kit's live serial capability as
+passes `--joined-kits`, or names that kit with `--kit`. Check a joined kit's live serial capability as
 [Shared kits and Powerboat](shared-kits-and-powerboat.md) describes.
 Automated `hilq` adoption of the
 `de25-fesos` lane also requires staging durable `projects/{computer-project,menu-project}`
