@@ -248,6 +248,15 @@ class ReplayFitTests(unittest.TestCase):
         ]
         paths = [sync, "header[13][24]"] + muxes + ["processor|" + n for n in alternate_probe]
         self.assertEqual(review(paths)[0]["violations"], len(paths))
+        redirect = ["valid~DUPLICATESCLR_dff", "redirect~" + placed[1:], "i3947607~1" + placed]
+        paths = [sync] + ["processor|fetch|" + n for n in redirect]
+        counts = {g["name"]: g["rows"] for g in review(paths)[0]["groups"]}
+        self.assertEqual(counts["guest-fetch-redirect"], 3)
+        for node in ("redirect", "valid~DUPLICATEACLR_dff", "i3947607~2" + placed,
+                     "i3947608~1" + placed, "redirect~" + placed[1:] + "|other",
+                     "redirect~C1_X60_Y39_N0_I71_dff", "preview_valid~DUPLICATESCLR_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|fetch|" + node])
         lookup_mux = sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I28_dff"
         fourth = "processor|" + tag.replace("way[2]", "way[3]")
         lookup = [

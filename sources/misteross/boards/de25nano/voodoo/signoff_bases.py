@@ -135,6 +135,11 @@ PROCESSOR_SPREAD = (
      'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
     ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
      'The decoded opcode and memory and repeat flags control instruction dispatch.'),
+    # In a5f018ea0 the two input muxes have identical load distributions
+    # beside the synchronous clear on valid. Limit the generated name to
+    # this cell in fetch, where clocked logic uses the CPU clock exclusively.
+    ('fetch-redirect', r'fetch\|(?:valid~DUPLICATESCLR_dff|(?:redirect~|i3947607~1_)' + MUX + r')',
+     'A redirect clears the current instruction and selects the next instruction bank lookup.'),
     ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[24]\]~RTM(?:_\d+|DUPLICATE)?)',
      'Retimed copies of valid and opcode bits 2 and 4 feed issue control.'),
     ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
