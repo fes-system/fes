@@ -129,7 +129,11 @@ copy_runner(){ local h=$1
     fi
     "${SSH[@]}" "$h" "mkdir -p '$RW/hilq' && rm -f '$RB/seal.result' '$RB/core-build.result' '$RB/build.result'"
     rsync -a "$Q/de25-seal-auto.sh" "$Q/org_trial_runner.py" "$h:$RW/hilq/" </dev/null
-  else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
+  else
+    mkdir -p "$Q/builds/$PR-${H:0:8}"
+    # A failed clone is logged here; the seal's own preflight then refuses.
+    [[ "$SELECTION" == de25:org-* ]] || bash "$Q/de25-source-clone.sh" "$LOCAL_REPO" >> "$B/logs/seal.log" 2>&1 || true
+  fi
 }
 # Fork trials leave no source or fit tree behind, whether they passed or not.
 TRIAL_HOSTS=()

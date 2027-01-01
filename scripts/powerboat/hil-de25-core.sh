@@ -149,14 +149,7 @@ trap cleanup EXIT
 TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
-if [ ! -e "$SOURCE_BASE/.git" ]; then
-  # Clone beside it and rename, so two kits starting together can't meet half a clone.
-  mkdir -p "$ROOT"
-  printf 'owner: FES / hil-de25-core.sh\npurpose: source clone of every DE25 core test\nexpires: never, keep\n' > "$ROOT/OWNER"
-  CLONE=$(mktemp -d "$ROOT/clone.XXXXXX")
-  git clone --quiet https://github.com/fes-system/fes.git "$CLONE" >"$D/logs/source-clone.log" 2>&1 && \
-    mv -T "$CLONE" "$SOURCE_BASE" 2>>"$D/logs/source-clone.log" || rm -rf "$CLONE"
-fi
+bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
 FES_SOURCE=$ROOT/wt
 if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
   FES_SOURCE=$D/fes-source
