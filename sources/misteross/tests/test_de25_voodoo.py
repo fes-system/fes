@@ -447,6 +447,42 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|i2500~79" + placed, "fpu|source[1]~206" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # 0d45d4e3e replicated the x87 scoreboard, tick word comparisons,
+        # bypass and immediate. Keep the low mantissa and _Duplicate0
+        # paths distinct. Only placed copies of the busy muxes qualify.
+        scoreboard = [
+            "cache|bypass~RTM_4", "result[0]~16" + placed,
+            "LessThan_1~1" + placed, "bad_memory~11" + placed, "bad_memory~17" + placed,
+            "read_status~DUPLICATE" + placed, "changed[0]~SCLR_dff",
+            "reg_number[2]~3" + placed, "reduce_or_11~4" + placed,
+            "reduce_nor_24~" + placed[1:], "Mux_379~0" + placed,
+            "fetch|insn.literal[5]~_Duplicate_14", "fetch|insn.literal[4]~RTM_4_Duplicate",
+            "fetch|insn.literal[6]~RTMUX_R6_X43_Y46_N0_I3_dff", "fetch|insn.op[2]~RTM_1DUPLICATE",
+            "fpu|top[0]~RTM_2_Duplicate_33", "fpu|top[2]~RTMUX" + placed,
+            "fpu|names[5][0]~RTMDUPLICATE_Duplicate", "fpu|left[70]~RTM" + placed,
+            "fpu|right[10]~" + placed[1:], "fpu|right[35]~_Duplicate0RTM" + placed,
+            "fpu|pending[7]", "fpu|pending[4]~DUPLICATE_Duplicate_14", "fpu|comparing~_Duplicate",
+            "fpu|reduce_or_52~0" + placed, "fpu|normal|i4~2" + placed, "fpu|reduce_or_12~3" + placed,
+            "fpu|normal|divider|busy~" + placed[1:], "fpu|arithmetic|slow_reserved~DUPLICATE",
+            "fpu|arithmetic|slow|busy~R6_X25_Y45_N0_I8_dff",
+            "fpu|arithmetic|slow|out_valid~DUPLICATE_R6_X25_Y45_N0_I16_dff",
+        ]
+        paths = [sync, "header[15][6]~RTM", "header[15][16]~RTM_Duplicate"]
+        counts = {g["name"]: g["rows"] for g in
+                  review(paths + ["processor|" + n for n in scoreboard])[0]["groups"]}
+        self.assertEqual(sum(counts.values()), len(paths) + len(scoreboard))
+        self.assertEqual(counts["guest-protection"], 3)
+        self.assertEqual(counts["guest-timer-check"], 2)
+        self.assertEqual(counts["guest-x87-dependencies"], 4)
+        self.assertEqual(counts["guest-x87-reservation"], 4)
+        for node in ("cache|bypass_way[2]~RTM", "bad_memory~13" + placed, "LessThan_2~1" + placed,
+                     "Mux_379~1" + placed, "reduce_nor_25~" + placed[1:], "changed[8]~SCLR_dff",
+                     "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[3]~RTM_1DUPLICATE",
+                     "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
+                     "fpu|arithmetic|slow|out_valid~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE",
+                     "fpu|left[63]~RTM" + placed, "fpu|normal|i4~3" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
@@ -486,7 +522,7 @@ class ReplayFitTests(unittest.TestCase):
                       "link|tag_sync[1]~" + placed[1:], "fifo|wgray[0]~" + placed[1:],
                       "link|active_sync[1]~DUPLICATE", "link|active_sync[1]~R6_X3_Y3_N0_I4_dff",
                       "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
-                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~4" + placed,
+                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~3" + placed,
                       "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
                       "processor|bar_read", "processor|read_status~ENA_dff", "link|read_status", "processor|cache|strobe[24]",
                       "processor|cache|strobe[23]~DUPLICATEENA_dff",
