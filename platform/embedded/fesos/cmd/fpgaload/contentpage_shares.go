@@ -1,5 +1,6 @@
+//go:build tamago && arm64 && de25nano && de25tenfootserial
+
 // SPDX-License-Identifier: GPL-3.0-or-later
-//go:build tamago && arm64
 
 package main
 
@@ -22,10 +23,10 @@ const contentPageShareID = "smb0"
 type contentPageShares struct {
 	mgr     *smbclient.Manager
 	service *nativefabric.ProgramService
-	lease   *sdcontrol.Lease
+	lease   *sdcontrol.Session
 }
 
-func newContentPageShares(mgr *smbclient.Manager, service *nativefabric.ProgramService, lease *sdcontrol.Lease) contentpage.SharesProvider {
+func newContentPageShares(mgr *smbclient.Manager, service *nativefabric.ProgramService, lease *sdcontrol.Session) contentpage.SharesProvider {
 	if mgr == nil {
 		return nil
 	}
