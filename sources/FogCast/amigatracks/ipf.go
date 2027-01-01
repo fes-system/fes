@@ -58,6 +58,11 @@ func FromIPF(file []byte) ([]byte, error) {
 	if platforms != nil && !slices.Contains(platforms, platformAmiga) {
 		return nil, ErrNotAmiga
 	}
+	return rawImage(tracks)
+}
+
+// rawImage is the image of a disk's tracks, by cylinder*2+side.
+func rawImage(tracks []*track) ([]byte, error) {
 	image := make([]byte, ImageBytes)
 	for n, t := range tracks {
 		if t == nil {

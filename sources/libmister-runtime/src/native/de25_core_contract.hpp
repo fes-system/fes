@@ -128,9 +128,11 @@ constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-di
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
-// Those drives also take images of raw tracks (kFloppyTracksBytes). Optional,
+// Those drives also take images of raw tracks. Optional,
 // so a runtime that does not know it still serves the core its ADF images.
 constexpr const char* kDe25PcFloppyTracksInterfaceID = "fes.media.pc-floppy-tracks";
+// The Atari ST's drive takes them too. Optional for the same reason.
+constexpr const char* kDe25AtariStFloppyTracksInterfaceID = "fes.media.atari-st-floppy-tracks";
 // The fes.fabric.de25-ata-paged drive also takes images past 2 GiB: up to
 // FesDe25AtaPagedLargeMaxSectors sectors and FesDe25AtaPagedLargeMaxCylinders
 // cylinders. Optional, so a runtime that does not know it still serves the
@@ -141,7 +143,7 @@ constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory"
 // Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
 constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
 constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
-constexpr std::array<De25MachineInterface, 36> kDe25MachineInterfaces = {{
+constexpr std::array<De25MachineInterface, 37> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -167,6 +169,8 @@ constexpr std::array<De25MachineInterface, 36> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
 	{{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
+	{{kDe25AtariStFloppyTracksInterfaceID, 1, 0, false}, 0,
+		{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID}, false},
 	// A C64 can add D64 snapshots and an independent playback unit.
 	{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaC64DiskWriteID, 1, 0}, 1,

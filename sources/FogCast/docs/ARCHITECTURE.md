@@ -1022,7 +1022,11 @@ keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
 IPF disk of an Amiga needs a package with `fes.media.pc-floppy-tracks`; an older one
 refuses it with a message that says so. An IPF disk of an Atari ST becomes the
 `.st` image of its sectors (`amigatracks/atarist.go`) when every track has the
-plain format; a copy-protected one is refused with a message. A
+plain format. A copy-protected one, or one with a track shorter than a drive
+writes, becomes an image of raw tracks for a package with
+`fes.media.atari-st-floppy-tracks`. Another package refuses the protected one
+with a message. Games can write to a `.st` but not to raw tracks, so a disk that
+a `.st` holds stays one. A
 zip with several files of any other type is not used. A zip with no file its
 system reads (a manual, a game for a hard disk) keeps its catalog row, so that
 the next scan need not open it, but is not listed; a system page whose folders
@@ -7128,7 +7132,9 @@ The original `fes.media.atari-st-floppy` and writable extension keep their
 80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Length uniquely
 identifies geometry; other sizes and compressed MSA/STX streams are refused.
 The boot sector may hold anything: games that load by themselves often have no
-BPB, or one that names another layout. The target independently
+BPB, or one that names another layout. With the optional
+`fes.media.atari-st-floppy-tracks` 1.0 the drive also takes an image of raw
+tracks (`corepackage.AdmitsAtariStDisk`), which has no saved record. The target independently
 stages and checks immutable sources before runtime insertion. Durable mutable
 snapshots retain their admitted length even if guest writes alter the BPB.
 

@@ -181,6 +181,8 @@ public:
 	bool MediaWriteCapable(std::uint8_t unit) const;
 	bool TapeWriteCapable() const;
     bool MediaGeometryCapable(std::uint8_t unit) const;
+    // fes.media.atari-st-floppy-tracks 1.0: unit 0 takes an image of raw tracks.
+    bool MediaTracksCapable(std::uint8_t unit) const;
 	bool home_computer() const { return home_computer_; }
 	// fes.media.ata-disk 1.0 on unit 0. The image lives in the HPS DDR window;
 	// the mailbox carries control, geometry, the CRC and the dirty map.
@@ -341,6 +343,7 @@ private:
 	bool pc_floppy_ = false;
 	bool pc_floppy_adf_ = false;
 	bool pc_floppy_tracks_ = false;
+	bool st_floppy_tracks_ = false;
 	bool atapi_cd_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.

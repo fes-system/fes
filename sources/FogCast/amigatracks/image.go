@@ -1,7 +1,8 @@
-// Package amigatracks makes the image of an Amiga floppy as the drive's head
-// sees it: every track as its MFM cells, how long they last and which of them
-// are noise. The FES Amiga cores play such an image, so a disk that no list of
-// sectors can hold, a copy-protected original above all, still works.
+// Package amigatracks makes the image of an Amiga or Atari ST floppy as the
+// drive's head sees it: every track as its MFM cells, how long they last and
+// which of them are noise. The FES Amiga and Atari ST cores play such an image,
+// so a disk that no list of sectors can hold, a copy-protected original above
+// all, still works.
 //
 // An image is Tracks slots of slotBytes, track cylinder*2+side. A slot is
 // 1,024 beats of 16 bytes. Beat 0 is the header: the magic "FATR", the number of

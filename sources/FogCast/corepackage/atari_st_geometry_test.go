@@ -82,6 +82,22 @@ func TestExtendedInitialMediaRoundTrip(t *testing.T) {
 			if err != nil || len(adopted) != 1 || adopted[0].InitialMedia.Size != int64(len(data)) {
 				t.Fatal("variable disk not adopted", err)
 			}
+			// An image of raw tracks needs its own interface.
+			raw := in
+			tracks := bytes.Repeat([]byte{0xa5}, AtariStTrackImageBytes)
+			raw.InitialMedia = &InitialMedia{GameID: in.InitialMedia.GameID, BaseMediaID: romDigest(tracks), Bytes: tracks}
+			if _, err := PrepareROMInput(context.Background(), raw); err == nil {
+				t.Fatal("raw tracks admitted without their interface")
+			}
+			raw.Package = romArchive(append(bytes.Clone(manifest), []byte("\n[[interfaces]]\nid = \""+AtariStTracksInterfaceID+"\"\nmajor = 1\nminor = 0\nrequired = false\n")...), base, mapping)
+			if prepared, err = PrepareROMInput(context.Background(), raw); err != nil {
+				t.Fatal(err)
+			}
+			stagedRaw, err := StageROMInputBytes(context.Background(), t.TempDir(), prepared.Bytes())
+			if err != nil || stagedRaw.InitialMedia == nil || stagedRaw.InitialMedia.Size != AtariStTrackImageBytes {
+				t.Fatal("raw tracks not staged", err)
+			}
+			defer stagedRaw.Cleanup()
 			// The boot sector need not name the layout.
 			other := in
 			other.InitialMedia = &InitialMedia{GameID: in.InitialMedia.GameID, BaseMediaID: in.InitialMedia.BaseMediaID, Bytes: bytes.Clone(data)}
