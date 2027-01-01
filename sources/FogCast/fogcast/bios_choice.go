@@ -3,6 +3,7 @@ package fogcast
 import (
 	"crypto/md5" // The public System Card lists name images by MD5.
 	"encoding/hex"
+	"hash/crc32"
 	"io"
 	"os"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -81,6 +83,24 @@ func readBIOSImage(system protocol.System, r io.ReaderAt) biosImage {
 	return biosImage{}
 }
 
+// dreamcastBIOSImage recognises a Dreamcast BIOS or flash, also in a ZIP. A
+// BIOS that starts Japanese discs only is "japan", and the American one the
+// core is tested with "usa".
+func dreamcastBIOSImage(name string) biosImage {
+	if data, err := catalog.ReadDreamcastFirmware(name, dreamcast.BIOSSize); err == nil {
+		version := dreamcast.BIOSVersion(data[dreamcast.BIOSTitleOffset:][:dreamcast.BIOSTitleSize])
+		image := biosImage{known: version != ""}
+		if dreamcast.JapanOnly(version) {
+			image.region = "japan"
+		} else if crc32.ChecksumIEEE(data) == 0x89f2b1a1 {
+			image.region = "usa"
+		}
+		return image
+	}
+	data, err := catalog.ReadDreamcastFirmware(name, dreamcast.FlashSize)
+	return biosImage{known: err == nil && dreamcast.IsFlash(data)}
+}
+
 type biosImageKey struct {
 	system protocol.System
 	path   string
@@ -106,12 +126,17 @@ func biosImageOf(system protocol.System, name string) biosImage {
 			return read.image
 		}
 	}
-	file, err := os.Open(info.path)
-	if err != nil {
-		return biosImage{}
+	var image biosImage
+	if system == protocol.DreamcastPlatform {
+		image = dreamcastBIOSImage(info.path)
+	} else {
+		file, err := os.Open(info.path)
+		if err != nil {
+			return biosImage{}
+		}
+		defer file.Close()
+		image = readBIOSImage(system, file)
 	}
-	defer file.Close()
-	image := readBIOSImage(system, file)
 	biosImages.Store(key, biosImageRead{info.size, info.modified, image})
 	return image
 }
@@ -127,7 +152,7 @@ func (l biosLookup) files(system protocol.System, want protocol.SystemBIOSPart) 
 	var out []string
 	for _, dir := range l.folders(system) {
 		if len(want.Names) == 0 {
-			out = append(out, sizedBIOSFiles(dir, want.Sizes)...)
+			out = append(out, systemSizedBIOSFiles(system, dir, want.Sizes)...)
 		} else if file := FindSystemBIOSPart(dir, want); file != "" {
 			out = append(out, file)
 		}
@@ -142,7 +167,7 @@ func (l biosLookup) files(system protocol.System, want protocol.SystemBIOSPart) 
 			}
 			continue
 		}
-		for _, file := range sizedBIOSFiles(dir, want.Sizes) {
+		for _, file := range systemSizedBIOSFiles(system, dir, want.Sizes) {
 			if biosImageOf(system, file).known {
 				out = append(out, file)
 			}
@@ -179,6 +204,10 @@ func chooseSystemBIOS(system protocol.System, files []string, region string) str
 			region = "usa"
 		}
 		tries = append(tries, func(i int) bool { return images[i].region == region || own(i) }, unknown)
+	case protocol.DreamcastPlatform:
+		// All but the Japan-only BIOS start a disc of any region, as the host
+		// gives the flash the disc's (catalog.OpenDreamcast).
+		tries = append(tries, func(i int) bool { return images[i].region == "usa" || own(i) }, func(i int) bool { return images[i].region != "japan" })
 	case protocol.PceCDPlatform:
 		tries = append(tries, func(i int) bool { return images[i].version == 3 || own(i) }, unknown, func(i int) bool { return images[i].version == 2 })
 	}

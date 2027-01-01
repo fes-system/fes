@@ -1185,7 +1185,16 @@ than cartridges.
 
 On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
 `core-install` as above. Configure the host with your own 2 MiB boot ROM.
-The 128 KiB flash dump is optional. Leave its key out for erased flash.
+The 128 KiB flash dump is optional. Without one, a disc starts with a plain
+flash of its own region. On a kit, both files go in the Dreamcast BIOS folder
+instead. Either may be inside a ZIP there.
+
+A Dreamcast starts only discs of its own region. The host reads a disc's areas
+from its boot sector, not its file name, and sets a matching region in the
+flash it sends with the disc (`dreamcast.SetFlashRegion`). Your flash file stays
+as it is. BIOS 1.01d follows that region. BIOS 1.004 starts Japanese discs
+only, so the host uses it only when there is no other, and the launch of a disc
+from elsewhere then says which BIOS to add.
 
 ```toml
 [[libraries]]

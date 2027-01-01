@@ -1,17 +1,20 @@
 package fogcast
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -243,5 +246,52 @@ func TestALaunchWaitsForARequiredBootROMOnASlowShare(t *testing.T) {
 	}
 	if files := s.awaitMisterBootFiles(ctx, nes, "fds"); files["nes_fds_bios"] != filepath.Join(dir, "disksys.rom") {
 		t.Fatalf("boot ROMs = %v", files)
+	}
+}
+
+// A Dreamcast BIOS may lie in a ZIP, and one that starts Japanese discs only
+// comes after any other.
+func TestDreamcastBIOSInAZIP(t *testing.T) {
+	games := t.TempDir()
+	s := &Service{roots: []catalog.Root{{ID: "dc", System: protocol.DreamcastPlatform, Path: games}}}
+	folder := filepath.Join(games, catalog.BIOSFolder)
+	bios := func(version string) []byte {
+		data := make([]byte, dreamcast.BIOSSize)
+		copy(data[dreamcast.BIOSTitleOffset:], "SEGA SEGAKATANA  KABUTO Ver."+version)
+		return data
+	}
+	writeSized(t, filepath.Join(folder, "a.bin"), dreamcast.BIOSSize)
+	if err := os.WriteFile(filepath.Join(folder, "a.bin"), bios("1.004"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.dreamcastBIOSFile(); got != filepath.Join(folder, "a.bin") {
+		t.Fatalf("the only BIOS = %q", got)
+	}
+	file, err := os.Create(filepath.Join(folder, "b.ZIP"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	member, err := archive.Create("US/boot.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(bios("1.01d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(archive.Close(), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.dreamcastBIOSFile(); got != filepath.Join(folder, "b.ZIP") {
+		t.Fatalf("BIOS = %q", got)
+	}
+	if got := s.dreamcastFlashFile(); got != "" {
+		t.Fatalf("flash = %q", got)
+	}
+	if err := os.Remove(filepath.Join(folder, "a.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.hasSystemBIOS(protocol.DreamcastPlatform) || !slices.Contains(biosFileSizes(protocol.DreamcastPlatform, folder), dreamcast.BIOSSize) {
+		t.Fatal("a ZIP alone counts as no BIOS")
 	}
 }
