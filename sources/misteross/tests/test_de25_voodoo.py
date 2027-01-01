@@ -622,6 +622,24 @@ class ReplayFitTests(unittest.TestCase):
                      "i5702~" + placed[1:], "fetch|retire~0xsyn" + placed, "cache|strobe[21]~ENA_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # eee753b33. The fitted register clock for all ten is 125 MHz.
+        memory = ["fetch|insn.dst_mem~_Duplicate_19", "fetch|insn.dst_mem~_Duplicate_5",
+                  "fetch|insn.src_mem~_Duplicate_7", "fetch|insn.src_mem~DUPLICATE_Duplicate",
+                  "fetch|insn.src_mem~DUPLICATE_Duplicate_14", "fetch|preview_address[0]~47xsyn" + placed,
+                  "fetch|preview_address[0]~49xsyn" + placed, "fpu|control[11]~RTM",
+                  "fpu|normal|i54~1_R6_X31_Y43_N0_I4_dff", "fpu|req_valid~DUPLICATE"]
+        rows = [sync] + ["processor|" + node for node in memory]
+        counts = {g["name"]: g["rows"] for g in review(rows)[0]["groups"]}
+        self.assertEqual(counts["guest-memory-dispatch"], 5)
+        self.assertEqual(counts["guest-probe-address"], 2)
+        self.assertEqual(sum(counts.values()), len(rows))
+        for node in ("fetch|insn.width~_Duplicate_5", "fetch|insn.dst_mem~DUPLICATE_Duplicate_14",
+                     "fetch|preview_address[1]~47xsyn" + placed, "fpu|control[12]~RTM",
+                     "fpu|normal|i54~2_R6_X31_Y43_N0_I4_dff", "fpu|req_valid~ENA_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        with self.assertRaises(machine_findings.BuildError):
+            review(rows + [rows[-1]])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

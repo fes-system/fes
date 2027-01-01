@@ -150,6 +150,10 @@ PROCESSOR_SPREAD = (
     # clear on changed[5] determine whether the probe remains valid.
     ('probe-input', r'(?:preview_stack|(?:predicted_sp|fetch\|preview_address)' + WORD_BIT + r')~\d+_' + MUX,
      'Stack operations select the predicted stack pointer in place of the ordinary preview address.'),
+    # In eee753b33 the two synthesised preview muxes at (63, 37)
+    # and (63, 38) share 6955 endpoints centred at (44, 35).
+    ('probe-address', r'fetch\|preview_address\[0\]~\d+xsyn_' + MUX,
+     'The low-bit input muxes belong to the same speculative operand address.'),
     ('probe-retire', r'(?:changed\[[0-7]\]~(?:DUPLICATE)?SCLR_dff|(?:i5701~|retire~\d+xsyn_)' + MUX + r')',
      'Retirement and the synchronous clear on the GPR change flags qualify the next probe.'),
     ('memory-state', r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?',
@@ -180,6 +184,12 @@ PROCESSOR_SPREAD = (
      'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
     ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
      'The decoded opcode and memory and repeat flags control instruction dispatch.'),
+    # The fitted 125 MHz register list for eee753b33 contains copies
+    # of dst_mem, and two sets of copies of src_mem. The existing
+    # dst_mem~DUPLICATE_Duplicate_2 singleton remains separate.
+    ('memory-dispatch', r'fetch\|insn\.(?:(?:src|dst)_mem~_Duplicate(?:_\d+)?'
+     r'|src_mem~DUPLICATE_Duplicate(?:_1\d|_2[01])?)',
+     'Copies of the decoded memory operands select the read and write paths at issue.'),
     # In a5f018ea0 the two input muxes have identical load distributions
     # beside the synchronous clear on valid. Limit the generated name to
     # this cell in fetch, where clocked logic uses the CPU clock exclusively.
@@ -292,13 +302,13 @@ PROCESSOR_SPREAD = (
     ('x87-eligibility', r'fpu\|(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
      r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED,
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
-    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\]~(?:DUPLICATE_)?' + MUX,
+    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\](?:~(?:DUPLICATE_)?' + MUX + r'|' + RETIMED + r')',
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
     # The first and source muxes and i2420 have identical endpoint
     # distributions at (27, 41). Both operation bits in f0f112dd6
     # have 6601 endpoints centred at (46, 37).
     ('x87-input', r'fpu\|(?:(?:(?:first\[10\]~105|source\[0\]~104|reduce_or_14~[01]|reduce_or_15~1|'
-     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~0_R6' + LOCATION + r')',
+     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~[01]_R6' + LOCATION + r')',
      'The first and indexed operands and their reductions select between the normal and full lanes.'),
     # In f045bd53e each first/source pair has the same endpoint count.
     # i2500 and i2582 have 6058 endpoints centred at (43, 37) with
@@ -355,6 +365,8 @@ BASES = (
            'The decoded destination flag steers memory operations.'),
           ('rounded-valid', 'processor|fpu|rounding|valid[2]', 'Stage two marks the final x87 rounding result.'),
           ('request-valid', 'processor|fpu|req_valid', 'The arithmetic request is held until its selected lane is ready.'),
+          ('request-valid-copy', 'processor|fpu|req_valid~DUPLICATE',
+           'The duplicated x87 request qualifies the same arithmetic issue.'),
       )),
     *({'rule': 'TMC-20602', 'name': 'guest-slow-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
        'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
