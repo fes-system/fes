@@ -576,11 +576,20 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		})
 		defer func() { _ = smbMgr.Close() }()
 	}
+	var shareProvider *contentPageShares
+	if smbMgr != nil {
+		shareProvider = newContentPageShares(smbMgr, programService, lease)
+		nativeProgramBackend.SetNetworkShares(shareProvider)
+	}
 	if iface != nil && cpStorage != nil {
+		var cpShares contentpage.SharesProvider
+		if shareProvider != nil {
+			cpShares = shareProvider
+		}
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
 			Storage: cpStorage,
 			BIOS:    cpStorage,
-			Shares:  newContentPageShares(smbMgr, programService, lease),
+			Shares:  cpShares,
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)

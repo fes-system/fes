@@ -104,6 +104,7 @@ type ProgramBackend struct {
 	c64Disks        *ProgramC64DiskSet
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
+	networkShares   NetworkShareProvider
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -533,6 +534,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.storageRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.networkSharesRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {

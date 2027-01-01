@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/smbclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 type smbUDPConnAdapter struct {
@@ -59,7 +60,7 @@ type contentPageShares struct {
 	lease   *sdcontrol.Session
 }
 
-func newContentPageShares(mgr *smbclient.Manager, service *nativefabric.ProgramService, lease *sdcontrol.Session) contentpage.SharesProvider {
+func newContentPageShares(mgr *smbclient.Manager, service *nativefabric.ProgramService, lease *sdcontrol.Session) *contentPageShares {
 	if mgr == nil {
 		return nil
 	}
@@ -169,4 +170,75 @@ func (c *contentPageShares) RemoveShare(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+func (c *contentPageShares) ListNetworkShares(ctx context.Context) hostclient.NetworkShares {
+	configured := c.ListConfiguredShares(ctx)
+	out := hostclient.NetworkShares{
+		Supported: true,
+		Shares:    make([]hostclient.NetworkShare, 0, len(configured)),
+	}
+	for _, s := range configured {
+		out.Shares = append(out.Shares, hostclient.NetworkShare{
+			ID:       s.ID,
+			Server:   s.Server,
+			Share:    s.Share,
+			Username: s.Username,
+			Path:     "/" + contentPageShareID,
+			Mounted:  s.Mounted,
+			Error:    s.Error,
+		})
+	}
+	return out
+}
+
+func (c *contentPageShares) AddNetworkShare(ctx context.Context, server, share, username, password, domain string) (hostclient.NetworkShare, error) {
+	added, err := c.AddShare(ctx, contentpage.ShareAddRequest{
+		Server:   server,
+		Share:    share,
+		Username: username,
+		Password: password,
+		Domain:   domain,
+	})
+	if err != nil {
+		if errors.Is(err, smbclient.ErrInvalidConfig) {
+			return hostclient.NetworkShare{}, fmt.Errorf("%w: %v", nativefabric.ErrInvalidShareRequest, err)
+		}
+		return hostclient.NetworkShare{}, err
+	}
+	return hostclient.NetworkShare{
+		ID:       added.ID,
+		Server:   added.Server,
+		Share:    added.Share,
+		Username: added.Username,
+		Path:     "/" + contentPageShareID,
+		Mounted:  added.Mounted,
+		Error:    added.Error,
+	}, nil
+}
+
+func (c *contentPageShares) RemoveNetworkShare(ctx context.Context, id string) error {
+	if err := c.RemoveShare(ctx, id); err != nil {
+		if errors.Is(err, contentpage.ErrShareNotFound) {
+			return nativefabric.ErrShareNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (c *contentPageShares) BrowseSMBFolder(ctx context.Context, relPath string) ([]fs.DirEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fsys := c.mgr.MountedFS()
+	if fsys == nil {
+		return nil, nativefabric.ErrShareNotMounted
+	}
+	if ctxReader, ok := fsys.(interface {
+		ReadDirContext(context.Context, string) ([]fs.DirEntry, error)
+	}); ok {
+		return ctxReader.ReadDirContext(ctx, relPath)
+	}
+	return fsys.ReadDir(relPath)
 }
