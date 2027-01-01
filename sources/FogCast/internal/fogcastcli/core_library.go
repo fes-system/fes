@@ -361,8 +361,9 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 		}
 		installed := json.Unmarshal(body, &result) == nil
 		if mediaSnapshot.isIPF() {
-			// The host stores the raw tracks that it makes from the file.
-			installed = installed && protocol.ValidateDigest(result.MediaID) == nil && result.Size == protocol.TrackImageBytes
+			// The host stores the raw tracks or sectors that it makes from the file.
+			installed = installed && protocol.ValidateDigest(result.MediaID) == nil &&
+				(result.Size == protocol.TrackImageBytes || protocol.AdmitAtariStFloppySize(result.Size))
 		} else {
 			installed = installed && result.MediaID == expectedMediaID && result.Size == mediaSnapshot.size
 		}

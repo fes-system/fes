@@ -675,9 +675,10 @@ func (s Scanner) collectRootCandidates(
 		// Older software took no WHDLoad package with more than
 		// defaultMaxZIPEntries files, so such a zip is looked at again.
 		// It took no zip with several disks or with IPF files either.
+		_, ipf := extensions[".ipf"]
 		again := packages && previous[relativePath].Reason == reasonZIPTooManyEntries ||
 			previous[relativePath].Reason == reasonZIPMultipleROMs && holdsDiskImages(extensions) ||
-			packages && previous[relativePath].Reason == reasonZIPNoROM
+			ipf && previous[relativePath].Reason == reasonZIPNoROM
 		if !again && reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
 			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {

@@ -44,8 +44,8 @@ func (s *Service) ImportCoreMedia(parent context.Context, size int64, body io.Re
 	return value, created, mapCoreMediaError(storeErr)
 }
 
-// importedImage is what the library keeps of a file: its bytes, or the raw
-// tracks of a disk in an IPF file, which an Amiga's drive plays.
+// importedImage is what the library keeps of a file: its bytes, or what a drive
+// plays of an IPF file, an Amiga's raw tracks or an Atari ST's sectors.
 func importedImage(size int64, body io.Reader) (int64, io.Reader, error) {
 	if size > amigatracks.MaxIPFBytes {
 		return size, body, nil

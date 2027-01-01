@@ -25,7 +25,7 @@ type coreMediaSnapshot struct {
 	closeErr error
 }
 
-// isIPF reports an Amiga floppy that the host converts as it imports it.
+// isIPF reports a floppy that the host converts as it imports it.
 func (s *coreMediaSnapshot) isIPF() bool {
 	head := make([]byte, amigatracks.HeadBytes)
 	_, err := s.file.ReadAt(head, 0)
