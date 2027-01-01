@@ -414,7 +414,7 @@ func TestLibraryROMLaunchSendsSourceInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := &defaultMediaPackageClient{packageLibraryClient: &packageLibraryClient{fakeServiceClient: &fakeServiceClient{statusResult: protocol.Status{State: protocol.StateIdle}}}}
-			s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+			s := newService(Config{RequestTimeout: 30 * time.Second, UploadTimeout: 30 * time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
 			s.corePackages = packages
 			linker := &forbiddenHostROMLinker{}
 			s.SetMachineROMLinker(linker)

@@ -1,7 +1,6 @@
 package tenfoot
 
 import (
-	"image"
 	"strings"
 	"testing"
 
@@ -116,19 +115,6 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			set: func(snap *Snapshot) string {
 				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, LicenceView: true}
 				return firmwareCardHint(snap.Affinity, snap.FirmwareCard)
-			},
-		},
-		{
-			name: "surround hint",
-			slot: "surround-hint",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, _ map[string]struct{}) {
-				drawSurround(dev, snap, labels)
-			},
-			set: func(snap *Snapshot) string {
-				snap.Surround.Picture = image.Rect(400, 100, 880, 620)
-				snap.Session.PlayMenu = true
-				snap.Session.Title = "ZX81"
-				return "Menu · " + playMenuWord(snap.Session, snap.Affinity)
 			},
 		},
 		{

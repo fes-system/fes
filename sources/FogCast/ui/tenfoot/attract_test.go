@@ -158,7 +158,7 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Launch.Phase == "ok" || snap.Session.State == "active"
 	})
-	if got := launches(); len(got) != 1 || got[0] != `{"game_id":"snes-mario"}` {
+	if got := launches(); len(got) != 1 || got[0] != `{"game_id":"snes-mario","load":true}` {
 		t.Fatalf("launches = %#v", got)
 	}
 	if app.Snapshot().Attract.Active {

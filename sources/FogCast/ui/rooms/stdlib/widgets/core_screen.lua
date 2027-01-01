@@ -500,11 +500,6 @@ end
 local function is_system(g)
   return type(g) == "table" and in_view(g.core_id) and g.id and g.id ~= ""
 end
-local function title_of(g)
-  local line = g.title or g.id
-  if g.region and g.region ~= "" then line = line .. " (" .. g.region .. ")" end
-  return line
-end
 local function media_word(g)
   local m = g.media
   local slot = m and m[1]
@@ -986,10 +981,10 @@ end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
   -- A folder game's file goes in when it starts.
-  if game and game.cartridge_core then return title_of(game) end
+  if game and game.cartridge_core then return systems.title_line(game) end
   local slot = game and game.media and game.media[1]
   if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
-  if game.core_entry_kind ~= "machine" then return title_of(game) end
+  if game.core_entry_kind ~= "machine" then return systems.title_line(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
 local function drive_role(game)
@@ -1040,10 +1035,12 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
-  if known and hardware.has_settings(selected_core) then
+  local own = game and game.core_id == selected_core and game or {}
+  -- A family core's settings belong to one library entry. Turn on and folder
+  -- games have none: they start on the model of the tab.
+  if known and hardware.has_settings(selected_core) and (not lst.model() or (own.package_id or "") ~= "") then
     out[#out + 1] = {id = "core_settings", label = "Core settings", enabled = play_state() == "idle", fn = function()
       menu = nil
-      local own = game and game.core_id == selected_core and game or {}
       hardware.core_settings({core_id = selected_core, game_id = own.id, title = own.title})
     end}
   end
@@ -1416,7 +1413,7 @@ local function drive_part()
         if slot.name and slot.name ~= "" then
           name = slot.name
         elseif game.core_entry_kind ~= "machine" then
-          name = title_of(game)
+          name = systems.title_line(game)
         else
           name = (unit == 0 and machine_media[game.id]) or ("Saved " .. lst.slot_noun(slot))
         end
@@ -1464,7 +1461,8 @@ local function drive_part()
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
     local saves = name and media_saves(game and game.package_id, role)
     local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
-    local sub = name and (live_here and "" or "for next start") or ""
+    -- The host types a tape's load command; see LoadKeys.
+    local sub = name and (live_here and "" or role == "cassette" and "loads by itself" or "for next start") or ""
     local n = set_size(game)
     if name and n > 1 then
       local k = live_here and disk_in_drive(game) or 1
@@ -1608,7 +1606,7 @@ local function games_list()
       -- is first shown.
       if not g.sub_line then g.sub_line = game_sub(g) end
       local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
-      text(title_of(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
+      text(systems.title_line(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
       if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), right - sub_x, BODY) end
     end
     if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end

@@ -674,6 +674,16 @@ func DeclaresDiskMedia(descriptor corepackage.Descriptor) bool {
 	return false
 }
 
+// DeclaresC64Disk reports whether the descriptor has the C64 disk unit.
+func DeclaresC64Disk(descriptor corepackage.Descriptor) bool {
+	for _, capability := range declaredComputerMedia(descriptor) {
+		if capability.Interface == C64DiskInterface() {
+			return true
+		}
+	}
+	return false
+}
+
 // DeclaresSpectrumTape reports whether the descriptor has the Spectrum cassette unit.
 func DeclaresSpectrumTape(descriptor corepackage.Descriptor) bool {
 	for _, capability := range declaredComputerMedia(descriptor) {

@@ -768,8 +768,9 @@ revert it to the original. Use a copy when experimenting. A loose file
 inserted with `change-disk` has no library binding.
 
 With `fes.media.c64-tape`, insert a C64 TAP v0/v1 in the cassette slot.
-The cassette is device 1, media unit 1. Mounting it presses PLAY. Type
-`LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
+The cassette is device 1, media unit 1. Mounting it presses PLAY. A tape or
+disk that is in the drive at the start loads and runs by itself. For one
+inserted later, type `LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
 Tape playback leaves the disk in place. Recording is unavailable on
 these packages. C64 and Spectrum both use the extension `.tap` but the
 C64 expects a `C64-TAPE-RAW` header and a stream of pulse lengths.
@@ -1184,7 +1185,16 @@ than cartridges.
 
 On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
 `core-install` as above. Configure the host with your own 2 MiB boot ROM.
-The 128 KiB flash dump is optional. Leave its key out for erased flash.
+The 128 KiB flash dump is optional. Without one, a disc starts with a plain
+flash of its own region. On a kit, both files go in the Dreamcast BIOS folder
+instead. Either may be inside a ZIP there.
+
+A Dreamcast starts only discs of its own region. The host reads a disc's areas
+from its boot sector, not its file name, and sets a matching region in the
+flash it sends with the disc (`dreamcast.FitRegion`). Your flash file stays
+as it is. BIOS 1.01d follows that region. BIOS 1.004 starts Japanese discs
+only, so the host uses it only when there is no other, and the launch of a disc
+from elsewhere then says which BIOS to add.
 
 ```toml
 [[libraries]]

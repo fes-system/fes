@@ -68,7 +68,7 @@ func (a *App) openHardwarePickerLocked(action rooms.Action) {
 		return err
 	}, func() {
 		s.Tapes = tapes
-		s.Status = "Choose a cassette for the next start. After starting, type LOAD \"\", then RUN."
+		s.Status = "Choose a cassette for the next start. It loads by itself."
 		if len(tapes) > 0 {
 			s.Status += " Each starter tape shows its recommended RAM."
 		}
@@ -229,7 +229,7 @@ func (a *App) importHardwareFileLocked(path string) {
 		} else {
 			slot, _ := selected.Slot(protocol.Zx81TapeUnit)
 			s.ExpectedMediaID = slot.MediaID
-			s.Status = "Cassette saved for next start. After starting, type LOAD \"\", then RUN."
+			s.Status = "Cassette saved for next start. It loads by itself."
 		}
 		if a.room != nil {
 			a.room.Resume()

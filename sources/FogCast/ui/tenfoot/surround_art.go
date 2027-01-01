@@ -49,7 +49,7 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		if right {
 			x0, x1 = p.Max.X+trim, w
 		}
-		if x1-x0 < 112 {
+		if x1-x0 < surroundHintMin {
 			continue
 		}
 		cx := (x0 + x1) / 2
