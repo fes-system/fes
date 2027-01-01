@@ -134,6 +134,27 @@ func exerciseDreamcastLibrary(t *testing.T, raw []byte) {
 		}
 		s.dreamcastBIOS = write("bios", make([]byte, dreamcast.BIOSSize))
 		if disc {
+			// The player reads why the Japanese BIOS can't start a US disc.
+			japanese := make([]byte, dreamcast.BIOSSize)
+			copy(japanese[0x7b0:], "SEGA SEGAKATANA  KABUTO Ver.1.004")
+			s.dreamcastBIOS = write("japanese", japanese)
+			boot := make([]byte, 2048)
+			copy(boot, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
+			plain, _ := os.ReadFile(filepath.Join(folder, "three.bin"))
+			write("three.bin", boot)
+			prepareErr := s.PrepareDisc(ctx, gameID)
+			_, launchErr := s.Launch(ctx, gameID, nil)
+			for _, err := range []error{prepareErr, launchErr} {
+				var refused *protocol.APIError
+				if !errors.As(err, &refused) {
+					t.Fatalf("US disc with the Japanese BIOS: %v", err)
+				}
+				if text, _ := SafeTargetDiagnostic(refused); text != dreamcast.ErrJapanOnlyBIOS.Error() {
+					t.Fatalf("the player reads %q for %v", text, err)
+				}
+			}
+			write("three.bin", plain)
+			s.dreamcastBIOS = write("bios", make([]byte, dreamcast.BIOSSize))
 			// The menu has the disc copied first; the core is not touched.
 			if err := s.PrepareDisc(ctx, gameID); err != nil || client.copies != 1 || client.loads != 0 {
 				t.Fatalf("prepare: %d copies, %d loads, %v", client.copies, client.loads, err)

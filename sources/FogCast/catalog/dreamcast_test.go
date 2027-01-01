@@ -1,11 +1,13 @@
 package catalog
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/binary"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/dreamcast"
@@ -201,4 +203,77 @@ func TestDreamcastGDROMCHD(t *testing.T) {
 		write("bad.chd", bad)
 		reject("bad.chd")
 	}
+}
+
+// A disc of another region than the player's flash starts: the stream's flash
+// has the disc's region, and a ZIP does for a firmware file.
+func TestDreamcastRegion(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	bios := func(version string) []byte {
+		data := make([]byte, dreamcast.BIOSSize)
+		copy(data[0x7b0:], "SEGA SEGAKATANA  KABUTO Ver."+version)
+		return data
+	}
+	flash := make([]byte, dreamcast.FlashSize)
+	copy(flash[0x1a000:], "00010Dreamcast  ")
+	copy(flash[0x1a0a0:], "00010Dreamcast  ")
+	var packed bytes.Buffer
+	archive := zip.NewWriter(&packed)
+	for name, data := range map[string][]byte{"readme.txt": []byte("hello"), "boot.bin": bios("1.01d"), "flash.bin": flash} {
+		w, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	both := write("firmware.zip", packed.Bytes())
+	japanese, saved := write("jp.bin", bios("1.004")), write("flash.bin", flash)
+	write("one.bin", make([]byte, 2048))
+	write("two.raw", make([]byte, 2352))
+	boot := make([]byte, 2048)
+	copy(boot, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
+	write("three.bin", boot)
+	write("us.gdi", []byte("3\n1 0 4 2048 one.bin 0\n2 450 0 2352 two.raw 0\n3 45000 4 2048 three.bin 0\n"))
+	disc, err := OpenDreamcast(dir, "us.gdi", both, both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disc.Close()
+	blob, err := io.ReadAll(disc)
+	if err != nil || int64(len(blob)) != disc.Size {
+		t.Fatal(err, len(blob))
+	}
+	at := dreamcast.HeaderSize + dreamcast.BIOSSize + 0x1a000
+	if got := string(blob[at : at+16]); got != "00110Dreamcast  " || !bytes.Equal(blob[dreamcast.HeaderSize:][:dreamcast.BIOSSize], bios("1.01d")) {
+		t.Fatalf("flash record %q", got)
+	}
+	if kept, _ := os.ReadFile(saved); !bytes.Equal(kept, flash) {
+		t.Fatal("the player's flash changed")
+	}
+	if image, err := OpenDreamcast(dir, "us.gdi", japanese, saved); err == nil || !strings.Contains(err.Error(), "Japanese discs only") {
+		if err == nil {
+			image.Close()
+		}
+		t.Fatalf("US disc with the Japanese BIOS: %v", err)
+	}
+	copy(boot[0x30:], "JUE")
+	write("three.bin", boot)
+	image, err := OpenDreamcast(dir, "us.gdi", japanese, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Close()
 }
