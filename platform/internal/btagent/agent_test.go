@@ -155,7 +155,12 @@ func TestPairingCallbacksMatchDisplayOnly(t *testing.T) {
 		t.Fatal("gamepad pairing did not start")
 	}
 	now := time.Unix(1_700_000_000, 0)
-	a := &agent{attempts: attempts, now: func() time.Time { return now }, pairingUntil: now.Add(30 * time.Second)}
+	a := &agent{
+		attempts:           attempts,
+		now:                func() time.Time { return now },
+		pairingUntil:       now.Add(30 * time.Second),
+		cachedPairingUntil: now.Add(30 * time.Second),
+	}
 	for _, passkey := range []uint32{0, 654321} {
 		if _, _, errName := a.dispatch(&Message{Member: "RequestConfirmation", Body: bodyConfirmPasskey(path, passkey)}); errName != "org.bluez.Error.Rejected" {
 			t.Errorf("RequestConfirmation error = %q for passkey %d, want org.bluez.Error.Rejected", errName, passkey)

@@ -216,7 +216,17 @@ func (a *agent) pairingActive(now time.Time) bool {
 	return !a.pairingUntil.IsZero() && now.Before(a.pairingUntil)
 }
 
+func (a *agent) setPasskey(devicePath, passkey string) {
+	a.statusMu.Lock()
+	a.passkeyDevice = devicePath
+	a.pairingPasskey = passkey
+	a.cachedStatus.PairingPasskey = passkey
+	a.statusMu.Unlock()
+}
+
 func (a *agent) clearPasskey(devicePath string) bool {
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
 	if a.pairingPasskey == "" && a.passkeyDevice == "" {
 		return false
 	}
@@ -225,6 +235,7 @@ func (a *agent) clearPasskey(devicePath string) bool {
 	}
 	a.passkeyDevice = ""
 	a.pairingPasskey = ""
+	a.cachedStatus.PairingPasskey = ""
 	return true
 }
 
@@ -350,6 +361,7 @@ func (a *agent) run(ctx context.Context) error {
 		case <-a.pairingTimerChan():
 			if !a.pairingUntil.IsZero() && !a.clock().Before(a.pairingUntil) {
 				a.pairingUntil = time.Time{}
+				a.clearPasskey("")
 				clear(a.switch2PausedDiscovery)
 				a.resetPairingContext(ctx)
 				a.stopDiscoveryAll(ctx)

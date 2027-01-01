@@ -236,7 +236,6 @@ func (a *agent) publishSnapshot() {
 	st := Status{
 		AdapterConnected: len(a.adapters) > 0,
 		PairedAddress:    a.pairedAddress,
-		PairingPasskey:   a.pairingPasskey,
 	}
 	if len(adapterNames) > 0 {
 		st.AdapterName = adapterNames[0]
@@ -285,6 +284,7 @@ func (a *agent) publishSnapshot() {
 	})
 
 	a.statusMu.Lock()
+	st.PairingPasskey = a.pairingPasskey
 	a.cachedStatus = st
 	a.cachedPairingUntil = a.pairingUntil
 	a.statusMu.Unlock()

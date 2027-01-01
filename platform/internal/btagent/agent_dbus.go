@@ -231,9 +231,7 @@ func (a *agent) handleCall(call *Message) {
 func (a *agent) dispatch(call *Message) (string, []byte, string) {
 	switch call.Member {
 	case "Release", "Cancel":
-		if a.clearPasskey("") {
-			a.publishSnapshot()
-		}
+		a.clearPasskey("")
 		return "", nil, ""
 	case "DisplayPinCode":
 		path, pincode, err := bodyDisplayPinCodeArgs(call.Body)
@@ -241,18 +239,14 @@ func (a *agent) dispatch(call *Message) (string, []byte, string) {
 		if err != nil || !a.attempts.Has(path) || !validDisplayPinCode(pincode) {
 			return "", nil, "org.bluez.Error.Rejected"
 		}
-		a.passkeyDevice = path
-		a.pairingPasskey = pincode
-		a.publishSnapshot()
+		a.setPasskey(path, pincode)
 		return "", nil, ""
 	case "DisplayPasskey":
 		path, passkey, _, err := bodyDisplayPasskeyArgs(call.Body)
 		if err != nil || !a.attempts.Has(path) || passkey > 999999 {
 			return "", nil, "org.bluez.Error.Rejected"
 		}
-		a.passkeyDevice = path
-		a.pairingPasskey = fmt.Sprintf("%06d", passkey)
-		a.publishSnapshot()
+		a.setPasskey(path, fmt.Sprintf("%06d", passkey))
 		return "", nil, ""
 	case "RequestPinCode":
 		path, err := bodyObject(call.Body)
