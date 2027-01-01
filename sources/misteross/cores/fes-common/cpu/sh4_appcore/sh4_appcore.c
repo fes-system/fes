@@ -20,6 +20,7 @@ typedef struct sh4_runtime {
     sh4_state_t    cpu;
     sh4_jit_ctx_t  jit;
     int            jit_ready;
+    int            coh_dma_enabled;
     uint32_t       last_coh_seq;
     volatile uint32_t *mmio;
 } sh4_runtime_t;
@@ -28,6 +29,12 @@ static sh4_runtime_t g_rt;
 
 static int mmio_wait_idle(sh4_runtime_t *rt) {
     for (uint32_t i = 0u; i < 65536u; ++i) {
+        if (rt->coh_dma_enabled) {
+            uint32_t cst = rt->mmio[FES_SH4_MMIO_COH_STATUS / 4u];
+            if (cst & (FES_SH4_COH_STATUS_DMA_BUSY | FES_SH4_COH_STATUS_SQ_PENDING)) {
+                continue;
+            }
+        }
         if (!(rt->mmio[FES_SH4_MMIO_STATUS / 4u] & FES_SH4_MMIO_STATUS_BUSY)) {
             return 1;
         }
@@ -82,6 +89,11 @@ static void mmio_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]
     }
     fes_sh4_coherent_t *coh = rt->cpu.coherent;
     if (coh) {
+        if (rt->coh_dma_enabled) {
+            rt->mmio[FES_SH4_MMIO_COH_KICK / 4u] =
+                __atomic_load_n(&coh->sq_head, __ATOMIC_ACQUIRE);
+            return;
+        }
         /* Drain pending coherent-ring entries through ADDR + SQ_BUF[0..7] + SQ_FLUSH. */
         for (;;) {
             uint32_t tail = __atomic_load_n(&coh->sq_tail, __ATOMIC_RELAXED);
@@ -132,6 +144,7 @@ static int sh4_appcore_init(fes_routine_ctx_t *ctx) {
     sh4_runtime_t *rt = &g_rt;
     rt->mmio = ctx->mmio_core;
     rt->jit_ready = 0;
+    rt->coh_dma_enabled = 0;
     rt->last_coh_seq = 0u;
 
     rt->cpu.ram = (ctx->hps_window_mem && ctx->hps_window_bytes >= SH4_RAM_SIZE)
@@ -150,6 +163,14 @@ static int sh4_appcore_init(fes_routine_ctx_t *ctx) {
         }
     } else {
         rt->cpu.coherent = 0;
+    }
+
+    if (rt->mmio && rt->cpu.coherent &&
+        ctx->mmio_core_bytes >= (uint64_t)(FES_SH4_MMIO_COH_SEQ + 4u)) {
+        rt->mmio[FES_SH4_MMIO_COH_CTRL / 4u] = FES_SH4_COH_CTRL_ENABLE;
+        if (rt->mmio[FES_SH4_MMIO_COH_STATUS / 4u] & FES_SH4_COH_STATUS_ENABLED) {
+            rt->coh_dma_enabled = 1;
+        }
     }
 
     rt->cpu.read_cb = mmio_bus_read;

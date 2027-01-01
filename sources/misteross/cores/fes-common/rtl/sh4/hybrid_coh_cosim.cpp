@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// End-to-end Verilator co-simulation of the Hybrid Dreamcast SH-4 AppCore
+// over the real Tier-B DE25 Coherent L3 Arena:
+//   fes_de25_coherent_arena (256-bit ACE5-Lite manager + DMA guard)
+//   + fes_sh4_sq_dma (autonomous SQ ring drain & IRQ doorbell)
+//   + fes_sh4_bridge + real fes_sh7091 + internal Holly PVR/TA RTL
+//   + real sh4_interp.c / sh4_jit_arm64.c / sh4_appcore.c
+
+#include "Vhybrid_coh_cosim_top.h"
+#include "verilated.h"
+
+#include "fes_appcore.h"
+#include "fes_appcore_cosim.h"
+#include "fes_sh4_bridge.h"
+#include "sh4_state.h"
+
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+extern "C" const fes_appcore_export_t _fes_appcore_exp_g_sh4_vt;
+
+// Coherent arena CSR offsets (from fes_de25_coherent_arena.vh).
+static constexpr uint8_t CSR_ID             = 0x00u;
+static constexpr uint8_t CSR_STATUS         = 0x08u;
+static constexpr uint8_t CSR_COMMAND        = 0x0Cu;
+static constexpr uint8_t CSR_GRANT_LO       = 0x10u;
+static constexpr uint8_t CSR_GRANT_HI       = 0x14u;
+static constexpr uint8_t CSR_GRANT_SPAN     = 0x18u;
+static constexpr uint8_t CSR_GENERATION_LO  = 0x1Cu;
+static constexpr uint8_t CSR_DOORBELL_COUNT = 0x28u;
+
+static constexpr uint32_t kArenaID       = 0x44324341u;
+static constexpr uint32_t kCoherentBase  = 0x84000000u;
+static constexpr uint32_t kCoherentBytes = 256u * 1024u;
+
+// MMIO word offsets (0x00..0x10 -> fes_sh4_bridge; 0x11..0x15 -> fes_sh4_sq_dma).
+static constexpr uint8_t REG_ADDR        = 0x00u;
+static constexpr uint8_t REG_WDATA       = 0x01u;
+static constexpr uint8_t REG_CTRL        = 0x02u;
+static constexpr uint8_t REG_RDATA       = 0x03u;
+static constexpr uint8_t REG_STATUS      = 0x04u;
+static constexpr uint8_t REG_CYCLE_LO    = 0x05u;
+static constexpr uint8_t REG_CYCLE_HI    = 0x06u;
+static constexpr uint8_t REG_IRQ_ACK     = 0x10u;
+static constexpr uint8_t REG_COH_KICK    = 0x11u;
+static constexpr uint8_t REG_COH_CTRL    = 0x12u;
+static constexpr uint8_t REG_COH_STATUS  = 0x13u;
+static constexpr uint8_t REG_COH_SQ_TAIL = 0x14u;
+static constexpr uint8_t REG_COH_SEQ     = 0x15u;
+
+// SH7091 on-chip register addresses.
+static constexpr uint32_t TMU_TSTR  = 0xFFD80004u;
+static constexpr uint32_t TMU_TCOR0 = 0xFFD80008u;
+static constexpr uint32_t TMU_TCNT0 = 0xFFD8000Cu;
+static constexpr uint32_t TMU_TCR0  = 0xFFD80010u;
+static constexpr uint32_t INTC_IPRA = 0xFFD00004u;
+
+// Holly / PVR register addresses (P2 uncached aliases).
+static constexpr uint32_t PVR_ID            = 0xA05F8000u;
+static constexpr uint32_t PVR_SOFTRESET     = 0xA05F8008u;
+static constexpr uint32_t PVR_TA_OL_BASE    = 0xA05F8124u;
+static constexpr uint32_t PVR_TA_ISP_BASE   = 0xA05F8128u;
+static constexpr uint32_t PVR_TA_OL_LIMIT   = 0xA05F812Cu;
+static constexpr uint32_t PVR_TA_ISP_LIMIT  = 0xA05F8130u;
+static constexpr uint32_t PVR_TA_TILE_CLIP  = 0xA05F813Cu;
+static constexpr uint32_t PVR_TA_ALLOC_CTRL = 0xA05F8140u;
+static constexpr uint32_t PVR_TA_LIST_INIT  = 0xA05F8144u;
+static constexpr uint32_t PVR_TA_NEXT_OPB_I = 0xA05F8164u;
+
+struct CohRig;
+static CohRig *g_rig = nullptr;
+
+struct CohRig {
+    Vhybrid_coh_cosim_top dut;
+    std::vector<uint8_t> ram;
+    std::vector<uint8_t> bios;
+    std::vector<uint8_t> vram;
+    alignas(64) uint8_t  arena_mem[kCoherentBytes];
+
+    fes_sh4_coherent_t *coh() {
+        return reinterpret_cast<fes_sh4_coherent_t *>(arena_mem);
+    }
+
+    uint64_t ticks = 0;
+    bool     ext_read_pending = false;
+    uint32_t ext_read_word = 0;
+
+    // ACE5-Lite responder state.
+    bool     aw_active = false;
+    uint32_t aw_addr = 0;
+    uint32_t wr_beats = 0;
+    bool     ar_active = false;
+    uint32_t ar_addr = 0;
+    uint32_t rd_beats = 0;
+    uint64_t ace_reads = 0;
+    uint64_t ace_writes = 0;
+    bool     ace_attr_error = false;
+
+    // Holly telemetry.
+    uint64_t pvr_accept_count = 0;
+    uint64_t pvr_accept_last_count = 0;
+    uint64_t pvr_mem_write_count = 0;
+    uint64_t bus_timeout_errors = 0;
+    uint32_t wait_hook_ticks = 0;
+    uint32_t last_seen_seq = 0;
+
+    CohRig()
+        : ram(SH4_RAM_SIZE, 0),
+          bios(SH4_BIOS_SIZE, 0),
+          vram(8u * 1024u * 1024u, 0) {
+        std::memset(arena_mem, 0, sizeof(arena_mem));
+        coh()->magic = FES_SH4_COHERENT_MAGIC;
+        coh()->version = FES_SH4_COHERENT_VERSION;
+
+        dut.clk = 0;
+        dut.reset = 1;
+        dut.mmio_write = 0;
+        dut.mmio_read = 0;
+        dut.mmio_addr = 0;
+        dut.mmio_wdata = 0;
+        dut.vblank_pulse = 0;
+        dut.ta_done_pulse = 0;
+        dut.avs_address = 0;
+        dut.avs_read = 0;
+        dut.avs_write = 0;
+        dut.avs_byteenable = 0xFu;
+        dut.avs_writedata = 0;
+        dut.m_awready = 1;
+        dut.m_wready = 1;
+        dut.m_bid = 0;
+        dut.m_bresp = 0;
+        dut.m_buser = 0;
+        dut.m_bvalid = 0;
+        dut.m_arready = 1;
+        dut.m_rid = 0;
+        dut.m_rresp = 0;
+        dut.m_rlast = 0;
+        dut.m_ruser = 0;
+        dut.m_rvalid = 0;
+        dut.ext_mem_ready = 1;
+        dut.ext_mem_rvalid = 0;
+        dut.ext_mem_r_last = 1;
+        dut.ext_mem_rdata = 0;
+        dut.pvr_ready = 1;
+        dut.pvr_mem_ready = 0;
+        dut.pvr_mem_rdata = 0;
+        dut.pvr_reference_tick = 0;
+
+        dut.eval();
+        for (int i = 0; i < 8; ++i) tick();
+        dut.reset = 0;
+        for (int i = 0; i < 4; ++i) tick();
+        g_rig = this;
+    }
+
+    static uint32_t load_u32(const std::vector<uint8_t> &mem, uint32_t off) {
+        uint32_t v = 0;
+        if (off + 4u <= mem.size()) std::memcpy(&v, &mem[off], 4u);
+        return v;
+    }
+
+    static void store_u32(std::vector<uint8_t> &mem, uint32_t off, uint32_t val, uint8_t mask) {
+        if (off + 4u > mem.size()) return;
+        for (int b = 0; b < 4; ++b) {
+            if (mask & (1u << b)) mem[off + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xFFu);
+        }
+    }
+
+    void check_ace_aw_attrs() {
+        if (dut.m_awmmusecsid != 0 || dut.m_awmmusid != 14 ||
+            dut.m_awdomain != 2 || dut.m_awsnoop != 0 ||
+            dut.m_awcache != 0xF || dut.m_awprot != 3 || dut.m_awuser != 0x0C) {
+            std::fprintf(stderr, "FAIL: ACE5-Lite AW attr mismatch sid=%u dom=%u snoop=%u cache=0x%x prot=%u user=0x%x\n",
+                         (unsigned)dut.m_awmmusid, (unsigned)dut.m_awdomain, (unsigned)dut.m_awsnoop,
+                         (unsigned)dut.m_awcache, (unsigned)dut.m_awprot, (unsigned)dut.m_awuser);
+            ace_attr_error = true;
+        }
+    }
+
+    void check_ace_ar_attrs() {
+        if (dut.m_armmusecsid != 0 || dut.m_armmusid != 14 ||
+            dut.m_ardomain != 2 || dut.m_arsnoop != 0 ||
+            dut.m_arcache != 0xF || dut.m_arprot != 3 || dut.m_aruser != 0x0C) {
+            std::fprintf(stderr, "FAIL: ACE5-Lite AR attr mismatch sid=%u dom=%u snoop=%u cache=0x%x prot=%u user=0x%x\n",
+                         (unsigned)dut.m_armmusid, (unsigned)dut.m_ardomain, (unsigned)dut.m_arsnoop,
+                         (unsigned)dut.m_arcache, (unsigned)dut.m_arprot, (unsigned)dut.m_aruser);
+            ace_attr_error = true;
+        }
+    }
+
+    void tick() {
+        // Prepare external RAM/BIOS and Holly VRAM before posedge clk.
+        dut.ext_mem_rvalid = ext_read_pending ? 1 : 0;
+        dut.ext_mem_rdata = ext_read_word;
+        dut.ext_mem_r_last = 1;
+        ext_read_pending = false;
+
+        dut.pvr_mem_ready = 0;
+        dut.pvr_reference_tick = (ticks & 1u) ? 1 : 0;
+        dut.eval();
+
+        if (dut.ext_mem_valid && dut.ext_mem_ready) {
+            uint32_t addr = dut.ext_mem_addr & 0x1FFFFFFFu;
+            bool is_write = dut.ext_mem_wstrb != 0;
+            if (addr >= SH4_RAM_BASE && addr < SH4_RAM_BASE + SH4_RAM_SIZE) {
+                uint32_t off = (addr - SH4_RAM_BASE) & ~3u;
+                if (is_write) {
+                    store_u32(ram, off, dut.ext_mem_wdata, dut.ext_mem_wstrb);
+                } else {
+                    ext_read_word = load_u32(ram, off);
+                    ext_read_pending = true;
+                }
+            } else if (!is_write && addr < SH4_BIOS_SIZE) {
+                ext_read_word = load_u32(bios, addr & ~3u);
+                ext_read_pending = true;
+            } else if (!is_write) {
+                ext_read_word = 0;
+                ext_read_pending = true;
+            }
+        }
+
+        if (dut.pvr_mem_valid) {
+            uint32_t voff = dut.pvr_mem_address & 0x007FFFFCu;
+            dut.pvr_mem_ready = 1;
+            if (dut.pvr_mem_write) {
+                store_u32(vram, voff, dut.pvr_mem_wdata, dut.pvr_mem_mask);
+                ++pvr_mem_write_count;
+            } else {
+                dut.pvr_mem_rdata = load_u32(vram, voff);
+            }
+            // Settle combinational ready paths before posedge clk (matching bios_probe.cpp).
+            dut.eval();
+        }
+
+        if (dut.pvr_accept) {
+            ++pvr_accept_count;
+            if (dut.pvr_last) ++pvr_accept_last_count;
+        }
+
+        // Sample ACE5-Lite handshakes right before posedge clk.
+        const bool aw_hs = dut.m_awvalid && dut.m_awready;
+        const uint32_t aw_addr_s = dut.m_awaddr;
+        const bool w_hs = dut.m_wvalid && dut.m_wready;
+        const bool w_last = dut.m_wlast != 0;
+        uint32_t wdata_s[8];
+        std::memcpy(wdata_s, dut.m_wdata.data(), 32u);
+        const bool b_hs = dut.m_bvalid && dut.m_bready;
+        const bool ar_hs = dut.m_arvalid && dut.m_arready;
+        const uint32_t ar_addr_s = dut.m_araddr;
+        const bool r_hs = dut.m_rvalid && dut.m_rready;
+
+        dut.clk = 1;
+        dut.eval();
+        dut.clk = 0;
+        dut.eval();
+        ++ticks;
+
+        // Update ACE5-Lite responder post-edge.
+        if (aw_hs) {
+            check_ace_aw_attrs();
+            assert(aw_addr_s >= kCoherentBase && aw_addr_s + 64u <= kCoherentBase + kCoherentBytes);
+            aw_active = true;
+            aw_addr = aw_addr_s;
+            wr_beats = 0;
+        }
+        if (b_hs) {
+            dut.m_bvalid = 0;
+        }
+        if (w_hs && aw_active) {
+            const uint32_t off = (aw_addr - kCoherentBase) + wr_beats * 32u;
+            assert(off + 32u <= kCoherentBytes);
+            std::memcpy(arena_mem + off, wdata_s, 32u);
+            ++wr_beats;
+            if (w_last) {
+                assert(wr_beats == 2u);
+                dut.m_bvalid = 1;
+                dut.m_bresp = 0;
+                aw_active = false;
+                ++ace_writes;
+            }
+        }
+        if (ar_hs) {
+            check_ace_ar_attrs();
+            assert(ar_addr_s >= kCoherentBase && ar_addr_s + 64u <= kCoherentBase + kCoherentBytes);
+            ar_active = true;
+            ar_addr = ar_addr_s;
+            rd_beats = 0;
+            ++ace_reads;
+        }
+        if (r_hs && rd_beats == 2u) {
+            dut.m_rvalid = 0;
+            ar_active = false;
+        } else if (ar_active && (!dut.m_rvalid || r_hs)) {
+            const uint32_t off = (ar_addr - kCoherentBase) + rd_beats * 32u;
+            assert(off + 32u <= kCoherentBytes);
+            std::memcpy(dut.m_rdata.data(), arena_mem + off, 32u);
+            dut.m_rvalid = 1;
+            dut.m_rresp = 0;
+            dut.m_rlast = (rd_beats == 1u) ? 1 : 0;
+            ++rd_beats;
+        }
+    }
+
+    // Coherent arena CSR read/write helpers.
+    uint32_t csr_read(uint8_t off) {
+        dut.avs_address = off;
+        dut.avs_read = 1;
+        dut.avs_write = 0;
+        for (int i = 0; i < 8; ++i) {
+            tick();
+            dut.avs_read = 0;
+            if (dut.avs_readdatavalid) return dut.avs_readdata;
+        }
+        return 0;
+    }
+
+    void csr_write(uint8_t off, uint32_t val) {
+        dut.avs_address = off;
+        dut.avs_write = 1;
+        dut.avs_read = 0;
+        dut.avs_byteenable = 0xFu;
+        dut.avs_writedata = val;
+        for (int i = 0; i < 8; ++i) {
+            tick();
+            dut.avs_write = 0;
+            if (dut.avs_writeresponsevalid) break;
+        }
+    }
+
+    void mmio_write(uint8_t word_off, uint32_t val) {
+        dut.mmio_write = 1;
+        dut.mmio_read = 0;
+        dut.mmio_addr = word_off;
+        dut.mmio_wdata = val;
+        tick();
+        dut.mmio_write = 0;
+    }
+
+    uint32_t mmio_read(uint8_t word_off) {
+        dut.mmio_write = 0;
+        dut.mmio_read = 1;
+        dut.mmio_addr = word_off;
+        tick();
+        uint32_t val = dut.mmio_rdata;
+        dut.mmio_read = 0;
+        return val;
+    }
+
+    uint32_t wait_idle(uint32_t max_ticks = 8192u) {
+        for (uint32_t i = 0; i < max_ticks; ++i) {
+            uint32_t cst = mmio_read(REG_COH_STATUS);
+            if (!(cst & (FES_SH4_COH_STATUS_DMA_BUSY | FES_SH4_COH_STATUS_SQ_PENDING))) {
+                uint32_t st = mmio_read(REG_STATUS);
+                if (!(st & FES_SH4_MMIO_STATUS_BUSY)) return st;
+            }
+        }
+        ++bus_timeout_errors;
+        std::fprintf(stderr, "FAIL: timeout waiting idle cst=0x%08x st=0x%08x tail=%u kick=%u\n",
+                     mmio_read(REG_COH_STATUS), mmio_read(REG_STATUS),
+                     mmio_read(REG_COH_SQ_TAIL), mmio_read(REG_COH_KICK));
+        return mmio_read(REG_STATUS);
+    }
+
+    void wait_dma_idle(uint32_t max_ticks = 8192u) {
+        for (uint32_t i = 0; i < max_ticks; ++i) {
+            uint32_t cst = mmio_read(REG_COH_STATUS);
+            if (!(cst & (FES_SH4_COH_STATUS_DMA_BUSY | FES_SH4_COH_STATUS_SQ_PENDING))) return;
+        }
+        ++bus_timeout_errors;
+    }
+
+    void bus_write(uint32_t phys_addr, uint32_t val, uint32_t size) {
+        uint32_t sz_bits = (size == 1u) ? FES_SH4_MMIO_CTRL_SIZE_B :
+                           (size == 2u) ? FES_SH4_MMIO_CTRL_SIZE_W :
+                                          FES_SH4_MMIO_CTRL_SIZE_L;
+        wait_idle();
+        mmio_write(REG_ADDR, phys_addr);
+        mmio_write(REG_WDATA, val);
+        mmio_write(REG_CTRL, FES_SH4_MMIO_CTRL_GO | FES_SH4_MMIO_CTRL_WRITE | sz_bits);
+        wait_idle();
+    }
+
+    uint32_t bus_read(uint32_t phys_addr, uint32_t size) {
+        uint32_t sz_bits = (size == 1u) ? FES_SH4_MMIO_CTRL_SIZE_B :
+                           (size == 2u) ? FES_SH4_MMIO_CTRL_SIZE_W :
+                                          FES_SH4_MMIO_CTRL_SIZE_L;
+        wait_idle();
+        mmio_write(REG_ADDR, phys_addr);
+        mmio_write(REG_CTRL, FES_SH4_MMIO_CTRL_GO | sz_bits);
+        wait_idle();
+        return mmio_read(REG_RDATA);
+    }
+};
+
+// Hook invoked by fes_coherent_wait_change32() in non-AArch64 Verilator co-sim.
+extern "C" void fes_cosim_on_coherent_wait(void) {
+    if (!g_rig) return;
+    g_rig->tick();
+    ++g_rig->wait_hook_ticks;
+    if (g_rig->wait_hook_ticks > 2000u) {
+        std::fprintf(stderr, "FAIL: fes_cosim_on_coherent_wait exceeded 2000 ticks\n");
+        std::abort();
+    }
+}
+
+static uint32_t cb_read(void *user, uint32_t phys_addr, uint32_t size) {
+    return static_cast<CohRig *>(user)->bus_read(phys_addr, size);
+}
+
+static void cb_write(void *user, uint32_t phys_addr, uint32_t val, uint32_t size) {
+    static_cast<CohRig *>(user)->bus_write(phys_addr, val, size);
+}
+
+// Autonomous coherent-L3 SQ kick: caller already pushed into coh->sq_ring.
+static void cb_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]) {
+    (void)dst_addr;
+    (void)words;
+    CohRig *rig = static_cast<CohRig *>(user);
+    rig->mmio_write(REG_COH_KICK, rig->coh()->sq_head);
+}
+
+static volatile uint32_t g_stop_flag = 0;
+
+static void cb_sleep_wait(void *user) {
+    CohRig *rig = static_cast<CohRig *>(user);
+    rig->wait_hook_ticks = 0;
+    uint32_t new_seq = fes_coherent_wait_change32(&rig->coh()->seq, rig->last_seen_seq, &g_stop_flag);
+    rig->last_seen_seq = new_seq;
+}
+
+static void init_sh4(sh4_state_t *st, CohRig *rig) {
+    sh4_reset(st);
+    st->ram = rig->ram.data();
+    st->ram_size = static_cast<uint32_t>(rig->ram.size());
+    st->bios = rig->bios.data();
+    st->bios_size = static_cast<uint32_t>(rig->bios.size());
+    st->coherent = rig->coh();
+    st->read_cb = cb_read;
+    st->write_cb = cb_write;
+    st->sq_flush_cb = cb_sq_flush;
+    st->sleep_cb = cb_sleep_wait;
+    st->bus_user = rig;
+    sh4_set_sr(st, SH4_SR_MD);
+}
+
+static inline void emit_u16(std::vector<uint8_t> &ram, uint32_t off, uint16_t val) {
+    ram[off] = static_cast<uint8_t>(val & 0xFFu);
+    ram[off + 1u] = static_cast<uint8_t>((val >> 8) & 0xFFu);
+}
+
+static inline uint16_t op_pref(uint8_t rn) {
+    return static_cast<uint16_t>(0x0083u | (rn << 8));
+}
+
+static bool test_arena_grant_and_doorbell(CohRig &rig) {
+    std::puts("[1/4] Coherent arena CSR grant + FORCE_DOORBELL ACE5-Lite WriteUnique ...");
+    uint32_t id = rig.csr_read(CSR_ID);
+    if (id != kArenaID) {
+        std::fprintf(stderr, "FAIL: arena CSR ID=0x%08x expected 0x%08x\n", id, kArenaID);
+        return false;
+    }
+    rig.csr_write(CSR_GRANT_LO, kCoherentBase);
+    rig.csr_write(CSR_GRANT_HI, 0u);
+    rig.csr_write(CSR_GRANT_SPAN, kCoherentBytes);
+    rig.csr_write(CSR_GENERATION_LO, 1u);
+    rig.csr_write(CSR_COMMAND, 1u); // GRANT
+    uint32_t ast = rig.csr_read(CSR_STATUS);
+    if (!(ast & 1u)) {
+        std::fprintf(stderr, "FAIL: arena STATUS=0x%08x missing GRANTED bit\n", ast);
+        return false;
+    }
+
+    // Zero cache-line 0 so we prove ACE5-Lite WriteUnique actually populates it.
+    std::memset(rig.arena_mem, 0, 64u);
+    rig.mmio_write(REG_COH_CTRL, FES_SH4_COH_CTRL_ENABLE | FES_SH4_COH_CTRL_FORCE_DOORBELL);
+    rig.wait_dma_idle();
+
+    const fes_sh4_coherent_t *c = rig.coh();
+    uint32_t db_count = rig.csr_read(CSR_DOORBELL_COUNT);
+    if (c->magic != FES_SH4_COHERENT_MAGIC || c->version != FES_SH4_COHERENT_VERSION ||
+        c->seq != 1u || db_count != 1u) {
+        std::fprintf(stderr, "FAIL: doorbell mismatch magic=0x%08x ver=%u seq=%u db_count=%u\n",
+                     c->magic, c->version, c->seq, db_count);
+        return false;
+    }
+    rig.last_seen_seq = c->seq;
+    std::printf("  PASS: ID=0x%08x magic=SH4C ver=%u seq=%u DOORBELL_COUNT=%u\n",
+                id, c->version, c->seq, db_count);
+    return true;
+}
+
+static bool test_tmu0_autonomous_doorbell_wake(CohRig &rig) {
+    std::puts("[2/4] SH7091 TMU0 -> autonomous ACE5-Lite doorbell wakes SH-4 SLEEP ...");
+    sh4_state_t st;
+    init_sh4(&st, &rig);
+    st.vbr = 0x8C002000u;
+
+    // Configure INTC + TMU0 (level 10, event 0x400).
+    sh4_write16(&st, INTC_IPRA, 0xA000u);
+    sh4_write32(&st, TMU_TCOR0, 8u);
+    sh4_write32(&st, TMU_TCNT0, 8u);
+    sh4_write16(&st, TMU_TCR0, 0x0020u); // UNIE=1
+    sh4_write8(&st, TMU_TSTR, 0x01u);
+
+    const uint32_t db_before = rig.csr_read(CSR_DOORBELL_COUNT);
+    const uint32_t seq_before = rig.last_seen_seq;
+
+    // Execute SH-4 SLEEP (0x001B). sleep_cb spins inside fes_coherent_wait_change32
+    // advancing Verilator ticks until fes_sh4_sq_dma writes cache-line 0.
+    emit_u16(rig.ram, 0x1000u, 0x001Bu);
+    st.pc = 0x8C001000u;
+    sh4_step_one(&st);
+
+    const fes_sh4_coherent_t *c = rig.coh();
+    const uint32_t db_after = rig.csr_read(CSR_DOORBELL_COUNT);
+    if (c->seq <= seq_before || db_after <= db_before ||
+        c->holly_irq_level != 10u || c->holly_irq_event != 0x400u ||
+        !(c->flags & FES_SH4_COH_FLAG_IRQ_VALID)) {
+        std::fprintf(stderr, "FAIL: autonomous IRQ doorbell mismatch seq=%u->%u db=%u->%u lvl=%u evt=0x%x flags=0x%x\n",
+                     seq_before, c->seq, db_before, db_after,
+                     c->holly_irq_level, c->holly_irq_event, c->flags);
+        return false;
+    }
+
+    // Sync pending IRQ directly from the coherent L3 mirror and verify vectoring.
+    st.pending_irq_level = c->holly_irq_level;
+    st.pending_irq_event = c->holly_irq_event;
+    int took = sh4_try_take_irq(&st);
+    rig.mmio_write(REG_IRQ_ACK, 1u);
+    rig.tick();
+
+    // Clear TMU0 and verify fes_sh4_sq_dma autonomously publishes cleared IRQ.
+    sh4_write8(&st, TMU_TSTR, 0u);
+    sh4_write16(&st, TMU_TCR0, 0u);
+    rig.wait_dma_idle();
+    const uint32_t db_cleared = rig.csr_read(CSR_DOORBELL_COUNT);
+
+    if (!took || st.pc != 0x8C002600u || (c->flags & FES_SH4_COH_FLAG_IRQ_VALID) ||
+        db_cleared <= db_after) {
+        std::fprintf(stderr, "FAIL: wake/clear mismatch took=%d pc=0x%08x flags=0x%x db_clr=%u (after=%u)\n",
+                     took, st.pc, c->flags, db_cleared, db_after);
+        return false;
+    }
+    rig.last_seen_seq = c->seq;
+    std::printf("  PASS: Woke from SLEEP in %u ticks (lvl=10 evt=0x400 -> VBR+0x600), cleared seq=%u db=%u\n",
+                rig.wait_hook_ticks, c->seq, db_cleared);
+    return true;
+}
+
+static bool test_coherent_sq_ring_to_holly_ta(CohRig &rig) {
+    std::puts("[3/4] Autonomous Tier-B coherent L3 SQ ring -> Holly TA + PVR_ID interlock ...");
+    sh4_state_t st;
+    init_sh4(&st, &rig);
+
+    // Release Holly soft reset and initialize TA.
+    sh4_write32(&st, PVR_SOFTRESET, 0u);
+    for (int i = 0; i < 8; ++i) rig.tick();
+    sh4_write32(&st, PVR_TA_OL_BASE, 0x00000000u);
+    sh4_write32(&st, PVR_TA_ISP_BASE, 0x00080000u);
+    sh4_write32(&st, PVR_TA_OL_LIMIT, 0x0007FFFFu);
+    sh4_write32(&st, PVR_TA_ISP_LIMIT, 0x001FFFFFu);
+    sh4_write32(&st, PVR_TA_TILE_CLIP, 0x000E0013u);
+    sh4_write32(&st, PVR_TA_ALLOC_CTRL, 0x00000001u);
+    sh4_write32(&st, PVR_TA_NEXT_OPB_I, 0x00000000u);
+    sh4_write32(&st, PVR_TA_LIST_INIT, 0x80000000u);
+    for (int i = 0; i < 8; ++i) rig.tick();
+
+    // Configure QACR0/QACR1 for TA Polygon FIFO (0x1000_0000).
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
+    sh4_write32(&st, SH4_MMIO_QACR1, 0x10u);
+
+    const uint32_t packets[5][8] = {
+        {0x80800000u, 0xC0000000u, 0x20000000u, 0x00000000u, 0u, 0u, 0u, 0u},
+        {0xE0000000u, sh4_f32_to_u32(100.0f), sh4_f32_to_u32(100.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFFFF0000u, 0u},
+        {0xE0000000u, sh4_f32_to_u32(200.0f), sh4_f32_to_u32(100.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFF00FF00u, 0u},
+        {0xF0000000u, sh4_f32_to_u32(150.0f), sh4_f32_to_u32(200.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFF0000FFu, 0u},
+        {0x00000000u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
+    };
+
+    const uint64_t before_accept = rig.pvr_accept_count;
+    const uint64_t before_reads = rig.ace_reads;
+    const uint64_t before_writes = rig.ace_writes;
+
+    // Emit 5 SQ PREF bursts into coherent L3 ring, kicking fes_sh4_sq_dma autonomously.
+    for (int i = 0; i < 5; ++i) {
+        uint32_t sq_addr = SH4_SQ_BASE + static_cast<uint32_t>(i * 32);
+        for (uint32_t w = 0; w < 8u; ++w) {
+            sh4_write32(&st, sq_addr + w * 4u, packets[i][w]);
+        }
+        st.r[4] = sq_addr;
+        emit_u16(rig.ram, 0x1800u, op_pref(4));
+        st.pc = 0x8C001800u;
+        sh4_step_one(&st);
+    }
+
+    // Immediate post-SQ MMIO read interlocks on DMA_BUSY/SQ_PENDING inside bus_read().
+    uint32_t id_after_sq = sh4_read32(&st, PVR_ID);
+    if (id_after_sq != 0x17FD11DBu) {
+        std::fprintf(stderr, "FAIL: post-SQ PVR_ID mismatch 0x%08x\n", id_after_sq);
+        return false;
+    }
+
+    // Allow Holly TA OPB init and posted SQ FIFO to drain completely.
+    for (int i = 0; i < 4096; ++i) {
+        rig.tick();
+        if ((rig.pvr_accept_count - before_accept) >= 40u && i > 64) {
+            for (int j = 0; j < 64; ++j) rig.tick();
+            break;
+        }
+    }
+
+    const uint64_t accepted = rig.pvr_accept_count - before_accept;
+    const uint64_t sq_reads = rig.ace_reads - before_reads;
+    const uint64_t sq_writes = rig.ace_writes - before_writes;
+    const uint32_t tail = rig.coh()->sq_tail;
+    const uint32_t drops = rig.coh()->sq_drops;
+
+    if (accepted < 40u || sq_reads != 5u || sq_writes < 5u || tail != 5u || drops != 0u) {
+        std::fprintf(stderr, "FAIL: SQ ring->TA mismatch pvr_accept=%llu ace_rd=%llu ace_wr=%llu tail=%u drops=%u vram_wr=%llu\n",
+                     (unsigned long long)accepted, (unsigned long long)sq_reads,
+                     (unsigned long long)sq_writes, tail, drops,
+                     (unsigned long long)rig.pvr_mem_write_count);
+        return false;
+    }
+
+    std::printf("  PASS: 5 ACE5-Lite ReadOnce -> Holly TA pvr_accept=%llu tail=%u drops=0 vram_wr=%llu\n",
+                (unsigned long long)accepted, tail, (unsigned long long)rig.pvr_mem_write_count);
+    return true;
+}
+
+static bool test_appcore_lifecycle_and_counters(CohRig &rig) {
+    std::puts("[4/4] fes_appcore_cosim.h lifecycle + final DMA/ACE5-Lite counters ...");
+    uint32_t mmio_shadow[64];
+    std::memset(mmio_shadow, 0, sizeof(mmio_shadow));
+    mmio_shadow[FES_SH4_MMIO_CYCLE_LO / 4u] = rig.mmio_read(REG_CYCLE_LO);
+    mmio_shadow[FES_SH4_MMIO_CYCLE_HI / 4u] = rig.mmio_read(REG_CYCLE_HI);
+    mmio_shadow[FES_SH4_MMIO_COH_STATUS / 4u] = rig.mmio_read(REG_COH_STATUS);
+
+    fes_cosim_session_t sess;
+    static uint8_t scratch[4096];
+    static uint8_t shared[4096];
+    fes_cosim_init_session(&sess, _fes_appcore_exp_g_sh4_vt.vtable, FES_SLOT_PERF0, 200000000ull,
+                           scratch, sizeof(scratch), shared, sizeof(shared),
+                           rig.ram.data(), rig.ram.size(),
+                           mmio_shadow, sizeof(mmio_shadow));
+    fes_cosim_configure_coherent(&sess, rig.arena_mem, sizeof(rig.arena_mem));
+
+    if (fes_cosim_start(&sess) != 0) {
+        std::fprintf(stderr, "FAIL: fes_cosim_start failed\n");
+        return false;
+    }
+    sess.stop_flag = 1u;
+    sess.vtable->run(&sess.ctx);
+    fes_cosim_stop(&sess);
+
+    const uint32_t cst = rig.mmio_read(REG_COH_STATUS);
+    const uint32_t tail = rig.mmio_read(REG_COH_SQ_TAIL);
+    const uint32_t drained = cst >> 16;
+    const bool fault = (cst & FES_SH4_COH_STATUS_FAULT) != 0u;
+
+    if (tail != 5u || drained != 5u || fault || rig.ace_reads < 5u || rig.ace_writes < 7u) {
+        std::fprintf(stderr, "FAIL: final counters tail=%u drained=%u fault=%d ace_rd=%llu ace_wr=%llu\n",
+                     tail, drained, (int)fault,
+                     (unsigned long long)rig.ace_reads, (unsigned long long)rig.ace_writes);
+        return false;
+    }
+    std::printf("  PASS: COH_SQ_TAIL=%u SQ_DRAINED=%u fault=0 ace_reads=%llu ace_writes=%llu\n",
+                tail, drained, (unsigned long long)rig.ace_reads, (unsigned long long)rig.ace_writes);
+    return true;
+}
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    CohRig rig;
+
+    bool ok = true;
+    ok = test_arena_grant_and_doorbell(rig) && ok;
+    ok = test_tmu0_autonomous_doorbell_wake(rig) && ok;
+    ok = test_coherent_sq_ring_to_holly_ta(rig) && ok;
+    ok = test_appcore_lifecycle_and_counters(rig) && ok;
+
+    if (rig.ace_attr_error || rig.bus_timeout_errors != 0u || rig.dut.holly_scene_fault) {
+        std::fprintf(stderr, "FAIL: ace_attr_error=%d timeouts=%llu holly_fault=%u\n",
+                     (int)rig.ace_attr_error, (unsigned long long)rig.bus_timeout_errors,
+                     (unsigned)rig.dut.holly_scene_fault);
+        ok = false;
+    }
+
+    if (ok) {
+        std::printf("ALL 4/4 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY CO-SIM TESTS PASSED (ticks=%llu)\n",
+                    (unsigned long long)rig.ticks);
+        return 0;
+    }
+    return 1;
+}
