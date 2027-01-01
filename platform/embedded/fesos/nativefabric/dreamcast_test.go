@@ -275,11 +275,11 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	base := FESData3GamesRoot + "/dc/Test Game/"
 	files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{"version":1,"selections":[{"core_id":"fes.dreamcast","package_id":%q}]}`, id))}
 	files[FESData3CoreLibraryArchives+"/"+id+".fcore"] = &fstest.MapFile{Data: raw}
-	files[base+"disc.gdi"] = &fstest.MapFile{Data: []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 0\n")}
-	for name, size := range map[string]int{"a.bin": 2048, "b.raw": 2352, "c.bin": 2048} {
+	files[base+"disc.gdi"] = &fstest.MapFile{Data: []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 2097152\n")}
+	for name, size := range map[string]int{"a.bin": 2048, "b.raw": 2352, "c.bin": 2<<20 + 2048} {
 		files[base+name] = &fstest.MapFile{Data: make([]byte, size)}
 	}
-	copy(files[base+"c.bin"].Data, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
+	copy(files[base+"c.bin"].Data[2<<20:], "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
 	files[base+"hidden/game.gdi"] = files[base+"disc.gdi"]
 	entries, err := ReadFESData3CoreLibrary(ctx, s.state.store, nil)
 	if err != nil || len(entries) != 1 {

@@ -21,9 +21,6 @@ import (
 const (
 	dreamcastBIOSPath  = FESData3MountPrefix + "/firmware/dc/dc_boot.bin"
 	dreamcastFlashPath = FESData3MountPrefix + "/firmware/dc/dc_flash.bin"
-
-	// maxBootSectorEnd bounds the read for the disc's region.
-	maxBootSectorEnd = 1 << 20
 )
 
 // Only the descriptor, geometry and firmware cross storage containment.
@@ -74,18 +71,20 @@ func (p *programService) prepareDreamcast(ctx context.Context, program *selected
 		return err
 	}
 	firmware := append(bios, flash...)
-	// The disc's first high-density sector says which regions it is for. It is
-	// at the start of its track file, except in a GDI whose tracks share one.
+	// The disc's first high-density sector says which regions it is for.
 	if len(disc.tracks) > 2 {
 		track := disc.tracks[2]
-		if end := track.Offset + int64(track.Stride); end <= maxBootSectorEnd {
-			head, err := p.store.ReadDataPrefix(ctx, path.Join(disc.dir, track.Name), end)
-			if err != nil || int64(len(head)) != end {
-				return errors.Join(errors.New("cannot read the Dreamcast disc"), err)
-			}
-			if err := dc.FitRegion(firmware, head[track.Offset:]); err != nil {
-				return err
-			}
+		file, closer, err := p.store.OpenDiscTrack(ctx, path.Join(disc.dir, track.Name), disc.sizes[track.Name])
+		if err != nil {
+			return errors.Join(errors.New("cannot read the Dreamcast disc"), err)
+		}
+		sector := make([]byte, track.Stride)
+		_, err = io.ReadFull(io.NewSectionReader(file, track.Offset, int64(len(sector))), sector)
+		if err = errors.Join(err, closer.Close()); err != nil {
+			return errors.Join(errors.New("cannot read the Dreamcast disc"), err)
+		}
+		if err := dc.FitRegion(firmware, sector); err != nil {
+			return err
 		}
 	}
 	program.firmware = firmware
