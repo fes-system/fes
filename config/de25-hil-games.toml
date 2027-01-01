@@ -25,6 +25,15 @@ files = [
   { from = "Game Boy Color/Legend of Zelda, The - Link's Awakening DX (U) (V1.2) [C][!].gbc", to = "zelda-dx.gbc" },
 ]
 
+# The three kinds of dump that once gave a black screen: a copier header, a US
+# card that checks its console, and one with a header and reversed data bits.
+[cores."mister.fes-pce"]
+files = [
+  { from = "PC Engine/Be Ball (J).pce", to = "header.pce" },
+  { from = "PC Engine/Bloody Wolf (U).pce", to = "us.pce" },
+  { from = "PC Engine/Cadash (U).pce", to = "reversed.pce" },
+]
+
 [cores."mister.neogeo"]
 system = "neogeo"
 files = [{ from = "Neo Geo/neo-geo-mvs-romset/mslug.zip", to = "mslug.zip" }]
