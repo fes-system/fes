@@ -271,6 +271,7 @@ module hybrid_coh_cosim_top (
 
     wire unused_ok = &{1'b0, coh_aw_handshake_pulse};
 
+    /* verilator lint_off PINCONNECTEMPTY */
     fes_sh4_bram_system #(
         .EXTERNAL_MEMORY(1'b1),
         .INTERNAL_HOLLY(1'b1)
@@ -497,4 +498,5 @@ module hybrid_coh_cosim_top (
         .bridge_status             (bridge_status),
         .trace_c2dma               ()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 endmodule

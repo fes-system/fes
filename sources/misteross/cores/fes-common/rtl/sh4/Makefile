@@ -199,7 +199,7 @@ hybrid-coh-cosim:
 		-DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait \
 		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
 		-c "$(abspath $(APPCORE_SH4)/sh4_appcore.c)" -o "$(BUILD)/hybrid-coh-cosim/sh4_appcore.o"
-	$(VERILATOR) $(VERILATOR_WAIVERS) "$(abspath hybrid_holly_cosim.vlt)" --cc --exe --build -Wall \
+	$(VERILATOR) $(VERILATOR_WAIVERS) "$(abspath hybrid_holly_cosim.vlt)" "$(abspath hybrid_coh_cosim.vlt)" --cc --exe --build -Wall \
 		--top-module hybrid_coh_cosim_top \
 		"-I$(abspath $(DE25_SHARED))" \
 		-CFLAGS "-std=c++20 -O2 -ffp-contract=off -DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait -I$(abspath $(APPCORE_SH4)) -I$(abspath $(APPCORE_INC))" \
