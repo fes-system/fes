@@ -4,6 +4,9 @@ package de25engine
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -168,5 +171,33 @@ func TestLoadMediaBindingAndDispatch(t *testing.T) {
 	}
 	if shell.arcadeCalls != 2 {
 		t.Fatalf("arcadeCalls=%d want 2", shell.arcadeCalls)
+	}
+}
+
+func TestReadRegularFileBounded(t *testing.T) {
+	dir := t.TempDir()
+	okPath := filepath.Join(dir, "ok.bin")
+	if err := os.WriteFile(okPath, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("WriteFile ok: %v", err)
+	}
+	data, err := readRegularFileBounded(okPath, 5)
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("ok read = (%q, %v)", data, err)
+	}
+	if _, err := readRegularFileBounded(okPath, 4); !errors.Is(err, errFileSizeLimit) {
+		t.Fatalf("oversize err = %v want errFileSizeLimit", err)
+	}
+	emptyPath := filepath.Join(dir, "empty.bin")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile empty: %v", err)
+	}
+	if _, err := readRegularFileBounded(emptyPath, 16); !errors.Is(err, errFileSizeLimit) {
+		t.Fatalf("empty err = %v want errFileSizeLimit", err)
+	}
+	if _, err := readRegularFileBounded(dir, 16); !errors.Is(err, errNotRegularFile) {
+		t.Fatalf("dir err = %v want errNotRegularFile", err)
+	}
+	if _, err := readRegularFileBounded("/dev/zero", 16); !errors.Is(err, errNotRegularFile) {
+		t.Fatalf("/dev/zero err = %v want errNotRegularFile", err)
 	}
 }

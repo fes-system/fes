@@ -62,9 +62,6 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.MaxFirmwareBytes <= 0 {
 		cfg.MaxFirmwareBytes = defaultMaxFirmwareBytes
 	}
-	if cfg.ReadFile == nil {
-		cfg.ReadFile = os.ReadFile
-	}
 	if cfg.InspectPackage == nil {
 		cfg.InspectPackage = corepackage.InspectPackage
 	}
@@ -282,7 +279,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 		})
 	}
 
-	rbf, err := e.cfg.ReadFile(rbfPath)
+	rbf, err := e.readFileBounded(rbfPath, int64(e.cfg.MaxFirmwareBytes))
 	if err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "missing_media",

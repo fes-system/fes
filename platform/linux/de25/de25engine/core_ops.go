@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -153,7 +156,7 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 		return e.snapshotLocked(compatErr)
 	}
 	payloadPath := filepath.Join(req.PackagePath, insp.Descriptor.Payload.File)
-	rbf, err := e.cfg.ReadFile(payloadPath)
+	rbf, err := e.readFileBounded(payloadPath, int64(e.cfg.MaxFirmwareBytes))
 	if err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "missing_media",
@@ -273,6 +276,59 @@ func (e *Engine) checkActiveBindingLocked(pkgID string, gen uint64, phase string
 	return nil
 }
 
+var (
+	errNotRegularFile = errors.New("not a regular file")
+	errFileSizeLimit  = errors.New("file size outside allowed range")
+)
+
+func readRegularFileBounded(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %q", errNotRegularFile, path)
+	}
+	if info.Size() <= 0 || info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes (limit %d)", errFileSizeLimit, info.Size(), maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) == 0 || int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes (limit %d)", errFileSizeLimit, len(data), maxBytes)
+	}
+	return data, nil
+}
+
+func (e *Engine) readFileBounded(path string, maxBytes int64) ([]byte, error) {
+	if e.cfg.ReadFile != nil {
+		return e.cfg.ReadFile(path)
+	}
+	return readRegularFileBounded(path, maxBytes)
+}
+
+func mapReadMediaError(path string, err error) *ErrorPayload {
+	if errors.Is(err, errNotRegularFile) || errors.Is(err, errFileSizeLimit) {
+		return &ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("read media %q: %v", path, err),
+			Phase:   "media_data",
+		}
+	}
+	return &ErrorPayload{
+		Code:    "missing_media",
+		Message: fmt.Sprintf("read media %q: %v", path, err),
+		Phase:   "media_data",
+	}
+}
+
 func validMediaPath(path string) bool {
 	return path != "" && len(path) <= maxPathBytes && filepath.IsAbs(path) && !strings.ContainsRune(path, 0)
 }
@@ -367,13 +423,9 @@ func (e *Engine) LoadMedia(ctx context.Context, req Request) Response {
 	}
 	coreID := e.activePackage.Descriptor.Core.ID
 	limit := mediaSizeLimit(coreID)
-	data, err := e.cfg.ReadFile(req.Path)
+	data, err := e.readFileBounded(req.Path, limit)
 	if err != nil {
-		return e.snapshotLocked(&ErrorPayload{
-			Code:    "missing_media",
-			Message: fmt.Sprintf("read media %q: %v", req.Path, err),
-			Phase:   "media_data",
-		})
+		return e.snapshotLocked(mapReadMediaError(req.Path, err))
 	}
 	if int64(len(data)) == 0 || int64(len(data)) > limit {
 		return e.snapshotLocked(&ErrorPayload{
@@ -405,13 +457,9 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 			Phase:   "media_data",
 		})
 	}
-	data, err := e.cfg.ReadFile(req.Path)
+	data, err := e.readFileBounded(req.Path, limit)
 	if err != nil {
-		return e.snapshotLocked(&ErrorPayload{
-			Code:    "missing_media",
-			Message: fmt.Sprintf("read media stream %q: %v", req.Path, err),
-			Phase:   "media_data",
-		})
+		return e.snapshotLocked(mapReadMediaError(req.Path, err))
 	}
 	if int64(len(data)) != req.Size {
 		return e.snapshotLocked(&ErrorPayload{
