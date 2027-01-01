@@ -797,6 +797,7 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     wire idle_line = 1'b0;
     wire row_competes = 1'b0;
     wire side_competes = 1'b0;
+    wire line_shape = 1'b0;
     wire line_offer = 1'b0;
     wire unused_victim = ^{sys_bundle, sys_victim};
     wire independent_line = 1'b0;
@@ -1346,8 +1347,9 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     assign start_preview = start_follow || (LOOK_AHEAD && preview_pending && line_active &&
         !reset && !loader_valid && !fault && memory_ready &&
         !slot_busy && !filling);
-    wire fill_offer = sys_valid && sys_ram && !sys_flash &&
-        sys_read_aligned && (sys_read_line ? !ram_line_hit : LOOK_AHEAD);
+    wire fill_shape = sys_ram && !sys_flash && sys_read_aligned &&
+        (sys_read_line ? !ram_line_hit : LOOK_AHEAD);
+    wire fill_offer = sys_valid && fill_shape;
 `ifdef VERILATOR
     always @(posedge clk) if (!reset) begin
         assert (sys_read_aligned == (sys_mask == 0 && sys_address[1:0] == 0 &&
@@ -1563,7 +1565,14 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
         vram_owner && !burst && !bin_done && !bin_failed && cache_ready && memory_ready &&
         !loader_valid && !fault && !overrun && !framebuffer_write &&
         beat==0;
-    wire join_read = join_window && !line_offer && !fill_offer && !start_preview;
+    // A reply in the join window has no active line and permits a
+    // VRAM read overlap. With a system request only a line or a fill
+    // can preempt this packet. Without one, only a follow can do so.
+    // Resolve each case locally before the CPU offer arrives.
+    (* keep = "true" *) wire join_idle = join_window &&
+        !(LOOK_AHEAD && follow_pending && !wave_request && !bin_pending && !slot_busy);
+    (* keep = "true" *) wire join_requested = join_window && !line_shape && !fill_shape;
+    wire join_read = sys_valid ? join_requested : join_idle;
     wire join_pack = join_read;
     wire word_invalidate = join_read || port_grant && selected_write &&
                            word_address[24:23] == 0 &&
@@ -1653,8 +1662,13 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     wire [22:5] choice = row_probe ? hint_address[22:5] : (live_hint || offered) ? candidate :
                          {captured_address[22:12],captured_address[11:8]+4'd1,3'b0};
     wire [22:5] physical_line = use_hint ? choice : ordinary_line;
+    // Hash both ordinary addresses before the join decision. The
+    // data bank never accepts a joined pack. Only its directory does.
+    (* keep = "true" *) wire [10:0] ordinary_slot = line_slot(data_line);
+    (* keep = "true" *) wire [10:0] pack_slot = line_slot(wdata[21:4]);
     wire [10:0] set_index = scrub_write ? scrub_index :
-                            use_hint ? line_slot(choice) : line_slot(ordinary_line);
+                            use_hint ? line_slot(choice) :
+                            join_read ? pack_slot : ordinary_slot;
     wire [8:0] phys_tag = physical_line[22:14];
     wire allocate = side_write || (reply_store && cache_fill);
     wire snoop = cache_ready && (word_invalidate || row_invalidate);
@@ -1713,9 +1727,17 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     // WRAM arbitration can withdraw a hint late. Compare both possible
     // addresses before selection. Scrubbing overrides only the RAM index.
     wire hint_slot_match = line_slot(choice) == set_d;
+    (* keep = "true" *) wire pack_slot_match = pack_slot == set_d;
+    (* keep = "true" *) wire ordinary_slot_match = ordinary_slot == set_d;
     wire same_slot = scrub_write ? scrub_index == set_d :
-                     use_hint ? hint_slot_match : line_slot(ordinary_line) == set_d;
+                     use_hint ? hint_slot_match :
+                     join_read ? pack_slot_match : ordinary_slot_match;
 `ifdef VERILATOR
+    always @(posedge clk) begin
+        assert (join_read == (join_window && !line_offer && !fill_offer && !start_preview));
+        assert (set_index == (scrub_write ? scrub_index : line_slot(physical_line)));
+        assert (same_slot == (set_index == set_d));
+    end
     wire same_tag = use_hint ? choice[22:14] == phys_tag_d :
                                ordinary_line[22:14] == phys_tag_d;
 `endif
@@ -1750,7 +1772,6 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     // must not steer the data bank address during the same clock.
     wire select_hint = row_probe || start_pro || (!hint_veto && plan_hint);
     // Keep the fill veto off the hash and ordinary address arbitration.
-    wire [10:0] ordinary_slot = line_slot(data_line);
     wire [10:0] bank_slot = alongside && row_invalidate ? demand_slot :
                             scrub_write ? scrub_index : select_hint ? line_slot(choice) : ordinary_slot;
     (* ramstyle = "M20K, no_rw_check" *) logic [255:0] lines [0:2047];
