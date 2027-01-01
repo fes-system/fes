@@ -56,7 +56,10 @@ module fes_dreamcast_frame_export (
     // RGB565 stride and the existing zero padding to a 240-row slot.
     wire short_rgb565 = (last_source_row == 10'd226 || last_source_row == 10'd230) &&
                         fb_depth == 2'd1 && fb_size[29:20] == 10'd321;
-    wire field_mode = short_rgb565 || last_source_row == 10'd236 || last_source_row == 10'd237 ||
+    // PAL Virtua Tennis and Namco Museum use woven 640x254 RGB565.
+    // Keep the 240-row slot centred, reading rows 7..246 of each field.
+    wire pal254 = fb_depth == 2'd1 && fb_size == {10'd321, 10'd253, 10'd319};
+    wire field_mode = pal254 || short_rgb565 || last_source_row == 10'd236 || last_source_row == 10'd237 ||
                       last_source_row == 10'd239 ||
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
@@ -80,7 +83,9 @@ module fes_dreamcast_frame_export (
                               packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
     // The full-width woven modes may start one line later. For narrow
     // BGR888 the last active byte is at base + 238 * 1920 + 960 - 1.
-    wire [23:0] woven_limit = woven_320 ? 24'h790340 :
+    // Bound the entire requested field, even the rows outside the crop.
+    // 8 MiB minus 253 strides of 2560 bytes and the final 1280 bytes.
+    wire [23:0] woven_limit = pal254 ? 24'h761900 : woven_320 ? 24'h790340 :
                               packed16 ? 24'h76a500 : bgr888 ? 24'h71f780 : 24'h6d4a00;
     wire supported = fb_enable && (packed16 || bgr888 || bgrx8888) &&
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
@@ -243,7 +248,8 @@ module fes_dreamcast_frame_export (
                     output_rows <= field_mode ? 9'd240 : 9'd480;
                     row_beats <= native_beats;
                     double_stride <= woven;
-                    source_cursor <= fb_address[22:4];
+                    // Seven woven strides of 160 beats preserve field parity.
+                    source_cursor <= fb_address[22:4] + (pal254 ? 19'd1120 : 19'd0);
                     destination_cursor <= 0;
                     row <= 0;
                     column <= 0;

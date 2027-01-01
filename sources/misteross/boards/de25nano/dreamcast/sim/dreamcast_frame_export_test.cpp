@@ -250,7 +250,7 @@ struct Bus {
         assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
         for (unsigned y = 0; y < rows; ++y) {
             for (unsigned word = 0; word < words; ++word) {
-                auto expected = y < height ? pattern(base + 4 * (y * words * (woven ? 2 : 1) + word)) : 0;
+                auto expected = y < height ? pattern(base + 4 * ((y + (height == 254 ? 7 : 0)) * words * (woven ? 2 : 1) + word)) : 0;
                 if (depth == 0) {
                     // Expand both XRGB1555 pixels independently to the FV56 layout.
                     expected = ((expected & 0x7fe07fe0u) << 1) |
@@ -623,6 +623,13 @@ int main()
         {2, 239, 0x00790340, true, true, 320}, // Final byte in VRAM.
         // 3rd Strike alternates pages and interleaved RGB565 fields.
         {1, 227, 0x00200000, true, false},
+        // PAL Virtua Tennis and Namco Museum, both fields and the VRAM limit.
+        {1, 254, 0x00118000, true, false},
+        {1, 254, 0x00118500, true, false},
+        {1, 254, 0x00518000, true, false},
+        {1, 254, 0x00160000, true, false},
+        {1, 254, 0x00560500, true, false},
+        {1, 254, 0x00761900, true, false},
         {1, 227, 0x00200500, true, false},
         {1, 227, 0x00600000, true, false},
         {1, 231, 0x00200000, true, false},
@@ -657,7 +664,7 @@ int main()
         assert(bus.cycle - start < 1650000);
         // A 32-byte AXI beat supplies 16 bytes from the selected VRAM bank.
         // Padded rows must not issue reads.
-        assert(bus.video_beats - video_start == scene.height * (scene.width / 16) * std::max(2u, scene.depth + 1));
+        assert(bus.video_beats - video_start == (scene.height == 254 ? 240u : scene.height) * (scene.width / 16) * std::max(2u, scene.depth + 1));
         bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base, scene.width);
         std::printf("PASS format=%u width=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
             scene.depth, scene.width, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
@@ -674,6 +681,13 @@ int main()
     bus.Start(2, 239, false, 0, true, 320);
     bus.Start(2, 240, true, 0, true, 320);
     bus.Start(2, 239, true, 0x790350, true, 320);
+    bus.Start(1, 254, true, 0x761910);
+    bus.Start(1, 254, true, 4);
+    bus.Start(1, 254, false, 0);
+    bus.Start(0, 254, true, 0);
+    bus.Start(1, 254, true, 0, false, 320);
+    bus.Start(1, 253, true, 0);
+    bus.Start(1, 255, true, 0);
     bus.Start(1, 230, true, 0, false);
     bus.Start(1, 232, true, 0, false);
     bus.Start(1, 231, false, 0, false);
@@ -682,7 +696,7 @@ int main()
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 17);
+    assert(bus.writes == before && bus.drops == 24);
 
     const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
@@ -699,7 +713,7 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 18);
+    assert(bus.slots[target] == 0 && bus.drops == 25);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();

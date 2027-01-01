@@ -512,7 +512,7 @@ BURST_RTL = {
     HOLLY + "narrow_vote_pipe.sv": "c47046b56bfd8dcc182ced8921009fc018d3ff8392b897422cd9fb35e15de8cf",
     HOLLY + "fes_holly_ta.sv": "4a8e524aab326967abd1a97c88e3f6573d029d215a9740c533fb42435e15787d",
     HOLLY + "fes_holly_framebuffer.sv": "a90bfd8b723a22bd6d842c8f8d93f5f3d10bda00067252082ebbc99246e565f0",
-    BOARD + "fes_dreamcast_frame_export.sv": "251212e7e6f6d60350dd0c3f754ba3b4dc3038bcb2602bb761f65f08dca9598b",
+    BOARD + "fes_dreamcast_frame_export.sv": "477793e4d43c6782035bbbee4ced86ebfa6ca91f8e43e9e737f0c83005d2220a",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "072e169fb448b746ae2c2ea04ee0c6c4becfaf74b730cdc2f3e80c8dbc656a5c",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "df40953a8b508b969d186d042ce1fc0df1b982163db2d424baf4d3290cc7926f",
