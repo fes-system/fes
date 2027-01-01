@@ -128,7 +128,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				snap.Surround.Picture = image.Rect(400, 100, 880, 620)
 				snap.Session.HardwareRoom = true
 				snap.Session.Title = "ZX81"
-				return "Hardware room · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + hardwareRoomWord(snap.Session, snap.Affinity)
 			},
 		},
 		{
@@ -139,7 +139,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				snap.GPUParked = true
 				snap.Session.HardwareRoom = true
 				snap.Session.Title = "ZX81"
-				return "Hardware room · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + hardwareRoomWord(snap.Session, snap.Affinity)
 			},
 		},
 	}

@@ -86,7 +86,7 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 				drawRoundRect(dev, image.Rect(cx-52, 667, cx+52, 713), 5, gfx.RGB(28, 30, 35))
 				caseLegend(dev, cx, 685, "F12  MENU", 15, gfx.RGB(229, 227, 213))
 				line := s.Pad.Menu + "  1s"
-				caseLegend(dev, cx, 705, line, min(15, 102/len(line)+3), gfx.RGB(255, 215, 107))
+				caseLegend(dev, cx, 705, line, legendSize(line, 17, 96), gfx.RGB(255, 215, 107))
 			} else {
 				drawMenuHint(dev, cx)
 			}
