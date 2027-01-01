@@ -1461,7 +1461,8 @@ local function drive_part()
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
     local saves = name and media_saves(game and game.package_id, role)
     local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
-    local sub = name and (live_here and "" or "for next start") or ""
+    -- The host types a tape's load command; see LoadKeys.
+    local sub = name and (live_here and "" or role == "cassette" and "loads by itself" or "for next start") or ""
     local n = set_size(game)
     if name and n > 1 then
       local k = live_here and disk_in_drive(game) or 1
