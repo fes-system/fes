@@ -656,6 +656,10 @@ expected_media_id=...})` opens the next-start media picker for that slot.
 shelf: the disks made here and the game disks with saved changes. The package
 is the installed one a new disk is made for. It may be opened during play;
 the host refuses changes that need the computer stopped.
+`hardware.core_settings({core_id=..., game_id=..., title=...})` opens Settings ›
+Core settings on that core, with the title chosen in the room, and comes back to
+the room. `hardware.has_settings(core_id)` reports a core that has any.
+
 `hardware.open_expansions({game_id=..., core_id=..., package_id=...})` opens
 manifest-derived sockets and exact-package cards. Importing and fitting are
 separate actions. These setup actions require an idle machine; live media uses

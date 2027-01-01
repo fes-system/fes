@@ -6905,8 +6905,19 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. While no game runs,
-the same section edits the `fes.machine.model` record of a family core's titles
+**Settings › Core settings** during a Linux port session.
+
+A port's settings come from the core itself, so the agent keeps the menu it
+showed last in `options/<core_id>/menu.json`, bound to the package, each time a
+game has loaded. `POST /v1/library/core/options/inspect` and
+`POST /v1/library/core/options` (agent, the second under the kit lease) and
+`POST /api/v1/library/core-options` (host and paired launcher) read and change
+the core's and a title's choices from that list while the port is stopped:
+`{"core_id":"mister.pce","game_id":"demo","set_game":true,"set":{"id":70,"value":1}}`.
+The list is empty until the port has run once. A core page's **Core settings**
+menu row (`hardware.core_settings`) opens this for a port.
+
+While no game runs, the same section edits the `fes.machine.model` record of a family core's titles
 (`ui/tenfoot/settings_machine.go`): it reads and writes
 `/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
 admits for the paired kit. DE25 FesOS uses

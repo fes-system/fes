@@ -2013,3 +2013,30 @@ func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {
 		})
 	}
 }
+
+// Core settings is in the menu of a core that has any, for the chosen game.
+func TestCoreScreenMenuOpensCoreSettings(t *testing.T) {
+	for _, has := range []bool{true, false} {
+		r := loadCoreScreen(t, &fakeServices{games: spectrumGames()}, "", "fes.spectrum",
+			Options{CoreHasSettings: func(id string) bool { return has && id == "fes.spectrum" }})
+		stepUntil(t, r, coreScreenSettled)
+		r.TakeFirmwareInfo()
+		r.Input("details")
+		f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "About the 48K") })
+		if frameHas(f, "Core settings") != has {
+			t.Fatalf("has settings %v:\n%s", has, frameText(f))
+		}
+		if !has {
+			continue
+		}
+		r.Input("down")
+		r.Input("down")
+		r.Input("select")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionCoreSettings || acts[0].CoreID != "fes.spectrum" || acts[0].GameID == "" || acts[0].Title == "" {
+			t.Fatalf("Core settings: %+v", acts)
+		}
+		if r.Modal() {
+			t.Fatal("the menu stayed open")
+		}
+	}
+}

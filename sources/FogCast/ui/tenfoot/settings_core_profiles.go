@@ -25,8 +25,8 @@ type coreOptionsPanel struct {
 }
 
 // SetCoreOptions connects the installed cores' option descriptions before Start.
-// The provider returns a read-only snapshot from memory under the App lock.
-// It must not perform I/O or call back into the App.
+// The provider returns a read-only snapshot from memory, with or without the
+// App lock held. It must not perform I/O or call back into the App.
 func (a *App) SetCoreOptions(provider func() []coreoptions.Target) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

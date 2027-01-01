@@ -255,9 +255,9 @@ func launcherShelfOperation(method, path string) bool {
 }
 
 // launcherCoreSettingsOperation admits reading and changing the next-launch
-// settings the kit keeps for one title.
+// settings the kit keeps for one title or one port.
 func launcherCoreSettingsOperation(method, path string) bool {
-	return (method == http.MethodGet || method == http.MethodPut) && launcherCoreEntrySubPath(path, "/settings")
+	return method == http.MethodPost && path == savedCoreOptionsPath || (method == http.MethodGet || method == http.MethodPut) && launcherCoreEntrySubPath(path, "/settings")
 }
 
 func launcherCoreCatalogSetupPath(path string) bool {
