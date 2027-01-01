@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,6 +172,17 @@ func TestSettingsHidesWhatNoInstalledCoreUses(t *testing.T) {
 	for _, id := range []string{"pc-midi-synth", settingsSectionRowPrefix + settingsSectionEffects, settingsSectionRowPrefix + settingsSectionDiagnostics} {
 		if _, ok := settingsSectionOfRow(app, id); !ok {
 			t.Errorf("%s missing with a core that uses it, in developer mode", id)
+		}
+	}
+}
+
+func TestDeveloperModeNamesSSHOnlyWhereItSwitchesIt(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		if s := devModeStatus("linux", on); !strings.Contains(s, "SSH") {
+			t.Errorf("Linux, on=%t: %q", on, s)
+		}
+		if s := devModeStatus("tamago", on); strings.Contains(s, "SSH") {
+			t.Errorf("FesOS, on=%t: %q", on, s)
 		}
 	}
 }

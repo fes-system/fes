@@ -337,14 +337,18 @@ func TestSystemToolsFSCheckScreenshotNetHWCoreSSHAndPackages(t *testing.T) {
 	if rc, _, _ := run("packages rm pkg-2"); rc != 0 || rmPkg != "pkg-2" {
 		t.Fatalf("packages rm rc=%d rm=%q", rc, rmPkg)
 	}
-	if rc, _, _ := run("ssh enable fes secret 2222"); rc != 0 || !sshState.Configured || sshState.Port != 2222 {
-		t.Fatalf("ssh enable rc=%d state=%+v", rc, sshState)
+	if rc, o, _ := run("ssh status"); rc != 0 || !strings.Contains(o, "ssh password <new-password>") {
+		t.Fatalf("ssh status without a login rc=%d out=%q", rc, o)
 	}
+	if rc, o, _ := run("ssh enable fes secret 2222"); rc != 0 || !sshState.Configured || sshState.Port != 2222 || !strings.Contains(o, "SSH is not running") {
+		t.Fatalf("ssh enable rc=%d state=%+v out=%q", rc, sshState, o)
+	}
+	sshState.Running = true
 	if rc, o, _ := run("ssh status"); rc != 0 || strings.Contains(o, "secret") || !strings.Contains(o, "PasswordSet:   true") {
 		t.Fatalf("ssh status leaked password or wrong output: rc=%d out=%q", rc, o)
 	}
-	if rc, _, _ := run("ssh password newpw"); rc != 0 || !sshState.HasPassword {
-		t.Fatalf("ssh password rc=%d", rc)
+	if rc, o, _ := run("ssh password newpw"); rc != 0 || !sshState.HasPassword || strings.Contains(o, "newpw") || !strings.Contains(o, `SSH is on: user "fes", port 2222`) {
+		t.Fatalf("ssh password rc=%d out=%q", rc, o)
 	}
 	if rc, _, _ := run("ssh port 22"); rc != 0 || sshState.Port != 22 {
 		t.Fatalf("ssh port rc=%d port=%d", rc, sshState.Port)

@@ -102,9 +102,10 @@ The hold survives a restart. A job already waiting for a kit can take up to a
 minute to notice **Release kit**, because all waiting jobs together ask a held
 kit only once a minute.
 
-SSH runs only in developer mode, because every image has the same root
+On Linux, SSH runs only in developer mode, because every image has the same root
 password. Turning the mode off stops new connections at once; an open session
-stays until it ends.
+stays until it ends. FesOS has no shared password, so there SSH runs in either
+mode once [a login is set](../platform/embedded/fesos/sshd/README.md).
 
 The choice is `/media/fat/fogcast/dev-mode.json`, for example
 `{"enabled":true,"hold":false}`. A developer can also add that file to a new

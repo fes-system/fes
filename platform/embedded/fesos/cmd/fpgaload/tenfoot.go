@@ -615,14 +615,16 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		smbClient:      smbMgr,
 		storageHandler: storageHandler,
 	}
-	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
-	if devCtrl != nil {
-		devCtrl.SetSSHManager(sshMgr)
+	// SSH follows the saved login alone; developer mode does not change it.
+	warnSSH := func(err error) { fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err) }
+	sshMgr := sshd.NewManager(func(prov sshd.Provisioning) (func(), error) {
+		return startProgramSSH(context.Background(), prov, shellDeps)
+	}, warnSSH)
+	shellRuntime.setSSHManager(sshMgr)
+	if sshErr := sshMgr.Apply(sshProv); sshErr != nil {
+		warnSSH(sshErr)
 	}
-	if sshErr := sshMgr.Sync(devMode.Enabled); sshErr != nil {
-		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
-	}
-	defer sshMgr.Stop()
+	defer sshMgr.Close()
 	if devCtrl != nil {
 		nativeProgramBackend.SetDevModeHandlers(
 			func(gCtx context.Context) (nativefabric.ProgramDevModeState, error) {

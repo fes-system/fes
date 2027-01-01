@@ -803,6 +803,21 @@ func TestSSHDOverLnetoLink(t *testing.T) {
 	}
 
 	exerciseSFTPRoundTrip(t, cli, true)
+
+	// Stopping the server hangs up on a client that is logged in and idle. A
+	// closed listener sends nothing more, not even for its open connections.
+	hungUp := make(chan struct{})
+	go func() { defer close(hungUp); _ = sshConn.Wait() }()
+	stopCtx, stopCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer stopCancel()
+	if err := srv.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	select {
+	case <-hungUp:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the client still holds its session after the server stopped")
+	}
 }
 
 func TestSSHDReadOnlySFTPRefusal(t *testing.T) {
