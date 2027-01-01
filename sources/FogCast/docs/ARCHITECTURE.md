@@ -2768,6 +2768,9 @@ light runs along, and one line such as "Reading games: 412 files" or
 "Downloading Amiga: 45%". In Settings it takes the place of the kit name.
 Tenfoot asks the catalog jobs and then the library scan status every 1.5 s
 while a menu shows, and shows only work that lasts longer than a second.
+The files read are added up over the scan's folders (`scanFilesRead`): the
+host counts each folder from 0, so one folder's count would fall back each
+time the scan moved on to the next system.
 
 Every press on a room runs through `pressRoomLocked` (`room_answer.go`): the
 reason it leaves in the status line is shown above the footer of a room
