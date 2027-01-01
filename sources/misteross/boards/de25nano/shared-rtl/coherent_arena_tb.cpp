@@ -307,6 +307,66 @@ int main(int argc, char** argv) {
     assert(got_fault);
     ticks(top, 8);
     assert(csr_read(top, kRegFault) == kFltResponse);
+    top->m_bvalid = 0;
+
+    // 8. Stale fpga2hps R-channel beats in ST_IDLE drain silently without latching fault.
+    clear_and_regrant(top, kBase, kSpan256K, 45);
+    top->m_rvalid = 1;
+    top->m_rresp = 2;
+    top->m_rlast = 1;
+    for (int i = 0; i < 7; ++i) {
+        tick(top);
+        assert(top->m_rready == 1);
+        assert(top->req_ready == 0);
+        assert(top->rsp_valid == 0);
+    }
+    top->m_rvalid = 0;
+    top->m_rresp = 0;
+    top->m_rlast = 0;
+    ticks(top, 2);
+    assert(top->req_ready == 1);
+    assert(csr_read(top, kRegFault) == 0);
+
+    // Subsequent ReadOnce succeeds cleanly with exact payload.
+    std::memset(rx_words, 0, sizeof(rx_words));
+    top->req_valid = 1;
+    top->req_write = 0;
+    top->req_doorbell = 0;
+    top->req_offset = 0x80;
+    tick(top);
+    top->req_valid = 0;
+    saw_ar = false;
+    saw_rd = false;
+    rbeats = 0;
+    for (int cyc = 0; cyc < 48 && !saw_rd; ++cyc) {
+        if (top->m_arvalid && top->m_arready) {
+            saw_ar = true;
+            assert(top->m_araddr == kBase + 0x80);
+            verify_ace5lite_attrs(top);
+        }
+        if (saw_ar && top->m_rready && rbeats < 2) {
+            top->m_rvalid = 1;
+            top->m_rresp = 0;
+            top->m_rlast = (rbeats == 1) ? 1 : 0;
+            for (int w = 0; w < 8; ++w) top->m_rdata[w] = 0x55000000u + static_cast<uint32_t>(rbeats * 8 + w);
+            ++rbeats;
+        } else {
+            top->m_rvalid = 0;
+        }
+        if (top->buf_we) {
+            rx_words[top->buf_addr & 15u] = top->buf_wdata;
+        }
+        tick(top);
+        if (top->rsp_valid) {
+            assert(top->rsp_fault == 0);
+            for (int w = 0; w < 16; ++w) {
+                assert(rx_words[w] == 0x55000000u + static_cast<uint32_t>(w));
+            }
+            saw_rd = true;
+        }
+    }
+    assert(saw_ar && rbeats == 2 && saw_rd);
+    assert(csr_read(top, kRegFault) == 0);
 
     std::printf("COHERENT_ARENA_TB PASS\n");
     delete top;
