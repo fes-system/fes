@@ -9544,7 +9544,7 @@ void TestNdsSession()
 	const auto gp_writes = bridge.writes;
 	// Each pad alone can reach all twelve DS buttons. Exercise single-bit
 	// replacement snapshots so a swapped direction or retained bit is visible.
-	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x01,0x02,0x04,0x08,0x400,0x800,0x200,0x100};
+	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x02,0x01,0x04,0x08,0x800,0x400,0x200,0x100};
 	for (unsigned pad : {0, 1}) {
 		unsigned button = 1;
 		for (auto keys : expected) {
@@ -9556,14 +9556,14 @@ void TestNdsSession()
 		assert(hardware.SetController(pad, 0, 0).ok() && !port.reg[8]);
 	}
 	assert(bridge.writes == gp_writes && bridge.endpoint.rows[0] == 0x10);
-	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x401); // A + X
-	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x501); // X + R
-	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x500);
+	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x802); // pad A + X are the DS's B + Y
+	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x902); // pad X + R are the DS's Y + R
+	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x900);
 	const auto pad_writes = port.writes;
 	assert(hardware.SetController(1, 0, 1).code == mister::ErrorCode::unsupported_interface);
 	assert(hardware.SetController(2, 0, 0).code == mister::ErrorCode::invalid_request);
 	assert(hardware.SetController(1, 0x1000, 0).code == mister::ErrorCode::invalid_request);
-	assert(port.writes == pad_writes && port.reg[8] == 0x500 && port.reg[9] == 0x85800480);
+	assert(port.writes == pad_writes && port.reg[8] == 0x900 && port.reg[9] == 0x85800480);
 	assert(hardware.SetController(0, 0xfff, 0).ok() && port.reg[8] == 0xfff);
 	assert(hardware.SetSessionDisplay(true, true).ok() && !port.reg[8] && !port.reg[9]);
 	assert(!bridge.endpoint.rows[0]);
@@ -9601,7 +9601,7 @@ void TestNdsSession()
 	port.fail_stop = false;
 	assert(launch(5).ok());
 	assert(port.starts == 2 && port.running && port.ram.at(0x800000) == 0xa5);
-	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x800);
+	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x400);
 	port.ram.at(0x800001) = 0x64;
 	// Direct process handoff requires idle MENU. A failed snapshot and
 	// then a conflicting writer must retain the grant and the MENU target.
