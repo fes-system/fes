@@ -14,9 +14,9 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// discPrepareBudget covers unpacking the largest disc and writing it to a slow
-// card.
-const discPrepareBudget = 10 * time.Minute
+// discPrepareBudget covers unpacking the largest disc, a Dreamcast's, and
+// writing it to a slow card.
+const discPrepareBudget = 20 * time.Minute
 
 // discImageClient is the kit surface that keeps game discs between launches.
 type discImageClient interface {
@@ -65,7 +65,9 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	if err != nil {
 		return err
 	}
-	if game.System != protocol.PsxPlatform && game.System != protocol.AmigaCD32Platform {
+	switch game.System {
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform:
+	default:
 		return nil
 	}
 	ctx, cancel := serviceTimeout(parent, discPrepareBudget)
@@ -77,7 +79,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	defer release()
 	s.discProgress.Store(&DiscProgress{GameID: gameID})
 	defer s.discProgress.Store(nil)
-	if game.System == protocol.PsxPlatform {
+	if game.System != protocol.AmigaCD32Platform {
 		if _, err := s.directCDEntry(ctx, game); err != nil {
 			return err
 		}
@@ -86,9 +88,12 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	if !ok || root.System != game.System {
 		return canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	if game.System == protocol.AmigaCD32Platform {
+	switch game.System {
+	case protocol.AmigaCD32Platform:
 		_, err = s.stageCDImage(ctx, gameID, root.Path, game.RelativePath)
-	} else {
+	case protocol.DreamcastPlatform:
+		_, err = s.stageDreamcast(ctx, gameID, true)
+	default:
 		_, err = s.stagePsxDisc(ctx, gameID, root.Path, game.RelativePath)
 	}
 	return err

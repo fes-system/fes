@@ -38,6 +38,7 @@ type PceCDImage struct {
 	Size      int64
 	Digest    string
 	open      func() io.Reader // Another reader of the same stream.
+	headBytes int64            // The track table and firmware that start the stream.
 	files     []*os.File
 	closeOnce sync.Once
 	closeErr  error
@@ -281,7 +282,12 @@ func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCD
 // hashes the stream while it copies it to the kit, and finds that copy again
 // by SourceKey.
 func OpenPsxCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCDStream(libraryRoot, discPath, bios, psxRawCD)
+	image, err := openRawCDStream(libraryRoot, discPath, bios, psxRawCD)
+	if err != nil {
+		return nil, err
+	}
+	image.headBytes = 16 + 99*12 + psxRawCD.biosBytes
+	return image, nil
 }
 
 func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
@@ -313,8 +319,7 @@ const discSourceHeadBytes = 64 << 10
 func (d *PceCDImage) SourceKey(ctx context.Context) (string, error) {
 	hash := sha256.New()
 	fmt.Fprintf(hash, "fes-disc-source-v1 %d\n", d.Size)
-	// The stream starts with the track table and the BIOS.
-	if _, err := io.CopyN(hash, d.open(), min(d.Size, 16+99*12+psxRawCD.biosBytes)); err != nil {
+	if _, err := io.CopyN(hash, d.open(), min(d.Size, d.headBytes)); err != nil {
 		return "", err
 	}
 	for _, f := range d.files {

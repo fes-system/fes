@@ -552,7 +552,10 @@ a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
 keeps the gap after each track in the disc address space and excludes it
 from the staged bytes. Four-frame alignment applies only inside the CHD.
 The host validates the density break and streams the same `FESGDI1` image
-and digest for either representation, including firmware. The agent stages that image by digest before the library load.
+for either representation, including firmware. The kit keeps that image in the
+same store, found by the same kind of source key, as a [PlayStation disc](core-package-library.md#playstation-discs):
+the host unpacks a disc once, and the kit's own menu has it copied, with its
+progress on screen, before it hands over the display.
 Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
