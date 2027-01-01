@@ -117,9 +117,10 @@ type ProgramMultiInputPlatform struct {
 	prRetryMouse          *usbhub.MouseUpdate
 	nativeControllers     bool
 	misterShell           bool
+	misterSticked         bool // the core takes a pad with its sticks (fes.gamepad.analog)
 	dreamcast             bool
 	stick                 [2]int8
-	misterSticks          [usbhub.MaxPlayerPorts][2]int8
+	misterSticks          [usbhub.MaxPlayerPorts][4]int8
 	nativeMouse           bool
 	multiMedia            bool
 	sessionDisplayCapable bool
@@ -450,7 +451,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 	}
 	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	p.stick = [2]int8{}
-	p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
+	p.misterSticks = [usbhub.MaxPlayerPorts][4]int8{}
 	return nil
 }
 
@@ -497,10 +498,25 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 	return p.neutralizeMouse(ctx)
 }
 
+// misterPadSticks is a pad's two sticks (left x, y, right x, y) as a MiSTer core
+// takes them, without the small rest zone around their centres. The launcher
+// that sends a remote pad has already taken that out.
+func misterPadSticks(st usbhub.GamepadPadState) [4]int8 {
+	leftX, leftY := int32(st.LeftX), int32(st.LeftY)
+	rightX, rightY := int32(st.RightX), int32(st.RightY)
+	if st.ID < RemoteGamepadBaseID || st.ID >= RemoteGamepadBaseID+usbhub.MaxPlayerPorts {
+		leftX, leftY = tenfoot.StickTravel(leftX, leftY)
+		rightX, rightY = tenfoot.StickTravel(rightX, rightY)
+	}
+	// A full push is 127 both ways.
+	const step = (32767 + 1) / 127
+	return [4]int8{int8(leftX / step), int8(leftY / step), int8(rightX / step), int8(rightY / step)}
+}
+
 func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, states []usbhub.GamepadPadState) error {
 	next := p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)
 	var stick [2]int8
-	var nextSticks [usbhub.MaxPlayerPorts][2]int8
+	var nextSticks [usbhub.MaxPlayerPorts][4]int8
 	if p.dreamcast {
 		for _, st := range states {
 			if st.Player == 1 {
@@ -511,15 +527,19 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 	if p.misterShell {
 		for _, st := range states {
 			if st.Player >= 1 && st.Player <= uint8(len(nextSticks)) {
-				nextSticks[st.Player-1] = [2]int8{int8(st.LeftX >> 8), int8(st.LeftY >> 8)}
+				if p.misterSticked {
+					nextSticks[st.Player-1] = misterPadSticks(st)
+				} else {
+					nextSticks[st.Player-1] = [4]int8{int8(st.LeftX >> 8), int8(st.LeftY >> 8)}
+				}
 			}
 		}
 	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
-		sendStick := stick
+		sendSticks := [4]int8{stick[0], stick[1]}
 		changed := next[port] != p.ctrlPorts[port] || (port == 0 && stick != p.stick)
 		if p.misterShell {
-			sendStick = nextSticks[port]
+			sendSticks = nextSticks[port]
 			changed = next[port] != p.ctrlPorts[port] || nextSticks[port] != p.misterSticks[port]
 		}
 		if !changed {
@@ -529,7 +549,7 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 		if p.prActive {
 			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
 		} else {
-			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], sendStick)
+			err = p.backend.service.controllerSticks(ctx, p.session, port, next[port], sendSticks)
 		}
 		if err != nil {
 			return err
