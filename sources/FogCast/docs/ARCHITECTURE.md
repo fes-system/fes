@@ -269,7 +269,15 @@ window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; 
 themselves when their button is pressed). The window stays open after a device
 has paired, so a keyboard and a mouse can pair in one go. Settings names each
 device on its status line as it pairs (`fes-bluetooth` reports it as
-`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+`paired_address`), or says at the end that none paired. On DE25-Nano, active
+6-digit SSP passkey notifications propagate through `usbhub` and `nativefabric`
+into `BluetoothStatus.PairingPasskey`, so Settings › Bluetooth displays
+`Type <passkey> + Enter` in the section summary and `Pair a device` row and
+`Type <passkey> and press Enter on the keyboard` on the status line (taking
+precedence over an earlier paired-device message while the window stays open,
+and restoring the pairing prompt if cleared before a device pairs). DE25 Linux
+`fes-bluetooth` still registers `NoInputNoOutput` and rejects `DisplayPasskey`,
+so Linux passkey-display parity is tracked in `#2044`. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
