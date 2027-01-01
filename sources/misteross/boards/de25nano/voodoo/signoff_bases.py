@@ -78,6 +78,7 @@ PLACED = r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|[RC]\d+)' + LOCATION
 COPY = r'(?:~(?:DUPLICATE(?:ENA_dff|_' + PLACED + r')?|ENA_dff|' + PLACED + r'))?'
 REPLICA = r'(?:~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate(?:_\d+)?))?'
 RETIMED = r'~RTM(?:_\d+)?(?:DUPLICATE)?(?:_Duplicate(?:_\d+)?)?'
+RETIMED_CELL = RETIMED + r'(?:(?:ENA|SCLR)_dff|_' + PLACED + r')?'
 WORD_BIT = r'\[(?:[0-9]|[12]\d|3[01])\]'
 RAM_BIT = r'\[(?:[0-9]|1\d|2[0-4])\]'
 LINE_BIT = r'\[(?:[0-9]|1\d)\]'
@@ -166,7 +167,7 @@ PROCESSOR_SPREAD = (
      'The idle cache accepts a new processor request on start.'),
     # c84ca74d4 has the same 6535 endpoints and total distance
     # 101388 for the R4, R6 and input mux copies of reduce_or_11.
-    ('memory-limit', r'(?:over_end~[15]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
+    ('memory-limit', r'(?:over_end~[135]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
      'The last eight bytes of guest RAM and the high address bits qualify the checked access.'),
     # 0d45d4e3e reports 6846 endpoints centred at (46, 36) for
     # LessThan_1 and bad_memory. Both timer muxes below share 6863
@@ -209,20 +210,25 @@ PROCESSOR_SPREAD = (
     # 56f1cad2a uses three terms for index[0] at (53, 40), each
     # with 6319 loads centred at (47, 34).
     ('bank-match', r'(?:' + TAG_IMPL + r'mux4\|rtl~(?:9|34)_|fetch\|i(?:117|327|467)~|'
-     r'fetch\|(?:i(?:108|318|458)~[01]|selected\.index\[0\]~[0-2])_)' + MUX,
+     r'fetch\|(?:i(?:108|318|458)~[01]|selected\.index\[0\]~[0-5])_)' + MUX,
      'The tag lookup identifies the matching instruction bank.'),
     ('bank-prediction', r'fetch\|(?:selected\.op\[0\]~(?:3|[0-9]xsyn(?:_\d+)?)|Mux_52~0)_' + MUX,
      'The selected opcode qualifies prediction of a direct branch, jump or call.'),
-    ('bank-literal', r'fetch\|(?:selected\.data\[(?:[0-9]|1[01])\]~(?:[0-9]|1[0-9]|20)_' + MUX +
+    ('bank-literal', r'fetch\|(?:selected\.data\[(?:[0-9]|1[01])\]~\d+_' + MUX +
      r'|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~(?:DUPLICATE)?SCLR_dff))',
      'These literal bits come from the low twelve data bits in both compact instruction formats.'),
     ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED +
      r'(?:(?:ENA|SCLR)_dff)?|~RTMUX_' + PLACED + r')',
      'Retimed low literal bits, their enables, synchronous clears and input muxes distribute the immediate.'),
-    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[024]\]' + RETIMED + r'|insn\.op\[3\]~RTM(?:DUPLICATE)?)',
-     'Retimed copies of valid and opcode bits 0, 2, 3 and 4 feed issue control.'),
-    ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
-     'Base, index enable and width fields select and bound simple operand probes.'),
+    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[0-5]\]' + RETIMED_CELL + r')',
+     'Retimed copies of valid and the six-bit opcode feed issue control.'),
+    # d0ce6f60d adds the index to the speculative address. Both register
+    # numbers are three bits. expand_op also restores the full displacement.
+    ('address-fields', r'fetch\|insn\.(?:(?:base|index)\[[0-2]\]|width\[[01]\]|use_base|use_index|disp' +
+     WORD_BIT + r')' + COPY,
+     'Base, index, displacement and width fields select and bound operand probes.'),
+    ('pc-select', r'fetch\|pc\[31\]~0_' + PLACED,
+     'The high PC bit participates in the instruction address check.'),
     ('preview', r'fetch\|(?:select\[[0-3]\]|preview\.(?:base\[[0-2]\]|repeat_string|use_base|use_index))~\d+_' + PLACED,
      'Instruction bank hit and decoded base and index controls select the speculative address.'),
     ('preview-source', r'fetch\|preview\.src_mem~0_' + MUX,
@@ -233,6 +239,8 @@ PROCESSOR_SPREAD = (
      'Only the four inferred instruction tag memories supply these index and read muxes.'),
     ('cache-line', r'cache\|current' + LINE_BIT + COPY,
      'The folded set index and current line tag select the 32-byte cache entry.'),
+    ('cache-line-retiming', r'cache\|(?:current' + LINE_BIT + r'|strobe\[(?:[0-9]|[1-3]\d)\])' + RETIMED_CELL,
+     'Retimed copies of the 20-bit line address and 40-bit split store mask control the two ways.'),
     ('cache-store', r'cache\|(?:strobe\[(?:16|20|3[2-9])\]' + COPY + r'|offset\[[0-4]\]' + COPY +
      r'|second' + COPY + r'|writing~0_' + PLACED + r')',
      'The byte strobes, offset and second line controls steer split writes and select the word.'),
@@ -244,6 +252,8 @@ PROCESSOR_SPREAD = (
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
+    ('cache-comparison', r'cache\|reduce_nor_3~[78]xsyn_\d+_' + MUX,
+     'Replicated inputs of the cache comparison share the address distribution.'),
     # In 36a47996d these two input cells at (66, 28), the proposed
     # address and the timer comparator each have 7523 endpoints
     # centred at (46, 34) with a total distance of 117653.
@@ -316,7 +326,7 @@ PROCESSOR_SPREAD = (
     # mean distance 17, next to the exponent and operation inputs.
     # In b7c537f66 another 22 of these same two muxes have 5904
     # endpoints at (44, 36), including a retimed R4 input and xsyn copies.
-    ('x87-selection', r'fpu\|(?:(?:first\[64\]~(?:10|26|30)xsyn|source\[0\]~(?:10|203|206))_' + MUX +
+    ('x87-selection', r'fpu\|(?:(?:first\[(?:6[4-9]|7[0-8])\]~(?:10|26|30)xsyn|source\[0\]~(?:10|47|203|206))_' + MUX +
      r'|i(?:2500|2582)~(?:1[1-9]|[2-6][0-9]|7[0-8])(?:xsyn)?_' + PLACED + r')',
      'The operand selection muxes feed the x87 arithmetic request.'),
     ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
@@ -358,6 +368,8 @@ BASES = (
            'This retimed adder feeds the upper address limit check.'),
           ('limit-adder', 'processor|add_5~1hyper_reg',
            'This retimed adder feeds the address range check.'),
+          ('limit-adder-copy', 'processor|add_5~46hyper_reg',
+           'Another registered segment of the same CPU range adder.'),
           ('bar-request', 'processor|read_status', 'The CPU holds the status request across a pending write-back and until acknowledgement.'),
           ('bar-status', 'processor|read_status~DUPLICATE', 'The status request selects the CPU result of the link.'),
           ('cache-byte-24', 'processor|cache|strobe[24]~DUPLICATEENA_dff',

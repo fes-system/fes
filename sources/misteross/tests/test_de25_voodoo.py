@@ -477,7 +477,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-x87-reservation"], 4)
         for node in ("cache|bypass_way[2]~RTM", "bad_memory~13" + placed, "LessThan_2~1" + placed,
                      "Mux_379~1" + placed, "reduce_nor_25~" + placed[1:], "changed[8]~SCLR_dff",
-                     "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[3]~RTM_1DUPLICATE",
+                     "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[6]~RTM_1DUPLICATE",
                      "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
                      "fpu|arithmetic|slow|out_valid~DUPLICATE_1", "fpu|normal|divider|busy~DUPLICATE_1",
                      "fpu|left[63]~RTM" + placed, "fpu|normal|i4~4" + placed):
@@ -529,7 +529,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-return-data"], 2)
         self.assertEqual(counts["guest-stack-mux"], 2)
         for node in ("loaded[32]", "fetch|i3456037~2" + placed, "fetch|hit~1", "fetch|hit~2" + placed,
-                     "fetch|pop~0", "fetch|pop~1" + placed, "fetch|selected.index[0]~3" + placed,
+                     "fetch|pop~0", "fetch|pop~1" + placed, "fetch|selected.index[0]~6" + placed,
                      "fpu|operation[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X40_Y43_N0_I38_comb",
                      "fpu|operation[2]~DUPLICATE" + placed, "fpu|normal|operation[1]~DUPLICATE" + placed,
                      "gpr[2][6]~RTM_428ENA_dff", "fpu|used[8]~" + placed[1:], "fpu|invalid~6" + placed,
@@ -584,7 +584,7 @@ class ReplayFitTests(unittest.TestCase):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
         for node in ("fetch|selected.index[3]~0" + placed, "fetch|i458~1", "add_6~112hyper_reg",
-                     "fetch|insn.literal[12]~SCLR_dff", "fetch|selected.data[11]~21" + placed,
+                     "fetch|insn.literal[12]~SCLR_dff", "fetch|selected.data[12]~21" + placed,
                      "fpu|i2582~79xsyn" + placed, "fpu|i2501~22_R4_X34_Y42_N0_I19_dff",
                      "fpu|left[10]~_Duplicate0RTMENA_dff", "fpu|left[80]~RTM_C4_X30_Y33_N0_I20_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
@@ -654,6 +654,27 @@ class ReplayFitTests(unittest.TestCase):
                      indexed[4].replace("[0]", "[1]"), indexed[5].replace("~1", "~2")):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # d0ce6f60d. Fitted 125 MHz copies of the address and dispatch registers.
+        address = ["cache|current[19]~RTM_4DUPLICATE", "cache|current[0]~RTM_4" + placed,
+                   "cache|strobe[2]~RTM_7ENA_dff", "cache|reduce_nor_3~7xsyn_11" + placed,
+                   "over_end~3" + placed, "add_5~46hyper_reg", "fetch|insn.op[3]~RTM_3DUPLICATE",
+                   "fetch|insn.op[5]~RTM_4" + placed, "fpu|source[0]~47" + placed,
+                   "fpu|first[77]~30xsyn" + placed, "fetch|selected.index[0]~3" + placed,
+                   "fetch|selected.index[0]~5" + placed, "fetch|insn.index[0]~DUPLICATE",
+                   "fetch|insn.disp[12]", "fetch|selected.data[10]~21" + placed,
+                   "fetch|pc[31]~0_C8_X47_Y36_N0_I3_dff"]
+        rows = [sync] + ["processor|" + node for node in address]
+        counts = {g["name"]: g["rows"] for g in review(rows)[0]["groups"]}
+        self.assertEqual(counts["guest-cache-line-retiming"], 3)
+        self.assertEqual(counts["guest-address-fields"], 2)
+        self.assertEqual(counts["guest-retimed-dispatch"], 2)
+        self.assertEqual(sum(counts.values()), len(rows))
+        for node in ("cache|current[20]~RTM_4DUPLICATE", "cache|strobe[40]~RTM_7ENA_dff",
+                     "cache|reduce_nor_3~9xsyn_11" + placed, "fetch|insn.disp[32]",
+                     "fetch|insn.index[3]", "add_5~47hyper_reg", "fpu|first[79]~30xsyn" + placed,
+                     "fetch|pc[31]~0_C8_X47_Y36_N0_I3_comb"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
@@ -702,7 +723,7 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync], raster)
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]~_Duplicate0",
                       passthrough.replace("1570", "1572"), passthrough.replace("I31", "Z21"),
-                      "processor|fetch|insn.op[4]~RTM_X", "processor|fetch|insn.op[1]~RTM",
+                      "processor|fetch|insn.op[4]~RTM_X", "processor|fetch|insn.op[1]~RTM_BAD",
                       "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "Y55"),
                       "processor|fpu|arithmetic|slow|busy~ENA_dff", "processor|fpu|arithmetic|slow|out_ready",
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
