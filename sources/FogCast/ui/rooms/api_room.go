@@ -612,6 +612,15 @@ func (r *Instance) corePresentationsVersion() string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// playedTable lists the systems whose games a core plays (systems.Played).
+func playedTable(L *lua.LState, system string, extensions []string) *lua.LTable {
+	t := L.NewTable()
+	for _, played := range systems.Played(protocol.System(system), extensions) {
+		t.Append(lua.LString(played))
+	}
+	return t
+}
+
 func (r *Instance) luaCorePresentations(L *lua.LState) int {
 	out := L.NewTable()
 	if r.opts.CorePresentations == nil {
@@ -635,11 +644,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 				row.RawSetString(k, lua.LString(v))
 			}
 		}
-		played := L.NewTable()
-		for _, system := range systems.Played(protocol.System(c.System), c.MediaProfile.Extensions) {
-			played.Append(lua.LString(system))
-		}
-		row.RawSetString("systems", played)
+		row.RawSetString("systems", playedTable(L, c.System, c.MediaProfile.Extensions))
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
 		}

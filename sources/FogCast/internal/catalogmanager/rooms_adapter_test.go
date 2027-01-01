@@ -464,6 +464,9 @@ func TestRoomsAdapterFolderOnboardingDelegatesCoreMediaHints(t *testing.T) {
 	if !snap.CanOnboardFolders {
 		t.Fatal("expected CanOnboardFolders == true when both DetectFolders and AddFolder are wired")
 	}
+	if len(snap.Cores) != 1 || strings.Join(snap.Cores[0].Extensions, " ") != ".gb .gbc" {
+		t.Fatalf("snapshot cores %+v", snap.Cores)
+	}
 
 	matches, err := adapter.DetectCoreFolders(context.Background(), "official", "mister.gameboy")
 	if err != nil {

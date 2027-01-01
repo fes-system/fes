@@ -105,7 +105,7 @@ local function build_rows(snap)
       list[#list + 1] = row
     end
     row.cores[#row.cores + 1] = c
-    row.systems[c.system] = true
+    for _, sys in ipairs(c.systems) do row.systems[sys] = true end
   end
   for _, row in ipairs(list) do
     -- A model that needs no ROM of the owner's names the row when the
