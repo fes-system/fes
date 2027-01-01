@@ -50,6 +50,25 @@ func TestPadGuideLiveButtons(t *testing.T) {
 	}
 }
 
+// The menu's Controls row opens the same page as the right shoulder, and Back
+// returns to that row.
+func TestPlayMenuControlsRowOpensThePadGuide(t *testing.T) {
+	a := guideApp(t)
+	a.HandleCommand(CmdBack, time.Now())
+	if got := playMenuRowIDs(a.Snapshot()); got != "resume controls stop" {
+		t.Fatalf("rows = %q", got)
+	}
+	choosePlayMenuRow(t, a, playMenuControls)
+	if g := a.Snapshot().PadGuide.Pad; !g.Open || g.Player != 1 {
+		t.Fatalf("Controls opened %+v", g)
+	}
+	a.HandleCommand(CmdBack, time.Now())
+	s := a.Snapshot()
+	if s.PadGuide.Pad.Open || !s.PlayMenu.Open || s.PlayMenu.Rows[s.PlayMenu.Index].ID != playMenuControls {
+		t.Fatalf("Back from the controls left %+v", s.PlayMenu)
+	}
+}
+
 func TestPadGuideHonoursRemapsAndTracksThePlayer(t *testing.T) {
 	a := guideApp(t)
 	a.padProfilesLocked()[testPadGUID] = inputmap.Profile{Preset: inputmap.PresetSwapAB}

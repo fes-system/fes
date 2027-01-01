@@ -174,8 +174,8 @@ The play menu (`play_menu.go`) is the one short list over a running machine,
 the same on every core. Guide (PS, Home) and F12 open it and close it again
 from any of its screens; a pad without a Guide button holds the button mapped
 to Select alone for one second. Its rows are Back to game, Change disk, tape,
-CD or cartridge, Put in the next disk of the set, Keyboard, Core settings and
-Stop game, and a row is listed only when it works on the running machine. The
+CD or cartridge, Put in the next disk of the set, Keyboard, Controls (the
+controller guide), Core settings and Stop game, and a row is listed only when it works on the running machine. The
 cursor starts on the media row when there is one. Back leaves a row's own
 screen for the menu and the menu for the game; a completed media change also
 returns to the game. The Amiga surround

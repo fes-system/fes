@@ -67,10 +67,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 	}
 	if cmd == CmdFilterNext && a.padGuideAvailableLocked() {
-		a.padGuideOpen = true
-		a.padGuideID = a.affinity.current.ID
-		a.repeat.Clear()
-		a.hold.Clear()
+		a.openPadGuideLocked()
 		return
 	}
 	if cmd == CmdNextDisk {
