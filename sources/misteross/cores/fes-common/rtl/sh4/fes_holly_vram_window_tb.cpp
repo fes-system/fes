@@ -199,7 +199,7 @@ int main(int argc, char **argv) {
     for (uint32_t w = 0; w < 8u; ++w) {
         rig.pvr_write(0x0A002000u + w * 4u, 0x70000000u + w * 0x1111u, 0xFu);
     }
-    uint32_t tval = rig.pvr_read(0x0800200Cu); // word 3
+    uint32_t tval = rig.pvr_read(0x0400200Cu); // bank 6'h08 << 23 | 0x200C (word 3)
     assert(tval == (0x70000000u + 3u * 0x1111u));
     for (uint32_t w = 0; w < 8u; ++w) {
         assert(rig.dut.texture_line[w] == (0x70000000u + w * 0x1111u));

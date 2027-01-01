@@ -694,13 +694,48 @@ static bool test_holly_startrender_to_vram_window(CohRig &rig) {
     sh4_state_t st;
     init_sh4(&st, &rig);
 
-    // Seed a valid flat background plane at VRAM 0x0008_0000 (dark blue RGB565 via opaque quad).
-    const uint32_t fb_base = 0x00200000u;
+    const uint32_t fb_base     = 0x00200000u;
+    const uint32_t region_base = 0x00040000u;
+    const uint32_t opb_base    = 0x00040100u;
+    const uint32_t isp_base    = 0x00040200u;
     std::memset(&rig.vram[fb_base], 0, 640u * 480u * 2u);
+    std::memset(&rig.vram[region_base], 0, 0x1000u);
+
+    auto put_vram = [&](uint32_t off, uint32_t val) {
+        std::memcpy(&rig.vram[off], &val, 4u);
+    };
+
+    // 5-word Region Array entry for tile (0,0) (32x32 px), last_region=1, presort=1.
+    put_vram(region_base + 0x00u, 0xA0000000u); // tile (0,0), last region, presort
+    put_vram(region_base + 0x04u, opb_base);    // opaque OPB
+    put_vram(region_base + 0x08u, 0x80000000u); // opaque modifier (empty)
+    put_vram(region_base + 0x0Cu, 0x80000000u); // translucent (empty)
+    put_vram(region_base + 0x10u, 0x80000000u); // translucent modifier (empty)
+
+    // Opaque OPB: 1 triangle strip pointing to ISP block at isp_base, then EOL.
+    put_vram(opb_base + 0x00u, 0x40200000u | (isp_base >> 2));
+    put_vram(opb_base + 0x04u, 0xF0000000u);
+
+    // Untextured opaque triangle covering tile (0,0) (0..31, 0..31), depth=ALWAYS.
+    put_vram(isp_base + 0x00u, 0xC8800000u);
+    put_vram(isp_base + 0x04u, 0x00000000u);
+    put_vram(isp_base + 0x08u, 0x00000000u);
+    put_vram(isp_base + 0x0Cu, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x10u, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x14u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x18u, 0xFFFF0000u);
+    put_vram(isp_base + 0x1Cu, sh4_f32_to_u32(31.0f));
+    put_vram(isp_base + 0x20u, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x24u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x28u, 0xFF00FF00u);
+    put_vram(isp_base + 0x2Cu, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x30u, sh4_f32_to_u32(31.0f));
+    put_vram(isp_base + 0x34u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x38u, 0xFF0000FFu);
 
     // Configure Holly PVR render pipeline targeting 640x480 RGB565 at VRAM 0x0020_0000.
     sh4_write32(&st, PVR_PARAM_BASE, 0x00000000u);
-    sh4_write32(&st, PVR_REGION_BASE, 0x00000000u);
+    sh4_write32(&st, PVR_REGION_BASE, region_base);
     sh4_write32(&st, PVR_FB_W_CTRL, 0x00000001u);      // RGB565
     sh4_write32(&st, PVR_FB_W_LINESTR, 160u);          // 640 * 2 / 8
     sh4_write32(&st, PVR_FB_W_SOF1, fb_base);
@@ -709,7 +744,6 @@ static bool test_holly_startrender_to_vram_window(CohRig &rig) {
     sh4_write32(&st, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f));
     sh4_write32(&st, PVR_ISP_BACKGND_T, 0x00000000u);
 
-    // Wait briefly for all pending TA/OPB writes to drain, then kick STARTRENDER.
     const uint64_t rows0 = rig.dut.vram_row_count;
     const uint64_t done0 = rig.holly_frame_done_count;
     const uint64_t hits0 = rig.dut.vram_cache_hits;
@@ -728,16 +762,16 @@ static bool test_holly_startrender_to_vram_window(CohRig &rig) {
         }
     }
 
-    // Count non-zero pixels in framebuffer inside/around the rendered triangle (100..200, 100..200).
+    // Count non-zero RGB565 pixels in tile (0,0) (0..31, 0..31).
     uint64_t nz_total = 0;
-    uint64_t nz_tri = 0;
+    uint64_t nz_tile = 0;
     for (uint32_t y = 0; y < 480u; ++y) {
         for (uint32_t x = 0; x < 640u; ++x) {
             uint16_t px = 0;
             std::memcpy(&px, &rig.vram[fb_base + (y * 640u + x) * 2u], 2u);
             if (px != 0u) {
                 ++nz_total;
-                if (x >= 100u && x <= 200u && y >= 100u && y <= 200u) ++nz_tri;
+                if (x < 32u && y < 32u) ++nz_tile;
             }
         }
     }
@@ -745,15 +779,15 @@ static bool test_holly_startrender_to_vram_window(CohRig &rig) {
     const uint64_t rows = rig.dut.vram_row_count - rows0;
     const uint64_t hits = rig.dut.vram_cache_hits - hits0;
     const uint64_t rds = rig.dut.vram_rd_count - rd0;
-    if (!saw_done || rows == 0u || nz_tri == 0u) {
-        std::fprintf(stderr, "FAIL: STARTRENDER mismatch done=%d rows=%llu rd=%llu hits=%llu nz_total=%llu nz_tri=%llu\n",
+    if (!saw_done || rows == 0u || nz_tile == 0u) {
+        std::fprintf(stderr, "FAIL: STARTRENDER mismatch done=%d rows=%llu rd=%llu hits=%llu nz_total=%llu nz_tile=%llu\n",
                      (int)saw_done, (unsigned long long)rows, (unsigned long long)rds,
-                     (unsigned long long)hits, (unsigned long long)nz_total, (unsigned long long)nz_tri);
+                     (unsigned long long)hits, (unsigned long long)nz_total, (unsigned long long)nz_tile);
         return false;
     }
-    std::printf("  PASS: done=1 rows=%llu rd=%llu cache_hits=%llu nz_total=%llu nz_tri=%llu\n",
+    std::printf("  PASS: done=1 rows=%llu rd=%llu cache_hits=%llu nz_total=%llu nz_tile=%llu\n",
                 (unsigned long long)rows, (unsigned long long)rds, (unsigned long long)hits,
-                (unsigned long long)nz_total, (unsigned long long)nz_tri);
+                (unsigned long long)nz_total, (unsigned long long)nz_tile);
     return true;
 }
 
