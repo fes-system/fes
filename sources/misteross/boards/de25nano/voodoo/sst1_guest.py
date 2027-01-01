@@ -21,30 +21,57 @@ def setup(source, swap):
     # executing the last two complete frames before the checkpoint.
     if swap < 2:
         raise ValueError("two setup swaps required")
+    # The prefix before the two setup draws has no geometry left to
+    # consume a vertex or gradient. Keep the final value at each address
+    # and its position among the texture, palette and configuration writes.
+    # FBIINIT3 can change the slot selected by the same upper-aperture
+    # address, so distinguish both layouts. The two draws stay intact.
     records = bytearray()
+    last = {}
+    grouped = 0
     count = 0
     while count < swap:
         block = source.read(RECORD.size * 16384)
         if not block:
             raise ValueError("missing checkpoint swap")
         for pos in range(0, len(block)-RECORD.size+1, RECORD.size):
-            addr, _, mask = RECORD.unpack_from(block, pos)
+            addr, data, mask = RECORD.unpack_from(block, pos)
             reg = addr & 1023
             is_fbi = fbi(addr)
-            if count >= swap-2 or not ((is_fbi and reg in (0x80, 0x100, 0x124, 0x128)) or
-                                       0x400000 <= addr < 0x800000):
+            prefix = count < swap-2
+            drawing = is_fbi and reg in (0x80, 0x100, 0x124, 0x128)
+            if not (prefix and (drawing or 0x400000 <= addr < 0x800000)):
                 if addr >= 1 << 24 or addr & 3 or mask != 0xffffffff:
                     raise ValueError("non-dword setup write")
-                if len(records) >= MAX_SETUP * RECORD.size:
+                if is_fbi and reg == 0x21c:
+                    grouped = data & 1
+                word = block[pos:pos+RECORD.size]
+                if prefix and addr < 0x400000 and (8 <= reg < 0x80 or 0x88 <= reg < 0x100):
+                    # Reinsert to preserve the order of the surviving
+                    # writes even when two addresses alias one slot.
+                    key = (addr, grouped)
+                    last.pop(key, None)
+                    last[key] = (len(records), word)
+                else:
+                    records.extend(word)
+                if len(records) + len(last) * RECORD.size > MAX_SETUP * RECORD.size:
                     raise ValueError("setup overlaps checkpoint")
-                records.extend(block[pos:pos+RECORD.size])
             if is_fbi and reg == 0x128:
                 count += 1
                 if count == swap:
                     break
         if count < swap and len(block) % RECORD.size:
             raise ValueError("short setup record")
-    return records
+    if not last:
+        return records
+    result = bytearray()
+    start = 0
+    for end, word in last.values():
+        result.extend(records[start:end])
+        result.extend(word)
+        start = end
+    result.extend(records[start:])
+    return result
 
 
 def pack(bar, state, text, timer, frames, throughput):

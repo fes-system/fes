@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import struct
 import sys
 import unittest
+from unittest import mock
 
 from boards.de25nano.voodoo import sst1_guest as guest, sst1_live, sst1_send as stream
 
@@ -21,6 +22,32 @@ class BridgeTests(unittest.TestCase):
         for data, n in [(bar, 1), (bar, 5), (bar[:-1], 4), (rec(3)+bar, 3)]:
             with self.assertRaises(ValueError):
                 guest.setup(io.BytesIO(data), n)
+
+    def test_guest_setup_retains_last_parameters_in_order(self):
+        def rec(addr, data=1, mask=0xffffffff):
+            return guest.RECORD.pack(addr, data, mask)
+
+        swap = rec(0x128)
+        # The same upper-aperture parameter selects a different slot
+        # after fbiInit3. Palette and texture writes can have side effects.
+        xy = 0x200024
+        prior = rec(xy, 2) + rec(0x21c, 1)
+        palette = rec(0x334, 9) + rec(0x334, 10)
+        uploads = rec(0x800000) + rec(0x800000, 2)
+        other = rec(0x88) + rec(0x824) + rec(0x424)
+        tail = rec(8) * 2 + rec(0x80) + swap + rec(8) * 2 + rec(0x100) + swap
+        # Cross an input block and a discarded swap. Only the original
+        # draw commands and overwritten parameter values may disappear.
+        bar = (rec(xy) * 16385 + prior + rec(8, 3) + palette + rec(xy, 4) + swap +
+               other + rec(xy, 5) + uploads + rec(8, 6) + rec(0x124) + swap + tail)
+        expected = prior + palette + other + rec(xy, 5) + uploads + rec(8, 6) + tail
+        limit = len(expected) // guest.RECORD.size
+        with mock.patch.object(guest, "MAX_SETUP", limit):
+            self.assertEqual(guest.setup(io.BytesIO(bar), 4), expected)
+            with self.assertRaisesRegex(ValueError, "overlaps checkpoint"):
+                guest.setup(io.BytesIO(rec(0x110) + bar), 4)
+        with self.assertRaisesRegex(ValueError, "non-dword"):
+            guest.setup(io.BytesIO(rec(xy, 3, 0xff) + bar), 4)
 
     def test_guest_header_and_timer(self):
         raw = guest.CHECKPOINT.pack(0x31504358, 0x1010, 0x202, 0x28, *range(8), 0x037f, 2)

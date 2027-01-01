@@ -619,7 +619,11 @@ python3 sst1_guest.py guest.bar start.xcp guest.fes4 \
 
 Use the executable bounds and aligned timer address for the specific
 binary. `sst1_guest.py` retains configuration and texture uploads through
-the selected swap and renders the last two setup frames. Use a fresh
+the selected swap and renders the last two setup frames. Before those
+two frames it drops superseded vertex and gradient writes, retaining
+the last write to each address for each register layout in stream order.
+The complete setup must fit below the 128-byte header in the 32 MiB
+setup window. The CPU produces every subsequent draw. Use a fresh
 session for each run. After acquiring a DE25 lease and starting the
 matching package and receiver, collect a binary receipt and process it
 on a Linux host with the `cmd/sst1-bench` tool from FesOS.
@@ -819,8 +823,8 @@ to a new private file. Never publish traces or game media.
    DOSBox-X supplies guest reads during capture. A write replay cannot
    establish boot or gameplay with the FPGA as the only card.
 
-   The Linux and FesOS receivers pin the managed development image built
-   from `92ab00fe9`. It supports paired writes and burst DMA. Both receivers
+   The Linux and FesOS receivers pin the same managed development image
+   in `receive.go`. It supports paired writes and burst DMA. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing
