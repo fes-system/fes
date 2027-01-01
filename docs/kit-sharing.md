@@ -75,8 +75,9 @@ running the FES runtime. The live pool is in
 [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). The
 raw capture device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff
-all pass. On restore failure, use that kit's own serial-by-id console and the
-documented serial-checked reboot/reimage path. Keep the J8G promotion timer
+all pass. On restore failure, use that kit's own serial console when the pool
+reports one, and the documented serial-checked reboot/reimage path. A joined
+kit without a verified local USB-serial binding has no serial console. Keep the J8G promotion timer
 enabled only after the first MENU+ZX81 baseline promotion passes cleanly.
 
 Host, agent and runtime revisions may differ when their advertised contracts are

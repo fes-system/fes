@@ -105,11 +105,19 @@ for that kit.
 | `no` | Non-video. Prefers a free kit without HDMI capture. |
 
 Add `--needs-serial` for bare-metal FesOS or UART jobs that require a local
-USB-serial console (`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0`).
-The pool checks device presence dynamically (override with
+USB-serial console. For a lab kit the pool looks for
+`/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0`. For a kit
+that joined by itself it uses the verified `uart_dev` recorded in that
+kit's restore baseline; `kit_join.py` binds that console automatically
+when exactly one unbound local DE25 USB-serial device matches. The pool
+checks device presence dynamically (override with
 `DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`) and
-never dispatches `--needs-serial` jobs to joined kits or to kits whose USB
-cable is connected to another host. Automated `hilq` adoption of the
+never dispatches `--needs-serial` jobs to kits whose USB-serial console is
+missing on this host, including joined kits with no verified binding or
+whose bound device is absent. A serial job that may use a joined kit also
+passes `--joined-kits`. Check a joined kit's live serial capability as
+[Shared kits and Powerboat](shared-kits-and-powerboat.md) describes.
+Automated `hilq` adoption of the
 `de25-fesos` lane also requires staging durable `projects/{computer-project,menu-project}`
 and `inputs/ZX81.ROM` under `/home/deano/hil-assets/fesos-inputs` (or setting
 `FESOS_INPUTS_DIR`).
@@ -375,14 +383,19 @@ one over SSH, and writes the restore record, the status file and
 
 - **Name:** the kit cannot read its board's USB serial number, so it gets
   `NET` and the last six hex digits of its MAC. `02:63:08:25:44:61` becomes
-  `NET254461`, short name `461`. Currently joined: `461` (`NET254461`) and
-  `3bd` (`NETB1D3BD`). More can join or leave at any time; take the live
-  list from [Shared kits and Powerboat](shared-kits-and-powerboat.md).
-- **Jobs:** a joined kit has no serial console and no HDMI capture. It takes only
-  jobs that pass `--joined-kits`, or name it with `--kit`. Pass the flag only for
-  a job that reads the kit's identity from `DE25_SERIAL` and
-  `DE25_RESTORE_BASELINE`, and never one that changes the image, the boot files
-  or the flash: nobody has a backup of that card.
+  `NET254461`, short name `461`. More can join or leave at any time; take
+  the live list from `de25_pool.py` (no arguments or `--queue`), the files
+  in Powerboat `~/kit-status/`, `kit_hold.py status`, or
+  [Shared kits and Powerboat](shared-kits-and-powerboat.md).
+- **Jobs:** a joined kit has no HDMI capture. It has a serial console only
+  when its restore record names a verified `uart_dev` that exists on this
+  host. It takes only jobs that pass `--joined-kits`, or name it with
+  `--kit`. Pass the flag only for a job that reads the kit's identity from
+  `DE25_SERIAL` and `DE25_RESTORE_BASELINE`, and never one that changes the
+  image, the boot files or the flash: nobody has a backup of that card.
+  A `--needs-serial` job may use a joined kit only when that verified
+  console is present. An unnamed job also needs `--joined-kits`; naming
+  the kit with `--kit` is enough for that one kit.
   The nightly tests do too, for every cell without HDMI, and use a joined kit
   before the capture kit. The pull request queue (`hilq.py`) does this by itself: joined kits and CBL
   take turns on network and no-video jobs, and J8G gets one only when no other
@@ -405,8 +418,9 @@ Current tooling limits for a newly added serial:
 
 - `kit_hold.py` accepts only `A`, `B`, `J8G`, `CBL` and kits that joined by themselves.
 - `scripts/de25_serial_recovery.py --serial` accepts only `TRWU8J8G`.
-- Recover any DE25 kit on that kit's own serial-by-id console. Do not
-  recover one DE25 kit through another kit's ports.
+- Recover a DE25 kit on that kit's own serial console when the pool reports
+  one. A joined kit without a verified local USB-serial binding has no
+  serial console. Do not recover one DE25 kit through another kit's ports.
 
 If the new board has no usable HDMI capture, add its serial or short name
 to `DE25_NO_CAPTURE_KITS` so physical HDMI jobs stay on a capture-capable
