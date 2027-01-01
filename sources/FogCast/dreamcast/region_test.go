@@ -16,10 +16,12 @@ func TestDiscAndFlashRegion(t *testing.T) {
 	if got := DiscAreas(boot); got != "JUE" {
 		t.Fatal(got)
 	}
-	for text, want := range map[string]string{
-		"SEGA SEGAKATANA  KABUTO Ver.1.01d\x00": "1.01d", "SEGA SEGAKATANA  KABUTO Ver.1.004 ": "1.004", "SEGA": ""} {
-		if got := BIOSVersion([]byte(text)); got != want {
-			t.Fatalf("%q = %q", text, got)
+	for text, want := range map[string]int{
+		"SEGA SEGAKATANA  KABUTO Ver.1.01d": BIOSKnown, "SEGA SEGAKATANA  KABUTO Ver.1.004": BIOSJapanOnly, "SEGA": BIOSUnknown} {
+		bios := make([]byte, BIOSSize)
+		copy(bios[biosTitle:], text)
+		if got := BIOSRank(bios); got != want {
+			t.Fatalf("%q = %d", text, got)
 		}
 	}
 	dump := func(first, second string) []byte {
@@ -41,7 +43,7 @@ func TestDiscAndFlashRegion(t *testing.T) {
 		{"", "", "J", "00000Dreamcast  "},
 	} {
 		flash := dump(c.flash, c.second)
-		SetFlashRegion(flash, c.areas)
+		setFlashRegion(flash, c.areas)
 		if got, again := string(flash[0x1a000:0x1a010]), string(flash[0x1a0a0+2]); got != c.want || again != c.want[2:3] {
 			t.Errorf("%q for %q = %q, %q", c.flash, c.areas, got, again)
 		}

@@ -1191,7 +1191,7 @@ instead. Either may be inside a ZIP there.
 
 A Dreamcast starts only discs of its own region. The host reads a disc's areas
 from its boot sector, not its file name, and sets a matching region in the
-flash it sends with the disc (`dreamcast.SetFlashRegion`). Your flash file stays
+flash it sends with the disc (`dreamcast.FitRegion`). Your flash file stays
 as it is. BIOS 1.01d follows that region. BIOS 1.004 starts Japanese discs
 only, so the host uses it only when there is no other, and the launch of a disc
 from elsewhere then says which BIOS to add.

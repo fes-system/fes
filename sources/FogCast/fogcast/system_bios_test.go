@@ -257,7 +257,7 @@ func TestDreamcastBIOSInAZIP(t *testing.T) {
 	folder := filepath.Join(games, catalog.BIOSFolder)
 	bios := func(version string) []byte {
 		data := make([]byte, dreamcast.BIOSSize)
-		copy(data[dreamcast.BIOSTitleOffset:], "SEGA SEGAKATANA  KABUTO Ver."+version)
+		copy(data[0x7b0:], "SEGA SEGAKATANA  KABUTO Ver."+version)
 		return data
 	}
 	writeSized(t, filepath.Join(folder, "a.bin"), dreamcast.BIOSSize)

@@ -1,7 +1,12 @@
 package dreamcast
 
 import (
+	"archive/zip"
 	"bytes"
+	"errors"
+	"hash/crc32"
+	"io"
+	"slices"
 	"strings"
 )
 
@@ -43,25 +48,77 @@ func DiscAreas(sector []byte) string {
 	return ""
 }
 
-// BIOSVersion is the version a Dreamcast BIOS gives itself, such as "1.01d".
-func BIOSVersion(title []byte) string {
-	text, ok := strings.CutPrefix(string(title), "SEGA SEGAKATANA  KABUTO Ver.")
-	if !ok {
-		return ""
+const (
+	// biosTitle is where a BIOS names itself: "SEGA SEGAKATANA  KABUTO Ver.1.01d".
+	biosTitle    = 0x7b0
+	biosTitleTag = "SEGA SEGAKATANA  KABUTO Ver."
+	testedBIOS   = 0x89f2b1a1 // CRC-32 of the American 1.01d
+)
+
+// Of several BIOS files the host takes the one of the highest BIOSRank.
+const (
+	BIOSJapanOnly = iota // starts Japanese discs whatever region the flash holds
+	BIOSUnknown          // not recognised, such as a patched one
+	BIOSKnown            // a Dreamcast BIOS
+	BIOSTested           // the one FES is tested with
+)
+
+// BIOSRank says what the host knows of a BIOS.
+func BIOSRank(bios []byte) int {
+	if len(bios) != BIOSSize || !bytes.HasPrefix(bios[biosTitle:], []byte(biosTitleTag)) {
+		return BIOSUnknown
 	}
-	end := strings.IndexFunc(text, func(r rune) bool { return r != '.' && (r < '0' || r > '9') && (r < 'a' || r > 'z') })
-	if end < 0 {
-		end = len(text)
+	if bytes.HasPrefix(bios[biosTitle+len(biosTitleTag):], []byte("1.004")) {
+		return BIOSJapanOnly
 	}
-	return text[:end]
+	if crc32.ChecksumIEEE(bios) == testedBIOS {
+		return BIOSTested
+	}
+	return BIOSKnown
 }
 
-// BIOSTitleOffset is where a BIOS holds what BIOSVersion reads.
-const BIOSTitleOffset, BIOSTitleSize = 0x7b0, 48
+// ReadFirmware reads the BIOS or flash of want bytes that source is, or that
+// lies in it when it is a ZIP. size is the source's.
+func ReadFirmware(source io.ReaderAt, size, want int64) ([]byte, error) {
+	r := io.Reader(io.NewSectionReader(source, 0, size))
+	if size != want {
+		archive, err := zip.NewReader(source, size)
+		if err != nil {
+			return nil, errFirmware
+		}
+		i := slices.IndexFunc(archive.File, func(member *zip.File) bool {
+			return member.Mode().IsRegular() && member.UncompressedSize64 == uint64(want)
+		})
+		if i < 0 {
+			return nil, errFirmware
+		}
+		member, err := archive.File[i].Open()
+		if err != nil {
+			return nil, err
+		}
+		defer member.Close()
+		r = member
+	}
+	data := make([]byte, want)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
 
-// JapanOnly reports whether a BIOS of version starts Japanese discs whatever
-// region the flash holds.
-func JapanOnly(version string) bool { return version == "1.004" }
+var errFirmware = errors.New("Dreamcast requires a 2 MiB BIOS and optional 128 KiB flash")
+
+// FitRegion gives firmware, a BIOS and the flash behind it, the region of the
+// disc whose first high-density sector is sector. It fails when that BIOS can't
+// start the disc.
+func FitRegion(firmware, sector []byte) error {
+	areas := DiscAreas(sector)
+	if areas != "" && !strings.Contains(areas, "J") && BIOSRank(firmware[:BIOSSize]) == BIOSJapanOnly {
+		return errors.New("your Dreamcast BIOS starts Japanese discs only, and this disc is from another region: add a US or European BIOS, such as version 1.01d")
+	}
+	setFlashRegion(firmware[BIOSSize:], areas)
+	return nil
+}
 
 // IsFlash reports whether data is a flash dump with its factory record.
 func IsFlash(data []byte) bool {
@@ -69,10 +126,10 @@ func IsFlash(data []byte) bool {
 	return len(data) == FlashSize && bytes.HasPrefix(data[at+5:], []byte("Dreamcast"))
 }
 
-// SetFlashRegion gives flash a region of areas (from DiscAreas). It keeps
+// setFlashRegion gives flash a region of areas (from DiscAreas). It keeps
 // the flash's own where the disc is made for that too. An erased flash, which
 // has no region and so starts no disc, gets a whole record.
-func SetFlashRegion(flash []byte, areas string) {
+func setFlashRegion(flash []byte, areas string) {
 	if areas == "" || len(flash) != FlashSize {
 		return
 	}

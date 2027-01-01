@@ -219,7 +219,7 @@ func TestDreamcastRegion(t *testing.T) {
 	}
 	bios := func(version string) []byte {
 		data := make([]byte, dreamcast.BIOSSize)
-		copy(data[dreamcast.BIOSTitleOffset:], "SEGA SEGAKATANA  KABUTO Ver."+version)
+		copy(data[0x7b0:], "SEGA SEGAKATANA  KABUTO Ver."+version)
 		return data
 	}
 	flash := make([]byte, dreamcast.FlashSize)

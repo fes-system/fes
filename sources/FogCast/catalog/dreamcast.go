@@ -1,14 +1,12 @@
 package catalog
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path"
-	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/dreamcast"
@@ -32,33 +30,8 @@ func ReadDreamcastFirmware(name string, size int64) ([]byte, error) {
 	if err != nil || !st.Mode().IsRegular() {
 		return nil, errors.New("cannot open Dreamcast firmware")
 	}
-	source := io.Reader(f)
-	if st.Size() != size {
-		archive, err := zip.NewReader(f, st.Size())
-		if err != nil {
-			return nil, errDreamcastFirmware
-		}
-		i := slices.IndexFunc(archive.File, func(member *zip.File) bool {
-			return member.Mode().IsRegular() && member.UncompressedSize64 == uint64(size)
-		})
-		if i < 0 {
-			return nil, errDreamcastFirmware
-		}
-		member, err := archive.File[i].Open()
-		if err != nil {
-			return nil, errors.New("cannot read Dreamcast firmware")
-		}
-		defer member.Close()
-		source = member
-	}
-	data := make([]byte, size)
-	if _, err := io.ReadFull(source, data); err != nil {
-		return nil, errors.New("cannot read Dreamcast firmware")
-	}
-	return data, nil
+	return dreamcast.ReadFirmware(f, st.Size(), size)
 }
-
-var errDreamcastFirmware = errors.New("Dreamcast requires a 2 MiB BIOS and optional 128 KiB flash")
 
 // OpenDreamcast creates a single read-only staging stream. No host path crosses
 // the wire. An empty discPath selects the BIOS menu. As with OpenPsxCD, Digest
@@ -161,12 +134,9 @@ func OpenDreamcast(libraryRoot, discPath, bios, flash string) (_ *PceCDImage, re
 		if _, err := io.ReadFull(openTrack(2), sector); err != nil {
 			return nil, errors.New("cannot read the Dreamcast disc")
 		}
-		areas := dreamcast.DiscAreas(sector)
-		version := dreamcast.BIOSVersion(firmware[dreamcast.BIOSTitleOffset:][:dreamcast.BIOSTitleSize])
-		if areas != "" && !strings.Contains(areas, "J") && dreamcast.JapanOnly(version) {
-			return nil, errors.New("your Dreamcast BIOS starts Japanese discs only, and this disc is from another region: add a US or European BIOS, such as version 1.01d")
+		if err := dreamcast.FitRegion(firmware, sector); err != nil {
+			return nil, err
 		}
-		dreamcast.SetFlashRegion(firmware[dreamcast.BIOSSize:], areas)
 	}
 
 	// Little-endian count, reserved word, then 16 bytes per track. Sectors

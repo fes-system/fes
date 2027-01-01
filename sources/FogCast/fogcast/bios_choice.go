@@ -3,11 +3,11 @@ package fogcast
 import (
 	"crypto/md5" // The public System Card lists name images by MD5.
 	"encoding/hex"
-	"hash/crc32"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +26,7 @@ import (
 type biosImage struct {
 	known   bool
 	region  string // "usa", "europe" or "japan"
-	version int    // a System Card's
+	version int    // a System Card's, or a Dreamcast BIOS's rank
 }
 
 var systemCardVersions = map[string]int{
@@ -84,21 +84,14 @@ func readBIOSImage(system protocol.System, r io.ReaderAt) biosImage {
 }
 
 // dreamcastBIOSImage recognises a Dreamcast BIOS or flash, also in a ZIP. A
-// BIOS that starts Japanese discs only is "japan", and the American one the
-// core is tested with "usa".
+// BIOS's version is its rank.
 func dreamcastBIOSImage(name string) biosImage {
 	if data, err := catalog.ReadDreamcastFirmware(name, dreamcast.BIOSSize); err == nil {
-		version := dreamcast.BIOSVersion(data[dreamcast.BIOSTitleOffset:][:dreamcast.BIOSTitleSize])
-		image := biosImage{known: version != ""}
-		if dreamcast.JapanOnly(version) {
-			image.region = "japan"
-		} else if crc32.ChecksumIEEE(data) == 0x89f2b1a1 {
-			image.region = "usa"
-		}
-		return image
+		rank := dreamcast.BIOSRank(data)
+		return biosImage{known: rank != dreamcast.BIOSUnknown, version: rank}
 	}
 	data, err := catalog.ReadDreamcastFirmware(name, dreamcast.FlashSize)
-	return biosImage{known: err == nil && dreamcast.IsFlash(data)}
+	return biosImage{known: err == nil && dreamcast.IsFlash(data), version: dreamcast.BIOSUnknown}
 }
 
 type biosImageKey struct {
@@ -206,8 +199,9 @@ func chooseSystemBIOS(system protocol.System, files []string, region string) str
 		tries = append(tries, func(i int) bool { return images[i].region == region || own(i) }, unknown)
 	case protocol.DreamcastPlatform:
 		// All but the Japan-only BIOS start a disc of any region, as the host
-		// gives the flash the disc's (catalog.OpenDreamcast).
-		tries = append(tries, func(i int) bool { return images[i].region == "usa" || own(i) }, func(i int) bool { return images[i].region != "japan" })
+		// gives the flash the disc's (dreamcast.FitRegion).
+		best := slices.MaxFunc(images, func(a, b biosImage) int { return a.version - b.version }).version
+		tries = append(tries, own, func(i int) bool { return images[i].version == best })
 	case protocol.PceCDPlatform:
 		tries = append(tries, func(i int) bool { return images[i].version == 3 || own(i) }, unknown, func(i int) bool { return images[i].version == 2 })
 	}
