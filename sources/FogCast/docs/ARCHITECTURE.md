@@ -6698,7 +6698,8 @@ These cases do not enable a guest keyboard or Programming mode.
 
 The machine surround names the play menu's controls below the left badge while
 playing with the menu available: F12, and the Guide button of the pad in hand
-or Select with its one-second hold. On a capable native display the media
+or Select with its one-second hold. A core without case art shows the same
+plate beside its picture. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
 With Programming enabled the same shortcut returns to full screen.
 In the media picker, Esc goes back through folders and slots to the play menu.
