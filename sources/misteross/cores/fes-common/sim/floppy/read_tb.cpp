@@ -2,6 +2,7 @@
 // The reading half of a floppy controller over a drive: sectors of every size with good
 // and bad checksums, marks, speeds and noise, all read back from images of raw tracks.
 //   Vfloppy_read_top [--seed N]
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -30,7 +31,8 @@ struct Track {
     Bytes head;                                                // the first bytes after the index hole
 };
 // speed: how much faster and slower parts of the track are, in percent.
-static Track make(std::vector<Sector> sectors, int percent) {
+// turn: how many cells of the track's start come at its end instead.
+static Track make(std::vector<Sector> sectors, int percent, int turn = 0) {
     Track t; Cells c;
     const auto speed = [&] { c.speed = percent ? 1 + (pick(2 * percent + 1) - percent) / 100.0 : 1; };
     c.bytes(0x4e, 30);
@@ -49,6 +51,7 @@ static Track make(std::vector<Sector> sectors, int percent) {
     c.speed = 1;
     if (c.cell.size() > 104000) { printf("a track of %zu cells\n", c.cell.size()); exit(2); }
     while (c.cell.size() < 99000) c.byte(0x4e);
+    std::rotate(c.cell.begin(), c.cell.begin() + turn, c.cell.end());
     t.sectors = sectors; t.image = c.image();
     return t;
 }
@@ -147,6 +150,11 @@ int main(int argc, char **argv) {
             if (!there) { fail("a sector that the whole track doesn't have", n, s.r); break; }
         }
     }
+    // The index hole inside of an ID field: a search gives up all the same.
+    disk[18] = make(list(1, 2, 9), 0, 16 * 48);
+    top->track = 18;
+    run(SECTOR, 9, 2, 5.1); if (!top->not_found) fail("a sector that isn't on the track with its ID over the hole");
+    run(SECTOR, 9, 1, 2.1); if (top->not_found || top->crc_error) fail("a sector with its ID over the hole");
     // An empty track, a stopped disk and an abort.
     top->track = 20; run(SECTOR, 10, 1, 5.1); if (!top->not_found) fail("a sector on an empty track");
     top->track = 0; top->op = SECTOR; top->want_c = 0; top->want_r = 3; top->start = 1; step(); top->start = 0;

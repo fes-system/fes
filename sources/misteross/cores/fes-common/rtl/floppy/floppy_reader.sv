@@ -120,7 +120,7 @@ module floppy_reader (
         if (hole) begin
             if (state == HOLE) begin state <= ALL; n <= '0; end
             if (state == ALL) begin state <= IDLE; done <= 1'b1; end
-            if (state == SEARCH || state == GAP) begin
+            if (state == SEARCH || state == IDS || state == GAP) begin
                 holes <= holes + 3'd1;
                 if (holes == 3'd4) begin state <= IDLE; done <= 1'b1; not_found <= 1'b1; end
             end
