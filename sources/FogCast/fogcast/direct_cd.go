@@ -231,7 +231,7 @@ func (s *Service) readModel3(ctx context.Context, id string) (*catalog.PceCDImag
 		return nil, err
 	}
 	root, game, ok := s.gameSource(game)
-	if !ok || root.System != protocol.Model3Platform || game.System != root.System ||
+	if !ok || !catalog.HoldsModel3(root.System) || game.System != protocol.Model3Platform ||
 		game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable ||
 		!directMediaFile(game) {
 		return nil, canonicalError(protocol.CodeROMNotFound, nil)

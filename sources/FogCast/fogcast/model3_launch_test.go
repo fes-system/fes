@@ -1,10 +1,15 @@
 package fogcast
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -90,5 +95,36 @@ func TestModel3ContractAndHeaders(t *testing.T) {
 	both := protocol.LibraryMachineBinding{GameID: "vf3", Model3Image: sha, DreamcastImage: sha}
 	if both.Valid() {
 		t.Fatal("expected Model3Image + DreamcastImage Valid()=false")
+	}
+}
+
+// A Model 3 set in an arcade folder is read from there for its launch.
+func TestModel3ReadsASetInAnArcadeFolder(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	folder := t.TempDir()
+	emptyZIP := "PK\x05\x06" + strings.Repeat("\x00", 18)
+	if err := os.WriteFile(filepath.Join(folder, "scud.zip"), []byte(emptyZIP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: folder}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, s.roots); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 || games[0].System != protocol.Model3Platform {
+		t.Fatalf("games = %+v, %v", games, err)
+	}
+	// The set is opened: what stops it is its missing ROMs, not its folder.
+	_, err = s.readModel3(ctx, games[0].ID)
+	if err == nil || !strings.Contains(err.Error(), "epr-") && !strings.Contains(err.Error(), "mpr-") {
+		t.Fatalf("read the set: %v", err)
 	}
 }
