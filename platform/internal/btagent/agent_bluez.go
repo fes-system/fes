@@ -383,6 +383,9 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 	}
 	what := decide(dev)
 	if what == actionIgnore {
+		if !isInputDevice(dev) && !dev.Paired && a.pairingActive(a.clock()) {
+			a.logf("ignored:"+dev.Path, "bluetooth: not pairing %s %s: class %#x, appearance %#x, %d services, not an input device", dev.Path, dev.Name, dev.Class, dev.Appearance, len(dev.UUIDs))
+		}
 		return
 	}
 	if what == actionPair && (!a.pairingActive(a.clock()) || a.isForgotten(dev) || a.adapterHasPendingPairing(path.Dir(dev.Path)) || a.pairs >= maxPairs || a.bluezOwner == "") {
