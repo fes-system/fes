@@ -81,7 +81,7 @@ REPLICA = r'(?:~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate(?:_\d+)?))?'
 RETIMING = r'RTM(?:_\d+)?(?:DUPLICATE)?(?:_Duplicate(?:_\d+)?)?'
 RETIMED = r'~' + RETIMING
 RETIMED_CELL = RETIMED + r'(?:(?:ENA|SCLR)_dff|_' + PLACED + r')?'
-RETIMED_MUX = r'~(?:RTM(?:_\d+)?)?RTMUX(?:MERGE)?_' + PLACED
+RETIMED_MUX = r'~(?:RTM(?:_\d+)?)?RTMUX(?:MERGE)?(?:_\d+)?_' + PLACED
 RETIMED_INPUT = r'(?:' + RETIMED_CELL + r'|' + RETIMED_MUX + r')'
 # TOP, map, issue and return fields can each be replicated
 # before or after retiming. Keep the RTL name and bit width in their own
@@ -128,7 +128,7 @@ HOST_SPREAD = (
      'Both executable limits and the timer address feed the retimed protection comparisons.'),
 )
 PROCESSOR_SPREAD = (
-    ('gpr', r'gpr\[[0-7]\]' + WORD_BIT + COPY,
+    ('gpr', r'gpr\[[0-7]\]' + WORD_BIT + r'(?:' + COPY + r'|' + REPLICA + r')',
      'The eight working registers feed operand selection, address calculation and speculation.'),
     # c84ca74d4 reported ECX, 639e15a27 reports ESP as well. Fitted
     # register queries show the same 125 MHz cells across all eight
@@ -302,7 +302,9 @@ PROCESSOR_SPREAD = (
      'The retimed significand and exponent inputs retain the precision split of the operands.'),
     # TOP, names and the two selection muxes in f045bd53e have
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
-    ('stack-index', r'fpu\|(?:i3465~5|i3431~2xsyn|i3474~3xsyn)_' + MUX,
+    # b96abc8c0 places the other stack index inputs alongside names
+    # and i3431 at (43, 44) and the numbered RTMUX copy at (40, 43).
+    ('stack-index', r'fpu\|(?:i3431~2xsyn|i3462~2xsyn|i3465~5|i3468~0|i3471~xsyn|i3474~3xsyn|i3477~4)_' + MUX,
      'These stack index muxes select the physical register named by TOP and the instruction.'),
     ('stack-mux', r'fpu\|(?:short_head~0|Mux_[0128]~' + SYNTH_COPY + r')_' + PLACED,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),

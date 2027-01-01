@@ -773,6 +773,18 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|normal|i2500~2" + placed, "fpu|source[1]~10_C4_X42_Y42_N0_I1_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        stack = ["processor|fpu|" + mux + placed for mux in
+                 ("i3462~2xsyn", "i3468~0", "i3471~xsyn", "i3477~4", "names[7][2]~RTMUX_1")]
+        registers = ["processor|gpr[1][0]~_Duplicate_852", "processor|gpr[4][0]~_Duplicate_863"]
+        counts = {g["name"]: g["rows"] for g in review([sync] + stack + registers)[0]["groups"]}
+        self.assertEqual(counts["guest-stack-index"], 4)
+        self.assertEqual(counts["guest-stack-map"], 1)
+        self.assertEqual(counts["guest-gpr"], 2)
+        for node in ("fpu|i3477~5" + placed, "fpu|i3462~2xsyn", "fpu|i3471~xsyn_bad" + placed,
+                     "fpu|names[7][3]~RTMUX_1" + placed, "fpu|names[7][2]~RTMUX_1",
+                     "gpr[8][0]~_Duplicate_852", "gpr[1][32]~_Duplicate_852", "gpr[4][0]~_Duplicate_86q"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
