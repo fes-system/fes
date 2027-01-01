@@ -24,6 +24,8 @@ JT_THREE = ('mister.jtcps1', 'mister.jtcps15', 'mister.jtcps2')
 JT_FOUR = (*JT_THREE, 'mister.jts16b')
 JT_FIVE = (*JT_THREE, 'mister.jts16', 'mister.jts16b')
 JT_SIX = (*JT_FIVE, 'mister.jts18')
+JT_SEVEN = (*JT_THREE, 'mister.jtoutrun', 'mister.jts16', 'mister.jts16b', 'mister.jts18')
+JT_EIGHT = (*JT_THREE, 'mister.jtharier', 'mister.jtoutrun', 'mister.jts16', 'mister.jts16b', 'mister.jts18')
 
 
 def jt_plan(cores=JT_CORES):
@@ -414,7 +416,7 @@ class DispatchTests(unittest.TestCase):
 class TrialRunnerTests(unittest.TestCase):
     def test_jtcores_exact_head_binds_all_shared_manifests(self):
         project_ids = list(JT_CORES)
-        manifests = {f'{HEAD}:fes/ports/{core}/fes/port.toml': core for core in JT_SIX}
+        manifests = {f'{HEAD}:fes/ports/{core}/fes/port.toml': core for core in JT_EIGHT}
         root = ''
         pr_head = HEAD
         def run(*args, **kwargs):
@@ -453,11 +455,12 @@ class TrialRunnerTests(unittest.TestCase):
             project_ids[:] = JT_THREE
             org_trial_runner.main()
             check.assert_called_with(b, jt_plan(JT_THREE))
-            for group in (JT_FIVE, JT_SIX):
+            for group in (JT_FIVE, JT_SIX, JT_SEVEN, JT_EIGHT):
                 project_ids[:] = group
                 org_trial_runner.main()
                 check.assert_called_with(b, jt_plan(group))
-            for bad in (JT_SIX[::-1], (*JT_FOUR, 'mister.jts18'), (*JT_SIX, 'mister.jtbad')):
+            for bad in (JT_SIX[::-1], (*JT_FOUR, 'mister.jts18'), (*JT_SIX, 'mister.jtbad'),
+                        (*JT_SIX, 'mister.jtoutrun'), JT_EIGHT[::-1], (*JT_EIGHT, 'mister.jtbad')):
                 project_ids[:] = bad
                 with self.assertRaises(ValueError): org_trial_runner.main()
             project_ids[:] = JT_FOUR
@@ -510,7 +513,9 @@ class TrialRunnerTests(unittest.TestCase):
                                        (JT_THREE, None), (JT_THREE, JT_THREE[1]),
                                        (JT_FOUR, None), (JT_FOUR, JT_FOUR[-1]),
                                        (JT_FIVE, None), (JT_FIVE, 'mister.jts16'),
-                                       (JT_SIX, None), (JT_SIX, 'mister.jts18')):
+                                       (JT_SIX, None), (JT_SIX, 'mister.jts18'),
+                                       (JT_SEVEN, None), (JT_SEVEN, 'mister.jtoutrun'),
+                                       (JT_EIGHT, None), (JT_EIGHT, 'mister.jtharier')):
                 with self.subTest(cores=cores, failed_core=failed_core), tempfile.TemporaryDirectory() as d:
                     b = Path(d)
                     (b / 'logs').mkdir()
