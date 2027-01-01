@@ -263,19 +263,21 @@ Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
 its GUID where it reports neither
 ([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair a device` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`Pair a device` requires confirmation before opening a bounded pairing
+window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still connect by
-themselves when their button is pressed). The window closes as soon as a device has paired and connected
-(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
-that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+themselves when their button is pressed). The window stays open after a device
+has paired, so a keyboard and a mouse can pair in one go. Settings names each
+device on its status line as it pairs (`fes-bluetooth` reports it as
+`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
 next device after one has paired) whenever under a
 minute is left, and stops the window once no setup room shows. The DE25-Nano
 adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
-joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+joysticks, keyboards and mice (by Class of Device or LE appearance), plus
+low-energy devices that offer the HID service without naming their kind, and nothing
 else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
@@ -2706,11 +2708,14 @@ start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine. A folder game has no entry to
 keep a chosen disk in: the drive names its file, and offers a change only while
 it runs. While a disk set runs,
-Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`, also when its installed core is one the kit cannot start
-from the package alone but the host can (`families.host_starts`, the rule
-Home's readiness uses), or one that waits for the user's firmware file, which
-setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
+Next disk changes to the set's next disk. A computer whose core
+the host can start with nothing in its drive has **Turn on** beside the game's
+own Start, with or without games in the list: the package starts alone, the
+host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
+`session.launch_core`, and the host makes the entry with
+`Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
+An empty model offers `hardware.setup` when its core waits for the user's
+firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
@@ -3577,7 +3582,9 @@ Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
 saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
 `Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
 `room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
-makes the room paint again when the player picks up another pad.
+makes the room paint again when the player picks up another pad. Rooms name
+pad buttons whatever was used last, so the glyphs stay those of the last pad
+used while a keyboard or mouse owns the hints or every pad is asleep.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other

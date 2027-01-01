@@ -12,6 +12,7 @@ import (
 
 type kitHostEntryService interface {
 	KitHostEntryFrom(context.Context, []string, string, bool) (catalog.CoreEntry, error)
+	KitHostMachine(context.Context, string, protocol.System) (catalog.CoreEntry, error)
 }
 
 func registerKitHostEntry(mux *http.ServeMux, service Service) {
@@ -40,13 +41,16 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 			PackageIDs []string `json:"package_ids"`
 			GameID     string   `json:"game_id"`
 			AnyCopy    bool     `json:"any_copy"`
+			// System is the system id (a slug) of a computer started without a game.
+			System protocol.System `json:"system"`
 		}
 		if decodeSingleJSON(w, r, &req) != nil {
 			return
 		}
 		if len(req.PackageIDs) == 0 || len(req.PackageIDs) > protocol.MaxLocalCoreEntryPackages ||
 			slices.ContainsFunc(req.PackageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) ||
-			(req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) {
+			(req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) ||
+			(req.System != "" && (req.GameID != "" || protocol.ValidateGameID(string(req.System)) != nil)) {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid package or game identity")
 			return
 		}
@@ -55,7 +59,13 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "kit host entry unavailable")
 			return
 		}
-		entry, err := s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy)
+		var entry catalog.CoreEntry
+		var err error
+		if req.GameID == "" {
+			entry, err = s.KitHostMachine(r.Context(), req.PackageIDs[0], req.System)
+		} else {
+			entry, err = s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy)
+		}
 		if err != nil {
 			writeCoreLibraryError(w, err)
 			return

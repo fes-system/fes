@@ -1525,7 +1525,7 @@ local function draw_share_card(g, x, y, w, h)
     cy = card_text(g, "FES found no file servers. They show up here once they are on.", ix, cy, iw, { on = "raised", dim = true, max_lines = 2 })
   end
   cy = card_text(g, "Pick one, then a folder. Nothing is copied.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 3 })
-  card_text(g, "Not listed? Type its address on your phone, or press Y here.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 3 })
+  card_text(g, "Not listed? Type its address on your phone, or press " .. room.hint("Y here."), ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 3 })
 end
 
 local function draw_usb_card(g, x, y, w, h)
@@ -1704,7 +1704,7 @@ function draw()
     else
       words[1] = "FES asks the server as " .. who .. ". To sign in as someone else, use " .. games_page_words() .. " › Network share."
     end
-    words[2] = "Only if you have no phone or computer: Y opens the on-screen keys here."
+    words[2] = "Only if you have no phone or computer: " .. room.hint("Y opens the on-screen keys here.")
     draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "SIGNED IN AS " .. who, words)
     S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
   elseif screen == "browse" then
