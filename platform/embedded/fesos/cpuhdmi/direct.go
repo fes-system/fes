@@ -37,45 +37,47 @@ func readDirectFrame(b Backend, mapping *Mapping, slot int, frame *capturedFrame
 	return true
 }
 
-// copyDirectFrame copies the picture to a scanout slot, with the overlay over it.
-func copyDirectFrame(src uintptr, strideWords uint64, dst uintptr, overlay *OverlayView) {
-	var row [OutWidth]uint32
-	for y := range OutHeight {
-		// The window is not cached: fetch the row in bulk.
-		from := smp.ResolveCpuHdmiPointer(uint64(src) + uint64(y)*strideWords*4)
-		copy(row[:], unsafe.Slice((*uint32)(from), OutWidth))
-		if overlay != nil && overlay.Pixels != 0 &&
-			(overlay.RowCenterNonEmpty[y] != 0 || overlay.LeftNonEmpty || overlay.RightNonEmpty) {
-			stride := uint64(overlay.StrideWords)
-			if stride == 0 {
-				stride = OutWidth
+// CopyDirectFrame copies the picture to a 1280x720 scanout slot, with the
+// overlay over it. The workers do it, because CPU 0 runs all of FesOS.
+func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, overlay *OverlayView) error {
+	for i := range s.directBands {
+		begin := i * OutHeight / 2
+		args := &s.directBands[i]
+		*args = smp.CpuHdmiCompositeFullFrameArgs{
+			Src:            uint64(src) + uint64(begin)*strideWords*4,
+			SrcStrideWords: strideWords,
+			Dst:            uint64(dst) + uint64(begin)*OutWidth*4,
+			DstStrideWords: OutWidth,
+			Height:         OutHeight / 2,
+		}
+		if overlay != nil && overlay.Pixels != 0 {
+			args.OverlayStrideWords = uint64(overlay.StrideWords)
+			if args.OverlayStrideWords == 0 {
+				args.OverlayStrideWords = OutWidth
 			}
-			over := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(overlay.Pixels)+uint64(y)*stride*4)), OutWidth)
-			for x, o := range over {
-				row[x] = overPixel(row[x], o)
+			args.Overlay = uint64(overlay.Pixels) + uint64(begin)*args.OverlayStrideWords*4
+			args.RowMask = uint64(uintptr(unsafe.Pointer(&overlay.RowCenterNonEmpty[begin])))
+			if overlay.LeftNonEmpty {
+				args.Flags |= smp.CpuHdmiFullFrameLeftNonEmpty
 			}
-		} else {
-			for x := range row {
-				row[x] |= 0xFF000000
+			if overlay.RightNonEmpty {
+				args.Flags |= smp.CpuHdmiFullFrameRightNonEmpty
 			}
 		}
-		to := smp.ResolveCpuHdmiPointer(uint64(dst) + uint64(y)*OutWidth*4)
-		copy(unsafe.Slice((*uint32)(to), OutWidth), row[:])
 	}
-}
-
-// overPixel lays one premultiplied overlay pixel over a pixel of the picture,
-// with the weights of the CPU-HDMI kernels.
-func overPixel(under, over uint32) uint32 {
-	a := over >> 24
-	if a == 0 && over == 0 {
-		return under | 0xFF000000
+	if overlay != nil && overlay.Pixels != 0 {
+		rows := unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
+		smp.RegisterCpuHdmiHostBuffer(rows, uintptr(len(overlay.RowCenterNonEmpty)))
+		defer smp.UnregisterCpuHdmiHostBuffer(rows)
 	}
-	weight := 256 - a - a>>7
-	out := uint32(0xFF000000)
-	for shift := 0; shift < 24; shift += 8 {
-		c := over>>shift&0xFF + under>>shift&0xFF*weight>>8
-		out |= min(c, 255) << shift
+	top, bottom := &s.directBands[0], &s.directBands[1]
+	if s.slotSess != nil {
+		return s.slotSess.CompositeFullFrameBands(top, bottom)
 	}
-	return out
+	if s.pool == nil {
+		smp.ExecuteCpuHdmiCompositeFullFrameScalar(top)
+		smp.ExecuteCpuHdmiCompositeFullFrameScalar(bottom)
+		return nil
+	}
+	return s.pool.CompositeFullFrameBands(top, bottom)
 }

@@ -916,14 +916,18 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced || direct {
+			var err error
 			if direct {
-				copyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
-			} else if err := scaler.ScaleBand(
-				scaleSrc, scaleStride,
-				scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
-				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
-				0, PictureHeight, needPillarboxes, activeOverlay,
-			); err != nil {
+				err = scaler.CopyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
+			} else {
+				err = scaler.ScaleBand(
+					scaleSrc, scaleStride,
+					scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
+					mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
+					0, PictureHeight, needPillarboxes, activeOverlay,
+				)
+			}
+			if err != nil {
 				failureMessage = err.Error()
 				break
 			}

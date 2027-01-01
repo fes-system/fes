@@ -290,6 +290,16 @@ func (p *Pool) CompositeOverlayBand(args *CpuHdmiCompositeBandArgs) error {
 // ScaleCpuHdmiBands executes bandA (and optionally bandB concurrently across two
 // online workers, preferring Cortex-A76) using KernelCpuHdmiScaleBand.
 func (p *Pool) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) error {
+	return p.runCpuHdmiBands(KernelCpuHdmiScaleBand(), unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
+// CompositeFullFrameBands is ScaleCpuHdmiBands for KernelCpuHdmiCompositeFullFrame:
+// each band is a full-width part of the picture.
+func (p *Pool) CompositeFullFrameBands(bandA, bandB *CpuHdmiCompositeFullFrameArgs) error {
+	return p.runCpuHdmiBands(KernelCpuHdmiCompositeFullFrame(), unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
+func (p *Pool) runCpuHdmiBands(k Kernel, bandA, bandB unsafe.Pointer, argBytes uintptr) error {
 	if p == nil {
 		return ErrPoolClosed
 	}
@@ -301,19 +311,18 @@ func (p *Pool) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) error {
 	if p.closed {
 		return ErrPoolClosed
 	}
-	k := KernelCpuHdmiScaleBand()
-	registerCpuHdmiHostValue(unsafe.Pointer(bandA), unsafe.Sizeof(*bandA))
-	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(bandA))
+	registerCpuHdmiHostValue(bandA, argBytes)
+	defer UnregisterCpuHdmiHostBuffer(bandA)
 	if bandB != nil {
-		registerCpuHdmiHostValue(unsafe.Pointer(bandB), unsafe.Sizeof(*bandB))
-		defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(bandB))
+		registerCpuHdmiHostValue(bandB, argBytes)
+		defer UnregisterCpuHdmiHostBuffer(bandB)
 	}
 	w0, w1 := p.pickWorkerPairLocked()
 	if bandB != nil && w0 >= 0 && w1 >= 0 {
-		if err := p.Dispatch(w0, k, uint64(uintptr(unsafe.Pointer(bandA))), 0, 0, 0); err != nil {
+		if err := p.Dispatch(w0, k, uint64(uintptr(bandA)), 0, 0, 0); err != nil {
 			return err
 		}
-		if err := p.Dispatch(w1, k, uint64(uintptr(unsafe.Pointer(bandB))), 0, 0, 0); err != nil {
+		if err := p.Dispatch(w1, k, uint64(uintptr(bandB)), 0, 0, 0); err != nil {
 			_, _ = p.Wait(w0)
 			return err
 		}
@@ -327,14 +336,14 @@ func (p *Pool) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) error {
 		return err1
 	}
 	if w0 >= 0 {
-		if err := p.Dispatch(w0, k, uint64(uintptr(unsafe.Pointer(bandA))), 0, 0, 0); err != nil {
+		if err := p.Dispatch(w0, k, uint64(uintptr(bandA)), 0, 0, 0); err != nil {
 			return err
 		}
 		if _, err := p.Wait(w0); err != nil {
 			return err
 		}
 		if bandB != nil {
-			if err := p.Dispatch(w0, k, uint64(uintptr(unsafe.Pointer(bandB))), 0, 0, 0); err != nil {
+			if err := p.Dispatch(w0, k, uint64(uintptr(bandB)), 0, 0, 0); err != nil {
 				return err
 			}
 			_, err := p.Wait(w0)
@@ -344,9 +353,9 @@ func (p *Pool) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) error {
 		runtime.KeepAlive(bandA)
 		return nil
 	}
-	p.backend.ExecLocal(k, uint64(uintptr(unsafe.Pointer(bandA))), 0, 0, 0)
+	p.backend.ExecLocal(k, uint64(uintptr(bandA)), 0, 0, 0)
 	if bandB != nil {
-		p.backend.ExecLocal(k, uint64(uintptr(unsafe.Pointer(bandB))), 0, 0, 0)
+		p.backend.ExecLocal(k, uint64(uintptr(bandB)), 0, 0, 0)
 	}
 	p.backend.WindowWriteFence()
 	runtime.KeepAlive(bandA)
@@ -394,7 +403,7 @@ func ExecuteCpuHdmiCompositeFullFrameScalar(a *CpuHdmiCompositeFullFrameArgs) ui
 	rightNonEmpty := a.Flags&CpuHdmiFullFrameRightNonEmpty != 0
 	var rowMask []byte
 	if a.RowMask != 0 {
-		rowMask = unsafe.Slice((*byte)(resolveHostPtr(a.RowMask)), CpuHdmiOutHeight)
+		rowMask = unsafe.Slice((*byte)(resolveHostPtr(a.RowMask)), h)
 	}
 	const rightStart = CpuHdmiPictureLeft + CpuHdmiPictureWidth
 	for oy := 0; oy < h; oy++ {
