@@ -58,7 +58,8 @@ module fes_sh4_bridge #(
     input  logic [5:0]  bridge_addr,
     input  logic [31:0] bridge_wdata,
     output logic [31:0] bridge_rdata,
-    output logic        bridge_rvalid
+    output logic        bridge_rvalid,
+    output logic [31:0] bridge_status
 );
     // Register map (byte offsets -> 6-bit word offset):
     //   0x00 (6'h00): ADDR      - Guest/physical address
@@ -151,6 +152,7 @@ module fes_sh4_bridge #(
         err_reg,
         busy
     };
+    assign bridge_status = status_word;
 
     // Combinational byte-lane mask and write data for single transactions.
     logic [3:0]  single_mask;

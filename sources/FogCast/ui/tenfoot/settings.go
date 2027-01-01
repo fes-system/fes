@@ -223,7 +223,10 @@ func (a *App) openSettingsLocked() {
 	}
 	hasGameOptions := a.refreshCoreProfilesLocked()
 	a.refreshCoreUsesLocked()
-	a.machineSettings.wanted = ""
+	a.machineSettings.wanted, a.machineSettings.wantedCore = "", ""
+	if a.coreOptions.coreID != "" {
+		a.coreOptions = settingsCoreOptionsState{busy: a.coreOptions.busy}
+	}
 	if a.machineSettingsAvailableLocked() {
 		if d := a.detailPlayLocked(); d.GameID != "" {
 			if _, ok := a.machineSchemaLocked(d.CoreID); ok {
@@ -234,7 +237,7 @@ func (a *App) openSettingsLocked() {
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false
-	a.settingsFoldersFromRoom = false
+	a.settingsFromRoom = false
 	a.settingsFoldersChanged = false
 	a.settingsPendingResumeSeq = 0
 	a.settingsPendingScanResume = false
@@ -279,9 +282,9 @@ func (a *App) closeSettingsLocked() {
 	}
 	refreshHome := a.settingsScopeChanged
 	wasBusy := a.settingsBusy
-	resumeRoom := (a.settingsFoldersFromRoom || a.settingsFoldersChanged) && a.room != nil && !refreshHome
+	resumeRoom := (a.settingsFromRoom || a.settingsFoldersChanged) && a.room != nil && !refreshHome
 	a.settingsScopeChanged = false
-	a.settingsFoldersFromRoom = false
+	a.settingsFromRoom = false
 	a.settingsFoldersChanged = false
 	a.settingsOpen = false
 	a.closeControllersLocked()
@@ -459,7 +462,7 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	if a.settingsSection == settingsSectionCoreOptions {
 		if a.coreProfiles.provider != nil {
 			a.handleCoreProfilesLocked(cmd, id)
-		} else if a.machineSettingsAvailableLocked() {
+		} else if a.machineSettingsShownLocked() {
 			a.handleMachineSettingsLocked(cmd, id)
 		} else {
 			a.handleLiveCoreOptionsLocked(cmd, id)
@@ -575,7 +578,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
 	}
-	if id == settingsSectionCoreOptions && a.machineSettingsAvailableLocked() {
+	if id == settingsSectionCoreOptions && a.machineSettingsShownLocked() {
 		a.openMachineSettingsLocked()
 	} else if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
 		a.refreshCoreOptionsLocked()
@@ -583,6 +586,10 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionStorage || id == settingsSectionFirmware {
 		// Firmware names the games page for the BIOS files it lists.
 		a.refreshSettingsStorageLocked()
+	}
+	if id == settingsSectionFirmware && a.biosFiles.Known {
+		// Files may have come since Settings opened and read the list.
+		a.refreshBIOSFilesLocked()
 	}
 }
 
@@ -593,7 +600,7 @@ func (a *App) settingsBackLocked() {
 		a.closeSettingsLocked()
 		return
 	}
-	if a.settingsSection == settingsSectionFolders && a.settingsFoldersFromRoom {
+	if a.settingsFromRoom && (a.settingsSection == settingsSectionFolders || a.settingsSection == settingsSectionCoreOptions) {
 		a.closeSettingsLocked()
 		return
 	}

@@ -264,7 +264,7 @@ func (a *agent) dispatch(call *Message) (string, []byte, string) {
 		if err != nil || !a.attempts.Has(path) {
 			return "", nil, "org.bluez.Error.Rejected"
 		}
-		// attempts.Start admits only policy-approved gamepads, and Has requires
+		// attempts.Start admits only policy-approved input devices, and Has requires
 		// an in-flight Pair attempt. This is the Just Works authorization path.
 		return "", nil, ""
 	case "AuthorizeService":

@@ -205,7 +205,7 @@ func launcherOperation(method, path string) bool {
 	if method == http.MethodPut && (launcherExpansionSelectionPath(path) || launcherSlotExpansionSelectionPath(path)) {
 		return true
 	}
-	if method == http.MethodPut && launcherROMSelectionPath(path) {
+	if method == http.MethodPut && (launcherROMSelectionPath(path) || launcherHiddenGamePath(path)) {
 		return true
 	}
 	if method == http.MethodPut && launcherCoreMediaSelectionPath(path) {
@@ -255,9 +255,9 @@ func launcherShelfOperation(method, path string) bool {
 }
 
 // launcherCoreSettingsOperation admits reading and changing the next-launch
-// settings the kit keeps for one title.
+// settings the kit keeps for one title or one port.
 func launcherCoreSettingsOperation(method, path string) bool {
-	return (method == http.MethodGet || method == http.MethodPut) && launcherCoreEntrySubPath(path, "/settings")
+	return method == http.MethodPost && path == savedCoreOptionsPath || (method == http.MethodGet || method == http.MethodPut) && launcherCoreEntrySubPath(path, "/settings")
 }
 
 func launcherCoreCatalogSetupPath(path string) bool {
@@ -333,6 +333,12 @@ func launcherROMSelectionPath(path string) bool {
 	}
 	game := path[len(prefix) : len(path)-len(suffix)]
 	return game != "" && !strings.Contains(game, "/") && protocol.ValidateGameID(game) == nil
+}
+
+// launcherHiddenGamePath admits hiding one game on a core, or listing it again.
+func launcherHiddenGamePath(path string) bool {
+	game, ok := strings.CutPrefix(path, "/api/v1/library/hidden-games/")
+	return ok && protocol.ValidateGameID(game) == nil
 }
 
 func launcherCoreMediaSelectionPath(path string) bool {

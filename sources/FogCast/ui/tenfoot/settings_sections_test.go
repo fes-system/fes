@@ -77,8 +77,14 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	}
 	focusSettingsRow(t, app, "kit-name", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "FES name, FES ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "FES name, Operating system, FES ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
+	}
+	if got := settingsRowByID(t, app, "kit-os").Value; got != "Linux" {
+		t.Fatalf("operating system = %q", got)
+	}
+	if got := kitOSName("tamago"); got != "FesOS" {
+		t.Fatalf("operating system on FesOS = %q", got)
 	}
 	if got := settingsRowByID(t, app, "kit-id").Value; got != "kit-a" {
 		t.Fatalf("kit id = %q", got)
@@ -99,6 +105,9 @@ func TestSettingsHostLauncherListsItsKitsAndNoWiredRow(t *testing.T) {
 	}
 	if _, ok := settingsSectionOfRow(app, "kit-id"); ok {
 		t.Fatal("kit id without a kit")
+	}
+	if _, ok := settingsSectionOfRow(app, "kit-os"); ok {
+		t.Fatal("a host launcher must not report a kit's operating system")
 	}
 	focusSettingsRow(t, app, "target", now)
 	if app.Snapshot().Settings.Title != "Network" {

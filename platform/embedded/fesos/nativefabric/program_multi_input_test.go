@@ -972,7 +972,7 @@ func TestProgramMultiInputPlatformTenfootBluetoothSettings(t *testing.T) {
 	if src.PairingActive() || p.BluetoothStatus().PairingActive {
 		t.Fatal("first confirmation unexpectedly started pairing")
 	}
-	if got := app.Snapshot().Settings.Rows[1].Value; got != "A again to pair a nearby pad or keyboard" {
+	if got := app.Snapshot().Settings.Rows[1].Value; got != "A again to pair a nearby pad, keyboard or mouse" {
 		t.Fatalf("expected pairing confirmation in row value, got %q", got)
 	}
 	src.pads(

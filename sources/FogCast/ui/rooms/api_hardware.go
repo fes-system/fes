@@ -33,6 +33,21 @@ func (r *Instance) installHardware() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionHardwareSetup, CoreID: coreID})
 			return 0
 		},
+		// core_settings({core_id, game_id, title}) opens the core's settings and
+		// comes back to the room. has_settings(core_id) reports a core with any.
+		"core_settings": func(L *lua.LState) int {
+			opts := L.CheckTable(1)
+			action := Action{Kind: ActionCoreSettings, CoreID: optString(opts, "core_id"), GameID: optString(opts, "game_id"), Title: optString(opts, "title")}
+			if action.CoreID == "" {
+				L.ArgError(1, "core_id is required")
+			}
+			r.actions = append(r.actions, action)
+			return 0
+		},
+		"has_settings": func(L *lua.LState) int {
+			L.Push(lua.LBool(r.opts.CoreHasSettings != nil && r.opts.CoreHasSettings(L.CheckString(1))))
+			return 1
+		},
 		// firmware_info shows a family's firmware card. first_use asks for it
 		// only when the family's card has not been continued past yet.
 		"firmware_info": func(L *lua.LState) int {

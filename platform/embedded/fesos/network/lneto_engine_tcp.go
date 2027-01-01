@@ -82,7 +82,7 @@ func (e *lnetoEngine) dialTCP(ctx context.Context, remote netip.AddrPort, reques
 			RxBuf:             make([]byte, plcfg.RxBufSize),
 			TxPacketQueueSize: plcfg.QueueSize,
 			RWBackoff:         plcfg.NewBackoff(),
-			LossRecovery:      new(tcp.RTO),
+			LossRecovery:      newLossRecovery(conn),
 			Nanotime:          e.nanotime,
 		})
 		if err != nil {

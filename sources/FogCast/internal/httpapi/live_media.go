@@ -17,6 +17,8 @@ func registerLiveMediaRoutes(mux *http.ServeMux, token string, controller Develo
 	mux.Handle("/v1/session/display", authenticate(token, exactMethod(http.MethodPost, sessionDisplayHandler(controller))))
 	mux.Handle("/v1/session/cpu-hdmi", authenticate(token, exactMethod(http.MethodPost, cpuHdmiHandler(controller))))
 	mux.Handle("/v1/session/core-options", authenticate(token, exactMethod(http.MethodPost, coreOptionsHandler(controller))))
+	mux.Handle("/v1/library/core/options/inspect", authenticate(token, exactMethod(http.MethodPost, savedCoreOptionsHandler(controller, false))))
+	mux.Handle("/v1/library/core/options", authenticate(token, exactMethod(http.MethodPost, savedCoreOptionsHandler(controller, true))))
 	mux.Handle("/v1/session/hdmi-pr-shell", authenticate(token, hdmiPrShellHandler(controller)))
 	mux.Handle("/v1/development/live-media", authenticate(token, exactMethod(http.MethodPost, replaceLiveMediaHandler(controller))))
 	mux.Handle("/v1/development/clear-media", authenticate(token, exactMethod(http.MethodPost, clearLiveMediaHandler(controller))))

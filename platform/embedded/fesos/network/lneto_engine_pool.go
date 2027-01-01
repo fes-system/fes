@@ -63,7 +63,7 @@ func (p *pinnedTCPPool) GetTCP() (*tcp.Conn, any, tcp.Value) {
 		p.acquired[conn] = &poolSlot{acquiredAt: p.now()}
 		if p.nanotime != nil {
 			if _, ok := p.rtoInstalled[conn]; !ok {
-				conn.InternalHandler().SetLossRecovery(new(tcp.RTO), p.nanotime)
+				conn.InternalHandler().SetLossRecovery(newLossRecovery(conn), p.nanotime)
 				p.rtoInstalled[conn] = struct{}{}
 			}
 		}

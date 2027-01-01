@@ -91,6 +91,8 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       !q.Editions,
 		ByGame:        q.ByGame,
+		HiddenOn:      q.HiddenOn,
+		ShowHidden:    q.ShowHidden,
 	})
 	if err != nil {
 		return rooms.GameWindowPage{}, err
@@ -101,6 +103,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
 		ArcadeSets:    page.ArcadeSets,
+		Hidden:        page.Hidden,
 	}, nil
 }
 
@@ -119,6 +122,13 @@ func (s roomServices) SetFavorite(ctx context.Context, gameID string, favorite b
 		return errNoHostClient
 	}
 	return s.client.SetFavorite(ctx, gameID, favorite)
+}
+
+func (s roomServices) SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error {
+	if !s.connected() {
+		return errNoHostClient
+	}
+	return s.client.SetHidden(ctx, gameID, coreID, hidden)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -464,7 +465,7 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		if !a.kitHost {
 			a.status = "Play on your FES to start this core."
 		} else {
-			a.startKitHostEntryLocked([]string{dest.PackageID}, "", dest.Label, false, false)
+			a.startKitHostEntryLocked([]string{dest.PackageID}, "", dest.Label, false, false, protocol.KitHostModel{})
 		}
 		return true
 	case rooms.ConfirmLaunchKitCartridge:
@@ -475,7 +476,7 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 					a.status = "No " + systemLabel(game.System) + " core is installed."
 					return true
 				}
-				a.startKitHostEntryLocked(packages, game.ID, game.Title, game.NeedsDiscPreparation(), true)
+				a.startKitHostEntryLocked(packages, game.ID, game.Title, game.NeedsDiscPreparation(), true, protocol.KitHostModel{})
 			} else {
 				a.startLaunchGameLocked(game)
 			}
