@@ -1,0 +1,626 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "sh4_jit_arm64.h"
+
+#include <stddef.h>
+
+/*
+ * Freestanding AArch64 basic-block JIT encoder and cache manager for the
+ * Dreamcast SH-4 hybrid AppCore.
+ *
+ * Register convention inside compiled blocks:
+ *   x19 : sh4_state_t *st (callee-saved)
+ *   x20 : uint8_t *ram    (callee-saved, fast-path base)
+ *   w9, w10, w11, x12     : scratch registers
+ *   x29, x30              : saved frame pointer & link register
+ */
+
+#define A64_SP   31u
+#define A64_ZR   31u
+#define A64_LR   30u
+#define A64_FP   29u
+#define A64_ST   19u
+#define A64_RAM  20u
+
+#define A64_COND_EQ 0u
+#define A64_COND_NE 1u
+#define A64_COND_HS 2u
+#define A64_COND_HI 8u
+#define A64_COND_GE 10u
+#define A64_COND_GT 12u
+
+/* ------------------------------------------------------------------ */
+/* AArch64 encoding primitives                                         */
+/* ------------------------------------------------------------------ */
+
+uint32_t sh4_a64_nop(void) {
+    return 0xD503201Fu;
+}
+
+uint32_t sh4_a64_ret(uint32_t rn) {
+    return 0xD65F0000u | ((rn & 31u) << 5);
+}
+
+uint32_t sh4_a64_movz(uint32_t sf, uint32_t rd, uint32_t imm16, uint32_t hw) {
+    return ((sf & 1u) << 31) | 0x52800000u | ((hw & 3u) << 21) |
+           ((imm16 & 0xFFFFu) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_movk(uint32_t sf, uint32_t rd, uint32_t imm16, uint32_t hw) {
+    return ((sf & 1u) << 31) | 0x72800000u | ((hw & 3u) << 21) |
+           ((imm16 & 0xFFFFu) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_add_imm(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t imm12) {
+    return ((sf & 1u) << 31) | 0x11000000u |
+           ((imm12 & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_sub_imm(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t imm12) {
+    return ((sf & 1u) << 31) | 0x51000000u |
+           ((imm12 & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_subs_imm(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t imm12) {
+    return ((sf & 1u) << 31) | 0x71000000u |
+           ((imm12 & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_add_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x0B000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_sub_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x4B000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_subs_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x6B000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_and_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x0A000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_orr_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x2A000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+uint32_t sh4_a64_eor_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm) {
+    return ((sf & 1u) << 31) | 0x4A000000u |
+           ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+/* 32-bit LSL via UBFM Wd, Wn, #(-shift & 31), #(31 - shift). */
+uint32_t sh4_a64_lsl_imm(uint32_t rd, uint32_t rn, uint32_t shift) {
+    uint32_t s = shift & 31u;
+    uint32_t immr = (32u - s) & 31u;
+    uint32_t imms = 31u - s;
+    return 0x53000000u | (immr << 16) | (imms << 10) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+/* 32-bit LSR via UBFM Wd, Wn, #shift, #31. */
+uint32_t sh4_a64_lsr_imm(uint32_t rd, uint32_t rn, uint32_t shift) {
+    uint32_t s = shift & 31u;
+    return 0x53007C00u | (s << 16) | ((rn & 31u) << 5) | (rd & 31u);
+}
+
+/* Unsigned scaled offset load: size_log2 = 2 (32-bit), 3 (64-bit). */
+uint32_t sh4_a64_ldr_uoff(uint32_t size_log2, uint32_t rt, uint32_t rn, uint32_t byte_off) {
+    uint32_t sz = size_log2 & 3u;
+    uint32_t imm12 = (byte_off >> sz) & 0xFFFu;
+    return (sz << 30) | 0x39400000u | (imm12 << 10) | ((rn & 31u) << 5) | (rt & 31u);
+}
+
+/* Unsigned scaled offset store: size_log2 = 2 (32-bit), 3 (64-bit). */
+uint32_t sh4_a64_str_uoff(uint32_t size_log2, uint32_t rt, uint32_t rn, uint32_t byte_off) {
+    uint32_t sz = size_log2 & 3u;
+    uint32_t imm12 = (byte_off >> sz) & 0xFFFu;
+    return (sz << 30) | 0x39000000u | (imm12 << 10) | ((rn & 31u) << 5) | (rt & 31u);
+}
+
+uint32_t sh4_a64_stp_pre(uint32_t rt1, uint32_t rt2, uint32_t rn, int32_t imm_bytes) {
+    uint32_t imm7 = (uint32_t)(imm_bytes >> 3) & 0x7Fu;
+    return 0xA9800000u | (imm7 << 15) | ((rt2 & 31u) << 10) | ((rn & 31u) << 5) | (rt1 & 31u);
+}
+
+uint32_t sh4_a64_ldp_post(uint32_t rt1, uint32_t rt2, uint32_t rn, int32_t imm_bytes) {
+    uint32_t imm7 = (uint32_t)(imm_bytes >> 3) & 0x7Fu;
+    return 0xA8C00000u | (imm7 << 15) | ((rt2 & 31u) << 10) | ((rn & 31u) << 5) | (rt1 & 31u);
+}
+
+uint32_t sh4_a64_blr(uint32_t rn) {
+    return 0xD63F0000u | ((rn & 31u) << 5);
+}
+
+/* CSET Wd, cond -> CSINC Wd, WZR, WZR, invert(cond). */
+uint32_t sh4_a64_cset(uint32_t rd, uint32_t cond) {
+    uint32_t inv = (cond ^ 1u) & 15u;
+    return 0x1A9F07E0u | (inv << 12) | (rd & 31u);
+}
+
+uint32_t sh4_a64_b_cond(uint32_t cond, int32_t byte_off) {
+    uint32_t imm19 = (uint32_t)(byte_off >> 2) & 0x7FFFFu;
+    return 0x54000000u | (imm19 << 5) | (cond & 15u);
+}
+
+/* NEON FMUL Vd.4S, Vn.4S, Vm.4S (for FIPR / FTRV vector paths). */
+uint32_t sh4_a64_neon_fmul_4s(uint32_t vd, uint32_t vn, uint32_t vm) {
+    return 0x6E20DC00u | ((vm & 31u) << 16) | ((vn & 31u) << 5) | (vd & 31u);
+}
+
+/* NEON FMLA Vd.4S, Vn.4S, Vm.S[idx] (4x4 matrix-vector multiply-accumulate). */
+uint32_t sh4_a64_neon_fmla_4s_elem(uint32_t vd, uint32_t vn, uint32_t vm, uint32_t idx) {
+    uint32_t l = idx & 1u;
+    uint32_t h = (idx >> 1) & 1u;
+    return 0x4F801000u | (h << 11) | ((vm & 15u) << 16) | (l << 21) |
+           ((vn & 31u) << 5) | (vd & 31u);
+}
+
+/* ------------------------------------------------------------------ */
+/* Emission buffer helpers                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct emit_buf {
+    uint32_t *words;
+    uint32_t  count;
+    uint32_t  cap;
+    int       overflow;
+} emit_buf_t;
+
+static void emit(emit_buf_t *b, uint32_t w) {
+    if (b->count < b->cap) {
+        b->words[b->count++] = w;
+    } else {
+        b->overflow = 1;
+    }
+}
+
+static void emit_mov_u32(emit_buf_t *b, uint32_t rd, uint32_t val) {
+    emit(b, sh4_a64_movz(0u, rd, val & 0xFFFFu, 0u));
+    if (val >> 16) {
+        emit(b, sh4_a64_movk(0u, rd, (val >> 16) & 0xFFFFu, 1u));
+    }
+}
+
+static void emit_mov_u64(emit_buf_t *b, uint32_t rd, uint64_t val) {
+    emit(b, sh4_a64_movz(1u, rd, (uint32_t)(val & 0xFFFFu), 0u));
+    for (uint32_t hw = 1u; hw < 4u; ++hw) {
+        uint32_t part = (uint32_t)((val >> (hw * 16u)) & 0xFFFFu);
+        if (part != 0u) {
+            emit(b, sh4_a64_movk(1u, rd, part, hw));
+        }
+    }
+}
+
+static inline uint32_t off_r(uint32_t idx) {
+    return (uint32_t)offsetof(sh4_state_t, r) + idx * 4u;
+}
+
+static inline uint32_t off_fr(uint32_t idx) {
+    return (uint32_t)offsetof(sh4_state_t, fr) + idx * 4u;
+}
+
+static inline uint32_t off_xf(uint32_t idx) {
+    return (uint32_t)offsetof(sh4_state_t, xf) + idx * 4u;
+}
+
+static void emit_set_t(emit_buf_t *b, uint32_t cond) {
+    /* w9 = cset(cond); w10 = st->sr & ~1; st->sr = w10 | w9 */
+    emit(b, sh4_a64_cset(9u, cond));
+    emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+    emit(b, sh4_a64_lsr_imm(10u, 10u, 1u));
+    emit(b, sh4_a64_lsl_imm(10u, 10u, 1u));
+    emit(b, sh4_a64_orr_reg(0u, 10u, 10u, 9u));
+    emit(b, sh4_a64_str_uoff(2u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+}
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert((offsetof(sh4_state_t, fr) & 15u) == 0u,
+               "sh4_state_t.fr must be 16-byte aligned for NEON Q-loads/stores");
+_Static_assert((offsetof(sh4_state_t, xf) & 15u) == 0u,
+               "sh4_state_t.xf must be 16-byte aligned for NEON Q-loads/stores");
+#endif
+
+/* Emit NEON 4x4 matrix * 4-vector multiply (SH-4 FTRV XMTRX, FVn). */
+static void emit_neon_ftrv(emit_buf_t *b, uint32_t vn) {
+    /* Load XMTRX columns (v0..v3) and FVn (v4) via LDR Q (128-bit). */
+    uint32_t xf_off = off_xf(0u);
+    uint32_t fv_off = off_fr(vn & 0xCu);
+    for (uint32_t col = 0u; col < 4u; ++col) {
+        uint32_t imm12 = ((xf_off + col * 16u) >> 4) & 0xFFFu;
+        emit(b, 0x3DC00000u | (imm12 << 10) | (A64_ST << 5) | col); /* LDR Qcol, [x19, #off] */
+    }
+    emit(b, 0x3DC00000u | (((fv_off >> 4) & 0xFFFu) << 10) | (A64_ST << 5) | 4u); /* LDR Q4 */
+    /* v5 = col0 * v4.s[0] ; v5 += col1 * v4.s[1] + col2 * v4.s[2] + col3 * v4.s[3] */
+    emit(b, 0x4F809000u | (4u << 16) | (0u << 5) | 5u); /* FMUL V5.4S, V0.4S, V4.S[0] */
+    emit(b, sh4_a64_neon_fmla_4s_elem(5u, 1u, 4u, 1u));
+    emit(b, sh4_a64_neon_fmla_4s_elem(5u, 2u, 4u, 2u));
+    emit(b, sh4_a64_neon_fmla_4s_elem(5u, 3u, 4u, 3u));
+    emit(b, 0x3D800000u | (((fv_off >> 4) & 0xFFFu) << 10) | (A64_ST << 5) | 5u); /* STR Q5 */
+}
+
+/* C helper trampolines called from compiled blocks for cold RAM-miss MMIO. */
+static uint32_t jit_helper_read32(sh4_state_t *st, uint32_t addr) {
+    return sh4_read32(st, addr);
+}
+
+static void jit_helper_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
+    sh4_write32(st, addr, val);
+}
+
+/* ------------------------------------------------------------------ */
+/* Basic-block compiler                                                */
+/* ------------------------------------------------------------------ */
+
+static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint16_t op, int *is_end) {
+    uint32_t hi = (op >> 12) & 0xFu;
+    uint32_t n  = (op >> 8) & 0xFu;
+    uint32_t m  = (op >> 4) & 0xFu;
+    uint32_t lo = op & 0xFu;
+
+    *is_end = 0;
+
+    if (op == 0x0009u) { /* NOP */
+        emit(b, sh4_a64_nop());
+        return 1;
+    }
+    if (op == 0x0008u) { /* CLRT */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        emit(b, sh4_a64_lsr_imm(9u, 9u, 1u));
+        emit(b, sh4_a64_lsl_imm(9u, 9u, 1u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        return 1;
+    }
+    if (op == 0x0018u) { /* SETT */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        emit_mov_u32(b, 10u, 1u);
+        emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        return 1;
+    }
+    if (hi == 0xEu) { /* MOV #imm, Rn */
+        uint32_t imm = (uint32_t)(int32_t)(int8_t)(op & 0xFFu);
+        emit_mov_u32(b, 9u, imm);
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x7u) { /* ADD #imm, Rn */
+        int32_t imm = (int32_t)(int8_t)(op & 0xFFu);
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        if (imm >= 0) {
+            emit(b, sh4_a64_add_imm(0u, 9u, 9u, (uint32_t)imm));
+        } else {
+            emit(b, sh4_a64_sub_imm(0u, 9u, 9u, (uint32_t)(-imm)));
+        }
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x6u && lo == 0x3u) { /* MOV Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x3u && (lo == 0xCu || lo == 0x8u)) { /* ADD / SUB Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        emit(b, lo == 0xCu ? sh4_a64_add_reg(0u, 9u, 9u, 10u)
+                           : sh4_a64_sub_reg(0u, 9u, 9u, 10u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x2u && (lo == 0x9u || lo == 0xAu || lo == 0xBu)) { /* AND / XOR / OR */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        if (lo == 0x9u) emit(b, sh4_a64_and_reg(0u, 9u, 9u, 10u));
+        else if (lo == 0xAu) emit(b, sh4_a64_eor_reg(0u, 9u, 9u, 10u));
+        else emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x3u && (lo == 0x0u || lo == 0x2u || lo == 0x3u || lo == 0x6u || lo == 0x7u)) {
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_subs_reg(0u, A64_ZR, 9u, 10u));
+        uint32_t cond = (lo == 0x0u) ? A64_COND_EQ :
+                        (lo == 0x2u) ? A64_COND_HS :
+                        (lo == 0x3u) ? A64_COND_GE :
+                        (lo == 0x6u) ? A64_COND_HI : A64_COND_GT;
+        emit_set_t(b, cond);
+        return 1;
+    }
+    if (hi == 0x4u) {
+        uint32_t sub = op & 0xFFu;
+        if (sub == 0x08u || sub == 0x18u || sub == 0x28u) { /* SHLL2/8/16 */
+            uint32_t sh = (sub == 0x08u) ? 2u : (sub == 0x18u) ? 8u : 16u;
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit(b, sh4_a64_lsl_imm(9u, 9u, sh));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+            return 1;
+        }
+        if (sub == 0x09u || sub == 0x19u || sub == 0x29u) { /* SHLR2/8/16 */
+            uint32_t sh = (sub == 0x09u) ? 2u : (sub == 0x19u) ? 8u : 16u;
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit(b, sh4_a64_lsr_imm(9u, 9u, sh));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+            return 1;
+        }
+        if (sub == 0x10u) { /* DT Rn */
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit(b, sh4_a64_subs_imm(0u, 9u, 9u, 1u));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit_set_t(b, A64_COND_EQ);
+            return 1;
+        }
+    }
+    if (hi == 0x8u && n == 0x8u) { /* CMP/EQ #imm, R0 */
+        uint32_t imm = (uint32_t)(int32_t)(int8_t)(op & 0xFFu);
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+        emit_mov_u32(b, 10u, imm);
+        emit(b, sh4_a64_subs_reg(0u, A64_ZR, 9u, 10u));
+        emit_set_t(b, A64_COND_EQ);
+        return 1;
+    }
+    if (hi == 0x5u) { /* MOV.L @(disp*4, Rm), Rn -> helper call for exact RAM/MMIO/SQ */
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+        if (lo != 0u) {
+            emit(b, sh4_a64_add_imm(0u, 1u, 1u, lo << 2));
+        }
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read32);
+        emit(b, sh4_a64_blr(12u));
+        emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x1u) { /* MOV.L Rm, @(disp*4, Rn) -> helper call for exact RAM/MMIO/SQ/SMC */
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        if (lo != 0u) {
+            emit(b, sh4_a64_add_imm(0u, 1u, 1u, lo << 2));
+        }
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_write32);
+        emit(b, sh4_a64_blr(12u));
+        return 1;
+    }
+    if (hi == 0xFu && lo == 0xDu && m == 0xFu && (n & 3u) == 0x1u && !(st->sr & SH4_SR_FD)) {
+        /* FTRV XMTRX, FVn -> native NEON 4x4 matrix * 4-vector. */
+        emit_neon_ftrv(b, n);
+        return 1;
+    }
+    if (hi == 0x0u && n == 0x0u && m == 0x0u && lo == 0xBu) { /* RTS ends block */
+        *is_end = 1;
+    }
+    return 0;
+}
+
+uint32_t sh4_jit_compile_words(const sh4_state_t *st,
+                               uint32_t start_pc,
+                               uint32_t *out_buf,
+                               uint32_t max_words,
+                               uint32_t *out_insns) {
+    if (!st || !out_buf || max_words < 16u) {
+        if (out_insns) *out_insns = 0u;
+        return 0u;
+    }
+
+    emit_buf_t b = { out_buf, 0u, max_words, 0 };
+
+    /* Prologue: STP x29, x30, [sp, #-32]!; STP x19, x20, [sp, #16]; MOV x19, x0 */
+    emit(&b, sh4_a64_stp_pre(A64_FP, A64_LR, A64_SP, -32));
+    emit(&b, 0xA9010000u | (A64_RAM << 10) | (A64_SP << 5) | A64_ST); /* STP x19, x20, [sp, #16] */
+    emit(&b, 0xAA0003E0u | (0u << 16) | A64_ST); /* MOV x19, x0 */
+    emit(&b, sh4_a64_ldr_uoff(3u, A64_RAM, A64_ST, (uint32_t)offsetof(sh4_state_t, ram)));
+
+    uint32_t pc = start_pc;
+    uint32_t compiled = 0u;
+    uint32_t body_start = b.count;
+    while (compiled < SH4_JIT_MAX_BLOCK_INSNS && (b.cap - b.count) >= 48u) {
+        /* Stop at 4 KiB page boundaries so every block tracks exactly one RAM page. */
+        if (compiled > 0u && (pc & 0xFFFu) == 0u) {
+            break;
+        }
+        uint16_t op = (uint16_t)sh4_read16((sh4_state_t *)st, pc);
+        int is_end = 0;
+        if (!emit_one_sh4_insn(&b, st, op, &is_end)) {
+            break;
+        }
+        compiled++;
+        pc += 2u;
+        if (is_end) {
+            break;
+        }
+    }
+
+    if (compiled == 0u || b.overflow || b.count == body_start) {
+        if (out_insns) *out_insns = 0u;
+        return 0u;
+    }
+
+    /* Epilogue: advance st->pc and st->cycles, restore callee-saved regs, RET. */
+    emit_mov_u32(&b, 9u, pc);
+    emit(&b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, pc)));
+    emit(&b, sh4_a64_ldr_uoff(3u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, cycles)));
+    emit(&b, sh4_a64_add_imm(1u, 10u, 10u, compiled));
+    emit(&b, sh4_a64_str_uoff(3u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, cycles)));
+    emit(&b, 0xA9410000u | (A64_RAM << 10) | (A64_SP << 5) | A64_ST); /* LDP x19, x20, [sp, #16] */
+    emit(&b, sh4_a64_ldp_post(A64_FP, A64_LR, A64_SP, 32));
+    emit(&b, sh4_a64_ret(A64_LR));
+
+    if (b.overflow) {
+        if (out_insns) *out_insns = 0u;
+        return 0u;
+    }
+    if (out_insns) {
+        *out_insns = compiled;
+    }
+    return b.count;
+}
+
+/* ------------------------------------------------------------------ */
+/* Block cache & execution                                             */
+/* ------------------------------------------------------------------ */
+
+static uint32_t sh4_jit_mode_key(const sh4_state_t *st) {
+    return ((st->sr & (SH4_SR_FD | SH4_SR_RB)) |
+            (st->fpscr & (SH4_FPSCR_PR | SH4_FPSCR_SZ | SH4_FPSCR_FR)));
+}
+
+static uint32_t sh4_jit_ram_page(const sh4_state_t *st, uint32_t pc) {
+    uint32_t phys = sh4_virt_to_phys(pc);
+    if (phys >= SH4_RAM_BASE && phys < SH4_RAM_BASE + st->ram_size) {
+        return (phys - SH4_RAM_BASE) >> 12;
+    }
+    return 0xFFFFFFFFu;
+}
+
+void sh4_jit_flush(sh4_jit_ctx_t *jctx) {
+    if (!jctx || !jctx->table) {
+        return;
+    }
+    for (uint32_t i = 0u; i < SH4_JIT_CACHE_ENTRIES; ++i) {
+        jctx->table[i].sh4_pc = 0xFFFFFFFFu;
+        jctx->table[i].jit_bytes = 0u;
+        jctx->table[i].insn_count = 0u;
+        jctx->table[i].ram_page = 0xFFFFFFFFu;
+    }
+    for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
+        jctx->dirty_pages[p] = 0u;
+    }
+    jctx->jit_cursor = 0u;
+    jctx->cache_flushes += 1u;
+    if (jctx->app_ctx && jctx->app_ctx->host && jctx->app_ctx->host->jit_flush_all) {
+        jctx->app_ctx->host->jit_flush_all();
+    }
+}
+
+void sh4_jit_invalidate_dirty(sh4_jit_ctx_t *jctx) {
+    if (!jctx || !jctx->table || !jctx->dirty_pages) {
+        return;
+    }
+    int any = 0;
+    for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
+        if (jctx->dirty_pages[p]) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) {
+        return;
+    }
+    for (uint32_t i = 0u; i < SH4_JIT_CACHE_ENTRIES; ++i) {
+        uint32_t pg = jctx->table[i].ram_page;
+        if (pg < jctx->dirty_count && jctx->dirty_pages[pg]) {
+            jctx->table[i].sh4_pc = 0xFFFFFFFFu;
+            jctx->table[i].jit_bytes = 0u;
+            jctx->table[i].insn_count = 0u;
+            jctx->table[i].ram_page = 0xFFFFFFFFu;
+            jctx->smc_invalidations += 1u;
+        }
+    }
+    for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
+        jctx->dirty_pages[p] = 0u;
+    }
+}
+
+int sh4_jit_init(sh4_jit_ctx_t *jctx,
+                 fes_routine_ctx_t *app_ctx,
+                 sh4_state_t *st,
+                 void *scratch_mem,
+                 uint64_t scratch_bytes) {
+    if (!jctx || !app_ctx || !st || !scratch_mem) {
+        return -1;
+    }
+    uint64_t need = sh4_jit_scratch_bytes(st->ram_size);
+    if (scratch_bytes < need || !app_ctx->jit_rw || !app_ctx->jit_rx || app_ctx->jit_bytes < 4096u) {
+        return -1;
+    }
+
+    jctx->app_ctx = app_ctx;
+    jctx->table = (sh4_jit_entry_t *)scratch_mem;
+    jctx->dirty_pages = (uint8_t *)scratch_mem + sizeof(sh4_jit_entry_t) * SH4_JIT_CACHE_ENTRIES;
+    jctx->dirty_count = (st->ram_size + 4095u) >> 12;
+    jctx->jit_cursor = 0u;
+    jctx->jit_cap = (app_ctx->jit_bytes > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)app_ctx->jit_bytes;
+    jctx->blocks_compiled = 0u;
+    jctx->cache_flushes = 0u;
+    jctx->smc_invalidations = 0u;
+
+    st->code_dirty_pages = jctx->dirty_pages;
+    st->code_dirty_count = jctx->dirty_count;
+
+    sh4_jit_flush(jctx);
+    return 0;
+}
+
+sh4_jit_entry_t *sh4_jit_lookup_or_compile(sh4_jit_ctx_t *jctx, const sh4_state_t *st) {
+    if (!jctx || !jctx->table || !jctx->app_ctx || !jctx->app_ctx->jit_rw) {
+        return NULL;
+    }
+    sh4_jit_invalidate_dirty(jctx);
+
+    uint32_t pc = st->pc;
+    uint32_t mode = sh4_jit_mode_key(st);
+    sh4_jit_entry_t *ent = &jctx->table[(pc >> 1) & SH4_JIT_CACHE_MASK];
+    if (ent->sh4_pc == pc && ent->mode_key == mode && ent->jit_bytes > 0u) {
+        return ent;
+    }
+
+    uint32_t scratch_words[SH4_JIT_MAX_EMIT_WORDS];
+    uint32_t insns = 0u;
+    uint32_t words = sh4_jit_compile_words(st, pc, scratch_words, SH4_JIT_MAX_EMIT_WORDS, &insns);
+    if (words == 0u || insns == 0u) {
+        return NULL;
+    }
+
+    uint32_t bytes = words * 4u;
+    uint32_t aligned = (bytes + 63u) & ~63u;
+    if (aligned > jctx->jit_cap) {
+        return NULL;
+    }
+    if (jctx->jit_cursor + aligned > jctx->jit_cap) {
+        sh4_jit_flush(jctx);
+    }
+
+    uint32_t off = jctx->jit_cursor;
+    uint32_t *dst = (uint32_t *)(jctx->app_ctx->jit_rw + off);
+    for (uint32_t i = 0u; i < words; ++i) {
+        dst[i] = scratch_words[i];
+    }
+    fes_jit_publish_range(jctx->app_ctx, off, bytes);
+
+    ent->sh4_pc = pc;
+    ent->mode_key = mode;
+    ent->jit_offset = off;
+    ent->jit_bytes = bytes;
+    ent->insn_count = insns;
+    ent->ram_page = sh4_jit_ram_page(st, pc);
+
+    jctx->jit_cursor += aligned;
+    jctx->blocks_compiled += 1u;
+    if (st->coherent) {
+        __atomic_store_n(&st->coherent->arm_jit_blocks, jctx->blocks_compiled, __ATOMIC_RELAXED);
+    }
+    return ent;
+}
+
+int sh4_jit_step_block(sh4_jit_ctx_t *jctx, sh4_state_t *st) {
+#if defined(__aarch64__)
+    if (!st->halted && !st->sleeping && !st->in_delay_slot && jctx && jctx->table) {
+        (void)sh4_try_take_irq(st);
+        sh4_jit_entry_t *ent = sh4_jit_lookup_or_compile(jctx, st);
+        if (ent) {
+            sh4_jit_block_fn fn = (sh4_jit_block_fn)(uintptr_t)((const uint8_t *)jctx->app_ctx->jit_rx + ent->jit_offset);
+            fn(st);
+            return SH4_STEP_OK;
+        }
+    }
+#else
+    (void)jctx;
+#endif
+    return sh4_step_one(st);
+}
