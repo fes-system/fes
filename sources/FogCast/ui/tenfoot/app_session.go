@@ -144,9 +144,9 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		a.handOffLaunchLocked(dispatch)
 		return
 	}
-	go a.watchDiscProgress(ctx, game.ID)
+	go a.watchDiscProgress(ctx, game)
 	if a.kitHost {
-		go a.prepareDisc(ctx, game.ID, dispatch)
+		go a.prepareDisc(ctx, game, dispatch)
 	} else {
 		dispatch()
 	}
