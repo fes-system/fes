@@ -300,7 +300,7 @@ func TestNDSPairedStroke(t *testing.T) {
 	wait(false)
 	// A keyboard shortcut and a gamepad can contribute to one DS button.
 	// Neither may drop the other contributor or the concurrent pen input.
-	down := remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: remoteinput.ButtonA, Action: remoteinput.ActionPress}
+	down := remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: remoteinput.ButtonB, Action: remoteinput.ActionPress}
 	up := down
 	up.Action = remoteinput.ActionRelease
 	expectButton := func(want remoteinput.Event) {

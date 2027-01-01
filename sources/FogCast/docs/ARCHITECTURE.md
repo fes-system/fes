@@ -5631,6 +5631,8 @@ and a descriptor matching `protocol.DeclaresNDS` (any non-empty core ID with
 the DS loader, memory, and native capture interfaces) for twelve-button input.
 On each port the agent sends Up, Down, Left, Right, A, B, Select, Start,
 X, Y, L and R in bits 0 through 11 of the `set_controller` snapshot.
+The runtime puts each DS button where a real DS has it: a pad's bottom, right,
+left and top buttons (A, B, X and Y) press the DS's B, A, Y and X.
 Other ports cores reject X, Y, L and R. Only the MiSTer shell can bind
 the additional sticks and buttons from `fes.gamepad.analog`.
 
