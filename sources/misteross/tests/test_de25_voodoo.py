@@ -379,6 +379,40 @@ class ReplayFitTests(unittest.TestCase):
         for node in ("header[15][25]~_Duplicate_53", "header[16][16]~DUPLICATE_Duplicate_104"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        compact = [
+            "cache|state~9" + placed, "result[0]~16_C4_X48_Y36_N0_I2_dff",
+            "loaded[9]~R6_X45_Y36_N0_I9_dff", "over_end~5" + placed, "reduce_or_11~2" + placed,
+            "fetch|i3456037~1" + placed, "fetch|redirect~xsyn" + placed,
+            tag + "mux4|rtl~9" + placed, "fetch|i467~" + placed[1:],
+            "fetch|selected.op[0]~7xsyn_26" + placed, "fetch|Mux_52~0" + placed,
+            "fetch|selected.data[8]~19" + placed, "fetch|insn.literal[7]~DUPLICATESCLR_dff",
+            "fetch|insn.literal[4]", "fpu|top[2]~DUPLICATE" + placed, "fpu|top[0]~_Duplicate_3",
+            "fpu|names[1][0]~_Duplicate_5", "fpu|names[2][2]~DUPLICATE",
+            "fpu|names[0][0]~DUPLICATE" + placed, "fpu|left[0]~" + placed[1:],
+            "fpu|left[10]", "fpu|right[10]~DUPLICATEENA_dff",
+            "fpu|left[76]~R12_X33_Y32_N0_I2_dff", "fpu|left[52]~_Duplicate0" + placed,
+            "fpu|right[47]~_Duplicate0DUPLICATE_R6_X29_Y38_N0_I1_dff",
+            "fpu|Mux_2~0xsyn" + placed, "fpu|operation[0]", "fpu|precision_mode[0]",
+            "fpu|round_mode[1]~DUPLICATE", "fpu|first[10]~105" + placed,
+            "fpu|normal|i54~1" + placed, "fpu|i2420~" + placed[1:],
+            "fpu|rounding|valid[2]~_Duplicate_9", "fpu|req_valid", "fpu|arithmetic|slow|busy",
+        ]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in compact])[0]["groups"]}
+        for key in ("bank-literal", "stack-map", "x87-low", "x87-operands", "x87-input", "x87-issue"):
+            self.assertEqual(counts["guest-" + key], 3)
+        for leaf in compact[-2:]:
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync] + ["processor|" + leaf] * 2)
+        for leaf in ("fetch|i3456038~1" + placed, "fetch|i468~" + placed[1:],
+                     "fetch|selected.op[1]~3" + placed, "fetch|insn.literal[12]",
+                     "fetch|insn.literal[7]~DUPLICATEACLR_dff",
+                     "fpu|left[11]", "fpu|right[10]~_Duplicate0" + placed,
+                     "fpu|operation[2]", "fpu|round_mode[1]~ENA_dff",
+                     "fpu|normal|i54~2" + placed, "fpu|top[3]~DUPLICATE" + placed,
+                     "fpu|top[2]~_" + placed[1:], "fpu|rounding|valid[1]~_Duplicate_8"):
+            with self.subTest(leaf=leaf), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + leaf])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
@@ -442,7 +476,7 @@ class ReplayFitTests(unittest.TestCase):
                       passthrough.replace("1570", "1572"), passthrough.replace("I31", "Z21"),
                       "processor|fetch|insn.op[4]~RTM_X", "processor|fetch|insn.op[1]~RTM",
                       "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "Y55"),
-                      "processor|fpu|arithmetic|slow|busy", "processor|fpu|arithmetic|slow|out_ready",
+                      "processor|fpu|arithmetic|slow|busy~ENA_dff", "processor|fpu|arithmetic|slow|out_ready",
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
                       "processor|fetch|insn.op[6]", "header[13][25]", "processor|i7022~1",
                       "processor|fpu|normal|slot[3]", "processor|fpu|normal|active[2]",

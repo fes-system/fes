@@ -145,6 +145,10 @@ PROCESSOR_SPREAD = (
      'Service requests write completion status and saved flags through the data cache.'),
     ('cache-admission', r'(?:cache\|state\.IDLE~|cache_start~2xsyn_)' + MUX,
      'The idle cache accepts a new processor request on start.'),
+    ('memory-limit', r'(?:over_end~5|reduce_or_11~[25])_' + MUX,
+     'The last eight bytes of guest RAM and the high address bits qualify the checked access.'),
+    ('return-data', r'(?:loaded\[(?:0|3|9)\]~R[46]|result\[0\]~16_C4)' + LOCATION,
+     'The load and result registers return the fetched operand and integer result.'),
     ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn)|reduce_nor_17~0|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
      'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
     ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
@@ -154,6 +158,18 @@ PROCESSOR_SPREAD = (
     # this cell in fetch, where clocked logic uses the CPU clock exclusively.
     ('fetch-redirect', r'fetch\|(?:valid~DUPLICATESCLR_dff|(?:redirect~|i3947607~1_)' + MUX + r')',
      'A redirect clears the current instruction and selects the next instruction bank lookup.'),
+    # f0f112dd6 placed these three groups of 16 loads at (58, 30),
+    # (53, 36) and (54, 37). Each generated mux shares the spread and
+    # sink centre of the adjacent redirect, bank tag or opcode inputs.
+    ('bank-redirect', r'fetch\|(?:redirect~xsyn|i3456037~1)_' + MUX,
+     'A redirect restarts fetch at the jump target or the saved successor.'),
+    ('bank-match', r'(?:' + TAG_IMPL + r'mux4\|rtl~9_|fetch\|i(?:117|327|467)~)' + MUX,
+     'The tag lookup identifies the matching instruction bank.'),
+    ('bank-prediction', r'fetch\|(?:selected\.op\[0\]~(?:3|[1579]xsyn_\d+)|Mux_52~0)_' + MUX,
+     'The selected opcode qualifies prediction of a direct branch, jump or call.'),
+    ('bank-literal', r'fetch\|(?:selected\.data\[(?:7|8|10)\]~(?:7|18|19)_' + MUX +
+     r'|insn\.literal\[(?:[4-9]|1[01])\](?:~DUPLICATE(?:ENA_dff|SCLR_dff)?)?)',
+     'These literal bits come from the low twelve data bits in both compact instruction formats.'),
     ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[24]\]~RTM(?:_\d+|DUPLICATE)?)',
      'Retimed copies of valid and opcode bits 2 and 4 feed issue control.'),
     ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
@@ -171,22 +187,36 @@ PROCESSOR_SPREAD = (
      'The byte strobes, offset and second line controls steer split writes and select the word.'),
     ('cache-bypass', r'cache\|(?:state\.LOOK' + COPY + r'|bypass_way\[[01]\]|(?:update~|peek~0_)' + PLACED + r')',
      'Lookup, peek and write controls qualify forwarding from the just-written way.'),
-    ('cache-state', r'cache\|(?:state\.IDLE~DUPLICATE|state~10)_' + PLACED,
+    ('cache-state', r'cache\|(?:state\.IDLE~DUPLICATE|state~(?:9|10))_' + PLACED,
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
-    ('stack-selection', r'fpu\|(?:top\[1\]~RTM(?:_1DUPLICATE)?|top\[2\]~DUPLICATE)_Duplicate(?:_\d+)?',
+    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_1DUPLICATE)?_Duplicate(?:_\d+)?|'
+     r'\[[0-2]\]~(?:(?:DUPLICATE)?_Duplicate(?:_\d+)?|(?:DUPLICATE_)?' + PLACED + r'))',
      'The x87 TOP bits index the physical register map.'),
-    ('stack-map', r'fpu\|names\[[0-7]\]\[[0-2]\]',
+    ('stack-map', r'fpu\|names\[[0-7]\](?:\[[0-2]\](?:~(?:DUPLICATE_)?' + PLACED +
+     r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)?|\[2\]~DUPLICATE)',
      'Eight three-bit entries map stack positions to physical x87 registers.'),
-    # The normal lane takes sign and exponent [79:64] and the high 53
-    # significand bits [63:11]. Only the latter have _Duplicate0 copies
-    # in 49d53a97c. Leave the low bits and other copy types unclassified.
-    ('x87-operands', r'fpu\|(?:left|right)\[(?:(?:6[4-9]|7[0-9])\](?:~DUPLICATE)?|'
-     r'(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0(?:DUPLICATE)?(?:_C4' + LOCATION + r')?)',
+    # Only the 53 high significand bits have _Duplicate0 copies. The
+    # low eleven bits are still compared by the full precision unit.
+    ('x87-operands', r'fpu\|(?:left|right)\[(?:(?:6[4-9]|7[0-9])\]' + COPY +
+     r'|(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0(?:DUPLICATE)?(?:_' + PLACED + r')?)',
      'The two x87 operands feed the 53-bit lane, comparison and the full x87 unit.'),
-    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~2xsyn)_' + MUX,
+    ('x87-low', r'fpu\|(?:left\[(?:[1-9]|10)\](?:~DUPLICATE)?|right\[(?:9|10)\]~DUPLICATE(?:ENA_dff)?|'
+     r'(?:left\[[05]\]|right\[[678]\])~(?:DUPLICATE_)?' + MUX + r')',
+     'The low significand bits feed full precision arithmetic, short lane eligibility and comparison.'),
+    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~2xsyn|Mux_[0-2]~0xsyn|Mux_1~1xsyn)_' + MUX,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
+    ('x87-issue', r'fpu\|(?:operation\[[01]\]|(?:precision_mode|round_mode)\[[01]\](?:~DUPLICATE)?)',
+     'The input request carries the operation, precision and rounding modes to both arithmetic lanes.'),
+    # The first and source muxes, and i2420, have identical 16-load
+    # distributions at (27, 41). The reduction and normal-lane inputs
+    # match both operation bits with spread 6601 and centre (46, 37).
+    ('x87-input', r'fpu\|(?:(?:first\[10\]~105|source\[0\]~104|reduce_or_14~[01]|reduce_or_15~1|'
+     r'normal\|i54~1)_|i2420~)' + MUX,
+     'The first and indexed operands and their reductions select between the normal and full lanes.'),
+    ('x87-forward', r'fpu\|rounding\|valid\[2\]~_Duplicate_\d+',
+     'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY +
      r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)',
      'The destination index and short-pipeline valid bit select result forwarding and write-back.'),
@@ -223,12 +253,13 @@ BASES = (
           ('store-dispatch', 'processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2',
            'The decoded destination flag steers memory operations.'),
           ('rounded-valid', 'processor|fpu|rounding|valid[2]', 'Stage two marks the final x87 rounding result.'),
+          ('request-valid', 'processor|fpu|req_valid', 'The arithmetic request is held until its selected lane is ready.'),
       )),
     *({'rule': 'TMC-20602', 'name': 'guest-slow-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
        'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
                      'a new operation while busy. Both handshakes remain timed on cpu_clk.'),
        'match': {0: GUEST + re.escape('processor|fpu|arithmetic|slow|' + node)}}
-      for name, node in (('result', 'out_valid'), ('busy', 'busy~DUPLICATE'))),
+      for name, node in (('result', 'out_valid'), ('busy', 'busy~DUPLICATE'), ('active', 'busy'))),
     # In 275690f1d the device mux, checked_size, checked_write and the
     # high address bits share 21 loads, sink centre (55, 36) and spread 7047.
     {'rule': 'TMC-20602', 'name': 'guest-device-select', 'count': 1, 'minimum': 0, 'sdc': (),
