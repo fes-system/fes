@@ -3568,7 +3568,9 @@ Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
 saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
 `Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
 `room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
-makes the room paint again when the player picks up another pad.
+makes the room paint again when the player picks up another pad. Rooms name
+pad buttons whatever was used last, so the glyphs stay those of the last pad
+used while a keyboard or mouse owns the hints or every pad is asleep.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
