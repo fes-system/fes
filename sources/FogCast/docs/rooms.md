@@ -350,7 +350,8 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 
 Home-family response conversion runs in batches; the callback still receives
 one complete result. With `home_family` and `count_only` set, the worker
-returns the number of matching top-level titles in place of the array.
+returns the number of matching titles, each edition counted, in place of the
+array.
 Home and setup use this form. Machine readiness comes from `hardware.computers` independently.
 
 Game tables: `id, title, system, game_key, core_id, package_id, media_id, media_role, genre, year, region, state, series,

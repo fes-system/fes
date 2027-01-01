@@ -274,6 +274,12 @@ func keepShareListing(dir string) {
 	}
 	files := readBIOSDir(dir)
 	shareBIOSListings.Store(dir, files)
+	dreamcast, _ := protocol.SystemBIOSFor(protocol.DreamcastPlatform)
+	for _, part := range dreamcast.Parts {
+		for _, file := range systemSizedBIOSFiles(dreamcast.System, dir, part.Sizes) {
+			biosImageOf(dreamcast.System, file)
+		}
+	}
 	for _, system := range []protocol.System{protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform} {
 		spec, _ := protocol.SystemBIOSFor(system)
 		for _, file := range files {
@@ -346,6 +352,11 @@ func biosFileSizes(system protocol.System, dir string) []int64 {
 	var out []int64
 	for _, file := range listBIOSDir(dir) {
 		out = append(out, file.size)
+	}
+	if system == protocol.DreamcastPlatform {
+		for _, file := range listBIOSDir(dir) {
+			out = append(out, zippedBIOSSizes(file)...)
+		}
 	}
 	if system == amigaSystem || system == protocol.AmigaCD32Platform {
 		// Kickstarts also count when they are zipped or stored twice.
