@@ -107,3 +107,66 @@ func TestLoadMediaStreamDispatchesArcadeNeoGeoAndN64(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMediaBindingAndDispatch(t *testing.T) {
+	ctx := context.Background()
+	fpga := newFakeFPGA()
+	shell := &fakeShell{}
+	rbf := []byte("rbf")
+	insp := testMiSTerInspection(t, rbf)
+	insp.Descriptor.Core.ID = "mister.pacman"
+	pkgID := insp.PackageID
+	arcade := append([]byte(mistershell.ArcadeMagic), make([]byte, 24)...)
+	eng, err := New(Config{
+		FPGA:           fpga,
+		SkipBoardCheck: true,
+		ReadFile: func(path string) ([]byte, error) {
+			if path == "/tmp/pkg/core.rbf" {
+				return rbf, nil
+			}
+			if path == "/tmp/empty" {
+				return nil, nil
+			}
+			return arcade, nil
+		},
+		BuildOverlay:   func() ([]byte, error) { return []byte("dtbo"), nil },
+		OpenShell:      func(context.Context) (ShellSession, error) { return shell, nil },
+		InspectPackage: func(string) (corepackage.Inspection, error) { return insp, nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/game"}); resp.OK || resp.Error.Code != "invalid_request" {
+		t.Fatalf("idle load_media = %+v want invalid_request", resp)
+	}
+	if resp := eng.LoadCore(ctx, Request{Protocol: 2, Operation: "load_core", PackagePath: "/tmp/pkg", PackageID: pkgID}); !resp.OK {
+		t.Fatalf("LoadCore: %+v", resp.Error)
+	}
+	gen := *eng.Status(ctx).Generation
+	// Invalid path rejected.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "relative"}); resp.OK || resp.Error.Code != "invalid_request" {
+		t.Fatalf("relative path = %+v want invalid_request", resp)
+	}
+	// Empty file rejected.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/empty"}); resp.OK || resp.Error.Code != "invalid_request" {
+		t.Fatalf("empty file = %+v want invalid_request", resp)
+	}
+	// Unbound succeeds.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/game"}); !resp.OK {
+		t.Fatalf("unbound load_media: %+v", resp.Error)
+	}
+	// Bound with matching package and generation succeeds.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/game", ExpectedPackageID: pkgID, ExpectedGeneration: gen}); !resp.OK {
+		t.Fatalf("bound load_media: %+v", resp.Error)
+	}
+	// Stale generation or partial binding rejected.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/game", ExpectedPackageID: pkgID, ExpectedGeneration: gen + 1}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("stale gen = %+v want stale_revision", resp)
+	}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "load_media", Path: "/tmp/game", ExpectedPackageID: pkgID}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("partial binding = %+v want stale_revision", resp)
+	}
+	if shell.arcadeCalls != 2 {
+		t.Fatalf("arcadeCalls=%d want 2", shell.arcadeCalls)
+	}
+}

@@ -198,6 +198,8 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.InspectCore(req)
 	case "load_core":
 		return e.LoadCore(ctx, req)
+	case "load_media":
+		return e.LoadMedia(ctx, req)
 	case "load_media_stream":
 		return e.LoadMediaStream(ctx, req)
 	case "core_options":

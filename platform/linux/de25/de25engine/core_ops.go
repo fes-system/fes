@@ -20,6 +20,7 @@ const (
 	de25PlatformName = "de25_nano"
 	misterProfile    = "de25-mister-shell-v1"
 	maxMediaBytes    = 64 << 20
+	maxPathBytes     = 4095
 )
 
 func checkPackageCompatibility(desc corepackage.Descriptor, caps Capabilities) ([]Interface, *ErrorPayload) {
@@ -272,10 +273,122 @@ func (e *Engine) checkActiveBindingLocked(pkgID string, gen uint64, phase string
 	return nil
 }
 
+func validMediaPath(path string) bool {
+	return path != "" && len(path) <= maxPathBytes && filepath.IsAbs(path) && !strings.ContainsRune(path, 0)
+}
+
+func mediaSizeLimit(coreID string) int64 {
+	switch coreID {
+	case mistershell.NeoGeoCoreID:
+		return int64(mistershell.NeoGeoMaximumBytes)
+	case mistershell.N64CoreID:
+		return int64(mistershell.N64MaximumBytes)
+	default:
+		return int64(maxMediaBytes)
+	}
+}
+
+func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data []byte, ext string) *ErrorPayload {
+	switch {
+	case mistershell.IsArcadeStream(data):
+		if err := e.shell.LoadArcade(ctx, data, nil); err != nil {
+			return &ErrorPayload{
+				Code:    "io_failed",
+				Message: fmt.Sprintf("load arcade: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		return nil
+	case coreID == mistershell.NeoGeoCoreID:
+		if err := e.shell.LoadNeoGeo(ctx, data); err != nil {
+			return &ErrorPayload{
+				Code:    "io_failed",
+				Message: fmt.Sprintf("load neo geo: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		return nil
+	case coreID == mistershell.N64CoreID:
+		cart, err := mistershell.ParseCartridgeLimit(data, 64<<20)
+		if err != nil {
+			return &ErrorPayload{
+				Code:    "invalid_request",
+				Message: fmt.Sprintf("parse N64 cartridge: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		if _, err := e.shell.LoadN64(ctx, cart, ext, nil); err != nil {
+			return &ErrorPayload{
+				Code:    "io_failed",
+				Message: fmt.Sprintf("load N64: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		return nil
+	default:
+		cart, err := mistershell.ParseCartridge(data)
+		if err != nil {
+			return &ErrorPayload{
+				Code:    "invalid_request",
+				Message: fmt.Sprintf("parse cartridge: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		if err := e.shell.LoadCartridge(ctx, cart, ext, nil); err != nil {
+			return &ErrorPayload{
+				Code:    "io_failed",
+				Message: fmt.Sprintf("load media: %v", err),
+				Phase:   "media_data",
+			}
+		}
+		return nil
+	}
+}
+
+// LoadMedia reads a staged media file and delivers it to the active MiSTer
+// shell session, matching Protocol-2 load_media (optional binding).
+func (e *Engine) LoadMedia(ctx context.Context, req Request) Response {
+	if !validMediaPath(req.Path) {
+		return e.errorResponse("invalid_request", "load_media requires absolute path of at most 4095 bytes", "media_data")
+	}
+	bound := req.ExpectedPackageID != "" || req.ExpectedGeneration != 0
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if bound {
+		if err := e.checkActiveBindingLocked(req.ExpectedPackageID, req.ExpectedGeneration, "media_data"); err != nil {
+			return e.snapshotLocked(err)
+		}
+	} else if e.state != "running_development" || e.shell == nil || e.activePackage == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell core session",
+			Phase:   "media_data",
+		})
+	}
+	coreID := e.activePackage.Descriptor.Core.ID
+	limit := mediaSizeLimit(coreID)
+	data, err := e.cfg.ReadFile(req.Path)
+	if err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "missing_media",
+			Message: fmt.Sprintf("read media %q: %v", req.Path, err),
+			Phase:   "media_data",
+		})
+	}
+	if int64(len(data)) == 0 || int64(len(data)) > limit {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("media size %d outside 1..%d bytes for %s", len(data), limit, coreID),
+			Phase:   "media_data",
+		})
+	}
+	return e.snapshotLocked(e.loadMediaBytesLocked(ctx, coreID, data, req.Extension))
+}
+
 // LoadMediaStream reads a staged media stream file, verifies size, and delivers
 // it to the active MiSTer shell session.
 func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
-	if req.Path == "" || !filepath.IsAbs(req.Path) || strings.ContainsRune(req.Path, 0) || req.Size <= 0 {
+	if !validMediaPath(req.Path) || req.Size <= 0 {
 		return e.errorResponse("invalid_request", "load_media_stream requires absolute path and positive size", "media_data")
 	}
 	e.mu.Lock()
@@ -284,13 +397,7 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 		return e.snapshotLocked(err)
 	}
 	coreID := e.activePackage.Descriptor.Core.ID
-	limit := int64(maxMediaBytes)
-	switch coreID {
-	case mistershell.NeoGeoCoreID:
-		limit = int64(mistershell.NeoGeoMaximumBytes)
-	case mistershell.N64CoreID:
-		limit = int64(mistershell.N64MaximumBytes)
-	}
+	limit := mediaSizeLimit(coreID)
 	if req.Size > limit {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "invalid_request",
@@ -313,60 +420,7 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 			Phase:   "media_data",
 		})
 	}
-	switch {
-	case mistershell.IsArcadeStream(data):
-		if err := e.shell.LoadArcade(ctx, data, nil); err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "io_failed",
-				Message: fmt.Sprintf("load arcade: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		return e.snapshotLocked(nil)
-	case coreID == mistershell.NeoGeoCoreID:
-		if err := e.shell.LoadNeoGeo(ctx, data); err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "io_failed",
-				Message: fmt.Sprintf("load neo geo: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		return e.snapshotLocked(nil)
-	case coreID == mistershell.N64CoreID:
-		cart, err := mistershell.ParseCartridgeLimit(data, 64<<20)
-		if err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "invalid_request",
-				Message: fmt.Sprintf("parse N64 cartridge: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		if _, err := e.shell.LoadN64(ctx, cart, req.Extension, nil); err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "io_failed",
-				Message: fmt.Sprintf("load N64: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		return e.snapshotLocked(nil)
-	default:
-		cart, err := mistershell.ParseCartridge(data)
-		if err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "invalid_request",
-				Message: fmt.Sprintf("parse cartridge: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		if err := e.shell.LoadCartridge(ctx, cart, req.Extension, nil); err != nil {
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "io_failed",
-				Message: fmt.Sprintf("load media: %v", err),
-				Phase:   "media_data",
-			})
-		}
-		return e.snapshotLocked(nil)
-	}
+	return e.snapshotLocked(e.loadMediaBytesLocked(ctx, coreID, data, req.Extension))
 }
 
 // CoreOptions returns the active MiSTer shell core's live option menu.
