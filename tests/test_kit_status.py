@@ -56,9 +56,8 @@ class KitStatusTests(unittest.TestCase):
             data = self.ks.collect(SimpleNamespace(no_ssh=True, history=10))
         return self.ks.render_html(data, 45)
 
-    def held(self, owner: str, reason: str) -> str:
-        return (f"## KIT D25 HELD (de25-e96) — owner {owner}; reason {reason}; until none; "
-                "held 2026-12-31T22:45:54+02:00.")
+    def held(self, owner: str, reason: str, until: str = "none", at: str = "2026-12-31T22:45:54+02:00") -> str:
+        return f"## KIT D25 HELD (de25-e96) — owner {owner}; reason {reason}; until {until}; held {at}."
 
     def refusal(self, reason: str, address: str = "192.168.10.160", kit: str = TARGET) -> str:
         return f"kit_join: {kit} at {address} left as it is: {reason}\n"
@@ -69,6 +68,13 @@ class KitStatusTests(unittest.TestCase):
         self.assertIn("by claude-fes-card: waits for a clean install", row)
         self.assertIn("The hold button on the kit does not end this one.", row)
         self.assertNotIn("<dt>Holder</dt><dd>claude-fes-card", card)
+
+    def test_a_hold_taken_over_shows_its_new_owner_and_its_own_start(self) -> None:
+        self.page(FREE, self.held("alice", "bench work"),
+                  self.held("bob", "card swap", until="2030-01-02T08:00:00+02:00", at="2026-12-31T23:10:00+02:00"))
+        info = self.ks.analyse_kit({"ledger": self.ledger.name, "locks": []}, {}, None, 10)
+        self.assertEqual((info["holder"], info["last_bad"]["reason"]), ("bob", "card swap; until 2030-01-02T08:00:00+02:00"))
+        self.assertEqual(info["since"].timestamp(), 1798751400)
 
     def test_a_refused_join_shows_the_address_and_the_reason(self) -> None:
         self.journal = self.refusal("it may be de25-e96 set up again, which is held and silent")

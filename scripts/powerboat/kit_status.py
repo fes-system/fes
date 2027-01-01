@@ -132,6 +132,7 @@ class Event:
 
 
 def parse_time(text: str, ref_date: dt.date) -> dt.datetime | None:
+    text = text.partition("; held ")[2] or text  # kit_hold.py puts the hold's end before its start
     m = ISO_RE.search(text)
     if m:
         t = m.group(2) if len(m.group(2)) == 8 else m.group(2) + ":00"
@@ -547,9 +548,9 @@ def analyse_kit(kit: dict, held: dict, reach: dict | None, hist_n: int) -> dict:
     cur = events[-1]
     info["state"] = cur.state or "unknown"
     info["current"] = cur
-    # since: walk back while the state stays the same
+    # since: walk back while the state stays the same; each hold heading is a hold of its own
     j = len(events) - 1
-    while j > 0 and events[j - 1].state == cur.state:
+    while j > 0 and cur.state not in ("HELD", "HOLD") and events[j - 1].state == cur.state:
         j -= 1
     since_ev = events[j]
     info["since"] = since_ev.time
