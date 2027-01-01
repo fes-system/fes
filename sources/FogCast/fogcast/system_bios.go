@@ -1,11 +1,15 @@
 package fogcast
 
 import (
+	"archive/zip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/contentpage"
@@ -40,14 +44,57 @@ func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
 // sizedBIOSFiles is every plain, non-hidden file in dir of one of sizes,
 // sorted by name.
 func sizedBIOSFiles(dir string, sizes []int64) []string {
+	return systemSizedBIOSFiles("", dir, sizes)
+}
+
+// systemSizedBIOSFiles is sizedBIOSFiles and, for the Dreamcast, every ZIP
+// that holds a file of one of sizes (catalog.ReadDreamcastFirmware reads it).
+func systemSizedBIOSFiles(system protocol.System, dir string, sizes []int64) []string {
 	var out []string
 	for _, file := range listBIOSDir(dir) {
-		if slices.Contains(sizes, file.size) {
+		if slices.Contains(sizes, file.size) || system == protocol.DreamcastPlatform &&
+			slices.ContainsFunc(zippedBIOSSizes(file), func(size int64) bool { return slices.Contains(sizes, size) }) {
 			out = append(out, file.path)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return out
+}
+
+type zippedBIOSRead struct {
+	size     int64
+	modified time.Time
+	sizes    []int64
+}
+
+// zippedBIOSReads keeps what ZIPs hold, as they may be on a slow share.
+var zippedBIOSReads sync.Map // string to zippedBIOSRead
+
+// zippedBIOSSizes is the size of each file in the ZIP file, if it is one.
+func zippedBIOSSizes(file biosFile) []int64 {
+	if !strings.EqualFold(filepath.Ext(file.path), ".zip") {
+		return nil
+	}
+	if kept, ok := zippedBIOSReads.Load(file.path); ok {
+		if read := kept.(zippedBIOSRead); read.size == file.size && read.modified.Equal(file.modified) {
+			return read.sizes
+		}
+	}
+	archive, err := zip.OpenReader(file.path)
+	if err != nil && !errors.Is(err, zip.ErrFormat) {
+		return nil
+	}
+	read := zippedBIOSRead{size: file.size, modified: file.modified}
+	if err == nil {
+		defer archive.Close()
+		for _, member := range archive.File {
+			if member.Mode().IsRegular() {
+				read.sizes = append(read.sizes, int64(member.UncompressedSize64))
+			}
+		}
+	}
+	zippedBIOSReads.Store(file.path, read)
+	return read.sizes
 }
 
 // systemBIOSDir is configured, else the first BIOS folder of system that
@@ -143,7 +190,7 @@ func (s *Service) CoresMissingBIOS() []string {
 	}
 	near, far := s.biosPlaces()
 	shares := s.shareBIOS(far, false)
-	if !far.empty() && shares.folders == nil {
+	if !far.empty() && (shares.folders == nil || shares.partial) {
 		return nil
 	}
 	lookup := biosLookup{near.read(false), shares}

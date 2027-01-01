@@ -529,16 +529,16 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		extension := strings.ToLower(filepath.Ext(name))
+		m3Set := model3SetCandidate(root.System, name)
+		m3Container := HoldsModel3(root.System) && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
 		var arcadeSet *builtinArcadeGame
-		if root.System == protocol.ArcadePlatform && extension == ".zip" {
+		if root.System == protocol.ArcadePlatform && extension == ".zip" && m3Set == nil && !m3Container {
 			if arcadeSet = builtinArcade(name); arcadeSet == nil {
 				checked++
 				emitProgress()
 				return nil // The .mra files that read this MAME set are the games.
 			}
 		}
-		m3Set := model3SetCandidate(root.System, name)
-		m3Container := root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
 		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && !m3Container {
 			checked++
 			emitProgress()
@@ -569,10 +569,10 @@ func (s Scanner) collectRootCandidates(
 					break
 				}
 				reusedClones = append(reusedClones, Candidate{
-					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					ID:           GameID(protocol.Model3Platform, root.ID, cloneRelPath, clone.Title),
 					Title:        clone.Title,
 					RelativePath: cloneRelPath,
-					System:       root.System,
+					System:       protocol.Model3Platform,
 					Kind:         SourceKindRaw,
 					State:        SourceStateAvailable,
 					Fingerprint: Fingerprint{
@@ -593,10 +593,10 @@ func (s Scanner) collectRootCandidates(
 			for _, clone := range mergedModel3Clones(source, openedInfo.Size(), name) {
 				cloneRelPath := relativePath + "#" + clone.Name
 				found.add(found.slot(), Candidate{
-					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					ID:           GameID(protocol.Model3Platform, root.ID, cloneRelPath, clone.Title),
 					Title:        clone.Title,
 					RelativePath: cloneRelPath,
-					System:       root.System,
+					System:       protocol.Model3Platform,
 					Kind:         SourceKindRaw,
 					State:        SourceStateAvailable,
 					Fingerprint: Fingerprint{
@@ -644,9 +644,13 @@ func (s Scanner) collectRootCandidates(
 		} else if arcadeSet != nil {
 			title = arcadeSet.title
 		}
+		system := root.System
+		if m3Set != nil {
+			system = protocol.Model3Platform
+		}
 		candidate := Candidate{
-			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
-			RelativePath: relativePath, System: root.System, Kind: kind,
+			ID: GameID(system, root.ID, relativePath, title), Title: title,
+			RelativePath: relativePath, System: system, Kind: kind,
 		}
 
 		info, err := lstat(sourcePath)
@@ -675,9 +679,10 @@ func (s Scanner) collectRootCandidates(
 		// Older software took no WHDLoad package with more than
 		// defaultMaxZIPEntries files, so such a zip is looked at again.
 		// It took no zip with several disks or with IPF files either.
+		_, ipf := extensions[".ipf"]
 		again := packages && previous[relativePath].Reason == reasonZIPTooManyEntries ||
 			previous[relativePath].Reason == reasonZIPMultipleROMs && holdsDiskImages(extensions) ||
-			packages && previous[relativePath].Reason == reasonZIPNoROM
+			ipf && previous[relativePath].Reason == reasonZIPNoROM
 		if !again && reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
 			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {
@@ -699,10 +704,10 @@ func (s Scanner) collectRootCandidates(
 					break
 				}
 				reusedClones = append(reusedClones, Candidate{
-					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
+					ID:           GameID(protocol.Model3Platform, root.ID, cloneRelPath, clone.Title),
 					Title:        clone.Title,
 					RelativePath: cloneRelPath,
-					System:       root.System,
+					System:       protocol.Model3Platform,
 					Kind:         SourceKindRaw,
 					State:        SourceStateAvailable,
 					Fingerprint: Fingerprint{
@@ -760,10 +765,10 @@ func (s Scanner) collectRootCandidates(
 	if root.System == protocol.ArcadePlatform {
 		candidates = dropRepeatedArcadeGames(candidates)
 	}
-	if root.System == protocol.Model3Platform {
+	if HoldsModel3(root.System) {
 		standalone := make(map[string]struct{}, len(candidates))
 		for _, c := range candidates {
-			if strings.Contains(c.RelativePath, "#") {
+			if c.System != protocol.Model3Platform || strings.Contains(c.RelativePath, "#") {
 				continue
 			}
 			key := strings.ToLower(pathpkg.Join(pathpkg.Dir(c.RelativePath), strings.TrimSuffix(pathpkg.Base(c.RelativePath), pathpkg.Ext(c.RelativePath))))
@@ -771,7 +776,7 @@ func (s Scanner) collectRootCandidates(
 		}
 		filtered := candidates[:0]
 		for _, c := range candidates {
-			if zipRel, cloneName, hasClone := strings.Cut(c.RelativePath, "#"); hasClone {
+			if zipRel, cloneName, hasClone := strings.Cut(c.RelativePath, "#"); hasClone && c.System == protocol.Model3Platform {
 				key := strings.ToLower(pathpkg.Join(pathpkg.Dir(zipRel), cloneName))
 				if _, exists := standalone[key]; exists {
 					continue

@@ -63,6 +63,13 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    with `/` between several controls for one core button: `RS Down/B`. Without
    it the left stick presses the D-pad, as for every other core. Kit software
    from before this interface refuses the package.
+   Write a `jn` line that puts each button where the machine's real pad has it.
+   FES names a pad's buttons by place: `A` is the bottom one, `B` the right, `X`
+   the left, `Y` the top. Upstream's `jn` lines name SNES places (`A` right, `B`
+   bottom, `X` top, `Y` left), so they usually need changing. The SNES port has
+   `jn,B,A,Y,X,...` for its `J1,A,B,X,Y,...`. A pad with two buttons side by
+   side takes the bottom one for its left button and the right one for its right
+   button: `jn,B,A,...` for the NES's `J1,A,B,...`.
    An arcade game's button named `Pause` must pause on one press, run on at the
    next, and end the pause on reset, as upstream's `pause.v` does: FES counts the
    presses to show "Paused, press L1 to continue".

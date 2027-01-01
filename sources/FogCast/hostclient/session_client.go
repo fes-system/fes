@@ -37,7 +37,17 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if gameID == "" {
 		return SessionResult{}, fmt.Errorf("game id is empty")
 	}
-	return c.launchStamped(ctx, gameID, nil, stamp)
+	return c.launchStamped(ctx, gameID, nil, false, stamp)
+}
+
+// LaunchLoaded is LaunchStamped for the menu: a computer that needs a command
+// to read its tape or disk has it typed by the host.
+func (c *Client) LaunchLoaded(ctx context.Context, gameID string, stamp ClientStamp) (SessionResult, error) {
+	gameID = strings.TrimSpace(gameID)
+	if gameID == "" {
+		return SessionResult{}, fmt.Errorf("game id is empty")
+	}
+	return c.launchStamped(ctx, gameID, nil, true, stamp)
 }
 
 func (c *Client) directMediaHTTP() *http.Client {
@@ -46,18 +56,24 @@ func (c *Client) directMediaHTTP() *http.Client {
 	return &client
 }
 
-func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, stamp ClientStamp) (SessionResult, error) {
+func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, load bool, stamp ClientStamp) (SessionResult, error) {
 	payload, err := json.Marshal(struct {
 		GameID string                 `json:"game_id"`
 		NDS    *protocol.NDSSelection `json:"nds,omitempty"`
-	}{GameID: gameID, NDS: nds})
+		Load   bool                   `json:"load,omitempty"`
+	}{GameID: gameID, NDS: nds, Load: load})
 	if err != nil {
 		return SessionResult{}, err
 	}
 	client := c.launchHTTP
-	if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
+	if strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
+		// A client that did not prepare the disc has it copied by the launch.
+		disc := *client
+		disc.Timeout = discPrepareTimeout + 5*time.Minute
+		client = &disc
+	} else if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
-		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
+		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
 		client = c.directMediaHTTP()
 	} else if strings.HasPrefix(gameID, coreEntryIDPrefix) {
 		diskClient := *client
@@ -68,12 +84,16 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 }
 
 // discPrepareTimeout is longer than the host's own limit for one disc.
-const discPrepareTimeout = 11 * time.Minute
+const discPrepareTimeout = 21 * time.Minute
 
 // NeedsDiscPreparation reports a game whose disc the host copies to the kit
 // before the core loads.
 func (g Game) NeedsDiscPreparation() bool {
-	return g.System == string(protocol.PsxPlatform) || g.System == string(protocol.AmigaCD32Platform)
+	switch protocol.System(g.System) {
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
+		return true
+	}
+	return false
 }
 
 // PrepareDisc copies a game's disc to the kit and returns once a launch can

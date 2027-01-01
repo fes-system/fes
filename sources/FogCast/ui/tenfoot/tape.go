@@ -81,7 +81,11 @@ func tapePickerHint(kind InputKind) string {
 // S is a menu command only while the picker owns input. Esc navigates back
 // through folders and slots without stopping the running machine.
 func mediaControlsHint(kind InputKind) string {
-	return selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back  S Stop → Tenfoot"
+	hint := selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
+	if kind == InputKeyboard || kind == InputMouse {
+		hint += "  S stop game"
+	}
+	return hint
 }
 
 func appendTapePickerFilesystemRoot(rows []TapePickerRow, name, path string) []TapePickerRow {
@@ -279,10 +283,10 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	var medium, device, driveLabel string
 	keys := ""
 	hint := tapePickerHint(a.affinity.current.Kind)
-	if a.mediaControlsDirect {
+	if a.roomDuringPlay {
 		hint = mediaControlsHint(a.affinity.current.Kind)
 	}
-	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
+	if a.roomDuringPlay && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
 			if medium == "" {
@@ -361,11 +365,6 @@ func (a *App) sessionMediaOfferedLocked() bool {
 
 func (a *App) sessionLiveMediaOfferedLocked() bool {
 	return a.session.State == "active" && hostclient.RemovableMediaCapable(a.session.CorePackage) && a.liveControlsOfferedLocked()
-}
-
-func (a *App) cartridgeSwapOfferedLocked() bool {
-	return a.session.State == "active" && a.liveControlsOfferedLocked() &&
-		hostclient.CartridgeSwapCapable(a.session.CorePackage)
 }
 
 // sessionCartridgeLocked is a selector that changes the linked cartridge.
@@ -457,7 +456,6 @@ func (a *App) openTapePickerUnitLocked(unit uint8, directUnit bool) {
 			return
 		}
 	}
-	a.beginCartridgeControlsLocked()
 	a.releasePlayHIDLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.closeFirmwarePickerLocked()
@@ -639,11 +637,10 @@ func (a *App) showTapePickerDirLocked(path, status string) {
 	}
 }
 
-// A selector opened from play returns directly to the captured machine.
+// dismissMediaControlsLocked closes the picker and returns to the machine.
 func (a *App) dismissMediaControlsLocked() {
-	direct := a.mediaControlsDirect
 	a.closeTapePickerLocked()
-	if direct {
+	if a.roomDuringPlay {
 		a.resumeRoomSessionLocked()
 	}
 }

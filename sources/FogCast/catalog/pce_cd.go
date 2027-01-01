@@ -22,6 +22,9 @@ import (
 const pceSectorBytes = 2352
 const PceSystemCardBytes = 256 << 10
 
+// maxPcePositions is how many index transitions the DE25 directory holds.
+const maxPcePositions = 28
+
 type pceCueTrack struct {
 	file           int
 	mode           uint32
@@ -38,6 +41,7 @@ type PceCDImage struct {
 	Size      int64
 	Digest    string
 	open      func() io.Reader // Another reader of the same stream.
+	headBytes int64            // The track table and firmware that start the stream.
 	files     []*os.File
 	closeOnce sync.Once
 	closeErr  error
@@ -229,21 +233,24 @@ func IsPceCDImage(name string) bool {
 	}
 }
 
-func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, systemCard, pceRawCD)
+// OpenPceCD, like every opener of a CD stream here, leaves Digest empty, as
+// that takes reading the whole disc. The caller hashes the stream while it
+// copies it to the kit, and finds that copy again by SourceKey.
+func OpenPceCD(libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
+	return openRawCD(libraryRoot, discPath, systemCard, pceRawCD)
 }
 
 // OpenPceCDPositions preserves the additional Q transitions understood by
 // the DE25 PCD bridge. CHD and ordinary track tables keep their original layout.
-func OpenPceCDPositions(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
+func OpenPceCDPositions(libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
 	kind := pceRawCD
 	kind.positions = strings.EqualFold(path.Ext(discPath), ".cue")
-	return openRawCD(ctx, libraryRoot, discPath, systemCard, kind)
+	return openRawCD(libraryRoot, discPath, systemCard, kind)
 }
 
 // OpenPceISO opens one read-only data track. The shell binds the ISO alone
 // to the game, so the caller reserves space for the System Card separately.
-func OpenPceISO(ctx context.Context, libraryRoot, discPath string, limit int64) (_ *PceCDImage, resultErr error) {
+func OpenPceISO(libraryRoot, discPath string, limit int64) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -267,40 +274,35 @@ func OpenPceISO(ctx context.Context, libraryRoot, discPath string, limit int64) 
 	if image.Size == 0 || image.Size%2048 != 0 || image.Size > limit {
 		return nil, errors.New("PC Engine ISO requires one nonempty track of 2048-byte sectors within the disc stream limit")
 	}
-	return hashDisc(ctx, image, func() io.Reader { return io.NewSectionReader(f, 0, image.Size) })
+	image.open = func() io.Reader { return io.NewSectionReader(f, 0, image.Size) }
+	image.Reader = image.open()
+	return image, nil
 }
 
-func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, bios, megaRawCD)
+func OpenMegaCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCD(libraryRoot, discPath, bios, megaRawCD)
 }
 
 // OpenPsxCD builds the FESPSX1 stream the MiSTer shell's PSX core takes: the
 // raw-CD track table, the user's 512 KiB BIOS, then the disc's sectors.
-//
-// It leaves Digest empty, as that takes reading the whole disc. The caller
-// hashes the stream while it copies it to the kit, and finds that copy again
-// by SourceKey.
 func OpenPsxCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCDStream(libraryRoot, discPath, bios, psxRawCD)
+	return openRawCD(libraryRoot, discPath, bios, psxRawCD)
 }
 
-func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
-	image, err := openRawCDStream(libraryRoot, discPath, systemCard, kind)
+func openRawCD(libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
+	open := openPceCue
+	if strings.EqualFold(path.Ext(discPath), ".chd") {
+		open = openPceCHD
+	}
+	image, err := open(libraryRoot, discPath, systemCard, kind)
 	if err != nil {
 		return nil, err
 	}
-	hashed, err := hashDisc(ctx, image, image.open)
-	if err != nil {
-		return nil, errors.Join(err, image.Close())
+	image.headBytes = 16 + 99*12 + kind.biosBytes
+	if kind.positions {
+		image.headBytes += maxPcePositions * 8
 	}
-	return hashed, nil
-}
-
-func openRawCDStream(libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
-	if strings.EqualFold(path.Ext(discPath), ".chd") {
-		return openPceCHD(libraryRoot, discPath, systemCard, kind)
-	}
-	return openPceCue(libraryRoot, discPath, systemCard, kind)
+	return image, nil
 }
 
 // discSourceHeadBytes covers a CHD's header with its own SHA-1 of the disc,
@@ -313,8 +315,7 @@ const discSourceHeadBytes = 64 << 10
 func (d *PceCDImage) SourceKey(ctx context.Context) (string, error) {
 	hash := sha256.New()
 	fmt.Fprintf(hash, "fes-disc-source-v1 %d\n", d.Size)
-	// The stream starts with the track table and the BIOS.
-	if _, err := io.CopyN(hash, d.open(), min(d.Size, 16+99*12+psxRawCD.biosBytes)); err != nil {
+	if _, err := io.CopyN(hash, d.open(), min(d.Size, d.headBytes)); err != nil {
 		return "", err
 	}
 	for _, f := range d.files {
@@ -454,7 +455,7 @@ func openPceCue(libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *Pce
 		sectors += track.pregap + end - start
 	}
 	if len(positions) != 0 {
-		if transitions > 28 {
+		if transitions > maxPcePositions {
 			return nil, errors.New("too many PC Engine CD subchannel transitions")
 		}
 		// Older readers reject a track count larger than 99 before mounting.

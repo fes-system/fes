@@ -12,16 +12,17 @@ import (
 )
 
 const (
-	maxHCIEventBytes    = 260
-	maxHCICmdBytes      = 258
-	maxACLUSBPacket     = 512
-	maxACLRxBytes       = 1028
-	maxACLTxQueue       = 16
-	maxDeferredEvents   = 32
-	maxDeferredOverflow = 256
-	defaultCmdTimeout   = 2 * time.Second
-	aclIdleInterval     = 100 * time.Millisecond
-	evIdleInterval      = 8 * time.Millisecond
+	maxHCIEventBytes        = 260
+	maxHCICmdBytes          = 258
+	maxACLUSBPacket         = 512
+	maxACLRxBytes           = 1028
+	maxACLTxQueue           = 16
+	maxDeferredEvents       = 32
+	maxDeferredOverflow     = 256
+	maxACLPacketsPerService = 64
+	defaultCmdTimeout       = 2 * time.Second
+	aclIdleInterval         = 100 * time.Millisecond
+	evIdleInterval          = 8 * time.Millisecond
 )
 
 type aclTxFrame struct {
@@ -884,7 +885,7 @@ func (t *Transport) pollACL(dst []byte) (int, error) {
 // frames without polling the HCI Event pipe or issuing control commands.
 // Safe on latency-sensitive scanout paths with zero heap allocations.
 func (t *Transport) ServiceACLOnly(onACL func(handle uint16, pb uint8, payload []byte)) error {
-	for range 8 {
+	for range maxACLPacketsPerService {
 		n, err := t.pollACL(t.aclDispatch[:])
 		if err != nil {
 			return err
@@ -951,7 +952,7 @@ func (t *Transport) Service(onEvent func(ev []byte), onACL func(handle uint16, p
 	}
 
 	// 3. Drain incoming ACL packets from EP2 Bulk IN (hot path for HIDP reports!).
-	for range 8 {
+	for range maxACLPacketsPerService {
 		n, err := t.pollACL(t.aclDispatch[:])
 		if err != nil {
 			return err

@@ -2,9 +2,7 @@ package catalog
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,19 +23,19 @@ func TestPceISORequiresConfinedWholeSectorsWithinLaunchLimit(t *testing.T) {
 		name string
 		max  int64
 	}{{"disc.iso", 4095}, {"empty.iso", 4096}, {"partial.iso", 4096}, {"../disc.iso", 4096}, {".", 4096}} {
-		if image, err := OpenPceISO(t.Context(), root, invalid.name, invalid.max); err == nil {
+		if image, err := OpenPceISO(root, invalid.name, invalid.max); err == nil {
 			image.Close()
 			t.Errorf("opened invalid ISO %+v", invalid)
 		}
 	}
-	image, err := OpenPceISO(t.Context(), root, "disc.iso", 4096)
+	image, err := OpenPceISO(root, "disc.iso", 4096)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer image.Close()
 	got, err := io.ReadAll(image)
-	if err != nil || !bytes.Equal(got, data) || image.Digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		t.Fatalf("ISO payload or digest mismatch: %v", err)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("ISO payload mismatch: %v", err)
 	}
 }
 
@@ -65,14 +63,14 @@ FILE "last.bin" BINARY
 	last := bytes.Repeat([]byte{42}, pceSectorBytes)
 	write("track one.bin", first)
 	write("last.bin", last)
-	disc, err := OpenPceCD(t.Context(), root, "disc.cue", filepath.Join(root, "system.pce"))
+	disc, err := OpenPceCD(root, "disc.cue", filepath.Join(root, "system.pce"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disc.Close()
 	body, err := io.ReadAll(disc)
-	if err != nil || int64(len(body)) != disc.Size || fmt.Sprintf("%x", sha256.Sum256(body)) != disc.Digest {
-		t.Fatalf("disc size/digest mismatch: %v", err)
+	if err != nil || int64(len(body)) != disc.Size {
+		t.Fatalf("disc size mismatch: %v", err)
 	}
 	if string(body[:8]) != "FESPCD2\x00" {
 		t.Fatal("wrong raw disc signature")
@@ -161,7 +159,7 @@ FILE "game (Track 2).bin" BINARY
 	if !bytes.Equal(raw, append(append([]byte(nil), data...), audio...)) {
 		t.Fatal("raw sectors differ from the BIN files")
 	}
-	if _, err := OpenPceCD(t.Context(), root, "game.cue", filepath.Join(root, "scph.bin")); err == nil {
+	if _, err := OpenPceCD(root, "game.cue", filepath.Join(root, "scph.bin")); err == nil {
 		t.Fatal("PC Engine path accepted a Mode 2 track")
 	}
 	if _, err := OpenPsxCD(root, "game.cue", filepath.Join(root, "game (Track 2).bin")); err == nil {
@@ -240,10 +238,10 @@ func TestPceCDPositions(t *testing.T) {
 	card := filepath.Join(root, "card.pce")
 	const cue = "FILE \"disc.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n TRACK 02 AUDIO\n FLAGS PRE\n INDEX 00 00:00:02\n INDEX 01 00:00:03\n"
 	write("disc.cue", []byte(cue+" INDEX 02 00:00:04\n INDEX 03 00:00:05\n"))
-	if _, err := OpenPceCD(t.Context(), root, "disc.cue", card); err == nil {
+	if _, err := OpenPceCD(root, "disc.cue", card); err == nil {
 		t.Fatal("extended cue sent to DE10")
 	}
-	image, err := OpenPceCDPositions(t.Context(), root, "disc.cue", card)
+	image, err := OpenPceCDPositions(root, "disc.cue", card)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +260,7 @@ func TestPceCDPositions(t *testing.T) {
 	}
 	for _, extra := range []string{"INDEX 02 00:00:06", "INDEX 02 00:00:03", "INDEX 03 00:00:05", "INDEX 02 00:00:04\n INDEX 03 00:00:04"} {
 		write("disc.cue", []byte(cue+extra+"\n"))
-		if _, err := OpenPceCDPositions(t.Context(), root, "disc.cue", card); err == nil {
+		if _, err := OpenPceCDPositions(root, "disc.cue", card); err == nil {
 			t.Errorf("accepted %s", extra)
 		}
 	}

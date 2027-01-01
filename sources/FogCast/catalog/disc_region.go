@@ -21,7 +21,7 @@ func DiscRegion(libraryRoot, discPath, bios string, system protocol.System) stri
 	if system == protocol.MegaCDPlatform {
 		kind = megaRawCD
 	}
-	image, err := openRawCDStream(libraryRoot, discPath, bios, kind)
+	image, err := openRawCD(libraryRoot, discPath, bios, kind)
 	if err != nil {
 		return ""
 	}

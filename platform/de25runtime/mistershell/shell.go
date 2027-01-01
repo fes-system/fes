@@ -357,6 +357,13 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 // SetButtonsForPort maps FES gamepad bits to MiSTer joystick port 0..3
 // (UIO_JOYSTICK0=0x02, 1=0x03, 2=0x10, 3=0x11).
 func (d *Driver) SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error {
+	return d.SetPadForPort(ctx, port, mask, 0, 0)
+}
+
+// SetPadForPort is SetButtonsForPort for a pad with sticks: the right stick
+// (-127..127) also presses the buttons whose jn entry names one of its
+// directions, past half way.
+func (d *Driver) SetPadForPort(ctx context.Context, port uint8, mask uint16, rightX, rightY int8) error {
 	if d == nil || ctx == nil {
 		return computer.ErrArgument
 	}
@@ -378,9 +385,23 @@ func (d *Driver) SetButtonsForPort(ctx context.Context, port uint8, mask uint16)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	const pushed = 63
+	buttons := uint32(mask)
+	if rightY <= -pushed {
+		buttons |= padRightStickUp
+	}
+	if rightX >= pushed {
+		buttons |= padRightStickRight
+	}
+	if rightY >= pushed {
+		buttons |= padRightStickDown
+	}
+	if rightX <= -pushed {
+		buttons |= padRightStickLeft
+	}
 	var joystick uint32
 	for _, entry := range d.joystick {
-		if mask&entry.PadBit != 0 {
+		if buttons&entry.PadBit != 0 {
 			joystick |= entry.CoreBit
 		}
 	}
@@ -406,6 +427,10 @@ func (d *Driver) SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// The N64's stick moves in an octagon, which its games expect.
+	if strings.EqualFold(d.coreName, "N64") {
+		leftX, leftY = n64Stick(leftX, leftY)
+	}
 	deadline := d.opDeadline(ctx, 0)
 	if _, err := d.exchange(ctx, targetUserIO, []uint16{0x1a, uint16(port), pack(leftX, leftY)}, deadline); err != nil {
 		return err

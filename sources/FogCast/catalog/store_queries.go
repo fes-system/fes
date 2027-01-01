@@ -28,8 +28,10 @@ const selectGames = `
 
 // A core-package parent without a core entry is retained solely for saved
 // media. It is not a library title until the entry is explicitly recreated.
+// A ZIP with no file its system reads (a manual, a game for a hard disk) is no
+// title either: the scan keeps its row so as not to open it again.
 func visibleGameSQL(alias string) string {
-	return "(" + alias + ".source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + alias + ".game_id))"
+	return alias + ".reason <> '" + reasonZIPNoROM + "' AND (" + alias + ".source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + alias + ".game_id))"
 }
 
 const selectGameColumns = `g.game_id, g.title, g.library_id, g.relative_path, g.reason, g.system,
@@ -47,7 +49,7 @@ func (s *Store) Games(ctx context.Context) ([]Game, error) {
 // player's folders, and how many of those are in a folder that is there.
 type ShelfCounts struct{ Total, User, Online int }
 
-// ShelfCounts counts the rows of Games without reading them.
+// ShelfCounts counts the library's titles without reading them.
 func (s *Store) ShelfCounts(ctx context.Context) (ShelfCounts, error) {
 	var c ShelfCounts
 	err := s.db.QueryRowContext(ctx, `
@@ -140,16 +142,20 @@ func (s *Store) Game(ctx context.Context, id string) (Game, error) {
 	return game, nil
 }
 
+// Platforms counts the games of each system. Arcade folders can hold Model 3
+// games too, so the count goes by the game, not by its folder.
 func (s *Store) Platforms(ctx context.Context) ([]PlatformInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT l.system,
-		       COUNT(g.game_id),
-		       MAX(`+onlineSQL+`)
-		FROM libraries AS l
-		LEFT JOIN games AS g ON g.library_id = l.id AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
-		  AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
-		GROUP BY l.system
-		ORDER BY lower(l.system)`)
+		SELECT system, SUM(games), MAX(online) FROM (
+		  SELECT system, 0 AS games, online FROM libraries
+		  UNION ALL
+		  SELECT g.system, 1, `+onlineSQL+`
+		  FROM libraries AS l JOIN games AS g ON g.library_id = l.id
+		  WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
+		    AND `+visibleGameSQL("g")+`
+		)
+		GROUP BY system
+		ORDER BY lower(system)`)
 	if err != nil {
 		return nil, fmt.Errorf("query catalog platforms: %w", err)
 	}
@@ -319,6 +325,11 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 	if query.HideHacks {
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,hack,%'")
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,unl,%'")
+	}
+	if query.Hidden != nil {
+		clause, hiddenArgs := hiddenGameSQL(*query.Hidden, gameAlias)
+		builder.WriteString(" AND NOT " + clause)
+		args = append(args, hiddenArgs...)
 	}
 	switch query.Availability {
 	case AvailabilityReady:

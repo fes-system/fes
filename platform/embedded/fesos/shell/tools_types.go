@@ -263,11 +263,10 @@ type SSHConfigSummary struct {
 	Username       string
 	HasPassword    bool
 	AuthorizedKeys int
-	DevMode        bool
-	DevModeKnown   bool
 }
 
-// SSHOps holds optional FES/SSH.JSON inspection and update callbacks.
+// SSHOps holds optional FES/SSH.JSON inspection and update callbacks. An update
+// also changes the running server.
 type SSHOps struct {
 	Status      func(ctx context.Context) (SSHConfigSummary, error)
 	Enable      func(ctx context.Context, username, password string, port uint16) error

@@ -1,7 +1,6 @@
 package tenfoot
 
 import (
-	"image"
 	"strings"
 	"testing"
 
@@ -119,27 +118,14 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name: "surround hint",
-			slot: "surround-hint",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, _ map[string]struct{}) {
-				drawSurround(dev, snap, labels)
-			},
-			set: func(snap *Snapshot) string {
-				snap.Surround.Picture = image.Rect(400, 100, 880, 620)
-				snap.Session.HardwareRoom = true
-				snap.Session.Title = "ZX81"
-				return "Hardware room · " + hardwareRoomWord(snap.Session, snap.Affinity)
-			},
-		},
-		{
 			name: "hardware room button prompt",
 			slot: "np-hardware",
-			draw: drawHardwareRoomButton,
+			draw: drawPlayMenuButton,
 			set: func(snap *Snapshot) string {
 				snap.GPUParked = true
-				snap.Session.HardwareRoom = true
+				snap.Session.PlayMenu = true
 				snap.Session.Title = "ZX81"
-				return "Hardware room · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + playMenuWord(snap.Session, snap.Affinity)
 			},
 		},
 	}

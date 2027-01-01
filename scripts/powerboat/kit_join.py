@@ -5,6 +5,9 @@ One pass, meant for a timer: find the kits that announce themselves on the
 network, and read each one over SSH. A DE25 Linux kit in developer mode that the
 pool does not know gets a restore record, an address for ``kssh`` and a status
 file. ``de25_pool.py`` then offers it to jobs that accept joined kits.
+When exactly one unbound local DE25 USB-serial device matches the kit, this
+records that verified console so a ``--needs-serial --joined-kits`` job can
+use it.
 
 A joined kit belongs to the person who uses it, so its record is simply how that
 person left it. While the kit is free and idle, each pass brings the record up

@@ -59,20 +59,6 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.handleGuestKeyboardLocked(cmd)
 		return
 	}
-	if a.mediaControlsDirect && a.roomDuringPlay {
-		if cmd == CmdSettings {
-			return
-		}
-		if !a.tapePickerOpen {
-			switch cmd {
-			case CmdBack, CmdHome, CmdLayoutCycle:
-				a.resumeRoomSessionLocked()
-			case CmdStop:
-				a.startStopLocked()
-			}
-			return
-		}
-	}
 	if a.driveSettings.Open {
 		if a.settingsOSKOpenLocked() {
 			a.handleSettingsOSKLocked(cmd)
@@ -131,7 +117,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			if a.roomDuringPlay {
 				a.resumeRoomSessionLocked()
 			} else {
-				a.openPlayingHardwareRoomLocked()
+				a.openPlayMenuLocked()
 			}
 			return
 		}
@@ -140,7 +126,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		}
 		return
 	case CmdHome:
-		if a.settingsOSKOpenLocked() || a.settingsOpen {
+		if (a.settingsOSKOpenLocked() || a.settingsOpen) && !a.roomDuringPlay {
 			return
 		}
 		if a.tapePickerOpen {
@@ -151,7 +137,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			if a.roomDuringPlay {
 				a.resumeRoomSessionLocked()
 			} else {
-				a.openPlayingHardwareRoomLocked()
+				a.openPlayMenuLocked()
 			}
 			return
 		}
@@ -162,6 +148,11 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.goHomeNowLocked()
 		return
 	case CmdSettings:
+		if a.sessionStopOfferedLocked() {
+			// A pad's Guide button in a host window: the play menu there too.
+			a.applyCommandLocked(CmdHome, now)
+			return
+		}
 		if a.tapePickerOpen {
 			a.closeTapePickerLocked()
 		}
@@ -225,17 +216,13 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.handleFirmwarePickerLocked(cmd)
 		return
 	}
-	if a.room != nil && (!a.sessionStopOfferedLocked() || a.roomDuringPlay) {
+	if a.roomDuringPlay {
+		a.handlePlayMenuLocked(cmd)
+		return
+	}
+	if a.room != nil && !a.sessionStopOfferedLocked() {
 		if cmd == CmdStop {
 			a.startStopLocked()
-			return
-		}
-		if cmd == CmdSortCycle && a.roomCoreSettingsShortcutLocked() {
-			a.openSettingsLocked()
-			return
-		}
-		if cmd == CmdBack && a.roomDuringPlay && !a.roomChoiceOpen && !a.detailOpen {
-			a.resumeRoomSessionLocked()
 			return
 		}
 		a.pressRoomLocked(func() { a.handleRoomLocked(cmd) })
@@ -254,7 +241,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			}
 			return
 		case CmdSearch, CmdDetails:
-			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.cartridgeSwapOfferedLocked()) {
+			if a.sessionMediaOfferedLocked() {
 				a.openTapePickerLocked()
 			}
 			return
@@ -410,6 +397,9 @@ func (a *App) DetachInput(kind InputKind, id int) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if _, ok := a.pads[id]; ok && kind == InputGamepad {
+		a.lostPadPrompts = a.affinityPromptsLocked()
+	}
 	a.affinity.Detach(kind, id)
 	if kind == InputGamepad {
 		a.dropPadInfoLocked(id)

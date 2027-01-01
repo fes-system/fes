@@ -134,6 +134,8 @@ type Scaler struct {
 
 	// The workers read these by address, so they may not lie on the stack.
 	directBands [2]smp.CpuHdmiCompositeFullFrameArgs
+	copyBands   [2]smp.CpuHdmiCopyArgs
+	picture     []uint32 // copyPicture's and copyWords's buffer
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).
@@ -176,6 +178,9 @@ func (s *Scaler) Close() {
 	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]))
 	if s.overlayPixels != nil {
 		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]))
+	}
+	if s.picture != nil {
+		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]))
 	}
 }
 

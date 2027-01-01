@@ -375,7 +375,7 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 	if x.finished {
 		return "", errors.New("catalog scan session is already finished")
 	}
-	if candidate.System != x.root.System {
+	if !x.root.holdsGamesOf(candidate.System) {
 		return "", fmt.Errorf("candidate %q system %q does not match root system %q", candidate.ID, candidate.System, x.root.System)
 	}
 

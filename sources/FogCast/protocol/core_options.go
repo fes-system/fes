@@ -1,5 +1,7 @@
 package protocol
 
+import "regexp"
+
 // CoreOption is one setting of a running MiSTer core's own menu. Value is an
 // index into Values, and a disabled setting is shown greyed. A NextLaunch one
 // shows the choice, which the running game does not have. ID holds within one
@@ -76,4 +78,24 @@ func CoreOptionsRequestError() *APIError {
 
 func CoreOptionsIdentityError() *APIError {
 	return &APIError{Code: CodeBusy, Message: "core settings require the current active MiSTer port generation", Phase: "admission"}
+}
+
+// SavedCoreOptionsRequest reads or changes what a MiSTer port's next session
+// starts with, while the port is not running. Its settings are the ones its
+// menu showed the last time it ran; none have been seen when the list is empty.
+// A GameID adds that title's own choices.
+type SavedCoreOptionsRequest struct {
+	CoreID string `json:"core_id"`
+	GameID string `json:"game_id,omitempty"`
+	// SetGame makes Set a choice of GameID alone, not of the core.
+	SetGame bool              `json:"set_game,omitempty"`
+	Set     *CoreOptionChange `json:"set,omitempty"`
+	Reset   bool              `json:"reset,omitempty"`
+}
+
+var savedOptionsCoreID = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,95}$`)
+
+func (r SavedCoreOptionsRequest) Valid() bool {
+	return savedOptionsCoreID.MatchString(r.CoreID) && (!r.SetGame || r.Set != nil && r.GameID != "") &&
+		CoreOptionsRequest{Set: r.Set, GameID: r.GameID, Reset: r.Reset}.Valid()
 }

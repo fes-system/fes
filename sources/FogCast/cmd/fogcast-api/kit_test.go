@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,8 +44,11 @@ func runKit(t *testing.T, args []string, svc service) (int, fogcast.Paths, strin
 			got = paths
 			return svc, nil
 		},
-		func(service, fogcast.Config, bridgeStarterFactory) (http.Handler, func() error, error) {
+		func(_ service, config fogcast.Config, _ bridgeStarterFactory) (http.Handler, func() error, error) {
 			cancel()
+			if config.RemoteInput != (fogcast.RemoteInputConfig{LoadOnly: slices.Contains(args, "-kit")}) {
+				t.Errorf("remote input %+v", config.RemoteInput)
+			}
 			return http.NewServeMux(), func() error { return nil }, nil
 		},
 	)

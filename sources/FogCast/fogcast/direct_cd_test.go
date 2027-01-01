@@ -26,7 +26,12 @@ func (p directCDPackages) Import(context.Context, int64, io.Reader) (corepackage
 	return corepackage.Inspection{}, false, errors.New("unused")
 }
 func (p directCDPackages) List(context.Context) ([]corepackage.Inspection, error) { return p.list, nil }
-func (p directCDPackages) Inspect(context.Context, string) (corepackage.Inspection, error) {
+func (p directCDPackages) Inspect(_ context.Context, id string) (corepackage.Inspection, error) {
+	for _, have := range p.list {
+		if have.PackageID == id {
+			return have, nil
+		}
+	}
 	return corepackage.Inspection{}, errors.New("unused")
 }
 func (p directCDPackages) Read(context.Context, string) (corepackage.Inspection, []byte, error) {
@@ -97,8 +102,9 @@ func TestPceCDScannedDE25DiscStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	client := &discStageClient{fakeServiceClient: &fakeServiceClient{}, held: map[string]protocol.DiskImageStatus{}}
 	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
-		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+		&fakeServiceScanner{}, &fakeServicePreparer{}, client)
 	root := catalog.Root{ID: "discs", System: protocol.PceCDPlatform, Path: t.TempDir()}
 	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
 	p := misterShellPort("de25", protocol.MisterFesPCECore, true)
@@ -152,8 +158,8 @@ func TestPceCDScannedDE25DiscStreams(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := io.ReadAll(media)
-		if err = errors.Join(err, media.Close()); err != nil || int64(len(body)) != media.size || !misterTypedMedia(p.Descriptor, []*coreEntryMedia{media}) {
+		body := client.last
+		if err := media.Close(); err != nil || !media.staged || int64(len(body)) != media.size || !misterTypedMedia(p.Descriptor, []*coreEntryMedia{media}) {
 			t.Fatalf("%s: untyped or incomplete media: %v", game.RelativePath, err)
 		}
 		switch game.RelativePath {
@@ -472,6 +478,19 @@ func TestAnArcadeGameWithoutItsZipNamesTheZip(t *testing.T) {
 	}
 }
 
+// A zip of another MAME version is named too, not "request is invalid".
+func TestAnArcadeZipOfAnotherMAMEVersionIsNamed(t *testing.T) {
+	err := arcadeZipRefusal(fmt.Errorf("launch: %w", &catalog.ArcadeZipVersionError{Zips: []string{"1941.zip"}, Part: "41em_30.11f"}))
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("no refusal: %v", err)
+	}
+	want := "1941.zip is from a different MAME version: add the one from a current MAME set to Arcade on the games page"
+	if message, phase := SafeTargetDiagnostic(apiErr); message != want || phase != "admission" {
+		t.Fatalf("the player reads %q in %q, want %q", message, phase, want)
+	}
+}
+
 func TestMegaCDOptional32XBoot(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
@@ -486,17 +505,11 @@ func TestMegaCDOptional32XBoot(t *testing.T) {
 	fw := map[string]string{"sega32x": dir}
 	core := misterShellPort("de25", protocol.MisterMegaCDCore, true).Descriptor
 	core.ABI.Minor = 6
-	disc := func(size int64) *coreEntryMedia {
-		return &coreEntryMedia{ReadCloser: io.NopCloser(strings.NewReader("FESMCD1\x00disc")), mediaID: "original-disc", size: size, stream: true}
-	}
 	plain := func(d corepackage.Descriptor, files map[string]string, name string) {
 		t.Helper()
-		input := disc(12)
-		got, err := withMegaCDBootROMs(d, files, name, input)
-		if err != nil || got != input {
+		if got, err := megaCDBootPrefix(d, files, name, 12); err != nil || len(got) != 0 {
 			t.Fatalf("plain launch changed: %v", err)
 		}
-		got.Close()
 	}
 	plain(core, fw, "game.cue")
 	core.Format = 6
@@ -514,9 +527,7 @@ func TestMegaCDOptional32XBoot(t *testing.T) {
 	plain(de10, fw, "game.cue")
 	bad := func(size int64) {
 		t.Helper()
-		input := disc(size)
-		defer input.Close()
-		if got, err := withMegaCDBootROMs(core, fw, "game.chd", input); err == nil || got != nil {
+		if got, err := megaCDBootPrefix(core, fw, "game.chd", size); err == nil || got != nil {
 			t.Fatal("invalid 32X launch accepted")
 		}
 	}
@@ -531,18 +542,12 @@ func TestMegaCDOptional32XBoot(t *testing.T) {
 	}
 	want = append(want, master...)
 	want = append(want, slave...)
-	want = append(want, "FESMCD1\x00disc"...)
 	for _, name := range []string{"Game.CUE", "dir/Game.chd"} {
-		input := disc(protocol.PceCDMaxBytes - 3100) // The disc is streamed, independent of the cartridge limit.
-		got, err := withMegaCDBootROMs(core, fw, name, input)
-		if err != nil || got.mediaID != input.mediaID || got.size != protocol.PceCDMaxBytes || !got.stream {
-			t.Fatalf("boot binding or size: %v %v", got, err)
-		}
-		payload, err := io.ReadAll(got)
-		if err != nil || !slices.Equal(payload, want) {
+		// The disc is streamed, independent of the cartridge limit.
+		got, err := megaCDBootPrefix(core, fw, name, protocol.PceCDMaxBytes-3100)
+		if err != nil || !slices.Equal(got, want) {
 			t.Fatalf("wrong boot file order or bytes for %s: %v", name, err)
 		}
-		got.Close()
 	}
 	core.Firmware.Slots[0].Files[1].TargetIndex = 5
 	bad(12)

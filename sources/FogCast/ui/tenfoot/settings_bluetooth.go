@@ -7,7 +7,10 @@ import (
 )
 
 const (
-	defaultBluetoothPairingDuration  = 30 * time.Second
+	defaultBluetoothPairingDuration = 30 * time.Second
+	// openBluetoothPairingDuration is for an adapter that keeps the window
+	// open after a device has paired: time for a keyboard and then a mouse.
+	openBluetoothPairingDuration     = time.Minute
 	settingsBluetoothDeviceRowPrefix = "bt-device-"
 )
 
@@ -28,8 +31,11 @@ type BluetoothStatus struct {
 	DongleName       string
 	PairingActive    bool
 	PairingRemaining time.Duration
-	ConnectedCount   int
-	Devices          []BluetoothDevice
+	// PairingPasskey is a 6-digit SSP passkey to type on a pairing keyboard,
+	// when the adapter has requested one.
+	PairingPasskey string
+	ConnectedCount int
+	Devices        []BluetoothDevice
 	// PairedAddress is the device that paired in the last pairing window,
 	// where the adapter says so.
 	PairedAddress   string
@@ -89,6 +95,9 @@ func (a *App) bluetoothStatusLocked() BluetoothStatus {
 func (a *App) settingsBluetoothSummaryLocked() string {
 	st := a.bluetoothStatusLocked()
 	if st.PairingActive {
+		if passkey := strings.TrimSpace(st.PairingPasskey); passkey != "" {
+			return fmt.Sprintf("Type %s + Enter", passkey)
+		}
 		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
 			return fmt.Sprintf("Pairing  ·  %ds left", sec)
 		}
@@ -127,16 +136,22 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 	pairValue := "Connect a USB Bluetooth adapter"
 	switch {
 	case st.PairingActive:
-		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
+		if passkey := strings.TrimSpace(st.PairingPasskey); passkey != "" {
+			if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
+				pairValue = a.padHintLocked(fmt.Sprintf("Type %s + Enter (%ds)  ·  A stop", passkey, sec))
+			} else {
+				pairValue = a.padHintLocked(fmt.Sprintf("Type %s + Enter  ·  A stop", passkey))
+			}
+		} else if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
 			pairValue = a.padHintLocked(fmt.Sprintf("Pairing (%ds)  ·  A stop", sec))
 		} else {
 			pairValue = a.padHintLocked("Pairing  ·  A stop")
 		}
 	case st.DongleConnected:
 		if a.settingsConfirm == "bt-pair" {
-			pairValue = a.padHintLocked("A again to pair a nearby pad or keyboard")
+			pairValue = a.padHintLocked("A again to pair a nearby pad, keyboard or mouse")
 		} else {
-			pairValue = a.padHintLocked("A pair (30s)")
+			pairValue = a.padHintLocked("A pair")
 		}
 	}
 	rows := []SettingsRow{
@@ -206,56 +221,103 @@ func (a *App) toggleSettingsBluetoothPairingLocked() {
 		return
 	}
 	a.settingsConfirm = ""
-	if err := a.bluetooth.StartBluetoothPairing(defaultBluetoothPairingDuration); err != nil {
+	var err error
+	if bt, ok := a.bluetooth.(bluetoothPairingExtender); ok {
+		err = bt.ExtendBluetoothPairing(openBluetoothPairingDuration)
+	} else {
+		err = a.bluetooth.StartBluetoothPairing(defaultBluetoothPairingDuration)
+	}
+	if err != nil {
 		a.settingsStatus = settingsStatusError(err)
 	} else {
 		a.settingsStatus = bluetoothPairPrompt
-		a.bluetoothPairing = map[string]bool{}
+		a.bluetoothPairing = &bluetoothPairRun{before: map[string]bool{}, status: bluetoothPairPrompt}
 		for _, dev := range st.Devices {
-			a.bluetoothPairing[dev.Address] = true
+			a.bluetoothPairing.before[dev.Address] = true
 		}
 	}
 	a.status = a.settingsStatus
 }
 
 // bluetoothPairPrompt stands on the status line while the pairing window is
-// open; followBluetoothPairingLocked then puts the result there.
-const bluetoothPairPrompt = "Put the pad or keyboard in pairing mode"
+// open and nothing has paired; followBluetoothPairingLocked then puts the
+// result there.
+const bluetoothPairPrompt = "Put the pad, keyboard or mouse in pairing mode"
 
-// followBluetoothPairingLocked says how a pairing window opened in Settings
-// ended: with the device that paired, or without one. An adapter that does not
-// name that device has added it to the list; a known one that reconnected was
-// there already.
+// bluetoothPairRun is a pairing window opened in Settings.
+type bluetoothPairRun struct {
+	// before holds the devices known when the window opened, by address.
+	before map[string]bool
+	// status is the line the window last put up. Another line in its place
+	// belongs to something else and stays.
+	status         string
+	showingPasskey bool
+}
+
+// paired is the device that paired last in the window. An adapter that does
+// not name that device has added it to the list; a known one that reconnected
+// was there already.
+func (r *bluetoothPairRun) paired(st BluetoothStatus) (BluetoothDevice, bool) {
+	for _, dev := range st.Devices {
+		if dev.Address == st.PairedAddress || st.PairedAddress == "" && !r.before[dev.Address] {
+			return dev, true
+		}
+	}
+	return BluetoothDevice{}, false
+}
+
+// followBluetoothPairingLocked says how a pairing window opened in Settings is
+// going: which device paired, and that the window is still open for another,
+// or that it ended without one.
 func (a *App) followBluetoothPairingLocked() {
-	if a.bluetoothPairing == nil {
+	run := a.bluetoothPairing
+	if run == nil {
 		return
 	}
 	st := a.bluetoothStatusLocked()
-	if st.PairingActive {
+	if !st.PairingActive {
+		a.bluetoothPairing = nil
+	}
+	if a.settingsStatus != run.status {
 		return
 	}
-	before := a.bluetoothPairing
-	a.bluetoothPairing = nil
-	if a.settingsStatus != bluetoothPairPrompt {
-		return
-	}
-	a.settingsStatus = "No new device paired. Select Pair a device to try again."
-	if !st.DongleConnected {
-		a.settingsStatus = "The Bluetooth adapter was unplugged"
-	}
-	for _, dev := range st.Devices {
-		if dev.Address == st.PairedAddress || st.PairedAddress == "" && !before[dev.Address] {
-			name := strings.TrimSpace(dev.Name)
-			if name == "" {
-				name = "Device"
-			}
-			a.settingsStatus = name + " is paired"
-			if dev.Connected {
-				a.settingsStatus += " and connected"
-			}
-			break
+	passkey := strings.TrimSpace(st.PairingPasskey)
+	dev, ok := run.paired(st)
+	switch {
+	case st.PairingActive && passkey != "":
+		next := fmt.Sprintf("Type %s and press Enter on the keyboard", passkey)
+		if run.status == next && run.showingPasskey {
+			return
 		}
+		run.status = next
+		run.showingPasskey = true
+	case ok:
+		run.showingPasskey = false
+		name := strings.TrimSpace(dev.Name)
+		if name == "" {
+			name = "Device"
+		}
+		run.status = name + " is paired"
+		if dev.Connected {
+			run.status += " and connected"
+		}
+		if st.PairingActive {
+			run.status += ". You can pair another now."
+		}
+	case st.PairingActive:
+		if !run.showingPasskey {
+			return
+		}
+		run.showingPasskey = false
+		run.status = bluetoothPairPrompt
+	case !st.DongleConnected:
+		run.showingPasskey = false
+		run.status = "The Bluetooth adapter was unplugged"
+	default:
+		run.showingPasskey = false
+		run.status = "No new device paired. Select Pair a device to try again."
 	}
+	a.settingsStatus = run.status
 	a.status = a.settingsStatus
 }
 

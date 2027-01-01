@@ -394,7 +394,7 @@ func TestClientPresentationArtworkAndLaunch(t *testing.T) {
 	if err != nil || result.HTTPStatus != 200 || result.State != "active" || result.GameID != "snes-mario" {
 		t.Fatalf("launch = %#v, %v", result, err)
 	}
-	if launchBody != `{"game_id":"snes-mario"}` {
+	if launchBody != `{"game_id":"snes-mario","load":true}` {
 		t.Fatalf("launch body = %q", launchBody)
 	}
 }

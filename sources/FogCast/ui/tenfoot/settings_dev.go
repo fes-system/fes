@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -83,12 +84,27 @@ func (a *App) callDevModeLocked(call func(context.Context, *Client) (kitdev.Stat
 	}()
 }
 
+// devModeStatus says what the switch changed. Only Linux ties SSH to it; FesOS
+// (goos tamago) has its own SSH login.
+func devModeStatus(goos string, on bool) string {
+	switch {
+	case on && goos == "tamago":
+		return "Developer mode is on: tests allowed. Hold it from Home."
+	case on:
+		return "Developer mode is on: tests and SSH allowed. Hold it from Home."
+	case goos == "tamago":
+		return "Developer mode is off. No test pool."
+	default:
+		return "Developer mode is off. No test pool, no SSH."
+	}
+}
+
 func (a *App) toggleDevModeLocked() {
 	if a.dev.state.Enabled {
-		a.setDevModeLocked(kitdev.Settings{}, "Developer mode is off. No test pool, no SSH.")
+		a.setDevModeLocked(kitdev.Settings{}, devModeStatus(runtime.GOOS, false))
 		return
 	}
-	a.setDevModeLocked(kitdev.Settings{Enabled: true}, "Developer mode is on: tests and SSH allowed. Hold it from Home.")
+	a.setDevModeLocked(kitdev.Settings{Enabled: true}, devModeStatus(runtime.GOOS, true))
 }
 
 // toggleKitHoldLocked is Home's Hold kit and Release kit.

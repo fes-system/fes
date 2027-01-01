@@ -541,6 +541,7 @@ func (h *Hub) feedWiredGamepadPacket(slotIdx int, pkt []byte) {
 			if changed {
 				slot.state = state
 				slot.ctrlState = usbGamepadStateToControllerState(state)
+				slot.ctrlState.RightX, slot.ctrlState.RightY = slot.decoder.RightStick(state)
 				slot.ctrlMask = usbGamepadToComputerMask(state)
 				h.padGeneration++
 				h.recomputeGamepad()
@@ -604,7 +605,8 @@ func (h *Hub) feedWiredGamepadPacket(slotIdx int, pkt []byte) {
 		slot.home = nextHome
 		h.padGeneration++
 		h.recomputeGamepad()
-	} else if slot.ctrlState.Buttons != prevCtrl.Buttons || slot.ctrlState.LeftX != prevCtrl.LeftX || slot.ctrlState.LeftY != prevCtrl.LeftY {
+	} else if slot.ctrlState.Buttons != prevCtrl.Buttons || slot.ctrlState.LeftX != prevCtrl.LeftX || slot.ctrlState.LeftY != prevCtrl.LeftY ||
+		slot.ctrlState.RightX != prevCtrl.RightX || slot.ctrlState.RightY != prevCtrl.RightY {
 		h.padGeneration++
 	}
 }

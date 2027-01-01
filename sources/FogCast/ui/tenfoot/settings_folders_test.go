@@ -264,9 +264,14 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	})
 	app.HandleCommand(CmdSelect, time.Now())
 	// The button that goes on has the focus; the systems are above it.
-	waitFor(t, app, "Found screen", func(s Snapshot) bool {
+	found := waitFor(t, app, "Found screen", func(s Snapshot) bool {
 		return roomTextHas(s, "FES FOUND 12 GAMES") && strings.HasPrefix(s.Room.Destination.LauncherAction, "setup_")
 	})
+	// There is no BIOS folder to pick: setup says where FES reads one.
+	if !roomTextHas(found, "a folder named BIOS near your games") {
+		t.Error("the Found screen does not say where FES reads BIOS files")
+	}
+	writeHomeScreenshot(t, found, "setup-folders-found")
 	app.HandleCommand(CmdUp, time.Now())
 	waitFor(t, app, "a system's folder", func(s Snapshot) bool {
 		return s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"

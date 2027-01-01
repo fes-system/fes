@@ -1,0 +1,7 @@
+[Unit]
+Description=Regenerate the FES kit status HTML board (read-only)
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/kit-status --html %h/kit-status-board/www/index.html --quiet
+TimeoutStartSec=50

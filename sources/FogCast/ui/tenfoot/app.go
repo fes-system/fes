@@ -134,6 +134,8 @@ type App struct {
 	affinity                affinityTracker
 	// padPrompts holds each attached pad's hint glyphs by input ID.
 	padPrompts map[int]PadPrompts
+	// lostPadPrompts is the glyphs in use when the last pad detached.
+	lostPadPrompts PadPrompts
 	// pads is the kit's attached pads by input ID, and padDown the physical
 	// buttons each is holding.
 	pads    map[int]PadInfo
@@ -228,7 +230,7 @@ type App struct {
 	settingsTargetsDirty      bool
 	settingsDraftLibraries    []hostclient.LibraryRoot
 	settingsLibrariesDirty    bool
-	settingsFoldersFromRoom   bool
+	settingsFromRoom   bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
@@ -251,6 +253,7 @@ type App struct {
 	// screen is picking a new place for (Change folder), or nil.
 	settingsFolderOpen    int
 	gamesPlacesReplace    *hostclient.LibraryRoot
+	gamesPlacesPick       string // "bios" while that screen is Settings › Firmware's BIOS folder picker
 	settingsRegionIndex   int
 	settingsOSKKind       settingsOSKKind
 	settingsOSKIndex      int
@@ -261,12 +264,6 @@ type App struct {
 	attractForcedOff      bool
 	hold                  HoldGate
 	session               hostclient.SessionResult
-	playingSetupSession   hostclient.SessionResult
-	playingSetupCoreID    string
-	playingSetupPending   bool
-	playingSetupRequest   uint64
-	playingSetupCancel    context.CancelFunc
-	playingSetupRoom      *rooms.Instance
 	sessionTitle          string
 	resolvedSessionTitle  string
 	resolvedSessionGameID string
@@ -351,18 +348,18 @@ type App struct {
 	allCores         bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
-	coreInfo            *coreinfo.Store
-	room                *rooms.Instance
-	roomBudget          rooms.Budget
-	roomStack           []*rooms.Instance
-	roomFrame           rooms.Frame
-	roomErr             string
-	roomStartup         roomStartup
-	homeRecovery        homeRecovery
-	roomWasParked       bool
-	roomDuringPlay      bool
-	mediaControlsDirect bool
-	roomSessionNotice   string
+	coreInfo          *coreinfo.Store
+	room              *rooms.Instance
+	roomBudget        rooms.Budget
+	roomStack         []*rooms.Instance
+	roomFrame         rooms.Frame
+	roomErr           string
+	roomStartup       roomStartup
+	homeRecovery      homeRecovery
+	roomWasParked     bool
+	roomDuringPlay    bool
+	playMenu          playMenuState
+	roomSessionNotice string
 	// roomAnswer and roomHeld are the last press on the room: what the
 	// launcher said back, and a Confirm waiting for its item to be checked.
 	roomAnswer roomAnswer
@@ -652,9 +649,8 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
-	// bluetoothPairing is set while a pairing window opened in Settings runs:
-	// the devices known when it opened, by address.
-	bluetoothPairing map[string]bool
+	// bluetoothPairing is set while a pairing window opened in Settings runs.
+	bluetoothPairing *bluetoothPairRun
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
 	// padPortCount is how many players padPorts can assign.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Regenerate the FES kit status HTML board every minute
+
+[Timer]
+OnBootSec=30s
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
+Unit=kit-status-html.service
+
+[Install]
+WantedBy=timers.target

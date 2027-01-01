@@ -127,5 +127,24 @@ function M.floppy_name(row, unit)
   return unit == 2 and "Floppy B:" or "Floppy A:"
 end
 
+-- title_line is a game's title with its region, unless the title names that
+-- region in brackets itself, as file names such as "Game (Europe)" do.
+function M.title_line(g)
+  local title, region = g.title or g.id, g.region or ""
+  if region == "" then return title end
+  for tag in title:gmatch("%b()") do
+    if tag:lower():find(region:lower(), 1, true) then return title end
+  end
+  return title .. " (" .. region .. ")"
+end
+
 M.refresh()
+
+-- by_core says whether a family's games are told by core id: the arcade
+-- ports share the system "arcade". A board with a system to itself (Sega
+-- Model 3) plays every game of it, as a console does.
+function M.by_core(f)
+  return f.arcade and f.variants[1].system == "arcade"
+end
+
 return M

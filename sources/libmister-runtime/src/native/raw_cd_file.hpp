@@ -33,7 +33,8 @@ struct RawCdBoot {
 	std::uint32_t payload_bytes;
 };
 
-// Holds the verified staged file after the target agent unlinks its path.
+// Holds the staged file after the target agent unlinks its path. Open checks an
+// upload against its digest, but not the agent's kept copy, <digest>.img.
 class RawCdFile {
 public:
 	~RawCdFile();

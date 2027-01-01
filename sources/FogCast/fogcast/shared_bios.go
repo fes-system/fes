@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,6 +52,8 @@ type biosIndex struct {
 	shared []string
 	// sizes are the sizes of the files in folders.
 	sizes map[protocol.System][]int64
+	// partial is set while the Amiga's files are still being read.
+	partial bool
 }
 
 // sharedBIOSMaxAge is how long the listing of the shares' BIOS folders is
@@ -74,6 +77,10 @@ type shareBIOSCache struct {
 	index   biosIndex
 	reading chan struct{} // closed when the read under way ends
 	began   time.Time     // when it began
+	// first is what that read has found so far, for the places firstKey:
+	// every system but the Amiga, whose files are read whole.
+	first    biosIndex
+	firstKey string
 }
 
 // biosPlaces are the places on the card and USB drives, and those on
@@ -88,6 +95,35 @@ func (s *Service) biosPlaces() (near, far biosPlaces) {
 			places.tops = append(places.tops, dir)
 		}
 	}
+	addFile := func(dir string) {
+		places := &near
+		if catalog.OnNetworkShare(dir) {
+			places = &far
+		}
+		if dir = filepath.Clean(dir); !slices.Contains(places.files, dir) {
+			places.files = append(places.files, dir)
+		}
+	}
+	// The top of each share and drive, and the card's: climbing from a games
+	// folder stops there.
+	var stops []string
+	if s.kitHost {
+		stops = append(stops, filepath.Dir(appliancedata.DefaultLibraryFATRoot))
+	}
+	if s.usbGames != nil {
+		for _, drive := range s.usbGames.List() {
+			if drive.Path != "" {
+				stops = append(stops, filepath.Clean(drive.Path))
+			}
+		}
+	}
+	if s.networkShares != nil {
+		for _, share := range s.networkShares.List() {
+			if share.Mounted {
+				stops = append(stops, filepath.Clean(share.Path))
+			}
+		}
+	}
 	for _, root := range s.LibrarySettings().Libraries {
 		if root.System == "" || !filepath.IsAbs(root.Path) {
 			continue
@@ -97,37 +133,44 @@ func (s *Service) biosPlaces() (near, far biosPlaces) {
 			places = &far
 		}
 		places.roots = append(places.roots, root)
-		parent := filepath.Dir(filepath.Clean(root.Path))
-		addTop(parent)
-		if systems.IsCollectionFolderName(filepath.Base(parent)) {
-			addTop(filepath.Dir(parent))
+		// A BIOS folder beside the games folder, or beside a folder above it
+		// (Games/Nintendo/NES beside BIOS), up to the top of its share or
+		// drive.
+		dir := filepath.Clean(root.Path)
+		for range biosClimb {
+			parent := filepath.Dir(dir)
+			if parent == dir || slices.Contains(stops, dir) {
+				break
+			}
+			addTop(parent)
+			dir = parent
 		}
 	}
 	if s.kitHost {
 		addTop(filepath.Dir(appliancedata.DefaultLibraryFATRoot))
 		addTop(appliancedata.DefaultLibraryFATRoot)
 	}
-	if s.usbGames != nil {
-		for _, drive := range s.usbGames.List() {
-			if drive.Path != "" {
-				addTop(drive.Path)
-			}
-		}
+	for _, top := range stops {
+		addTop(top)
 	}
 	if s.networkShares != nil {
 		for _, share := range s.networkShares.List() {
-			if !share.Mounted {
-				continue
+			if share.Mounted && systems.IsBIOSFolderName(share.Name) {
+				addFile(share.Path)
 			}
-			if systems.IsBIOSFolderName(share.Name) {
-				far.files = append(far.files, share.Path)
-			} else {
-				addTop(share.Path)
-			}
+		}
+	}
+	if s.gamesPlaces != nil {
+		for _, dir := range s.gamesPlaces.chosenBIOS() {
+			addFile(dir)
 		}
 	}
 	return near, far
 }
+
+// biosClimb is how many folders above a games folder FES looks for a BIOS
+// folder beside, short of the top of its share or drive.
+const biosClimb = 3
 
 func (p biosPlaces) empty() bool { return len(p.roots)+len(p.tops)+len(p.files) == 0 }
 
@@ -140,7 +183,15 @@ func (p biosPlaces) key() string {
 }
 
 // read lists the BIOS folders in p, and with sizes the sizes of their files.
-func (p biosPlaces) read(sizes bool) biosIndex {
+func (p biosPlaces) read(sizes bool) biosIndex { return p.readInParts(sizes, nil) }
+
+// wholeBIOSFiles are the systems whose files must be read whole to know what
+// they are (amigaROMs). On a busy share that can take minutes.
+var wholeBIOSFiles = []protocol.System{amigaSystem, protocol.AmigaCD32Platform}
+
+// readInParts is read, which gives part what it has before it looks into the
+// Amiga's files, so the other systems don't wait for those.
+func (p biosPlaces) readInParts(sizes bool, part func(biosIndex)) biosIndex {
 	index := biosIndex{folders: map[protocol.System][]string{}, sizes: map[protocol.System][]int64{}}
 	for _, root := range p.roots {
 		dir := filepath.Join(root.Path, catalog.BIOSFolder)
@@ -188,14 +239,27 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 			keepShareListing(dir)
 		}
 	}
-	if sizes {
-		for system, folders := range index.folders {
-			if system == protocol.ArcadePlatform {
-				continue
-			}
-			for _, dir := range folders {
-				index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
-			}
+	if !sizes {
+		return index
+	}
+	for system, folders := range index.folders {
+		if system == protocol.ArcadePlatform || slices.Contains(wholeBIOSFiles, system) {
+			continue
+		}
+		for _, dir := range folders {
+			index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
+		}
+	}
+	if part != nil {
+		some := biosIndex{folders: maps.Clone(index.folders), shared: index.shared, sizes: maps.Clone(index.sizes), partial: true}
+		for _, system := range wholeBIOSFiles {
+			delete(some.folders, system)
+		}
+		part(some)
+	}
+	for _, system := range wholeBIOSFiles {
+		for _, dir := range index.folders[system] {
+			index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
 		}
 	}
 	return index
@@ -210,6 +274,12 @@ func keepShareListing(dir string) {
 	}
 	files := readBIOSDir(dir)
 	shareBIOSListings.Store(dir, files)
+	dreamcast, _ := protocol.SystemBIOSFor(protocol.DreamcastPlatform)
+	for _, part := range dreamcast.Parts {
+		for _, file := range systemSizedBIOSFiles(dreamcast.System, dir, part.Sizes) {
+			biosImageOf(dreamcast.System, file)
+		}
+	}
 	for _, system := range []protocol.System{protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform} {
 		spec, _ := protocol.SystemBIOSFor(system)
 		for _, file := range files {
@@ -283,6 +353,11 @@ func biosFileSizes(system protocol.System, dir string) []int64 {
 	for _, file := range listBIOSDir(dir) {
 		out = append(out, file.size)
 	}
+	if system == protocol.DreamcastPlatform {
+		for _, file := range listBIOSDir(dir) {
+			out = append(out, zippedBIOSSizes(file)...)
+		}
+	}
 	if system == amigaSystem || system == protocol.AmigaCD32Platform {
 		// Kickstarts also count when they are zipped or stored twice.
 		for _, rom := range amigaROMs(dir) {
@@ -296,10 +371,10 @@ func biosFileSizes(system protocol.System, dir string) []int64 {
 
 // shareBIOS is the BIOS folders in far, places on network shares. A listing
 // older than sharedBIOSMaxAge is read again. With fresh the caller waits for
-// that, until sharedBIOSWait after the read began, and gets nothing when the
-// shares don't answer in time, so a game on the card starts with its BIOS
-// there while the server is off. Without fresh it waits only when there is no
-// listing yet.
+// that, until sharedBIOSWait after the read began, and then gets what the read
+// has found so far: nothing when the shares don't answer, so a game on the
+// card starts with its BIOS there while the server is off. Without fresh it
+// waits only when there is no listing yet.
 func (s *Service) shareBIOS(far biosPlaces, fresh bool) biosIndex {
 	if far.empty() {
 		return biosIndex{}
@@ -316,9 +391,14 @@ func (s *Service) shareBIOS(far biosPlaces, fresh bool) biosIndex {
 		done := make(chan struct{})
 		c.reading, c.began = done, time.Now()
 		go func() {
-			index := far.read(true)
+			index := far.readInParts(true, func(some biosIndex) {
+				c.mu.Lock()
+				c.first, c.firstKey = some, key
+				c.mu.Unlock()
+			})
 			c.mu.Lock()
 			c.key, c.at, c.index, c.reading = key, time.Now(), index, nil
+			c.first, c.firstKey = biosIndex{}, ""
 			c.mu.Unlock()
 			close(done)
 		}()
@@ -338,6 +418,11 @@ func (s *Service) shareBIOS(far biosPlaces, fresh bool) biosIndex {
 		}
 		return index
 	case <-time.After(sharedBIOSWait - time.Since(began)):
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.firstKey == key {
+			return c.first
+		}
 		return biosIndex{}
 	}
 }

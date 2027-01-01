@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		Open:                true,
 		Section:             a.settingsSection,
 		Title:               a.settingsTitleLocked(),
-		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
+		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.settingsCoreOptionsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
 		ScopeFocus:          a.settingsScopeFocus,
@@ -99,7 +100,7 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		if a.coreProfiles.provider != nil {
 			return a.coreProfiles.rows()
 		}
-		if a.machineSettingsAvailableLocked() {
+		if a.machineSettingsShownLocked() {
 			return a.machineSettingsRowsLocked()
 		}
 		return a.settingsCoreOptionsRowsLocked()
@@ -393,6 +394,14 @@ func (a *App) settingsNetworkRowsLocked() []SettingsRow {
 	)
 }
 
+// kitOSName names the system a kit's menu was built for, as a player knows it.
+func kitOSName(goos string) string {
+	if goos == "tamago" {
+		return "FesOS"
+	}
+	return "Linux"
+}
+
 func (a *App) settingsAboutRowsLocked() []SettingsRow {
 	// Versions are in Updates.
 	var rows []SettingsRow
@@ -404,7 +413,11 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 				value = fallback + " (default)"
 			}
 		}
-		rows = append(rows, SettingsRow{ID: "kit-name", Label: "FES name", Value: value})
+		rows = append(rows,
+			SettingsRow{ID: "kit-name", Label: "FES name", Value: value},
+			SettingsRow{ID: "kit-os", Label: "Operating system", Value: kitOSName(runtime.GOOS),
+				Description: "The system running now. Some DE25 cards hold both Linux and FesOS."},
+		)
 		if a.dev.supported {
 			value := "Off"
 			if a.dev.state.Enabled {
@@ -690,7 +703,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsDefaultHint(kind, leave)
 	}
 	id := rows[a.settingsIndex].ID
-	if a.settingsSection == settingsSectionCoreOptions && a.machineSettingsAvailableLocked() {
+	if a.settingsSection == settingsSectionCoreOptions && a.machineSettingsShownLocked() {
 		if id != coreOptionTitleRow && !strings.HasPrefix(id, coreOptionPrefix) {
 			return backWord(kind) + " " + leave
 		}
@@ -823,7 +836,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			extra = "Left/Right · " + westWord(kind) + " reset"
 		}
 		return settingsActionHint(kind, "change", extra, leave)
-	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none", settingsFirmwareNoneRow:
+	case "versions", "kit-id", "kit-os", "wired", "bt-adapter", "bt-none", "override-none", settingsFirmwareNoneRow:
 		return backWord(kind) + " " + leave
 	case "bt-pair":
 		st := a.bluetoothStatusLocked()
@@ -834,7 +847,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "confirm pairing", "Up/Down cancel", leave)
 		}
 		if st.DongleConnected {
-			return settingsActionHint(kind, "pair controller", "", leave)
+			return settingsActionHint(kind, "pair device", "", leave)
 		}
 		return backWord(kind) + " " + leave
 	case "setup-again":
@@ -861,6 +874,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "browse systems", "", leave)
 	case settingsAddGamesID:
 		return settingsActionHint(kind, "add games", "", leave)
+	case settingsBIOSFoldersRow:
+		return settingsActionHint(kind, "see and add folders", "", leave)
 	case "rescan-folders":
 		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":
