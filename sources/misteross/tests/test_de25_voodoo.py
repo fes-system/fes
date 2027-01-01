@@ -230,12 +230,55 @@ class ReplayFitTests(unittest.TestCase):
         for node, limit in probe:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync] + [node] * (limit + 1))
+        # Alternate bank and cache placement. The input muxes on the run
+        # signal belong to the second stage, never to the first flop.
+        muxes = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_" + location + "_dff"
+                 for location in ("X63_Y28_N0_I4", "X61_Y33_N0_I72")]
+        tag = "fetch|g_way[2].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
+        alternate_probe = [
+            ("checking~_Duplicate_1", 108),
+            ("checked_size[1]~DUPLICATE", 108),
+            ("changed[5]~DUPLICATE" + placed, 76),
+            ("expected_sp[10]~_Duplicate", 76),
+            ("previewed~_Duplicate", 76),
+            ("state.WRITE", 3),
+            ("proposed[0]~65" + placed, 19),
+            ("reduce_or_10~2xsyn" + placed, 19),
+            ("reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47_dff", 2),
+            ("fetch|insn.use_index~DUPLICATEENA_dff", 9),
+            ("fetch|preview.base[0]~2" + placed, 4),
+            ("fetch|select[2]~2" + placed, 6),
+            (tag + "mux4|rtl~31" + placed, 8),
+            (tag.replace("way[2]", "way[3]") + "address_reg_b[0]~DUPLICATE" + placed, 3),
+            ("cache|current[10]~" + placed[1:], 2),
+            ("cache|offset[1]~DUPLICATE", 11),
+            ("cache|state.LOOK", 6),
+            ("cache|state.IDLE~DUPLICATE" + placed, 2),
+            ("cache|i1701770~5xsyn" + placed, 8),
+            ("cache|shift_left_1~3" + placed, 19),
+        ]
+        paths = [sync, "header[13][24]"] + muxes + ["processor|" + n for n, _ in alternate_probe]
+        self.assertEqual(review(paths)[0]["violations"], len(paths))
+        for node, limit in alternate_probe:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + ["processor|" + node] * (limit + 1))
+        with self.assertRaises(machine_findings.BuildError):
+            review([sync] + muxes + muxes[:1])
+        for node in ("checking~_Duplicate_2", "checked_size[2]~DUPLICATE", "state.WRITING",
+                     "expected_sp[32]~_Duplicate", "changed[7]~DUPLICATE" + placed,
+                     "fetch|preview.base[3]~2" + placed, tag + "mux4|rtl~32" + placed,
+                     tag.replace("way[2]", "way[1]") + "mux4|rtl~31" + placed,
+                     "cache|current[20]~" + placed[1:], "cache|i1701770~4xsyn" + placed,
+                     "cache|state.REFILL~DUPLICATE" + placed, "cache|shift_left_1~4" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I13"), "link|done~DUPLICATE",
+                     muxes[0].replace("[1]", "[0]"), muxes[1].replace("I72", "I73"),
                      "header[15][25]~" + placed[1:], "processor|checked[32]", "processor|changed[8]",
                      "processor|cache|current[9]", "processor|cache|bypass_way[2]",
                      "processor|cache|strobe[31]~ENA_dff", "processor|cache|reduce_nor_2~0" + placed,
                      "processor|fetch|select[2]~4" + placed, "processor|fetch|insn.base[3]",
-                     "processor|state.WRITE", "processor|address[1]~211xsyn" + placed):
+                     "processor|state.WRITE~DUPLICATEENA_dff", "processor|address[1]~211xsyn" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
         for raster in (["state.IDLE"] * 2, ["state.IDLE", "state.IDLE~DUPLICATE"],
