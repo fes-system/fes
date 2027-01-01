@@ -692,6 +692,7 @@ class Runner:
         audio_fcore: Path | None = None,
         core_pilot_fcore: Path | None = None,
         appcore_bench_fcore: Path | None = None,
+        dreamcast_hybrid_fcore: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
@@ -717,6 +718,7 @@ class Runner:
         self.audio_fcore = audio_fcore
         self.core_pilot_fcore = core_pilot_fcore
         self.appcore_bench_fcore = appcore_bench_fcore
+        self.dreamcast_hybrid_fcore = dreamcast_hybrid_fcore
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
@@ -1197,6 +1199,7 @@ class Runner:
         audio_fcore_bytes: bytes | None = None,
         core_pilot_fcore_bytes: bytes | None = None,
         appcore_bench_fcore_bytes: bytes | None = None,
+        dreamcast_hybrid_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -1773,6 +1776,133 @@ class Runner:
                 f"min_ns={metrics['min_ns']} p50_ns={metrics['p50_ns']} p99_ns={metrics['p99_ns']} max_ns={metrics['max_ns']}"
             )
 
+        if dreamcast_hybrid_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
+            st_di, _, raw_di = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=dreamcast_hybrid_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_di == 200, f"dreamcast-hybrid inspect status={st_di} body={raw_di[:300]!r}"
+            di = json.loads(raw_di)
+            assert di.get("compatible") is True, f"dreamcast-hybrid inspect incompatible: {di}"
+            di_desc = di.get("descriptor") or {}
+            assert di_desc.get("format") == 6, f"dreamcast-hybrid bad format: {di_desc}"
+            assert (di_desc.get("core") or {}).get("id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core id: {di_desc}"
+            dh_pkg_id = str(di.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", dh_pkg_id), f"dreamcast-hybrid bad package_id: {dh_pkg_id!r}"
+
+            st_dl, _, raw_dl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=dreamcast_hybrid_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_dl == 200, f"dreamcast-hybrid load status={st_dl} body={raw_dl[:400]!r}"
+            dl_st = json.loads(raw_dl)
+            dl_info = dl_st.get("core_package") or {}
+            assert dl_st.get("state") == "active" and dl_st.get("development") is True, f"dreamcast-hybrid bad load status: {dl_st}"
+            assert dl_info.get("package_id") == dh_pkg_id and dl_info.get("core_id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core_package: {dl_info}"
+
+            def _decode_dc_hybrid_footer(rgb: bytes, w: int, h: int) -> dict | None:
+                if w != 1280 or h != 720 or len(rgb) != w * h * 3:
+                    return None
+                row = 719 * w * 3
+                words = []
+                for k in range(12):
+                    p0 = row + (k * 2) * 3
+                    p1 = row + (k * 2 + 1) * 3
+                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
+                    words.append(w32)
+                if words[0] != 0x44434859:
+                    return None
+                return {
+                    "magic": f"0x{words[0]:08x}",
+                    "status": words[1],
+                    "jit_ok": words[2],
+                    "irq_ok": words[3],
+                    "sq_ok": words[4],
+                    "err_code": words[5],
+                    "jit_ns": words[6],
+                    "irq_wake_ns": words[7],
+                    "sq_drain_ns": words[8],
+                    "ta_words": words[9],
+                    "ta_csum_got": f"0x{words[10]:08x}",
+                    "pres_frames": words[11],
+                }
+
+            deadline = time.time() + 15.0
+            metrics = None
+            last_status = 0
+            last_hdrs = {}
+            last_body = b""
+            while time.time() < deadline:
+                st_df, hdrs_df, raw_df = self.http_req(
+                    base_url,
+                    tok,
+                    "GET",
+                    "/v1/display/frame?source=display&format=raw",
+                    timeout=10.0,
+                )
+                last_status = st_df
+                last_hdrs = hdrs_df
+                last_body = raw_df[:200]
+                if st_df == 200:
+                    dw = int(hdrs_df.get("x-fes-frame-width", "0"))
+                    dh = int(hdrs_df.get("x-fes-frame-height", "0"))
+                    decoded = _decode_dc_hybrid_footer(raw_df, dw, dh)
+                    if decoded is not None:
+                        metrics = decoded
+                        if decoded["status"] in (2, 3):
+                            break
+                time.sleep(0.25)
+
+            st_dp, _, raw_dp = self.http_req(
+                base_url,
+                tok,
+                "GET",
+                "/v1/display/frame?source=display&format=png",
+                timeout=15.0,
+            )
+            if st_dp == 200 and raw_dp[:8] == PNG_SIGNATURE:
+                (self.D / "dreamcast-hybrid-fesos.png").write_bytes(raw_dp)
+
+            st_ds, _, raw_ds = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
+            assert st_ds == 200 and json.loads(raw_ds).get("state") == "idle", f"dreamcast-hybrid stop failed: {st_ds} {raw_ds[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
+
+            assert metrics is not None, (
+                f"dreamcast-hybrid footer never observed "
+                f"(last_status={last_status} last_hdrs={last_hdrs} last_body={last_body!r})"
+            )
+            assert metrics["status"] == 2, f"dreamcast-hybrid status={metrics['status']} metrics={metrics}"
+            assert metrics["jit_ok"] == 1, f"dreamcast-hybrid jit check failed: {metrics}"
+            assert metrics["irq_ok"] == 1, f"dreamcast-hybrid irq check failed: {metrics}"
+            assert metrics["sq_ok"] == 1, f"dreamcast-hybrid sq check failed: {metrics}"
+            assert metrics["ta_words"] == 512, f"dreamcast-hybrid ta_words mismatch: {metrics}"
+            assert metrics["err_code"] == 0, f"dreamcast-hybrid err_code != 0: {metrics}"
+            assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
+            res["checks"]["dreamcast_hybrid"] = {
+                "package_id": dh_pkg_id,
+                "core_id": "fes.dreamcast-hybrid",
+                "format": 6,
+                "metrics": metrics,
+                "stop_state": "idle",
+            }
+            self.log(
+                f"HTTP dreamcast-hybrid PASS pkg={dh_pkg_id[:12]} jit_ok={metrics['jit_ok']} jit_ns={metrics['jit_ns']} "
+                f"irq_ok={metrics['irq_ok']} irq_wake_ns={metrics['irq_wake_ns']} sq_ok={metrics['sq_ok']} "
+                f"sq_drain_ns={metrics['sq_drain_ns']} ta_words={metrics['ta_words']} csum={metrics['ta_csum_got']} "
+                f"pres_frames={metrics['pres_frames']}"
+            )
+
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
             kit_alias = self.profile["alias"]
@@ -1899,6 +2029,10 @@ class Runner:
         if self.appcore_bench_fcore is not None:
             appcore_bench_fcore_bytes = self.appcore_bench_fcore.read_bytes()
             images[self.appcore_bench_fcore.name] = sha_bytes(appcore_bench_fcore_bytes)
+        dreamcast_hybrid_fcore_bytes: bytes | None = None
+        if self.dreamcast_hybrid_fcore is not None:
+            dreamcast_hybrid_fcore_bytes = self.dreamcast_hybrid_fcore.read_bytes()
+            images[self.dreamcast_hybrid_fcore.name] = sha_bytes(dreamcast_hybrid_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -2048,6 +2182,7 @@ class Runner:
                 audio_fcore_bytes=audio_fcore_bytes,
                 core_pilot_fcore_bytes=core_pilot_fcore_bytes,
                 appcore_bench_fcore_bytes=appcore_bench_fcore_bytes,
+                dreamcast_hybrid_fcore_bytes=dreamcast_hybrid_fcore_bytes,
             )
             if "contract5" in results:
                 uart_markers = assert_contract5_uart_markers(self.uart_text(boot_off))
@@ -2197,6 +2332,7 @@ def main() -> int:
     ap.add_argument("--audio-fcore", default="")
     ap.add_argument("--core-pilot-fcore", default="")
     ap.add_argument("--appcore-bench-fcore", default="")
+    ap.add_argument("--dreamcast-hybrid-fcore", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -2218,6 +2354,7 @@ def main() -> int:
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         appcore_bench_fcore=Path(args.appcore_bench_fcore) if args.appcore_bench_fcore else None,
+        dreamcast_hybrid_fcore=Path(args.dreamcast_hybrid_fcore) if args.dreamcast_hybrid_fcore else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,

@@ -228,6 +228,22 @@ routines (`.text`/`.rodata`/`.dynamic`/`.fes_appcore_exports`) into an
   and the sealed package under `build/packages/<package-id>.fcore`. Host
   Verilator co-simulation runs via
   `python3 scripts/verilator_jobs.py run --stay -- python3 boards/de25nano/appcore_bench/sim/run_cosim.py`.
+- **Dreamcast Hybrid bring-up producer (`boards/de25nano/producers/build_dreamcast_hybrid_package.py`):**
+  Builds the Format 6 `de25-core-v2` `fes.dreamcast-hybrid` silicon bring-up
+  core (`perf0` AArch64 `W^X` SH-4 JIT + NEON `FTRV`, real SH7091 TMU0/INTC
+  ACE5-Lite doorbell wake via `LDAXR`+`WFE`, and autonomous Tier B coherent
+  L3 Store Queue DMA drain; `perf1` custom `1280x720` presenter with lossless
+  row-719 telemetry footer). This is a bring-up-only silicon verification
+  target (not a released consumer Dreamcast core; compile-candidate / FesOS
+  silicon verification runs via `scripts/powerboat/hil-de25-fesos.sh` with
+  `FESOS_DREAMCAST_HYBRID_FCORE`). Invoke from `sources/misteross/` as
+  `python3 boards/de25nano/producers/build_dreamcast_hybrid_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`
+  (accepts `--compile-only` for bring-up fits and `--appcore-elf` for a
+  prebuilt `appcore.elf`). Sources live under `boards/de25nano/dreamcast_hybrid/`,
+  compile outputs are written under `build/de25-dreamcast_hybrid/<build-id>/attempt-*/`,
+  and the sealed package under `build/packages/<package-id>.fcore`. Host
+  Verilator co-simulation runs via
+  `python3 scripts/verilator_jobs.py remote --host auto -- make -C cores/fes-common/rtl/sh4 hybrid-coh-cosim`.
 
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. When that option is omitted they
