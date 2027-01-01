@@ -214,6 +214,7 @@ func convertBluetoothSnapshot(s usbhub.BluetoothSnapshot) tenfoot.BluetoothStatu
 		DongleName:       s.DongleName,
 		PairingActive:    s.PairingActive,
 		PairingRemaining: s.PairingRemaining,
+		PairingPasskey:   s.PairingPasskey,
 		ConnectedCount:   s.ConnectedCount,
 		BondsPending:     s.BondsPending,
 		BondsSaveFailed:  s.BondsSaveFailed,
