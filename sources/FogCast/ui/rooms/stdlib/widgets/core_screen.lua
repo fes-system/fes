@@ -457,14 +457,15 @@ lst.slot_noun = function(slot)
 end
 -- media_kind is the kind of medium the system's catalog row names ("Cassette"
 -- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
--- snapshot" or "Tape, snapshot or disk"), or nil.
+-- snapshot" or "Tape, snapshot or disk"), "Disc" for a disc system whose row
+-- names none, or nil.
 lst.media_kind = function()
   local media = spec().media or ""
   local kind = (media:match("^([%a ]-)%s*%.") or ""):gsub("%s+$", "")
   -- "Tape or snapshot" and "Tape, snapshot or disk" name several media with no
   -- file type: the first leads.
   if kind == "" then kind = media:match("^(%a+),") or media:match("^(%a+) or ") or "" end
-  return kind ~= "" and kind or nil
+  return kind ~= "" and kind or spec().disc and "Disc" or nil
 end
 lst.slot_lead = function(slot)
   local role = slot and slot.role or ""

@@ -1321,6 +1321,21 @@ func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
 	}
 }
 
+// A PlayStation's games are discs, so its drive is not a cartridge slot.
+func TestCoreScreenNamesADiscMachinesDriveADisc(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "psx-alpha", Title: "Alpha Rally", System: "psx", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.psx", PackageID: coreZXID, Cartridge: true}}}
+	live := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "mister.psx", FamilyID: "psx", Label: "Sony PlayStation", System: "psx",
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sony PlayStation"}}}
+	}
+	r := loadCoreScreen(t, svc, "", "mister.psx", Options{Local: local, CorePresentations: live})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Disc") || frameHas(f, "Cartridge") {
+		t.Fatalf("PlayStation view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
 // A PC 386 with nothing set up yet names its drive for the hard disk its
 // catalog row takes ("Hard disk .img"), not a cassette.
 func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
