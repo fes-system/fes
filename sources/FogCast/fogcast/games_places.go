@@ -307,7 +307,7 @@ func (p *gamesPlaces) run(ctx context.Context) {
 		live := p.liveLocked(path)
 		live.files, live.matches = listed.Index.Files(), matches
 		p.mu.Unlock()
-		p.apply(ctx, path, matches, nil)
+		p.apply(ctx, path, matches, true, nil)
 	}
 	for ctx.Err() == nil {
 		path, wait := p.next()
@@ -419,7 +419,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		case <-timer.C:
 			matches := sorter.MatchFolders(path, indexer.Snapshot())
 			if p.show(path, live, matches) {
-				_ = p.apply(ctx, path, matches, nil)
+				_ = p.apply(ctx, path, matches, false, nil)
 			}
 			every = min(2*every, placeMatchLimit)
 			timer.Reset(every)
@@ -441,7 +441,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		_ = p.saveIndexLocked()
 		live.files, live.matches = index.Files(), matches
 		p.mu.Unlock()
-		_ = p.apply(ctx, path, matches, func(folder placedFolder) bool {
+		_ = p.apply(ctx, path, matches, true, func(folder placedFolder) bool {
 			rel, err := filepath.Rel(path, folder.Path)
 			return err == nil && sorter.Holds(index, filepath.ToSlash(rel), folder.System)
 		})
@@ -478,10 +478,11 @@ func (p *gamesPlaces) show(path string, live *livePlace, matches systems.FolderM
 	return true
 }
 
-// apply adds the matched folders to the library's games folders. With holds,
-// which tells whether a folder still has games, the place was read to the
-// end, and folders FES added that have none left go.
-func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, holds func(placedFolder) bool) error {
+// apply adds the matched folders to the library's games folders. When the
+// place was read to the end (whole), a folder that FES added for one system
+// goes if it is now another's by name. With holds, which tells whether a
+// folder still has games, folders FES added that have none left go too.
+func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, whole bool, holds func(placedFolder) bool) error {
 	return p.service.changeLibraryRoots(ctx, func(roots []catalog.Root) ([]catalog.Root, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -489,6 +490,12 @@ func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.F
 			return roots, nil
 		}
 		roots = slices.Clone(roots)
+		if whole {
+			roots = slices.DeleteFunc(roots, func(root catalog.Root) bool {
+				folder := placedFolder{root.System, root.Path}
+				return p.state.Automatic[root.ID] == folder && p.placeOfLocked(root.Path) == place && renamed(place, matches, folder)
+			})
+		}
 		if holds != nil {
 			roots = slices.DeleteFunc(roots, func(root catalog.Root) bool {
 				folder := placedFolder{root.System, root.Path}
@@ -512,6 +519,21 @@ func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.F
 		// for good.
 		return roots, p.saveLocked()
 	})
+}
+
+// renamed reports whether folder is no longer a match in the place, but is, or
+// is in, a folder named for another system. An older FES that didn't know a
+// file type of the named system could take the folder for the system that did.
+func renamed(place string, matches systems.FolderMatches, folder placedFolder) bool {
+	other := false
+	for _, match := range matches.Systems {
+		path := filepath.Join(place, filepath.FromSlash(match.Path))
+		if match.System == folder.System && path == folder.Path {
+			return false
+		}
+		other = other || !match.Loose && match.System != folder.System && (path == folder.Path || insideFolder(path, folder.Path))
+	}
+	return other
 }
 
 // placeOfLocked is the innermost place that path is in.
@@ -667,7 +689,7 @@ func (p *gamesPlaces) setAutomatic(ctx context.Context, system protocol.System, 
 	p.mu.Unlock()
 	if err == nil && automatic {
 		for path, matches := range found {
-			err = errors.Join(err, p.apply(ctx, path, matches, nil))
+			err = errors.Join(err, p.apply(ctx, path, matches, false, nil))
 		}
 	}
 	return err
