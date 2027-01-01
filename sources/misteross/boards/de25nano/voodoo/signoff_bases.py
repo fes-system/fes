@@ -138,8 +138,8 @@ PROCESSOR_SPREAD = (
      'Registered address, width and direction select RAM, BAR or timer.'),
     # f045bd53e places the checked address, over_end, header[13]
     # muxes and add_5 together, each reaching 6050 endpoints.
-    ('retimed-access', r'(?:checked' + WORD_BIT + r'|checking)' + RETIMED,
-     'Retimed copies of the address and check strobe select and protect the memory access.'),
+    ('retimed-access', r'(?:checked' + WORD_BIT + r'|checked_size\[[01]\]|checking)' + RETIMED,
+     'Retimed copies of the address, width and check strobe select and protect the memory access.'),
     ('operand-probe', r'(?:(?:probed|expected_sp)' + WORD_BIT + REPLICA + r'|changed\[[0-7]\]' + COPY +
      r'|previewed(?:~_Duplicate)?)',
      'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.'),
@@ -195,13 +195,14 @@ PROCESSOR_SPREAD = (
      'The tag lookup identifies the matching instruction bank.'),
     ('bank-prediction', r'fetch\|(?:selected\.op\[0\]~(?:3|[0-9]xsyn(?:_\d+)?)|Mux_52~0)_' + MUX,
      'The selected opcode qualifies prediction of a direct branch, jump or call.'),
-    ('bank-literal', r'fetch\|(?:selected\.data(?:\[(?:7|8|10)\]~(?:7|18|19)|\[9\]~20)_' + MUX +
+    ('bank-literal', r'fetch\|(?:selected\.data(?:\[(?:7|8|10)\]~(?:7|18|19)|'
+     r'\[7\]~4|\[8\]~6|\[9\]~20)_' + MUX +
      r'|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~DUPLICATESCLR_dff))',
      'These literal bits come from the low twelve data bits in both compact instruction formats.'),
     ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED + r'|~RTMUX_' + PLACED + r')',
      'Retimed low literal bits and their input muxes distribute the decoded immediate.'),
-    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[24]\]' + RETIMED + r')',
-     'Retimed copies of valid and opcode bits 2 and 4 feed issue control.'),
+    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[024]\]' + RETIMED + r'|insn\.op\[3\]~RTMDUPLICATE)',
+     'Retimed copies of valid and opcode bits 0, 2, 3 and 4 feed issue control.'),
     ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
      'Base, index enable and width fields select and bound simple operand probes.'),
     ('preview', r'fetch\|(?:select\[[0-3]\]|preview\.(?:base\[[0-2]\]|repeat_string|use_base|use_index))~\d+_' + PLACED,
@@ -217,13 +218,13 @@ PROCESSOR_SPREAD = (
      'The byte strobes, offset and second line controls steer split writes and select the word.'),
     ('cache-bypass', r'cache\|(?:state\.LOOK' + COPY + r'|bypass_way\[[01]\]|(?:update~|peek~0_)' + PLACED + r')',
      'Lookup, peek and write controls qualify forwarding from the just-written way.'),
-    ('cache-forward', r'cache\|bypass' + RETIMED,
-     'The registered bypass bit forwards the just-written cache entry on a probe hit.'),
+    ('cache-forward', r'cache\|(?:bypass|previewed)' + RETIMED,
+     'The preview and bypass flags qualify a probe hit and forward the just-written cache entry.'),
     ('cache-state', r'cache\|(?:state\.IDLE~DUPLICATE|state~(?:9|10))_' + PLACED,
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
-    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_1)?DUPLICATE_Duplicate(?:_\d+)?|'
+    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_\d+)?DUPLICATE(?:_Duplicate(?:_\d+)?)?|'
      r'\[[0-2]\](?:~RTM(?:_\d+)?(?:_Duplicate(?:_\d+)?)?|~RTMUX_' + MUX +
      r'|' + REPLICA + r'|~(?:DUPLICATE_)?' + PLACED + r'))',
      'The x87 TOP bits index the physical register map.'),
@@ -263,15 +264,19 @@ PROCESSOR_SPREAD = (
      'Reservation, busy and result-valid muxes prevent overlap on a busy iterative lane.'),
     # In c84ca74d4 the i5~0 and reduce_or_13~1 pair shares all
     # 6423 endpoints at (44, 36) with the normal lane's i54~0 mux.
-    ('x87-eligibility', r'fpu\|(?:reduce_or_12~3|reduce_or_13~[12]|normal\|i[45]~[0-3]|normal\|i23~0)_' + PLACED,
+    # In 666e25c93 the narrow, reduction and i4/i5/i54 muxes have
+    # 6513 endpoints centred at (44, 36). All 751 guest rows mapped
+    # to the 8 ns clock in the TimeQuest register listing.
+    ('x87-eligibility', r'fpu\|(?:reduce_or_12~(?:[023]|5xsyn)|reduce_or_13~[12]|normal\|(?:'
+     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED,
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
     ('x87-control', r'fpu\|control\[(?:[89]|1[01])\]~(?:DUPLICATE_)?' + MUX,
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
     # The first and source muxes and i2420 have identical endpoint
     # distributions at (27, 41). Both operation bits in f0f112dd6
     # have 6601 endpoints centred at (46, 37).
-    ('x87-input', r'fpu\|(?:(?:first\[10\]~105|source\[0\]~104|reduce_or_14~[01]|reduce_or_15~1|'
-     r'normal\|i54~[01])_|i2420~)' + MUX,
+    ('x87-input', r'fpu\|(?:(?:(?:first\[10\]~105|source\[0\]~104|reduce_or_14~[01]|reduce_or_15~1|'
+     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~0_R6' + LOCATION + r')',
      'The first and indexed operands and their reductions select between the normal and full lanes.'),
     # In f045bd53e each first/source pair has the same endpoint count.
     # i2500 and i2582 have 6058 endpoints centred at (43, 37) with
@@ -279,7 +284,7 @@ PROCESSOR_SPREAD = (
     ('x87-selection', r'fpu\|(?:first\[64\]~(?:10|26|30)xsyn|source\[0\]~(?:10|203|206)|'
      r'i2500~(?:69|7[0-8])|i2582~(?:11|68|7[0-8]))_' + MUX,
      'The operand selection muxes feed the x87 arithmetic request.'),
-    ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE)?_Duplicate_\d+',
+    ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
      'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY +
      r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)',

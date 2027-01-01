@@ -530,6 +530,26 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|round_mode[2]~" + placed[1:], "fpu|i2272~1" + placed, "fpu|normal|used[0]"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # 666e25c93 retimed the same width, opcode, TOP and cache
+        # preview registers. The narrow mux belongs to the normal lane.
+        narrow = ["checked_size[1]~RTM_3", "fetch|insn.op[3]~RTMDUPLICATE",
+                  "fetch|insn.op[0]~RTM", "cache|previewed~RTM_1", "fpu|top[1]~RTM_2DUPLICATE",
+                  "fetch|selected.data[7]~4" + placed, "fetch|selected.data[8]~6" + placed,
+                  "fpu|normal|narrow~0" + placed, "fpu|normal|i4~5xsyn" + placed,
+                  "fpu|normal|i5~4xsyn_8" + placed, "fpu|reduce_or_12~5xsyn" + placed,
+                  "fpu|normal|i54~0_R6_X34_Y43_N0_I16_dff", "fpu|rounding|valid[2]~DUPLICATE"]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in narrow])[0]["groups"]}
+        self.assertEqual(sum(counts.values()), len(narrow) + 1)
+        self.assertEqual(counts["guest-x87-eligibility"], 4)
+        self.assertEqual(counts["guest-retimed-dispatch"], 2)
+        self.assertEqual(counts["guest-bank-literal"], 2)
+        for node in ("checked_size[2]~RTM", "fetch|insn.op[6]~RTM", "fpu|top[3]~RTM_2DUPLICATE",
+                     "fetch|selected.data[12]~4" + placed, "cache|previewed~RTMUX",
+                     "fpu|normal|narrow~2" + placed, "fpu|narrow~0" + placed,
+                     "fpu|normal|i5~4xsyn_8", "fpu|rounding|valid[1]~DUPLICATE"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
