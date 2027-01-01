@@ -512,12 +512,20 @@ local function read_bios(with_offers)
   library.bios({ offers = with_offers }, function(res, err)
     reading.bios = false
     bios.loaded = true
+    local before = #bios_rows()
     if err or not res then
       bios.err = said(err or "FES didn't answer.")
     else
       bios.err = nil
       bios.folders = res.folders or {}
       if with_offers then bios.offers = res.offers or {} end
+    end
+    -- Keep the focus on the same button when rows come or go above it.
+    local after = #bios_rows()
+    if bios_at > before then
+      bios_at = bios_at + after - before
+    elseif bios_at > after then
+      bios_at = math.max(1, after)
     end
     changed(); publish()
   end)

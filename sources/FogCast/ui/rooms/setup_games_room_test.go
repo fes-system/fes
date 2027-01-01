@@ -769,7 +769,8 @@ func TestBIOSPickerAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	waitText(t, r, "BIOS FILES", "Pick a folder\n", "Done\n")
+	// The focus stays on Pick a folder when the folder rows arrive above it.
+	waitText(t, r, "BIOS FILES", "Found\n", "Pick a folder\n", "Done\n")
 	press(t, r, "right")
 	if d := r.Destination(); d.LauncherAction != "games_places_done" {
 		t.Fatalf("Done = %+v", d)

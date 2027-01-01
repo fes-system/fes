@@ -24,10 +24,6 @@ func IsBIOSFolderName(name string) bool {
 	return key == "bios" || key == "bioses"
 }
 
-// IsCollectionFolderName reports whether a folder called name holds a games
-// folder for each system.
-func IsCollectionFolderName(name string) bool { return isCollectionFolder(name) }
-
 // SortBIOSFolder says whose BIOS files each folder in dir holds, by the
 // folder's name as games folders are matched. dir is a BIOS folder shared by
 // many systems (BIOS/PSX, BIOS/Neo Geo). A folder without a system's name may
