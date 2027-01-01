@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // biosHost is an FES with a Neo Geo and an N64 that keeps the BIOS files it
@@ -27,6 +28,7 @@ type biosHost struct {
 	files   []hostclient.BIOSFile
 	reading bool
 	added   []string
+	folders []hostclient.BIOSFolder
 }
 
 func (h *biosHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +43,8 @@ func (h *biosHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"firmware": []any{}})
 	case "GET /api/v1/library/bios":
 		_ = json.NewEncoder(w).Encode(hostclient.BIOSFiles{Files: h.files, Reading: h.reading})
+	case "GET /api/v1/library/bios/folders":
+		_ = json.NewEncoder(w).Encode(hostclient.BIOSFolders{Folders: append([]hostclient.BIOSFolder{}, h.folders...), Offers: []hostclient.BIOSShareOffer{}})
 	case "PUT /api/v1/library/bios":
 		name := r.URL.Query().Get("name")
 		data, _ := io.ReadAll(r.Body)
@@ -358,9 +362,9 @@ func TestSettingsFirmwareDropsRemovedCores(t *testing.T) {
 		cores *fakeLocalCores
 		want  string
 	}{
-		{"one left", &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}, "Commodore 64"},
-		{"none left", &fakeLocalCores{}, "Firmware files"},
-		{"not readable", &fakeLocalCores{listErr: errors.New("offline")}, "Commodore 64, ZX81, N64"},
+		{"one left", &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}, "BIOS folders, Commodore 64"},
+		{"none left", &fakeLocalCores{}, "BIOS folders, Firmware files"},
+		{"not readable", &fakeLocalCores{listErr: errors.New("offline")}, "BIOS folders, Commodore 64, ZX81, N64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rows(tc.cores)(); got != tc.want {
@@ -395,7 +399,10 @@ func TestSettingsFirmwarePageWithNoCores(t *testing.T) {
 			app.coreInfo = coreinfo.FromRecords(nil)
 			app.localCores = &fakeLocalCores{}
 			openFirmwareSection(t, app)
-			waitSnapshot(t, app, func(s Snapshot) bool { return len(s.Settings.Rows) == 1 && s.Settings.Rows[0].Value == none })
+			waitSnapshot(t, app, func(s Snapshot) bool {
+				rows := s.Settings.Rows
+				return len(rows) > 0 && len(rows) <= 2 && rows[len(rows)-1].Value == none
+			})
 			now := time.Now()
 			app.HandleCommand(CmdDown, now)
 			app.HandleCommand(CmdSelect, now)
@@ -409,4 +416,53 @@ func TestSettingsFirmwarePageWithNoCores(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The BIOS folders row opens the games screen as a BIOS folder picker, and
+// leaving it comes back to the Firmware page with what FES reads then.
+func TestSettingsFirmwarePicksABIOSFolder(t *testing.T) {
+	host := &biosHost{}
+	app := biosApp(t, host)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.ID == defaultHomeID })
+	row := func(want string) {
+		t.Helper()
+		waitFor(t, app, want, func(s Snapshot) bool {
+			return s.Settings.Open && s.Settings.Section == settingsSectionFirmware && len(s.Settings.Rows) > 0 &&
+				s.Settings.Rows[0].ID == settingsBIOSFoldersRow && s.Settings.Rows[0].Value == want
+		})
+	}
+	openFirmwareSection(t, app)
+	row("None found  ·  add one")
+	for _, leave := range []string{"B", "Done"} {
+		focusSettingsRow(t, app, settingsBIOSFoldersRow, time.Now())
+		app.HandleCommand(CmdSelect, time.Now())
+		waitFor(t, app, "the BIOS folder picker", func(s Snapshot) bool {
+			return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "BIOS FILES") && roomTextHas(s, "Pick a folder")
+		})
+		saveSettingsShot(t, app.Snapshot(), "firmware-bios-folders")
+		host.mu.Lock()
+		host.folders = []hostclient.BIOSFolder{{Path: kitShareMountDir + "/7d044195452cdb0f/BIOS", Chosen: true, State: "reading"}}
+		host.mu.Unlock()
+		if leave == "B" {
+			app.HandleCommand(CmdBack, time.Now())
+		} else {
+			app.mu.Lock()
+			app.runLauncherActionLocked("games_places_done")
+			app.mu.Unlock()
+		}
+		row("Reading  ·  Games on 192.168.10.5 /BIOS")
+		if s := app.Snapshot(); s.Settings.Index != 0 || s.Room.ID != defaultHomeID {
+			t.Fatalf("%s: index %d, room %q", leave, s.Settings.Index, s.Room.ID)
+		}
+		if st := app.shownSetupStatus(); st.Pick != "" {
+			t.Fatalf("%s: the games screen would still pick a BIOS folder", leave)
+		}
+	}
+	saveSettingsShot(t, app.Snapshot(), "firmware-page-folder")
 }

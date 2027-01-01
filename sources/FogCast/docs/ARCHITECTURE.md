@@ -4783,7 +4783,9 @@ account of the open share `from`, keeping one not named BIOS only when a
 `BIOS` folder is at its top. The games screen's BIOS screen
 (`example.setup-folders`, "BIOS files" on its Found screen, or alone when
 `room.setup_status().pick` is `bios`) uses them through `library.bios`,
-`choose_bios`, `forget_bios` and `use_bios_share`. Each folder in it belongs to the system it is named for,
+`choose_bios`, `forget_bios` and `use_bios_share`. Settings › Firmware › BIOS
+folders opens that screen alone, names the folder or says how many there are,
+and shows when one is being read or can't be read now. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever

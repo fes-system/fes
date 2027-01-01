@@ -156,6 +156,9 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 	if r := a.gamesPlacesReplace; r != nil {
 		st.ReplaceID, st.ReplaceSystem, st.ReplaceRoot = r.ID, r.System, r.Root
 	}
+	if a.gamesPlacesFromSettings {
+		st.Pick = a.gamesPlacesPick
+	}
 	return st
 }
 
