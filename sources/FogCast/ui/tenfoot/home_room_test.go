@@ -118,7 +118,7 @@ func TestHomeRoomOpensAsRootAndHomeClearsStack(t *testing.T) {
 }
 
 func TestHomeRoomFallbackOpensBuiltInHomeAndDiagnostic(t *testing.T) {
-	for _, id := range []string{systemRoomID, hardwareRoomID} {
+	for _, id := range []string{coreRoomID, hardwareRoomID} {
 		t.Run(id, func(t *testing.T) {
 			assertHomeRoomFallback(t, id, "internal setup", rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, id, homeRoomScript),

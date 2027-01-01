@@ -109,7 +109,7 @@ func TestCartridgePlayHintSeparatesLiveMedia(t *testing.T) {
 	t.Cleanup(server.Close)
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, systemRoomID, `function load() end; function draw() end`),
+		testRoomPack(t, coreRoomID, `function load() end; function draw() end`),
 	}), "")
 	app.mu.Lock()
 	app.session = biosCartridgeKitSession()

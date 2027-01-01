@@ -2692,15 +2692,8 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
-`example.system` with the selected core and game IDs. The shared
-`widgets.system_workbench` implementation covers every registered playable
-system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
-Atari ST, consoles, ROM-less games and utilities.
-Resume refreshes retain the selected game ID when title order changes and keep
-the prior row position, clamped to the new list, if that game disappears. A
-failed refresh clears both the shelf rows and list widget so Set up cannot open
-a stale entry.
+ZX81-family expansions and cassettes are set up in `example.hardware`, opened
+from the system view.
 
 The **system view** (`example.core`, `widgets.core_screen`) is what Home's
 SYSTEMS wall opens for every family, ColecoVision included (its cartridges
@@ -2772,25 +2765,7 @@ view has no launcher footer (`destination_panel = "none"`) and draws its own
 button legend. It keeps the standing first-use firmware request, its
 stale-query generations and its staged paint (one part rebuilt per draw), and
 stores the last model per family and the last game per model.
-`example.system` still serves the Systems list and the in-session route.
 
-The shared workbench chooses a system family, a hardware variant, a saved entry
-and a grouped title edition. `systems.families` and `systems.family_by_core`
-keep the ZX81 and Spectrum models in their respective families while retaining
-the actual core ID of each variant. **Next system** changes families;
-**Variant** cycles that family's models and is absent for single-model families.
-The family remembers its last browsed variant in navigation state. A variant
-change selects that core's own entries and package requirements without copying
-ROMs, media or expansion selections from another model or replacing live play.
-It resolves an explicitly selected entry directly if it falls outside the
-filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; on a PC
-launcher the same overlay also links to published installation/setup, and on an
-FES cores come from **Get More**. **Media for next start** reads package
-capabilities and saves the selected role with package/media compare-and-swap.
-Saved media labels name the selected role; package guidance still describes the
-model's full media support. Adding a setup confirms only the library entry;
-expansion fitting is a separate operation.
 On an FES, a core
 that lacks only firmware the host supplies skips setup: **Start** calls
 `session.launch_core`, and the kit host makes the package's library entry with
@@ -2803,24 +2778,9 @@ A zip picked for a floppy, disk or tape unit is unpacked by the launcher, which
 imports each image in it that fits the unit and saves them as the game's set of
 at most 16, the disk that starts the game first (`ui/tenfoot/disk_zip.go`). The
 picker of a running machine takes a zip with one image.
-**Expansion sockets** reads the package's declared physical topology and saved
-slot choices. Exact-package/socket archive import and fitting are separate;
-selection checks the previous card. Library metadata shows selected cards
-without inventing topology from the system label. Resume rereads both library
-entries and hardware while retaining the chosen entry/edition. Each library
-refresh ignores replies from older requests; a failed refresh clears the
-catalog and keeps its error visible while the user changes variants or systems.
-The hardware room drops an in-flight snapshot when a newer read is queued, so
-the older result cannot replace the requested machine before the follow-up read.
-Closing the room saves the current navigation selection. Unsupported core IDs
-are shown as unsupported instead of being treated as ZX81.
-The workbench draws in the retro look (`destination_panel = "none"`): a
-three-column action grid with Start first and its own legend (A Choose,
-B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
-Disabled actions are sunk rather than faded. The rooms get the whole content
-box; `roomFooterStatus` gives the system and hardware rooms
+`roomFooterStatus` gives the system view and the hardware room
 `hardwareRoomStatus` (session, health, lease and media feedback such as Tape
-armed), drawn on the right of the retro footer bar.
+armed).
 
 When a room has no footer status of its own, the right of the bar tells what
 FES does behind the menu (`ui/tenfoot/background_work.go`): four blocks that a
@@ -2843,7 +2803,7 @@ Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
 opens a supported live picker directly; for other playing setups (including
 adopted sessions and externally initiated focused session-display transitions),
-a host window resolves the active system's workbench core ID in order: first
+a host window resolves the active system's core ID in order: first
 from the captured launch identity, next from the live session's
 `CorePackage.CoreID` metadata (so controls open even when another host owns the
 package and it is absent from the kit host's local library), and finally by
@@ -6494,7 +6454,7 @@ lock overlay mutation and use bounded contexts; failed refresh retains cached
 rows with setup disabled. App/renderer snapshots copy row data and pointer hit
 routing gives the systems overlay priority over room/catalog widgets.
 
-The general system workbench reuses that overlay for installed-package setup,
+The system view reuses that overlay for installed-package setup,
 sealed ROM selection and prelaunch media; catalogue setup also exposes declared
 cassette roles. Required linked cartridge ROMs satisfy their package's startup
 media requirement. The media picker checks declared format/size limits, and
