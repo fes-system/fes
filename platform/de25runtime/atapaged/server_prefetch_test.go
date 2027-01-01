@@ -23,7 +23,7 @@ func (b *countingBase) ReadAt(p []byte, off int64) (int, error) {
 	return b.BytesBaseImage.ReadAt(p, off)
 }
 
-func TestPrefetchedSectorIsConsumedAndInvalidatedByWrite(t *testing.T) {
+func TestPrefetchedSectorIsReadOnceAndFollowsAWrite(t *testing.T) {
 	ctx := context.Background()
 	sectors := uint32(generated.FesDe25AtaPagedMinSectors)
 	base := &countingBase{BytesBaseImage: BytesBaseImage{Data: makeTestBaseImage(sectors)}}
@@ -51,8 +51,8 @@ func TestPrefetchedSectorIsConsumedAndInvalidatedByWrite(t *testing.T) {
 		t.Fatalf("first request did not use prepared data: reads=%d", base.reads)
 	}
 	read(2)
-	if base.reads != 2 {
-		t.Fatalf("prepared data must be consumed once: reads=%d", base.reads)
+	if base.reads != 1 {
+		t.Fatalf("a repeated read went to the image: reads=%d", base.reads)
 	}
 	if err := srv.PrefetchSector(ctx, 0); err != nil {
 		t.Fatal(err)
