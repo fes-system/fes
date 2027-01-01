@@ -650,14 +650,16 @@ burst. The 4,096 blocks are reused in order after the last read beat.
 Capture and guest memory take priority between bursts. A stalled or
 partly transferred burst must drain even on hold. Errors stop playback.
 
-The ring admits at most two pending swaps. It counts a swap from
-accepting the record to handing it off downstream. A full ring stops
-accepting records until a swap leaves. The same limit applies whether
-or not the queue can spill to DDR.
+The ring normally admits two pending swaps. It counts a swap from
+accepting the record until the downstream FIFO accepts it. After
+524,288 machine clocks (8.37 ms) without a handoff, the ring can accept
+a third pending swap. This gives the CPU a head start on a run of
+expensive draws. Every handoff restarts the timer. The counter
+saturates during long stalls, and a hold clears it along with the queue.
 
-The crossing FIFO and the 2,048-entry command FIFO can hold more
-work on either side. The CPU can therefore finish more than two draws
-before presentation.
+The same limit applies to local forwarding and DDR. The crossing FIFO
+and the 2,048-entry command FIFO can hold more work on either side.
+A handoff can precede presentation by several milliseconds.
 Use the normal timer to measure game pacing. The two-tick throughput
 test measures rendering capacity and can build up substantial latency.
 

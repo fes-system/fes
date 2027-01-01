@@ -217,6 +217,49 @@ void queue_test() {
         restart();
     }
 
+    // The third credit opens exactly at the deadline, remains open
+    // through a long stall and closes as the first swap leaves. The
+    // second pass also exercises an add and drop on the same edge.
+    constexpr unsigned deadline = 524288;
+    for (unsigned pass=0; pass<2; ++pass) {
+        send(swap|1);
+        send(alias|2);
+        for (unsigned i=2; i<deadline; ++i) {
+            check(!d.posted_ready, "third credit opened early");
+            tick();
+        }
+        check(d.posted_ready, "third credit did not open");
+        for (unsigned i=0; i<(pass ? 0u : (1u<<20)); ++i) {
+            tick();
+            check(d.posted_ready, "third credit expired");
+        }
+        check(d.app_valid && d.app_word==(swap|1), "held swap changed");
+        d.app_ready=pass;
+        send(swap|3);
+        check(!d.posted_ready, "swap limit or deadline reset");
+        if (!pass) {
+            tick();
+            check(!d.posted_ready, "fourth credit opened");
+            d.app_ready=1;
+            tick();
+        }
+        d.app_ready=0;
+        for (unsigned i=0; i<deadline; ++i) {
+            check(!d.posted_ready, "handoff did not restart deadline");
+            tick();
+        }
+        check(d.posted_ready, "credit did not reopen");
+        d.app_ready=1;
+        for (auto item : {alias|2,swap|3}) {
+            check(d.app_valid && d.app_word==item, "late credit changed order");
+            tick();
+        }
+        check(!d.app_valid && d.posted_ready, "late credit drain");
+        // A hold must discard the elapsed time as well as queued data.
+        for (unsigned i=0; i<deadline; ++i) tick();
+        restart();
+    }
+
     // Back up across the entire 2 MiB aperture, resume from an odd
     // column and wrap both pointers. Only the synthesised controller
     // knows which records went to memory and which stayed local.

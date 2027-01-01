@@ -33,7 +33,7 @@ module fes_ia32_ring (
 
     // Bound the number of submitted but undelivered swaps even while
     // DDR spill is enabled. Both transfer FIFOs have their own limits.
-    localparam logic [3:0] MAX_CREDITS = 4'd2;
+    localparam logic [3:0] MAX_CREDITS = 4'd3;
     function automatic logic swap(input logic [2:0] kind, input logic [13:0] addr);
         return kind == 0 && (addr[13:10] == 0 || addr[10]) && addr[9:0] == 10'h128;
     endfunction
@@ -43,12 +43,23 @@ module fes_ia32_ring (
     // offered to the bus always completes, even after the window shuts.
     logic [3:0] window;
     wire last_slot = put[5:0] + 6'd1 == get[5:0];
-    assign in_ready = run && !packed_block && pending < MAX_CREDITS && (window != 0 || !last_slot);
+    // A third credit is available only late in a delivery interval.
+    // The timer counts machine clocks from the last downstream swap.
+    // Stop at 524,288 cycles (8.37 ms) until the next handoff.
+    logic [19:0] age;
+    wire late = age[19];
+    wire credit = pending < 2 || (pending == MAX_CREDITS - 1'b1 && late);
+    assign in_ready = run && !packed_block && credit && (window != 0 || !last_slot);
     wire push = in_ready && in_valid;
     wire add_frame = push && swap(in_word[56:54],in_word[45:32]);
     wire drop_frame = out_valid && out_ready && swap(out_word[56:54],out_word[45:32]);
     wire take = !out_valid || out_ready;
     wire forward = take && !reading && empty && !packed_block && put != get;
+
+    always_ff @(posedge clk) begin
+        if (reset || !run || drop_frame) age <= 0;
+        else if (!late) age <= age + 1'b1;
+    end
 
     // Two banks allow a 128-bit burst to start at either record parity.
     // Freeze get and both banks throughout a stalled write, even on a
@@ -107,7 +118,7 @@ module fes_ia32_ring (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset && run) begin
         assert (pending <= MAX_CREDITS && (!drop_frame || pending != 0));
-        if (push) assert (pending < MAX_CREDITS);
+        if (push) assert (pending < MAX_CREDITS && (pending < 2 || late));
         if (writing || written) assert (packed_block && !full && !forward && !push);
         if (push && forward) assert (put[5:0] != at);
         if (push && last_slot) assert (window != 0);
