@@ -411,7 +411,7 @@ class ReplayFitTests(unittest.TestCase):
                      "fetch|insn.literal[7]~DUPLICATEACLR_dff",
                      "fpu|left[11]", "fpu|right[10]~_Duplicate0" + placed,
                      "fpu|operation[2]", "fpu|round_mode[2]~ENA_dff",
-                     "fpu|normal|i54~2" + placed, "fpu|top[3]~DUPLICATE" + placed,
+                     "fpu|normal|i55~2" + placed, "fpu|top[3]~DUPLICATE" + placed,
                      "fpu|top[2]~_" + placed[1:], "fpu|rounding|valid[1]~_Duplicate_8"):
             with self.subTest(leaf=leaf), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + leaf])
@@ -506,7 +506,7 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync] + ["processor|" + node] * 2)
         for node in ("gpr[1][01]~RTM", "gpr[1][32]~RTM", "gpr[3][16]~RTM_X", "fetch|selected.data[24]~20" + placed,
                      "fpu|operation[2]~DUPLICATE", "fpu|rounding|valid[1]~DUPLICATE_Duplicate_10",
-                     "fpu|right[10]~_Duplicate0RTMDUPLICATE", "fpu|normal|i54~2" + placed,
+                     "fpu|right[10]~_Duplicate0RTMDUPLICATE", "fpu|i54~2" + placed,
                      "reduce_or_11~13xsyn_R4_X66_Y36_N0_I6", "reduce_or_11~14" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
@@ -637,7 +637,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(sum(counts.values()), len(rows))
         for node in ("fetch|insn.width~_Duplicate_5", "fetch|insn.dst_mem~DUPLICATE_Duplicate_14",
                      "fetch|preview_address[1]~47xsyn" + placed, "fpu|control[12]~RTM",
-                     "fpu|normal|i54~2_R6_X31_Y43_N0_I4_dff", "fpu|req_valid~ENA_dff"):
+                     "fpu|normal|i54~2_R6_X31_Y43_N0_I4_comb", "fpu|req_valid~ENA_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         with self.assertRaises(machine_findings.BuildError):
@@ -722,6 +722,22 @@ class ReplayFitTests(unittest.TestCase):
                      "processor|fpu|right[64]~_Duplicate0RTMDUPLICATEENA_dff", "processor|cache|offset[5]~RTM"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        # Two separate TimeQuest queries of c6a75685b found these at 125 MHz.
+        cells = ["fpu|operation[1]~R6_X39_Y40_N0_I3_dff", "fpu|operation[0]~" + placed[1:],
+                 "fpu|normal|i54~2" + placed, "fpu|normal|i54~2_R4_X32_Y41_N0_I12_dff",
+                 "fpu|Mux_8~1xsyn" + placed, "fpu|Mux_8~5xsyn" + placed,
+                 "fpu|control[11]~C4_X44_Y36_N0_I2_dff", "fpu|control[10]~C4_X44_Y32_N0_I6_dff",
+                 "loaded[15]~DUPLICATE_Duplicate_168", "cache|i1703151~xsyn_C4_X69_Y27_N0_I33_dff"]
+        rows = [sync] + ["processor|" + node for node in cells]
+        counts = {g["name"]: g["rows"] for g in review(rows)[0]["groups"]}
+        for group in ("x87-issue", "x87-input", "stack-mux", "x87-control"):
+            self.assertEqual(counts["guest-" + group], 2)
+        self.assertEqual(sum(counts.values()), len(rows))
+        for node in ("fpu|operation[2]~R6_X39_Y40_N0_I3_dff", "fpu|Mux_9~5xsyn" + placed,
+                     "fpu|control[7]~C4_X44_Y32_N0_I6_dff", "loaded[32]~DUPLICATE_Duplicate_168",
+                     "cache|i1703151~xsyn_C4_X69_Y27_N0_I33_comb"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

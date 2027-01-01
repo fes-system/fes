@@ -187,7 +187,8 @@ PROCESSOR_SPREAD = (
      'The timer address comparison selects the polled load and protects the tick word from stores.'),
     ('status-select', r'read_status~DUPLICATE_' + MUX,
      'The CPU status request selects the registered result following the write-back drain.'),
-    ('return-data', r'(?:loaded' + WORD_BIT + COPY + r'|result\[0\]~16_C4' + LOCATION + r')',
+    ('return-data', r'(?:loaded' + WORD_BIT + r'(?:' + COPY + r'|' + REPLICA + r'|' + RETIMED_INPUT +
+     r')|result\[0\]~16_C4' + LOCATION + r')',
      'The load and result registers return the fetched operand and integer result.'),
     ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn(?:_\d+)?)|'
      r'reduce_nor_17~0(?:xsyn(?:_\d+)?)?|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
@@ -265,7 +266,7 @@ PROCESSOR_SPREAD = (
      'The preview and bypass flags qualify a probe hit and forward the just-written cache entry.'),
     ('cache-state', r'cache\|(?:state\.IDLE~DUPLICATE|state~(?:9|10))_' + PLACED,
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
-    ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
+    ('cache-data', r'cache\|(?:(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?|i\d+~xsyn)_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
     ('cache-comparison', r'cache\|reduce_nor_3~[78]xsyn_\d+_' + MUX,
      'Replicated inputs of the cache comparison share the address distribution.'),
@@ -298,7 +299,7 @@ PROCESSOR_SPREAD = (
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
     ('stack-index', r'fpu\|(?:i3465~5|i3431~2xsyn|i3474~3xsyn)_' + MUX,
      'These stack index muxes select the physical register named by TOP and the instruction.'),
-    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~[0-2]xsyn|Mux_2~(?:[0-57]xsyn|3)|Mux_8~[028]xsyn)_' + PLACED,
+    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[0128]~\d+xsyn(?:_\d+)?|Mux_2~3)_' + PLACED,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
     # In 61c1e18ed used, invalid and Mux_2 at (43, 34) share 7468
     # endpoints. The loaded operands and i2271 have 7469 at (43, 35).
@@ -306,8 +307,9 @@ PROCESSOR_SPREAD = (
      'The eight x87 register occupancy bits qualify the operand and stack validity checks.'),
     # The operation[1] replica in 56f1cad2a and the mode bits share
     # the centroid (45, 35). ADD through DIV use only bits 0 and 1.
-    ('x87-issue', r'fpu\|(?:operation\[[01]\](?:~DUPLICATE(?:_' + MUX +
-     r')?)?|(?:precision_mode|round_mode)\[[01]\]' + COPY + r')',
+    # c6a75685b placed operation[0] at the input mux and operation[1]
+    # at R6. The 7,242 loads of the latter centre on (44, 36).
+    ('x87-issue', r'fpu\|(?:operation|precision_mode|round_mode)\[[01]\]' + COPY,
      'The input request carries the operation, precision and rounding modes to both arithmetic lanes.'),
     # In 0d45d4e3e pending, comparing and both reduce_or_52 inputs
     # have 6324 endpoints centred at (44, 36). The slow and divide
@@ -328,13 +330,15 @@ PROCESSOR_SPREAD = (
      r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED +
      r'|normal\|i23~1_[RC]\d+' + LOCATION + r')',
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
-    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\](?:~(?:DUPLICATE_)?' + MUX + r'|' + RETIMED + r')',
+    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\](?:~(?:DUPLICATE_)?' + PLACED + r'|' + RETIMED_INPUT + r')',
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
     # The first and source muxes and i2420 have identical endpoint
     # distributions at (27, 41). Both operation bits in f0f112dd6
     # have 6601 endpoints centred at (46, 37).
-    ('x87-input', r'fpu\|(?:(?:(?:first\[10\]~105|reduce_or_1[45]~[01]|'
-     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~[01]_[RC]\d+' + LOCATION + r')',
+    # The suffix on normal|i54 numbers synthesized copies. The same
+    # input appears at R4 and at the block mux in c6a75685b.
+    ('x87-input', r'fpu\|(?:(?:(?:first\[10\]~105|reduce_or_1[45]~[01])_|i2420~)' + MUX +
+     r'|normal\|i54~' + SYNTH_COPY + r'_' + PLACED + r')',
      'The first and indexed operands and their reductions select between the normal and full lanes.'),
     # In f045bd53e each first/source pair has the same endpoint count.
     # i2500 and i2582 have 6058 endpoints centred at (43, 37) with
