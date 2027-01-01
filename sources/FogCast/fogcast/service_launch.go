@@ -485,11 +485,6 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			if !ok {
 				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
 			}
-			if gd := selected.dreamcast; gd != nil {
-				if err := stageDiskImage(ctx, machine, gd.Digest, gd.Size, gd); err != nil {
-					return protocol.Status{}, corePackageRequestFailure(err)
-				}
-			}
 			for _, image := range selected.nds {
 				if err := stageNDSImage(ctx, machine, image); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)

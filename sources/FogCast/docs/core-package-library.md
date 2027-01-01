@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs) or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), a Dreamcast disc or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -1206,8 +1206,9 @@ is needed. The supported layout uses CHGD metadata, raw Mode 1 data and
 audio, with the first high-density track at LBA 45000. A BIOS-only entry under **FPGA cores** can be created with
 `fogcast --api http://127.0.0.1:8787 --json core-entry 'Dreamcast BIOS' PACKAGE_ID`.
 Use **Stop** before switching games. The first launch transfers a private
-copy of the firmware and disc to the kit's FESDATA3 disk cache. Subsequent
-launches reuse matching contents. The combined image must fit in 2 GiB.
+copy of the firmware and disc, about 1 GB, to the kit's FESDATA3 disk cache,
+and the menu shows how far the copy is. Subsequent launches reuse it, as for
+[PlayStation discs](#playstation-discs). The combined image must fit in 2 GiB.
 
 This is a work in progress. Start with one pad on port 1 and use the D-pad,
 A, B and Start. The session is volatile. Changes to flash or game progress

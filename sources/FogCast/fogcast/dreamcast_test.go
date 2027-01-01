@@ -1,9 +1,11 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -41,6 +43,27 @@ func dreamcastFixture(t *testing.T) []byte {
 type dreamcastClient struct {
 	*cdMachineClient
 	inspect corepackage.Inspection
+	discs   map[string]protocol.DiskImageStatus
+	copies  int
+	total   func() int64
+}
+
+func (c *dreamcastClient) DiscImage(_ context.Context, source string) (protocol.DiskImageStatus, error) {
+	return c.discs[source], nil
+}
+
+func (c *dreamcastClient) StageDiscImage(ctx context.Context, source string, size int64, body io.Reader) (protocol.DiskImageStatus, error) {
+	c.copies++
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return protocol.DiskImageStatus{}, err
+	}
+	if c.total() != size {
+		return protocol.DiskImageStatus{}, errors.New("no progress during the copy")
+	}
+	sum := sha256.Sum256(data)
+	c.discs[source], err = c.StageDiskImage(ctx, hex.EncodeToString(sum[:]), size, bytes.NewReader(data))
+	return c.discs[source], err
 }
 
 func (c *dreamcastClient) LoadLibraryMachineCore(_ context.Context, _ int64, _ io.Reader, id string, b protocol.LibraryMachineBinding) (protocol.Status, error) {
@@ -70,7 +93,8 @@ func exerciseDreamcastLibrary(t *testing.T, raw []byte) {
 		if !protocol.DeclaresDreamcast(inspection.Descriptor) {
 			t.Fatal(inspection.Descriptor)
 		}
-		client := &dreamcastClient{&cdMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}, inspection}
+		client := &dreamcastClient{cdMachineClient: &cdMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}, inspect: inspection,
+			discs: map[string]protocol.DiskImageStatus{}, total: func() int64 { return s.DiscProgress().TotalBytes }}
 		s.targetClients[s.selectedTarget] = client
 		folder := t.TempDir()
 		write := func(name string, b []byte) string {
@@ -109,11 +133,17 @@ func exerciseDreamcastLibrary(t *testing.T, raw []byte) {
 			t.Fatalf("started without BIOS %v", err)
 		}
 		s.dreamcastBIOS = write("bios", make([]byte, dreamcast.BIOSSize))
+		if disc {
+			// The menu has the disc copied first; the core is not touched.
+			if err := s.PrepareDisc(ctx, gameID); err != nil || client.copies != 1 || client.loads != 0 {
+				t.Fatalf("prepare: %d copies, %d loads, %v", client.copies, client.loads, err)
+			}
+		}
 		resp, err := s.Launch(ctx, gameID, nil)
 		if err != nil {
 			t.Fatalf("disc=%v launch %v", disc, err)
 		}
-		if client.loads != 1 || client.binding.GameID != gameID || !client.binding.Valid() || !protocol.CpuHdmiCapable(resp.Status.CorePackage) {
+		if client.copies != 1 || client.loads != 1 || client.binding.GameID != gameID || !client.binding.Valid() || !protocol.CpuHdmiCapable(resp.Status.CorePackage) {
 			t.Fatalf("binding %+v, response %+v", client.binding, resp)
 		}
 		image := client.staged[client.binding.DreamcastImage]

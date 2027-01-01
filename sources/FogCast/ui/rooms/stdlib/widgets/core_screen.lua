@@ -519,10 +519,14 @@ lst.slot_word = function(slot)
   if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
+-- The plain word for the medium the catalog row names: "disc" for a "GD-ROM".
+lst.row_noun = function()
+  local media = string.lower(spec().media or "")
+  return media:match("^[cg]d%-rom") and "disc" or media:match("^%a+") or "media"
+end
 lst.slot_noun = function(slot)
   local w = lst.slot_word(slot)
-  if w ~= "" then return string.lower(w) end
-  return string.lower((spec().media or ""):match("^%a+") or "media")
+  return w ~= "" and string.lower(w) or lst.row_noun()
 end
 -- media_kind is the kind of medium the system's catalog row names ("Cassette"
 -- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
@@ -982,14 +986,18 @@ local function drive_role(game)
   return role
 end
 local function media_noun(game)
-  return string.lower(media_word(game or {}) ~= "" and media_word(game) or ((spec().media or ""):match("^%a+") or "media"))
+  local word = media_word(game or {})
+  return word ~= "" and string.lower(word) or lst.row_noun()
 end
 -- A running machine's drive takes another disk whatever started it. Choosing
 -- one for the next start needs a library entry to keep it in, which a game
--- from a folder does not have: its file is the disk.
+-- from a folder does not have: its file is the disk. Nor does a console that
+-- starts bare (the Dreamcast): its discs start from the list.
 local function can_change_media(game)
   if not game then return false end
   if this_machine() then return live.removable_available end
+  local k = (game.package_id or "") ~= "" and lst.kit_cores and lst.kit_cores[selected_core]
+  if k and k.cartridge and k.needs == "none" and spec().core_class == "console" then return false end
   return (game.package_id or "") ~= "" and play_state() == "idle" and not hardware_unavailable
 end
 

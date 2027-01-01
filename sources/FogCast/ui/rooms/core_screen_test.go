@@ -1381,6 +1381,19 @@ func TestCoreScreenListsAndStartsDreamcastDiscs(t *testing.T) {
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != disc.ID {
 		t.Fatalf("Start on a disc = %+v", acts)
 	}
+
+	// The entry that starts the console without a disc has no drive to fill:
+	// discs start from the list.
+	bare := hostclient.Game{ID: "fpga-dc", Title: "Dreamcast BIOS", System: "fpga", CoreID: dc.CoreID, PackageID: dc.PackageID, RootOnline: true, State: "available", Launchable: true}
+	r = loadCoreScreen(t, &fakeServices{games: []hostclient.Game{bare}}, bare.ID, dc.CoreID, options)
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, bare.Title) })
+	for _, key := range []string{"right", "up", "up", "up"} {
+		r.Input(key)
+		f = stepUntil(t, r, coreScreenSettled)
+		if strings.Contains(frameText(f), "Choose a") {
+			t.Fatalf("the Dreamcast offers to fill its drive:\n%s", frameText(f))
+		}
+	}
 }
 
 // A PC 386 with nothing set up yet names its drive for the hard disk its
