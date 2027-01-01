@@ -2679,9 +2679,10 @@ when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
 title. A tile for one model (`destination.set{model = true}`, seen by the view as
-`room.initial_model`) opens on that model, whichever was browsed last. Opened on a title, it reads the title's detail for its model and
-looks for it through its letter's windows, from the letter's first, until it
-is found or the letter ends. Each edition of
+`room.initial_model`) opens on that model, whichever was browsed last. To open
+on a game (a title asked for, the one last chosen, or the result under the
+cursor when a search is cleared) it reads the window that holds it with
+`around`, so its place in the list does not matter. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
 running game. Confirm on the drive row uses `hardware.open_media` for next
@@ -7777,8 +7778,10 @@ ui/rooms (library.window)
 
 Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
-`ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
-changing the `tamago` build boundary.
+`ui/rooms`). `around=<game id>` answers with the `limit`-sized page that holds
+that game, or the page asked for when the list does not have it. The offsets
+allow jump-bar and shelf navigation beyond 2,000 rows without changing the
+`tamago` build boundary.
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same

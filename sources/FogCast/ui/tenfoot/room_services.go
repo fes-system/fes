@@ -86,6 +86,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Query:         query,
 		Offset:        q.Offset,
 		Letter:        q.Letter,
+		Around:        q.Around,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       !q.Editions,

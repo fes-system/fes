@@ -554,9 +554,11 @@ type GamePage struct {
 
 // GameWindowQuery requests one random-access slice from GET /api/v1/games/window.
 type GameWindowQuery struct {
-	Query         GameListQuery
-	Offset        int
-	Letter        string
+	Query  GameListQuery
+	Offset int
+	Letter string
+	// Around asks for the page that holds this game ID, when it is listed.
+	Around        string
 	FavoritesOnly bool
 	PlayedOnly    bool
 	Grouped       bool

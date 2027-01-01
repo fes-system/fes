@@ -165,6 +165,7 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Query:  query,
 		Offset: offset,
 		Letter: strings.TrimSpace(values.Get("letter")),
+		Around: strings.TrimSpace(values.Get("around")),
 	}
 	var page catalog.WindowPage
 	if windower, ok := service.(libraryWindowService); ok {
@@ -278,6 +279,11 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 	limit := wq.Limit
 	if limit <= 0 {
 		limit = catalog.DefaultWindowLimit
+	}
+	if wq.Around != "" {
+		if i := slices.IndexFunc(page.Games, func(g catalog.Game) bool { return g.ID == wq.Around }); i >= 0 {
+			offset = catalog.PageAround(i, limit)
+		}
 	}
 	total := len(page.Games)
 	if offset >= total {

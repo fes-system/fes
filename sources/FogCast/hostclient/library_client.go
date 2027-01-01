@@ -119,6 +119,9 @@ func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameW
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
 		values.Set("letter", letter)
 	}
+	if wq.Around != "" {
+		values.Set("around", wq.Around)
+	}
 	if wq.FavoritesOnly {
 		values.Set("favorites_only", "1")
 	}
