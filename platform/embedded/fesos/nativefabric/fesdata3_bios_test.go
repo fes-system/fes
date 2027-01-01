@@ -22,6 +22,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -190,6 +191,87 @@ func TestFESData3BIOSBackendHardwareAndLocalCores(t *testing.T) {
 	}
 	if len(lcDoc.Cores) != 1 || lcDoc.Cores[0].FirmwareSize != 192<<10 {
 		t.Fatalf("local-cores = %+v", lcDoc.Cores)
+	}
+}
+
+func TestFESData3MissingBIOS(t *testing.T) {
+	ctx := context.Background()
+	check := func(t *testing.T, fsys fstest.MapFS, core string, wantMissing bool) {
+		t.Helper()
+		_, missing := ScanFESData3BIOSSizesAndMissing(ctx, fsys)
+		if slices.Contains(missing, core) != wantMissing {
+			t.Fatalf("missing = %v, want %s missing=%v", missing, core, wantMissing)
+		}
+	}
+
+	// Empty volume: required systems are missing, PC Engine CD is exempt.
+	empty := fstest.MapFS{}
+	check(t, empty, protocol.MisterPsxCore, true)
+	check(t, empty, "mister.neogeo", true)
+	check(t, empty, protocol.MisterN64Core, true)
+	check(t, empty, protocol.MisterMegaCDCore, true)
+	check(t, empty, protocol.DreamcastCore, true)
+	check(t, empty, protocol.NDSCore, true)
+	check(t, empty, "mister.pce", false)
+	check(t, empty, protocol.MisterFesPCECore, false)
+
+	// Wrong-size PSX file is still missing; 512 KiB satisfies it.
+	fsys := fstest.MapFS{
+		"games/psx/BIOS/notes.bin": {Data: make([]byte, 100)},
+	}
+	check(t, fsys, protocol.MisterPsxCore, true)
+	fsys["games/psx/BIOS/scph1001.bin"] = &fstest.MapFile{Data: make([]byte, 512<<10)}
+	check(t, fsys, protocol.MisterPsxCore, false)
+
+	// Neo Geo files share sizes; all three required names must be present in one folder.
+	fsys["games/neogeo/BIOS/sp-s2.sp1"] = &fstest.MapFile{Data: make([]byte, 128<<10)}
+	fsys["games/neogeo/BIOS/000-lo.lo"] = &fstest.MapFile{Data: make([]byte, 128<<10)}
+	check(t, fsys, "mister.neogeo", true)
+	fsys["BIOS/neogeo/sfix.sfix"] = &fstest.MapFile{Data: make([]byte, 128<<10)}
+	check(t, fsys, "mister.neogeo", true)
+	delete(fsys, "BIOS/neogeo/sfix.sfix")
+	fsys["games/neogeo/BIOS/sfix.sfix"] = &fstest.MapFile{Data: make([]byte, 128<<10)}
+	check(t, fsys, "mister.neogeo", false)
+
+	// Case-insensitive match works for named parts.
+	neoCase := fstest.MapFS{
+		"BIOS/neogeo/SP-S2.SP1": {Data: make([]byte, 128<<10)},
+		"BIOS/neogeo/000-lo.lo": {Data: make([]byte, 64<<10)},
+		"BIOS/neogeo/sfix.sfx":  {Data: make([]byte, 128<<10)},
+	}
+	check(t, neoCase, "mister.neogeo", false)
+
+	// Mega CD is exempt when a 32X games folder exists on the volume.
+	check(t, fsys, protocol.MisterMegaCDCore, true)
+	fsys["games/32x/sonic.32x"] = &fstest.MapFile{Data: []byte("32x")}
+	check(t, fsys, protocol.MisterMegaCDCore, false)
+
+	// handleHardware serves missing_bios and also honors librarySettings 32X roots.
+	b := &ProgramBackend{
+		librarySettings: defaultProgramLibrarySettings(),
+		wire:            map[string]any{"state": "idle"},
+	}
+	b.SetMissingBIOS([]string{protocol.MisterPsxCore, protocol.MisterMegaCDCore})
+	readMissing := func() []string {
+		t.Helper()
+		resp, err := b.handleHardware(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/library/hardware", nil))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("hardware = (%v, %v)", resp, err)
+		}
+		var doc struct {
+			MissingBIOS []string `json:"missing_bios"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.MissingBIOS
+	}
+	if got := readMissing(); !slices.Equal(got, []string{protocol.MisterPsxCore, protocol.MisterMegaCDCore}) {
+		t.Fatalf("missing_bios = %v, want [psx megacd]", got)
+	}
+	b.librarySettings.Libraries = []hostclient.LibraryRoot{{System: string(protocol.Sega32XPlatform), Root: "/games/32x"}}
+	if got := readMissing(); !slices.Equal(got, []string{protocol.MisterPsxCore}) {
+		t.Fatalf("missing_bios with 32x root = %v, want [psx]", got)
 	}
 }
 
