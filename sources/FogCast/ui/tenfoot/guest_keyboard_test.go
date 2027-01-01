@@ -202,7 +202,7 @@ func TestGuestKeyboardDrawerLeavesGameVisible(t *testing.T) {
 		}
 		t.Cleanup(dev.Close)
 		snap := Snapshot{Screen: Screen{Width: 1280, Height: 720}, GuestKeyboard: newGuestKeyboard(machine)}
-		snap.Session.MediaSelector, snap.Session.ControlsOpen = true, true
+		snap.Session.OverPlay, snap.Session.ControlsOpen = true, true
 		drawFrame(dev, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 		im := dev.Framebuffer()
 		if rgba(im, 640, 240) != [4]byte{} {

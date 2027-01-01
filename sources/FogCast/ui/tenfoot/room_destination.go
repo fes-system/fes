@@ -292,12 +292,6 @@ func (a *App) handleRoomLocked(cmd Command) {
 		return
 	}
 	if cmd == CmdSearch || cmd == CmdDetails {
-		// In the running machine's room, Y is the session's media shortcut,
-		// as it is over the game. Hardware cards have no details (#766).
-		if a.roomDuringPlay && a.sessionLiveMediaOfferedLocked() {
-			a.openTapePickerLocked()
-			return
-		}
 		// A selection the launcher can't act on (a menu, a game with several
 		// versions) has no details of its own here; Y is the room's.
 		if d := a.roomDestinationLocked(); d.Confirm() == rooms.ConfirmNone && a.room.Input("details") {

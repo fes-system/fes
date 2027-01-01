@@ -89,7 +89,7 @@ func (a *App) nextSessionDiskLocked(down bool) bool {
 	}
 	a.setDiskNoticeLocked("Changing the disk…")
 	go func() {
-		disk, found := nextSetDisk(ctx, client, prior)
+		disk, _, found := nextSetDisk(ctx, client, prior)
 		var result hostclient.SessionResult
 		var err error
 		if found {
@@ -123,16 +123,17 @@ func (a *App) nextSessionDiskLocked(down bool) bool {
 
 // nextSetDisk finds the disk that follows the one in the first drive with a
 // disk set. found is false when no drive has one, when the disk in the drive is
-// not part of its title's set, and when the set can't be read.
-func nextSetDisk(parent context.Context, client *Client, session hostclient.SessionResult) (TapePickerRow, bool) {
+// not part of its title's set, and when the set can't be read. inDrive is the
+// place of the one in the drive, such as "Disk 1 of 2".
+func nextSetDisk(parent context.Context, client *Client, session hostclient.SessionResult) (next TapePickerRow, inDrive string, found bool) {
 	if session.GameID == "" {
-		return TapePickerRow{}, false
+		return TapePickerRow{}, "", false
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	entry, err := client.CoreEntry(ctx, session.GameID)
 	if err != nil {
-		return TapePickerRow{}, false
+		return TapePickerRow{}, "", false
 	}
 	units := []uint8{0}
 	if live := hostclient.LiveMediaUnits(session.CorePackage); len(live) > 0 {
@@ -143,10 +144,15 @@ func nextSetDisk(parent context.Context, client *Client, session hostclient.Sess
 	}
 	for _, unit := range units {
 		if rows, next := sessionSetDiskRows(entry, session, unit); next >= 0 {
-			return rows[next], true
+			for _, row := range rows {
+				if strings.HasSuffix(row.Name, setDiskInDrive) {
+					inDrive, _, _ = strings.Cut(row.Name, " · ")
+				}
+			}
+			return rows[next], inDrive, true
 		}
 	}
-	return TapePickerRow{}, false
+	return TapePickerRow{}, "", false
 }
 
 // sessionSetDiskRows is setDiskRows for the disk the session has in unit.
@@ -429,6 +435,9 @@ func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMedia
 	})
 }
 
+// setDiskInDrive ends the row of the disk that is in the drive now.
+const setDiskInDrive = " · In the drive"
+
 // setDiskRows lists a game's disk set on unit for the running machine's media
 // picker: "Disk 2 of 3 · NAME", the one in the drive marked. inDriveID is the
 // disk the kit reports in a drive that keeps changes, and decides when it is
@@ -461,7 +470,7 @@ func setDiskRows(entry hostclient.CoreEntry, unit uint8, inDriveID, inDrive stri
 		}
 		label := fmt.Sprintf("%s %d of %d · %s", word, i+1, len(disks), d.MediaName)
 		if i == current {
-			label += " · In the drive"
+			label += setDiskInDrive
 		}
 		if current >= 0 && i == (current+1)%len(disks) {
 			next = len(rows)

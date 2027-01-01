@@ -391,8 +391,9 @@ destination panel, which were removed. Captures are in the
 - **Not yet.** Menu sounds need an audio path in the MENU core
   ([#211](https://github.com/fes-system/fes/issues/211)).
 - **Gameplay exit.** Holding Select+Start on one pad for one second stops
-  the active kit session. F12 and Guide can open playing controls when
-  available; in supported roomless sessions they stop instead.
+  the active kit session. F12 and Guide open the play menu, the same
+  short list on every core; in a session it cannot be shown over they stop
+  instead.
 
 ## Library and Details: second-slice decisions
 

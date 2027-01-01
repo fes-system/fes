@@ -142,6 +142,7 @@ func (a *App) Snapshot() Snapshot {
 		FirmwarePicker:      a.firmwarePickerSnapshotLocked(),
 		FirmwareCard:        a.firmwareCardSnapshotLocked(),
 		TapePicker:          a.tapePickerSnapshotLocked(),
+		PlayMenu:            a.playMenuSnapshotLocked(session),
 		ReducedMotion:       a.reducedMotion,
 		MenuSounds:          a.menuSounds,
 		sessionObservation:  a.sessionObservation,

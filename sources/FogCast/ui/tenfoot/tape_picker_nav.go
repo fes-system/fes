@@ -24,7 +24,7 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 		}
 		return
 	}
-	if cmd == CmdSortCycle && a.mediaControlsDirect && a.guestKeyboardMachineLocked() != "" {
+	if cmd == CmdSortCycle && a.roomDuringPlay && a.guestKeyboardMachineLocked() != "" {
 		a.openGuestKeyboardLocked()
 		return
 	}
@@ -32,7 +32,7 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 	if n == 0 {
 		if cmd == CmdBack {
 			if a.tapePickerAtSlots {
-				a.dismissMediaControlsLocked()
+				a.closeTapePickerLocked()
 				return
 			}
 			if a.tapePickerAtRoots {
@@ -40,7 +40,7 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 					a.showTapePickerSlotsLocked()
 					return
 				}
-				a.dismissMediaControlsLocked()
+				a.closeTapePickerLocked()
 				return
 			}
 			a.showTapePickerRootsLocked(a.tapePickerPromptLocked())
@@ -69,7 +69,7 @@ func (a *App) handleTapePickerLocked(cmd Command) {
 
 func (a *App) tapePickerBackLocked() {
 	if a.tapePickerAtSlots {
-		a.dismissMediaControlsLocked()
+		a.closeTapePickerLocked()
 		return
 	}
 	if a.tapePickerAtRoots {
@@ -77,7 +77,7 @@ func (a *App) tapePickerBackLocked() {
 			a.showTapePickerSlotsLocked()
 			return
 		}
-		a.dismissMediaControlsLocked()
+		a.closeTapePickerLocked()
 		return
 	}
 	path := a.tapePickerPath

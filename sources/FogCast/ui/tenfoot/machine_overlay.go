@@ -191,7 +191,7 @@ func (a *App) directSystemLocked() protocol.System {
 
 func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	s := SurroundSnapshot{Active: a.surroundShownLocked()}
-	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
+	if !s.Active && !(a.roomDuringPlay && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
 	if s.Active && time.Now().Before(a.diskNoticeUntil) {
@@ -225,7 +225,7 @@ func (a *App) SetGuestKeyTap(tap func(context.Context, string, uint64, uint8, ui
 func (a *App) PadMenuAvailable() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return !a.sessionKeypadLocked() && a.playingHardwareRoomAvailableLocked()
+	return !a.sessionKeypadLocked() && a.playMenuAvailableLocked()
 }
 
 // GuestKeyboardAvailable reports a running machine with a playable keyboard.
@@ -274,10 +274,6 @@ func (a *App) openGuestKeyboardLocked() {
 	if p := a.overlayCoreLocked().Presentation; p != nil {
 		a.guestKeyboard.Model = strings.TrimSpace(p.Model)
 	}
-	if !a.tapePickerOpen && a.roomsIndex != nil && a.session.CorePackage.CoreID != "" {
-		room, ok := a.roomsIndex.Find(systemRoomID)
-		a.guestKeyboard.Setup = ok && room.Valid()
-	}
 	a.repeat.Clear()
 	a.hold.Clear()
 }
@@ -302,16 +298,10 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 		if a.guestKeyboard.Busy {
 			return
 		}
-		if a.tapePickerOpen {
+		if live := a.sessionLiveMediaOfferedLocked(); a.tapePickerOpen || live {
 			a.closeGuestKeyboardLocked()
-		} else if a.guestKeyboard.Setup && a.session.CorePackage != nil {
-			// A local machine without a live media picker keeps its existing setup room.
-			a.rememberPlayingSetupLocked(a.session.CorePackage.CoreID)
-			a.mediaControlsDirect = false
-			a.closeGuestKeyboardLocked()
-			if !a.openPlayingSetupLocked() {
-				a.mediaControlsDirect = true
-				a.openGuestKeyboardLocked()
+			if !a.tapePickerOpen {
+				a.openTapePickerLocked()
 			}
 		}
 		return

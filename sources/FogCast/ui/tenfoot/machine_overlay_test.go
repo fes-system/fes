@@ -10,7 +10,6 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func machineDisplaySession() hostclient.SessionResult {
@@ -45,6 +44,7 @@ func TestMachineMediaKeyboardAndPlayShareFocus(t *testing.T) {
 		return s.Surround.Active && s.Surround.Machine == "c64" && s.Surround.Medium == "d64"
 	})
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	waitFor(t, app, "drive panel", func(s Snapshot) bool {
 		return machineMediaPanel(s) && s.TapePicker.KeyboardHint != "" && !s.TapePicker.Busy
 	})
@@ -94,6 +94,7 @@ func TestMachineKeyboardReferenceAndPointer(t *testing.T) {
 	}}})
 	waitFor(t, app, "surround", func(s Snapshot) bool { return s.Surround.Active })
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	waitFor(t, app, "picker", func(s Snapshot) bool { return s.TapePicker.Open && !s.TapePicker.Busy })
 	s := app.Snapshot()
 	if s.TapePicker.Device != "Commodore 64C · Drive 8" {
@@ -129,15 +130,15 @@ func TestMachineKeyboardWithoutLiveMedia(t *testing.T) {
 	prior.CorePackage.MediaUnits = nil
 	prior.MediaName = ""
 	_, app, _ := newSurroundKit(t, prior)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, overlayRoomScript)}), "")
 	app.SetGuestKeyTap(func(context.Context, string, uint64, uint8, uint8) error { t.Error("unexpected tap"); return nil })
 	waitFor(t, app, "family surround", func(s Snapshot) bool { return s.Surround.Active && s.Surround.Machine == "spectrum" })
 	app.SetSurround(false)
 	waitFor(t, app, "closed plane", func(s Snapshot) bool { return !s.Surround.Active })
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuKeyboard)
 	waitFor(t, app, "keyboard", func(s Snapshot) bool { return s.GuestKeyboard.Machine == "spectrum" })
 	s := app.Snapshot()
-	if !s.Session.MediaSelector || !s.Session.ControlsOpen || s.TapePicker.Open || s.Surround.Machine != "" || s.Session.LoadTape {
+	if !s.Session.OverPlay || !s.Session.ControlsOpen || s.TapePicker.Open || s.Surround.Machine != "" || s.Session.LoadTape {
 		t.Fatal("keyboard needs focus without offering media or overriding TV surround")
 	}
 	app.mu.Lock()
@@ -150,8 +151,6 @@ func TestMachineKeyboardWithoutLiveMedia(t *testing.T) {
 	app.mu.Lock()
 	app.sessionDisplayBinding = app.session
 	app.mu.Unlock()
-	app.HandleCommand(CmdSortCycle, time.Now())
-	waitFor(t, app, "setup", func(s Snapshot) bool { return s.Room.Open && s.GuestKeyboard.Machine == "" })
 	app.HandleCommand(CmdBack, time.Now())
 	waitFor(t, app, "closed controls", func(s Snapshot) bool { return !s.Session.ControlsOpen })
 }
@@ -204,7 +203,7 @@ func TestMachineArtUsesSlotsAndReadOnlyMounts(t *testing.T) {
 	defer a.mu.Unlock()
 	a.session = s
 	a.sessionDisplay = protocol.SessionDisplayFocused
-	a.roomDuringPlay, a.mediaControlsDirect = true, true
+	a.roomDuringPlay = true
 	a.openTapePickerLocked()
 	if got := a.tapePickerSnapshotLocked().Medium; got != "tape" {
 		t.Fatalf("initial slot %q", got)

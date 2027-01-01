@@ -138,8 +138,6 @@ func (k GuestKeyboard) hints(snap Snapshot) string {
 	}
 	if snap.Session.LoadTape {
 		hints += "  " + switchKey + " Media"
-	} else if k.Setup {
-		hints += "  " + switchKey + " Controls"
 	}
 	return snap.padHint(hints)
 }

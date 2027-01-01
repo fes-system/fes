@@ -1027,16 +1027,15 @@ func pollNative(t *testing.T, events ...[]byte) (*nativeInputs, func(*App)) {
 	}
 }
 
-func TestSessionGuideKeepsRoomAndCartridgeActionsDistinct(t *testing.T) {
+func TestSessionGuideIsThePlayMenu(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		session SessionSnapshot
 		want    Command
 	}{
-		{name: "cartridge play opens cartridge picker", session: SessionSnapshot{CartridgeSwap: true, HardwareRoom: true}, want: CmdSearch},
-		{name: "open room keeps its room picker", session: SessionSnapshot{CartridgeSwap: true, HardwareRoom: true, ControlsOpen: true}, want: CmdHome},
-		{name: "other media room opens normally", session: SessionSnapshot{HardwareRoom: true}, want: CmdHome},
-		{name: "no room leaves Guide alone", session: SessionSnapshot{CartridgeSwap: true}, want: CmdNone},
+		{name: "opens the menu over play", session: SessionSnapshot{PlayMenu: true}, want: CmdHome},
+		{name: "closes the open menu", session: SessionSnapshot{PlayMenu: true, ControlsOpen: true}, want: CmdHome},
+		{name: "no menu leaves Guide alone", session: SessionSnapshot{}, want: CmdNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sessionGuideCommand(tc.session); got != tc.want {
@@ -1063,7 +1062,7 @@ func TestNativeGuideStopsRoomlessHostSession(t *testing.T) {
 			a.session = prior
 			a.syncGPUParkLocked()
 			a.mu.Unlock()
-			if snap := a.Snapshot(); snap.Session.HardwareRoom {
+			if snap := a.Snapshot(); snap.Session.PlayMenu {
 				t.Fatalf("roomless session has a playing room: %+v", snap.Session)
 			}
 			inputs, poll := pollNative(t, nativeTestEvent(1, tc.code, 1), nativeTestEvent(1, tc.code, 2), nativeTestEvent(1, tc.code, 0))
