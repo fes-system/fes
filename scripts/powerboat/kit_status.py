@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -590,6 +591,32 @@ def not_taking_jobs() -> dict | str:
         return f"unknown ({type(e).__name__})"
 
 
+def join_refusals(known: list[dict]) -> list[dict] | str:
+    """Kits the last join pass (kit_join.py) turned away, and why; kits that already have a card are left out."""
+    unit = "lander-kitjoin.service"
+    try:
+        run = subprocess.run(["systemctl", "--user", "show", unit, "-p", "InvocationID", "--value"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        if not run:
+            return []
+        r = subprocess.run(["journalctl", "--user", "-o", "cat", "--no-pager", f"_SYSTEMD_INVOCATION_ID={run}"],
+                           capture_output=True, text=True, timeout=10)
+    except Exception as e:
+        return f"unknown ({type(e).__name__})"
+    hosts = set()
+    for k in known:
+        try:
+            hosts.add(socket.gethostbyname(k["host"]))
+        except OSError:
+            pass
+    out = []
+    for line in r.stdout.splitlines():
+        m = re.fullmatch(r"kit_join: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) at (\S+) left as it is: (.+)", line)
+        if m and m.group(2) not in hosts and m.group(3) not in ("it is not a DE25 kit running Linux", "developer mode is off"):
+            out.append({"target": m.group(1), "host": m.group(2), "reason": m.group(3)})
+    return out
+
+
 def mark_not_taking(kits: list[dict], pool: dict | str) -> None:
     for k in kits:
         if k.get("state") == "FREE" and isinstance(pool, dict) and k["kit"]["key"] in pool:
@@ -626,7 +653,7 @@ def collect(args) -> dict:
                          "locks": [], "reach": reach.get(k["key"])})
     if not args.no_ssh:
         mark_not_taking(kits, not_taking_jobs())
-    return {"generated": now_local(), "kits": kits, "shadow": locks_for(SHADOW_LOCKS, held),
+    return {"generated": now_local(), "kits": kits, "refused": join_refusals(KITS), "shadow": locks_for(SHADOW_LOCKS, held),
             "pool": pool_queue(), "hilq": hilq_queue(), "quartus": _quartus_safe(),
             "verilator": _vfut.result()}
 
@@ -2348,7 +2375,11 @@ def render_html(d: dict, refresh: int) -> str:
             H.append(f"<dt>Not taking jobs</dt><dd class='bad'>{e(k['not_taking'])}</dd>")
         if "holder" in k:
             pr = f" <code>{e(k['pr'])}</code>" if k.get("pr") else ""
-            H.append(f"<dt>Holder</dt><dd>{e(k['holder'])}{pr}</dd>")
+            if st in ("HELD", "HOLD"):
+                H.append(f"<dt>Held in the pool</dt><dd class='bad'>by {e(k['holder'])}: {e(k['last_bad']['reason'])}"
+                         "<br>The hold button on the kit does not end this one.</dd>")
+            else:
+                H.append(f"<dt>Holder</dt><dd>{e(k['holder'])}{pr}</dd>")
             H.append(f"<dt>Since</dt><dd>{e(fmt_time(k.get('since'), k.get('since_approx', False)))} EET · {e(fmt_dur(k.get('since_dur')))}</dd>")
         lf = k.get("last_finished")
         if lf:
@@ -2370,6 +2401,14 @@ def render_html(d: dict, refresh: int) -> str:
                 H.append(f"<tr><td class='t'>{e(fmt_time(ev.time, ev.approx))}</td><td><b>{e((ev.state or '?').replace('_', ' '))}</b> {e(short(strip_lead_time(ev.line), 220))}</td></tr>")
             H.append("</table></details>")
         H.append("</div>")
+    if d["refused"]:
+        H.append("<section class='extra'><h2>Kits that want to join the pool</h2>")
+        if isinstance(d["refused"], str):
+            H.append(e(d["refused"]))
+        else:
+            H.append("<ul>" + "".join(f"<li class='bad'>{e(r['host'])} (ID {e(r['target'][:8])}) wants to join; refused because "
+                                      f"{e(r['reason'])}</li>" for r in d["refused"]) + "</ul>")
+        H.append("</section>")
     H.append("<section class='extra'><h2>ShadowCast / HDMI lock</h2><div>" + e(lock_text(d["shadow"])) + "</div></section>")
     pq = d["pool"]
     H.append("<section class='extra'><h2>DE25 pool queue tickets</h2>")

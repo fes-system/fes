@@ -52,6 +52,29 @@ hand and set `DE25_HDMI_SWITCH`. The capture node is
 The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
 1080p60, ALSA card `S3`).
 
+## The kit board
+
+The page at `http://192.168.10.202:8099/` is drawn by
+[`scripts/powerboat/kit_status.py`](../../scripts/powerboat/kit_status.py). It
+only reads: it takes no lock and writes to no ledger and no kit.
+
+- **A held kit** shows who holds it in the pool and why. Only `kit_hold.py release`
+  ends that hold. The hold button on the kit is a separate one.
+- **Kits that want to join the pool** lists each kit that the last `kit_join.py`
+  pass refused, with its address and the reason. It is absent when there is none.
+
+On Powerboat the script is installed as `~/bin/kit-status`, which also prints the
+same state in a terminal. Three user units from
+[`scripts/powerboat/systemd`](../../scripts/powerboat/systemd) go to
+`~/.config/systemd/user/`: `kit-status-html.timer` starts
+`kit-status-html.service` every minute, and `kit-status-web.service` serves the
+page. Change the script here first, then install the merged file: keep a dated copy
+of the old one, write the new one beside it and rename it into place.
+
+The kits' SSH password is not in the script. It reads the file
+`~/.config/fes/kit-login` (one line, mode 0600). Create that file before the first
+install; without it every kit shows as unreachable unless its SSH key works.
+
 ## Let the queue pick the kit
 
 Decided by Deano, 24 Dec 2026. Do not name a kit unless the test really needs
