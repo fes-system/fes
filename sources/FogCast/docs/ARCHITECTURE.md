@@ -590,10 +590,11 @@ directly in pure Go (`zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdfl`,
 plus `SELF` and uncompressed hunks) from `CHT2`/`CHTR` track metadata with no
 external `chdman`/`prlimit` subprocess and no temporary extracted BIN file.
 CUE sheets use the CUE track parser. Both paths combine the track table with
-the configured Japanese System Card, and hash the streamed disc envelope. The host sends this
-stream with the game ID and media digest after the package is active.
-The DE10 target checks the active profile and uses mounted FESDATA3 storage
-for images above the ordinary stream limit. The runtime verifies the digest
+the configured Japanese System Card into one stream. The host copies it to the
+kit once, before the core loads, as it does a
+[PlayStation disc](core-package-library.md#playstation-discs), and the launch
+names that copy by the game ID and media digest. The DE10 target checks the
+active profile. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 
 On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
@@ -619,9 +620,9 @@ disc as a writable save. The DE25 drive is read-only.
 
 See the [library and System Card setup](core-package-library.md#pc-engine-cd).
 
-The `segacd` library shares disc preparation and streaming. It resolves
-the installed `mister.megacd` package and combines its disc with the
-configured `firmware.mega_cd_bios` before sending it to the target.
+The `segacd` library shares disc preparation and the copy on the kit. It
+resolves the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios`.
 A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux or FesOS (shell ABI 1.6 or
 newer). The launch snapshot keeps the installed IDs. With both packages
@@ -639,7 +640,8 @@ expansion for the slot's matching disc extensions. The folder supplies
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
 prefix ahead of the disc. The complete transfer stays within the CD
 stream limit. The digest of the original `FESMCD1` stream still selects
-the 8 KiB save. Leaving the setting unset sends only the disc, as do
+the 8 KiB save, and names the kit's copy (`protocol.DiscHash`). The source key
+covers the prefix, so a changed ROM makes a new copy. Leaving the setting unset sends only the disc, as do
 DE10 and packages without the slot.
 
 The `32x` library can use a DE25 `mister.megacd` package that also
@@ -658,7 +660,7 @@ MiSTer shell (`de25-mister-shell-v1`) on both DE25 Linux and DE25 FesOS
 (`platform/de25runtime/mistershell.Driver.LoadPsxDisc`,
 `mister.psx.memcard`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
-Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
+A PSX, Mega CD or PC Engine CD disc is unpacked only once. The host asks the
 kit for it by a source key made from the disc's files and BIOS, and streams it
 to the kit's `disk-images` store only when the kit has none; that store keeps
 the four most recently used images. The launch then activates the stored image
