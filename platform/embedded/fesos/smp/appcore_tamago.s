@@ -316,11 +316,13 @@ TEXT ·appStepHDMIHelper(SB),NOSPLIT|NOFRAME,$0
 	BEQ	helper_idle
 	MOVD	0x08(R19), R0		// argsAddr
 	CBZ	R0, helper_ack
-	MOVD	0x10(R19), R2		// opKind (0=scale, 1=composite, 3=full_frame)
+	MOVD	0x10(R19), R2		// opKind (0=scale, 1=composite, 3=full_frame, 4=copy)
 	CMP	$1, R2
 	BEQ	helper_composite
 	CMP	$3, R2
 	BEQ	helper_full_frame
+	CMP	$4, R2
+	BEQ	helper_copy
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	helper_store
 helper_composite:
@@ -328,6 +330,9 @@ helper_composite:
 	B	helper_store
 helper_full_frame:
 	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	B	helper_store
+helper_copy:
+	BL	·kernelCpuHdmiCopy(SB)
 helper_store:
 	MOVD	R0, 0x48(R19)		// result
 helper_ack:
@@ -367,7 +372,7 @@ TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
 	MOVD	0x10(R19), R6		// bandBAddr
 	MOVD	0x18(R19), R7		// helperActive
 	MOVD	0x20(R19), R21		// helperMBAddr
-	MOVD	0x28(R19), R23		// opKind (0=scale, 1=composite, 2=overlay_convert, 3=full_frame)
+	MOVD	0x28(R19), R23		// opKind (0=scale, 1=composite, 2=overlay_convert, 3=full_frame, 4=copy)
 	MOVD	$0, R22			// helperSeq = 0 (0 == not dispatched)
 
 	CBZ	R7, pri_run_a
@@ -391,6 +396,8 @@ pri_run_a:
 	BEQ	pri_a_convert
 	CMP	$3, R23
 	BEQ	pri_a_full_frame
+	CMP	$4, R23
+	BEQ	pri_a_copy
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	pri_a_done
 pri_a_composite:
@@ -401,6 +408,9 @@ pri_a_convert:
 	B	pri_a_done
 pri_a_full_frame:
 	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	B	pri_a_done
+pri_a_copy:
+	BL	·kernelCpuHdmiCopy(SB)
 pri_a_done:
 	MOVD	R0, 0x48(R19)
 pri_after_a:
@@ -413,6 +423,8 @@ pri_after_a:
 	BEQ	pri_b_convert
 	CMP	$3, R23
 	BEQ	pri_b_full_frame
+	CMP	$4, R23
+	BEQ	pri_b_copy
 	BL	·kernelCpuHdmiScaleBand(SB)
 	B	pri_b_done
 pri_b_composite:
@@ -423,6 +435,9 @@ pri_b_convert:
 	B	pri_b_done
 pri_b_full_frame:
 	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	B	pri_b_done
+pri_b_copy:
+	BL	·kernelCpuHdmiCopy(SB)
 pri_b_done:
 	MOVD	0x48(R19), R1
 	ADD	R0, R1

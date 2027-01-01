@@ -54,11 +54,20 @@ func (s *Scaler) copyWords(src uintptr, n int) ([]uint32, error) {
 		return nil, errors.New("cpuhdmi: picture too large to copy")
 	}
 	s.allocatePicture()
-	if s.pool == nil {
-		copy(s.picture, unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(src))), n))
-		return s.picture[:n], nil
+	dst, half := uint64(uintptr(unsafe.Pointer(&s.picture[0]))), uint64(n/2)
+	first, second := &s.copyBands[0], &s.copyBands[1]
+	*first = smp.CpuHdmiCopyArgs{Dst: dst, Src: uint64(src), Words: half}
+	*second = smp.CpuHdmiCopyArgs{Dst: dst + half*4, Src: uint64(src) + half*4, Words: uint64(n) - half}
+	var err error
+	switch {
+	case s.slotSess != nil:
+		err = s.slotSess.CopyCpuHdmiBands(first, second)
+	case s.pool != nil:
+		err = s.pool.CopyCpuHdmiBands(first, second)
+	default:
+		smp.ExecuteCpuHdmiCopyScalar(first)
+		smp.ExecuteCpuHdmiCopyScalar(second)
 	}
-	err := s.pool.CopyBytes(uintptr(unsafe.Pointer(&s.picture[0])), src, n*4)
 	return s.picture[:n], err
 }
 

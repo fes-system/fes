@@ -134,6 +134,7 @@ type Scaler struct {
 
 	// The workers read these by address, so they may not lie on the stack.
 	directBands [2]smp.CpuHdmiCompositeFullFrameArgs
+	copyBands   [2]smp.CpuHdmiCopyArgs
 	picture     []uint32 // copyPicture's and copyWords's buffer
 }
 
