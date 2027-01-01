@@ -3,7 +3,6 @@ package misterruntime
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"sort"
 	"testing"
 
@@ -49,33 +48,20 @@ func TestAtariStGeometryStatusRequiresNegotiatedRequiredExtension(t *testing.T) 
 		}
 	}
 }
-func TestAtariStGeometryLibraryStageRejectsBadBPBBeforeDispatch(t *testing.T) {
-	for _, size := range []int{409600, 839680} {
-		for _, bad := range []bool{false, true} {
-			before, after := geometrySTResponse(t, false), geometrySTResponse(t, true)
-			c := &durableMediaControl{computerMediaControl: &computerMediaControl{statuses: []Protocol2Response{before}}, response: after}
-			r := NewRuntime(c, "", 0, 0)
-			b := protocol.LibraryMediaBinding{MediaUnitBinding: protocol.MediaUnitBinding{PackageID: before.ActivePackage.PackageID, Generation: 7}, GameID: "st-desktop", BaseMediaID: after.Capabilities.MediaUnits[0].Persistence.BaseMediaID}
-			disk := make([]byte, size)
-			binary.LittleEndian.PutUint16(disk[11:13], 512)
-			binary.LittleEndian.PutUint16(disk[19:21], uint16(size/512))
-			binary.LittleEndian.PutUint16(disk[24:26], 10)
-			heads := uint16(1)
-			if size == 839680 {
-				heads = 2
+func TestAtariStGeometryLibraryStageIgnoresTheBootSector(t *testing.T) {
+	for _, size := range []int{409600, 839680, 409600 + 512} {
+		before, after := geometrySTResponse(t, false), geometrySTResponse(t, true)
+		c := &durableMediaControl{computerMediaControl: &computerMediaControl{statuses: []Protocol2Response{before}}, response: after}
+		r := NewRuntime(c, "", 0, 0)
+		b := protocol.LibraryMediaBinding{MediaUnitBinding: protocol.MediaUnitBinding{PackageID: before.ActivePackage.PackageID, Generation: 7}, GameID: "st-desktop", BaseMediaID: after.Capabilities.MediaUnits[0].Persistence.BaseMediaID}
+		disk := bytes.Repeat([]byte{0xa5}, size)
+		units, err := r.InsertLibraryMedia(context.Background(), context.Background(), int64(size), bytes.NewReader(disk), b)
+		if size == 409600+512 {
+			if err == nil || c.libraryCalls != 0 {
+				t.Fatal("a size that is no layout was dispatched")
 			}
-			binary.LittleEndian.PutUint16(disk[26:28], heads)
-			if bad {
-				disk[24] ^= 1
-			}
-			units, err := r.InsertLibraryMedia(context.Background(), context.Background(), int64(size), bytes.NewReader(disk), b)
-			if bad {
-				if err == nil || c.libraryCalls != 0 {
-					t.Fatal("invalid immutable BPB dispatched")
-				}
-			} else if err != nil || c.libraryCalls != 1 || len(units) != 1 || !bytes.Equal(c.bytes, disk) {
-				t.Fatal("valid variable disk not staged exactly", err)
-			}
+		} else if err != nil || c.libraryCalls != 1 || len(units) != 1 || !bytes.Equal(c.bytes, disk) {
+			t.Fatal("variable disk not staged exactly", err)
 		}
 	}
 }
