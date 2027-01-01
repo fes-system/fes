@@ -70,6 +70,7 @@ MACHINE = Machine(
         ('fes.fabric.video.display-plane', 1, 0),
         ('fes.audio.pcm-s16-stereo-48k', 1, 0),
         ('fes.input.gamepad', 1, 0),
+        ('fes.memory.hps-ddr', 1, 0),
         ('fes.fabric.de25-coherent-arena', 1, 0),
     ),
     descriptions={
