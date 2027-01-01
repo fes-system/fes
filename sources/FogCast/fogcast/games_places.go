@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -186,7 +188,7 @@ func (s *Service) StartGamesPlaces(ctx context.Context) {
 func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	p := &gamesPlaces{service: s, dir: dir, fixed: fixed, quiet: func() bool { return kitquiet.Job() != "" }, remote: s.rememberedRemote,
 		listed: map[string]listedPlace{}, live: map[string]*livePlace{}, again: map[string]bool{}, kick: make(chan struct{}, 1)}
-	if err := readPlacesFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
+	if err := readStateFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
 		return nil, err
 	}
 	// The index can be read from the places again.
@@ -196,10 +198,34 @@ func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	if p.state.Automatic == nil {
 		p.state.Automatic = map[string]placedFolder{}
 	}
-	if err := readPlacesFile(filepath.Join(dir, gamesPlacesBIOS), &p.bios); err != nil {
+	if err := readStateFile(filepath.Join(dir, gamesPlacesBIOS), &p.bios); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// readStateFile reads places.json or bios.json. A file FES can read but not
+// make sense of (another tool wrote it, or a write went wrong) is kept aside
+// beside it and FES starts without it, since a player has no other way out:
+// the places and folders are found again by the next scan.
+func readStateFile[T any](path string, into *T) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		var empty T
+		*into = empty
+		aside := path + ".unreadable-" + time.Now().UTC().Format("20060102T150405Z")
+		if moveErr := os.Rename(path, aside); moveErr != nil {
+			return fmt.Errorf("%s can't be read (%v) or set aside: %w", path, err, moveErr)
+		}
+		log.Printf("fogcast: %s can't be read (%v); kept as %s, starting without it", path, err, aside)
+	}
+	return nil
 }
 
 func readPlacesFile(path string, into any) error {
