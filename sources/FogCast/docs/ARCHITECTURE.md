@@ -4811,9 +4811,10 @@ folders up and never past the top of its share or drive (`Games/Sony/PSX`
 finds `BIOS` beside `Games`), at the top of each mounted network share and
 USB games drive (a share itself named BIOS counts), and on a kit in
 `/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
-player picks (`fogcast/bios_folders.go`): the picks are saved with the games
-places (`bios` in `games-places/places.json`) and read as shared BIOS
-folders at once. A folder named BIOS picked as games becomes such a pick, and
+player picks (`fogcast/bios_folders.go`): the picks are saved beside the games
+places in a file of their own (`folders` in `games-places/bios.json`, since
+older software rewrites `places.json` with only the fields it knows) and read
+as shared BIOS folders at once. A folder named BIOS picked as games becomes such a pick, and
 a games place named BIOS from before is moved there when FES starts, with the
 games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
 (host-local) lists the shared BIOS folders with their state (`read`,

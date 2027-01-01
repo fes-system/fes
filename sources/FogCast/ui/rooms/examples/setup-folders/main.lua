@@ -1681,10 +1681,10 @@ function draw()
     draw_page_card(g, x, y, cw, ch)
     draw_share_card(g, x + cw + gap, y, cw, ch)
     draw_usb_card(g, x + 2 * (cw + gap), y, w - 2 * (cw + gap), ch)
-    S.buttons(g, x, buttons_y, list, col == 4 and at or 0)
+    S.buttons(g, x, buttons_y, list, col == 4 and at or 0, w)
   elseif screen == "shares" then
     y = S.title(g, "SHARES ON " .. string.upper(srv.name), x, y, w)
-    y = S.text(g, note ~= "" and note or "Pick the share that holds your games.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    y = S.text(g, note ~= "" and note or (bios_mode and "Pick the share that holds your BIOS files." or "Pick the share that holds your games."), x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local lw = math.floor(w * 0.62)
     local rows = {}
     for _, r in ipairs(list_rows()) do rows[#rows + 1] = { name = r.name } end
@@ -1707,10 +1707,10 @@ function draw()
     end
     words[2] = "Only if you have no phone or computer: " .. room.hint("Y opens the on-screen keys here.")
     draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "SIGNED IN AS " .. who, words)
-    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
+    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0, w)
   elseif screen == "browse" then
     y = S.title(g, retro.fit(g, "PICK A FOLDER ON " .. string.upper((br.title:match("^[^›]+") or br.title):gsub("%s+$", "")), w), x, y, w)
-    y = S.text(g, note ~= "" and note or "Pick the folder that holds your games, even if they are split into a folder per system. FES looks inside for you.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = note ~= "" and 3 or 2 })
+    y = S.text(g, note ~= "" and note or (bios_mode and "Pick the folder that holds your BIOS files, even if they are split into a folder per system. FES reads the folders inside it too." or "Pick the folder that holds your games, even if they are split into a folder per system. FES looks inside for you."), x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = note ~= "" and 3 or 2 })
     local crumb = br.title
     if br.path ~= br.base then crumb = crumb .. " › " .. br.path:sub(#br.base + 2):gsub("/", " › ") end
     retro.text(g, retro.fit(g, crumb, w), x, y, { title = true, color = t.text, on = "background" })
@@ -1735,7 +1735,7 @@ function draw()
       if files > 0 and usable == 0 and not replacing() then
         say = "No folders here, " .. plural(files, "file") .. ". FES can't tell which system they are for, so it can't add them."
       elseif files > 0 then
-        say = "No folders here, " .. plural(files, "file") .. ". Use this folder if your games are these files."
+        say = "No folders here, " .. plural(files, "file") .. (bios_mode and ". Use this folder if these are your BIOS files." or ". Use this folder if your games are these files.")
       end
       S.text(g, say, x, y + ((#rows == 1) and (ROW_H + ROW_GAP) or 0), lw)
     end
@@ -1749,7 +1749,7 @@ function draw()
       side[1] = "Use this folder adds every system in it, and FES picks up what you add there later. Nothing is copied: keep the drive plugged in to play."
       draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "ON THIS DRIVE", side)
     end
-    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
+    S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0, w)
   elseif screen == "keys" then
     y = S.title(g, keys.heading, x, y, w)
     y = S.text(g, keys.hint, x, y, w, { color = t.secondary, max_lines = 2 }) + 6
@@ -1762,7 +1762,7 @@ function draw()
       rows[#rows + 1] = { name = system_label(row.system), detail = row.detail, fam = system_art(row.system) }
     end
     draw_list(g, x, y, w, buttons_y - 12, rows, 0)
-    S.buttons(g, x, buttons_y, list, 1)
+    S.buttons(g, x, buttons_y, list, 1, w)
   elseif screen == "bios" then
     y = S.title(g, "BIOS FILES", x, y, w)
     local sub = "FES reads a folder named BIOS beside your games, or at the top of a share or drive, by itself. If yours is somewhere else, pick it here."
@@ -1786,7 +1786,7 @@ function draw()
       S.text(g, bios.err or (bios.loaded and "FES hasn't found a BIOS folder yet." or "Looking…"), x, y, w)
     end
     draw_list(g, x, y, w, buttons_y - 12, rows, bios_at)
-    S.buttons(g, x, buttons_y, list, bios_at > #rows and (bios_at - #rows) or 0)
+    S.buttons(g, x, buttons_y, list, bios_at > #rows and (bios_at - #rows) or 0, w)
   elseif screen == "found" then
     local rows_data, total = games_by_system()
     local from, seen = {}, {}
@@ -1797,7 +1797,7 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #from > 0 then where = "In " .. table.concat(from, ", ") .. ". " end
-    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need. BIOS files: FES reads a folder named BIOS on the same share or drive as your games, by itself." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need. BIOS files: FES reads a folder named BIOS near your games by itself. If yours is elsewhere, pick it in BIOS files." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
     sub = after_pick .. sub
     y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = (after_pick ~= "" or in_setup()) and 3 or 2 }) + 4
     local rows = {}
@@ -1826,7 +1826,7 @@ function draw()
     end
     local _ = rows_data
     draw_list(g, x, y, w, buttons_y - 12, rows, found_at)
-    S.buttons(g, x, buttons_y, list, found_at > #rows and (found_at - #rows) or 0)
+    S.buttons(g, x, buttons_y, list, found_at > #rows and (found_at - #rows) or 0, w)
   end
   S.painted()
 end
