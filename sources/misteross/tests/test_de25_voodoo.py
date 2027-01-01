@@ -479,7 +479,7 @@ class ReplayFitTests(unittest.TestCase):
                      "Mux_379~1" + placed, "reduce_nor_25~" + placed[1:], "changed[8]~SCLR_dff",
                      "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[3]~RTM_1DUPLICATE",
                      "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
-                     "fpu|arithmetic|slow|out_valid~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE_1",
+                     "fpu|arithmetic|slow|out_valid~DUPLICATE_1", "fpu|normal|divider|busy~DUPLICATE_1",
                      "fpu|left[63]~RTM" + placed, "fpu|normal|i4~4" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
@@ -548,6 +548,38 @@ class ReplayFitTests(unittest.TestCase):
                      "fetch|selected.data[12]~4" + placed, "cache|previewed~RTMUX",
                      "fpu|normal|narrow~2" + placed, "fpu|narrow~0" + placed,
                      "fpu|normal|i5~4xsyn_8", "fpu|rounding|valid[1]~DUPLICATE"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        # b7c537f66 put all 25 upper text limit bits on fitted muxes
+        # and reported a second, unplaced copy of slow out_valid.
+        upper = [f"header[14][{bit}]~RTMUX" + placed for bit in range(25)]
+        upper += ["header[15][23]~RTMUX" + placed, "header[15][17]~RTMUX" + placed]
+        result_copy = "processor|fpu|arithmetic|slow|out_valid~DUPLICATE"
+        selected = [
+            "cache_start~2xsyn_4" + placed, "add_6~111hyper_reg",
+            "fpu|i3474~3xsyn" + placed, "fpu|top[2]~RTM_4DUPLICATE",
+            "fpu|left[3]~RTM", "fpu|right[7]~RTM", "fpu|left[15]~_Duplicate0RTMENA_dff",
+            "fpu|right[3]~RTM_C4_X25_Y37_N0_I12_dff", "fpu|left[70]~RTM_C4_X30_Y33_N0_I20_dff",
+            "fpu|i2500~22_R4_X34_Y42_N0_I19_dff", "fpu|i2582~65xsyn" + placed,
+            "fetch|selected.index[0]~0" + placed, "fetch|i458~1" + placed,
+            "fetch|selected.data[11]~1" + placed, "fetch|insn.literal[7]~SCLR_dff",
+        ]
+        paths = [sync, result_copy] + upper + ["processor|" + n for n in selected]
+        counts = {g["name"]: g["rows"] for g in review(paths)[0]["groups"]}
+        self.assertEqual(sum(counts.values()), len(paths))
+        self.assertEqual(counts["guest-retimed-limits"], 27)
+        self.assertEqual(counts["guest-bank-match"], 2)
+        self.assertEqual(counts["guest-x87-retimed"], 5)
+        with self.assertRaises(machine_findings.BuildError):
+            review(paths + [result_copy])
+        for node in ("header[14][25]~RTMUX" + placed, "header[16][17]~RTMUX" + placed,
+                     "header[14][20]~RTMUX", "link|cache_start~2xsyn_4" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
+        for node in ("fetch|selected.index[3]~0" + placed, "fetch|i458~1", "add_6~112hyper_reg",
+                     "fetch|insn.literal[12]~SCLR_dff", "fetch|selected.data[11]~21" + placed,
+                     "fpu|i2582~79xsyn" + placed, "fpu|i2501~22_R4_X34_Y42_N0_I19_dff",
+                     "fpu|left[10]~_Duplicate0RTMENA_dff", "fpu|left[80]~RTM_C4_X30_Y33_N0_I20_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,

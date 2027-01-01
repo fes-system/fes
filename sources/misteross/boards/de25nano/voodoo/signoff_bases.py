@@ -110,9 +110,11 @@ HOST_SPREAD = (
      'The two 25-bit text limits bound fetches and protect the executable from stores.'),
     ('tick-address', r'header\[15\]' + RAM_BIT + '(?:' + COPY + '|' + REPLICA + ')',
      'The aligned timer address qualifies polled loads and protects the timer word.'),
-    ('retimed-limits', r'header(?:\[13\]\[(?:19|2[0-4])\]~RTMUX_' + MUX +
-     r'|\[15\]' + RAM_BIT + RETIMED + r')',
-     'The low executable limit and timer address feed the retimed protection comparisons.'),
+    # In b7c537f66 the 25 upper-limit input muxes, the timer muxes
+    # and add_6~111 share the (47, 34) endpoint centroid.
+    ('retimed-limits', r'header(?:(?:\[13\]\[(?:19|2[0-4])\]|\[14\]' + RAM_BIT +
+     r'|\[15\]\[(?:1[7-9]|2[0-4])\])~RTMUX_' + MUX + r'|\[15\]' + RAM_BIT + RETIMED + r')',
+     'Both executable limits and the timer address feed the retimed protection comparisons.'),
 )
 PROCESSOR_SPREAD = (
     ('gpr', r'gpr\[[0-7]\]' + WORD_BIT + COPY,
@@ -157,7 +159,7 @@ PROCESSOR_SPREAD = (
     # (66, 30) have 5932 at mean distance 17. Both feed L1 admission.
     ('service-request', r'(?:state\.SERVICE~|cd\|state\.(?:FLAGS|COMPLETE)~DUPLICATE_|cache_start~2_)' + MUX,
      'Service requests write completion status and saved flags through the data cache.'),
-    ('cache-admission', r'(?:cache\|state\.IDLE~|cache_start~2xsyn_)' + MUX,
+    ('cache-admission', r'(?:cache\|state\.IDLE~|cache_start~2xsyn(?:_\d+)?_)' + MUX,
      'The idle cache accepts a new processor request on start.'),
     # c84ca74d4 has the same 6535 endpoints and total distance
     # 101388 for the R4, R6 and input mux copies of reduce_or_11.
@@ -191,13 +193,15 @@ PROCESSOR_SPREAD = (
     # endpoints. The adjacent reload and hit pair has 8793.
     ('bank-lookup', r'fetch\|(?:reload~|(?:hit~1|pop~0xsyn|i3456037~0)_)' + MUX,
      'A reload, redirect or successful pop advances the bank lookup.'),
-    ('bank-match', r'(?:' + TAG_IMPL + r'mux4\|rtl~9_|fetch\|i(?:117|327|467)~)' + MUX,
+    # b7c537f66 places the tag mux, three hit terms and the two
+    # index selection cells together at (51, 45), each with 6224 loads.
+    ('bank-match', r'(?:' + TAG_IMPL + r'mux4\|rtl~(?:9|34)_|fetch\|i(?:117|327|467)~|'
+     r'fetch\|(?:i(?:108|318|458)~[01]|selected\.index\[0\]~[01])_)' + MUX,
      'The tag lookup identifies the matching instruction bank.'),
     ('bank-prediction', r'fetch\|(?:selected\.op\[0\]~(?:3|[0-9]xsyn(?:_\d+)?)|Mux_52~0)_' + MUX,
      'The selected opcode qualifies prediction of a direct branch, jump or call.'),
-    ('bank-literal', r'fetch\|(?:selected\.data(?:\[(?:7|8|10)\]~(?:7|18|19)|'
-     r'\[7\]~4|\[8\]~6|\[9\]~20)_' + MUX +
-     r'|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~DUPLICATESCLR_dff))',
+    ('bank-literal', r'fetch\|(?:selected\.data\[(?:[0-9]|1[01])\]~(?:[0-9]|1[0-9]|20)_' + MUX +
+     r'|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~(?:DUPLICATE)?SCLR_dff))',
      'These literal bits come from the low twelve data bits in both compact instruction formats.'),
     ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED + r'|~RTMUX_' + PLACED + r')',
      'Retimed low literal bits and their input muxes distribute the decoded immediate.'),
@@ -224,7 +228,8 @@ PROCESSOR_SPREAD = (
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
-    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_\d+)?DUPLICATE(?:_Duplicate(?:_\d+)?)?|'
+    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_\d+)?DUPLICATE_Duplicate(?:_\d+)?|'
+     r'\[[0-2]\]~RTM(?:_\d+)?DUPLICATE|'
      r'\[[0-2]\](?:~RTM(?:_\d+)?(?:_Duplicate(?:_\d+)?)?|~RTMUX_' + MUX +
      r'|' + REPLICA + r'|~(?:DUPLICATE_)?' + PLACED + r'))',
      'The x87 TOP bits index the physical register map.'),
@@ -239,12 +244,13 @@ PROCESSOR_SPREAD = (
      'The two x87 operands feed the 53-bit lane, comparison and the full x87 unit.'),
     ('x87-low', r'fpu\|(?:left|right)\[(?:[0-9]|10)\]' + COPY,
      'The low significand bits feed full precision arithmetic, short lane eligibility and comparison.'),
-    ('x87-retimed', r'fpu\|(?:right\[3\]~RTM|(?:left|right)\[(?:6[4-9]|7[0-9])\]~RTM(?:ENA_dff|_' + MUX +
-     r')?|(?:left|right)\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE|_' + MUX + r')?)',
+    ('x87-retimed', r'fpu\|(?:left|right)(?:\[(?:3|7|10)\]~RTM(?:_' + PLACED +
+     r')?|\[(?:6[4-9]|7[0-9])\]~RTM(?:ENA_dff|_' + PLACED +
+     r')?|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE|ENA_dff|_' + MUX + r')?)',
      'The retimed significand and exponent inputs retain the precision split of the operands.'),
     # TOP, names and the two selection muxes in f045bd53e have
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
-    ('stack-index', r'fpu\|(?:i3465~5|i3431~2xsyn)_' + MUX,
+    ('stack-index', r'fpu\|(?:i3465~5|i3431~2xsyn|i3474~3xsyn)_' + MUX,
      'These stack index muxes select the physical register named by TOP and the instruction.'),
     ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~[0-2]xsyn|Mux_2~(?:[0-57]xsyn|3)|Mux_8~[028]xsyn)_' + PLACED,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
@@ -281,8 +287,10 @@ PROCESSOR_SPREAD = (
     # In f045bd53e each first/source pair has the same endpoint count.
     # i2500 and i2582 have 6058 endpoints centred at (43, 37) with
     # mean distance 17, next to the exponent and operation inputs.
-    ('x87-selection', r'fpu\|(?:first\[64\]~(?:10|26|30)xsyn|source\[0\]~(?:10|203|206)|'
-     r'i2500~(?:69|7[0-8])|i2582~(?:11|68|7[0-8]))_' + MUX,
+    # In b7c537f66 another 22 of these same two muxes have 5904
+    # endpoints at (44, 36), including a retimed R4 input and xsyn copies.
+    ('x87-selection', r'fpu\|(?:(?:first\[64\]~(?:10|26|30)xsyn|source\[0\]~(?:10|203|206))_' + MUX +
+     r'|i(?:2500|2582)~(?:1[1-9]|[2-6][0-9]|7[0-8])(?:xsyn)?_' + PLACED + r')',
      'The operand selection muxes feed the x87 arithmetic request.'),
     ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
      'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
@@ -319,6 +327,8 @@ BASES = (
           # each have 6333 endpoints centred at (52, 36) with mean distance 21.
           ('adder-copy', 'processor|add_6~16hyper_reg',
            'This retimed copy of the processor adder feeds the same datapath as the fitted input mux.'),
+          ('range-adder', 'processor|add_6~111hyper_reg',
+           'This retimed adder feeds the upper address limit check.'),
           ('limit-adder', 'processor|add_5~1hyper_reg',
            'This retimed adder feeds the address range check.'),
           ('bar-request', 'processor|read_status', 'The CPU holds the status request across a pending write-back and until acknowledgement.'),
@@ -334,7 +344,8 @@ BASES = (
        'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
                      'a new operation while busy. Both handshakes remain timed on cpu_clk.'),
        'match': {0: GUEST + re.escape('processor|fpu|arithmetic|slow|' + node)}}
-      for name, node in (('result', 'out_valid'), ('busy', 'busy~DUPLICATE'), ('active', 'busy'))),
+      for name, node in (('result', 'out_valid'), ('result-copy', 'out_valid~DUPLICATE'),
+                         ('busy', 'busy~DUPLICATE'), ('active', 'busy'))),
     # In 275690f1d the device mux, checked_size, checked_write and the
     # high address bits share 7047 endpoints at (55, 36) with mean distance 21.
     {'rule': 'TMC-20602', 'name': 'guest-device-select', 'count': 1, 'minimum': 0, 'sdc': (),
