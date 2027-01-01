@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"hash/crc32"
@@ -987,6 +988,12 @@ func TestModel3RemainingDSB2Sets(t *testing.T) {
 		}
 		if hdr.Regions[6].BankBOffset != BankBDsb2PrgOffset || hdr.Regions[7].BankBOffset != BankBDsb2MpegOffset {
 			t.Fatalf("%s DSB2 regions mismatch: %+v %+v", tc.setName, hdr.Regions[6], hdr.Regions[7])
+		}
+		for _, p := range s.Patches {
+			got := binary.BigEndian.Uint32(built.Sections[0][p.Offset : p.Offset+4])
+			if got != p.Value {
+				t.Fatalf("%s patch @ 0x%x = 0x%08x, want 0x%08x", tc.setName, p.Offset, got, p.Value)
+			}
 		}
 	}
 }

@@ -1057,6 +1057,9 @@ var (
 		"daytona2": {
 			Name: "daytona2", Title: "Daytona USA 2 - Battle on the Edge",
 			Stepping: Stepping21, EncryptionKey: 0x29250e16, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00)
+			// so standalone cabinets do not halt on COMMUNICATION BOARD : NO DEVICE / NETWORK BOARD NOT READY.
+			Patches:   []CromPatch{{Offset: 0x6CC4A0, Value: 0x00000000}},
 			FixedCrom: [4]ROM{{"epr-20864a.20", 2 << 20, 0x5250f3a8}, {"epr-20863a.19", 2 << 20, 0x1deb4686}, {"epr-20862a.18", 2 << 20, 0xe1b2ca61}, {"epr-20861a.17", 2 << 20, 0x89ba8e78}},
 			BankedCromAt: []CromBank{
 				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20848.4", 8 << 20, 0x5b6c8b7d}, {"mpr-20847.3", 8 << 20, 0xeda966ee}, {"mpr-20846.2", 8 << 20, 0xf44c5c7a}, {"mpr-20845.1", 8 << 20, 0x6037712c}}},
@@ -1083,6 +1086,8 @@ var (
 		"dayto2pe": {
 			Name: "dayto2pe", Title: "Daytona USA 2 - Power Edition", Parent: "daytona2",
 			Stepping: Stepping21, EncryptionKey: 0x29222cc4, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00).
+			Patches:   []CromPatch{{Offset: 0x6D9CEC, Value: 0x00000000}},
 			FixedCrom: [4]ROM{{"epr-21181.20", 2 << 20, 0xbf0007ed}, {"epr-21180.19", 2 << 20, 0x6e7b98ed}, {"epr-21179.18", 2 << 20, 0xd5ffb4d6}, {"epr-21178.17", 2 << 20, 0x230bf8ac}},
 			BankedCromAt: []CromBank{
 				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21185.4", 4 << 20, 0xb6d5d2a1}, {"mpr-21184.3", 4 << 20, 0x25616403}, {"mpr-21183.2", 4 << 20, 0xb4b44805}, {"mpr-21182.1", 4 << 20, 0xba8e667f}}},
@@ -1109,6 +1114,9 @@ var (
 		"swtrilgy": {
 			Name: "swtrilgy", Title: "Star Wars Trilogy Arcade",
 			Stepping: Stepping21, EncryptionKey: 0x31272a01, InputMode: InputModeAnalogJoystick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			// Skip WaitFeedbackLeverInit() so standalone cabinets without the Z80 CJoyBoard
+			// do not halt on FAILED FEEDBACK LEVER INITIALIZE.
+			Patches:      []CromPatch{{Offset: 0x0043C0, Value: 0x4E800020}},
 			FixedCrom:    [4]ROM{{"epr-21382a.20", 2 << 20, 0x69baf117}, {"epr-21381a.19", 2 << 20, 0x2dd34e28}, {"epr-21380a.18", 2 << 20, 0x780fb4e7}, {"epr-21379a.17", 2 << 20, 0x24dc1555}},
 			BankedCromAt: swtrilgyBanksAt,
 			VROM:         swtrilgyVROM,
@@ -1120,6 +1128,7 @@ var (
 		"swtrilgya": {
 			Name: "swtrilgya", Title: "Star Wars Trilogy Arcade (Revision A)", Parent: "swtrilgy",
 			Stepping: Stepping21, EncryptionKey: 0x31272a01, InputMode: InputModeAnalogJoystick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Patches:      []CromPatch{{Offset: 0x0043C0, Value: 0x4E800020}},
 			FixedCrom:    [4]ROM{{"epr-21382.20", 2 << 20, 0x0b9c44a0}, {"epr-21381.19", 2 << 20, 0xbb5757bf}, {"epr-21380.18", 2 << 20, 0x49b182f2}, {"epr-21379.17", 2 << 20, 0x61ad51d9}},
 			BankedCromAt: swtrilgyBanksAt,
 			VROM:         swtrilgyVROM,
