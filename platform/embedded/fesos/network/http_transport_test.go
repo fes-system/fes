@@ -1189,3 +1189,36 @@ func TestHTTPServerFindsPlaceForNewConnection(t *testing.T) {
 		t.Fatalf("%d connections, limit 2", n)
 	}
 }
+
+// slowConn is a connection to a client that is gone: closing it takes long.
+type slowConn struct {
+	net.Conn
+	closing chan struct{}
+}
+
+func (c *slowConn) Close() error { close(c.closing); select {} }
+
+func TestPlaceOfGoneClientIsFreeAtOnce(t *testing.T) {
+	for name, wrap := range map[string]func(net.Conn) net.Conn{
+		"plain": func(c net.Conn) net.Conn { return c },
+		"TLS":   func(c net.Conn) net.Conn { return tls.Server(c, &tls.Config{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &HTTPServer{places: make(chan struct{}, 1), idle: map[net.Conn]time.Time{}}
+			s.places <- struct{}{}
+			s.activeConns.Store(1)
+			gone := &slowConn{closing: make(chan struct{})}
+			s.connState(wrap(&trackedConn{Conn: gone, server: s}), http.StateIdle)
+			began := time.Now()
+			if !s.takePlace(nil) || time.Since(began) > serverPlaceWait/2 {
+				t.Fatalf("the place was not free at once (%v)", time.Since(began))
+			}
+			if n := s.activeConns.Load(); n != 0 {
+				t.Fatalf("%d connections still count", n)
+			}
+			if name == "plain" {
+				<-gone.closing
+			}
+		})
+	}
+}

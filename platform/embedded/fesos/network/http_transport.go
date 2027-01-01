@@ -460,8 +460,21 @@ func (s *HTTPServer) connState(conn net.Conn, state http.ConnState) {
 	}
 	s.idleMu.Unlock()
 	if wanted {
-		_ = conn.Close()
+		evict(conn)
 	}
+}
+
+// evict frees an idle connection's place at once. Closing it can take seconds if
+// its client is gone.
+func evict(conn net.Conn) {
+	inner := conn
+	if t, ok := conn.(*tls.Conn); ok {
+		inner = t.NetConn()
+	}
+	if c, ok := inner.(*trackedConn); ok {
+		c.leave()
+	}
+	go func() { _ = conn.Close() }()
 }
 
 // takePlace takes a place for a new connection, if need be that of the connection
@@ -484,7 +497,7 @@ func (s *HTTPServer) takePlace(closeCh <-chan struct{}) bool {
 	s.waiting = oldest == nil
 	s.idleMu.Unlock()
 	if oldest != nil {
-		_ = oldest.Close()
+		evict(oldest)
 	}
 	defer func() {
 		s.idleMu.Lock()
@@ -549,11 +562,16 @@ type trackedConn struct {
 	once   sync.Once
 }
 
+// Close gives up the place first: it waits for the last bytes to arrive, and a
+// client that is gone never confirms them.
 func (c *trackedConn) Close() error {
-	err := c.Conn.Close()
+	c.leave()
+	return c.Conn.Close()
+}
+
+func (c *trackedConn) leave() {
 	c.once.Do(func() {
 		c.server.activeConns.Add(-1)
 		<-c.server.places
 	})
-	return err
 }
