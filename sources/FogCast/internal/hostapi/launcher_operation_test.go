@@ -33,6 +33,9 @@ func TestLauncherCoreEntryMediaSelectionPath(t *testing.T) {
 		{http.MethodPost, "/api/v1/library/core-entries/fpga-zx81/settings", false},
 		{http.MethodPut, "/api/v1/library/core-entries/Nope/settings", false},
 		{http.MethodPut, "/api/v1/library/core-entries/fpga-zx81/settings/extra", false},
+		{http.MethodPost, "/api/v1/library/core-options", true},
+		{http.MethodPut, "/api/v1/library/core-options", false},
+		{http.MethodPost, "/api/v1/library/core-options/extra", false},
 	} {
 		if got := launcherOperation(tc.method, tc.path); got != tc.allowed {
 			t.Errorf("%s %s: got %v, want %v", tc.method, tc.path, got, tc.allowed)

@@ -230,7 +230,7 @@ type App struct {
 	settingsTargetsDirty      bool
 	settingsDraftLibraries    []hostclient.LibraryRoot
 	settingsLibrariesDirty    bool
-	settingsFoldersFromRoom   bool
+	settingsFromRoom   bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool

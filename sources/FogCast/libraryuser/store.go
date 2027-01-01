@@ -57,6 +57,17 @@ CREATE INDEX edition_preference_chosen ON edition_preference(chosen_at DESC, mat
 PRAGMA user_version = 3;
 `
 
+// hiddenSchema leaves user_version alone: kit software from before it refuses
+// a newer version, and has no trouble with a table that it doesn't know.
+const hiddenSchema = `
+CREATE TABLE IF NOT EXISTS hidden_game (
+  core_id TEXT NOT NULL,
+  game_id TEXT NOT NULL,
+  hidden INTEGER NOT NULL,
+  PRIMARY KEY (core_id, game_id)
+);
+`
+
 type State struct {
 	GameID       string
 	Favorite     bool
@@ -169,6 +180,9 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 			return fmt.Errorf("apply user library schema v3: %w", err)
 		}
 	}
+	if _, err := connection.ExecContext(ctx, hiddenSchema); err != nil {
+		return fmt.Errorf("apply user library hidden games: %w", err)
+	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit user library migration: %w", err)
 	}
@@ -196,6 +210,7 @@ func (m *GameMutation) RemoveGameReferences(ctx context.Context, gameID string) 
 		`DELETE FROM game_state WHERE game_id = ?`,
 		`DELETE FROM collection_membership WHERE game_id = ?`,
 		`DELETE FROM edition_preference WHERE game_id = ?`,
+		`DELETE FROM hidden_game WHERE game_id = ?`,
 	} {
 		if _, err := m.conn.ExecContext(ctx, query, gameID); err != nil {
 			return fmt.Errorf("clear user game references: %w", err)

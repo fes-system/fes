@@ -58,3 +58,19 @@ func (c *Client) CoreOptions(ctx context.Context, prior SessionResult, req proto
 	}
 	return out, nil
 }
+
+// SavedCoreOptions reads or changes the settings a MiSTer port's next session
+// starts with, while it is not running.
+func (c *Client) SavedCoreOptions(ctx context.Context, req protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, error) {
+	var out protocol.CoreOptions
+	if !req.Valid() {
+		return out, fmt.Errorf("invalid core settings request")
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/library/core-options", req, &out); err != nil {
+		return protocol.CoreOptions{}, err
+	}
+	if !out.Valid() {
+		return protocol.CoreOptions{}, fmt.Errorf("invalid core settings response")
+	}
+	return out, nil
+}

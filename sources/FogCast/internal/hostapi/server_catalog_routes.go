@@ -68,6 +68,9 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 	mux.HandleFunc("DELETE /api/v1/library/favorites/{id}", func(w http.ResponseWriter, r *http.Request) {
 		handleFavorite(w, r, service, false)
 	})
+	mux.HandleFunc("PUT /api/v1/library/hidden-games/{id}", func(w http.ResponseWriter, r *http.Request) {
+		handleHiddenGame(w, r, service)
+	})
 	mux.HandleFunc("GET /api/v1/library/collections", func(w http.ResponseWriter, r *http.Request) {
 		handleCollections(w, r, service)
 	})

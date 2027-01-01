@@ -4508,7 +4508,9 @@ page offers only its chosen model. Play also sends `any_copy`, because the playe
 chose a game and not a file: the host tries every copy of it in the system's
 games folders on the first core before the next one (`Service.gameCopies`,
 WHDLoad packages last), and one that can't be prepared gives way to the next
-copy, then to the next core. A system page starts the file the player chose.
+copy, then to the next core. A copy on a core where it is hidden (see
+"Windowed game queries") is tried after all others. A system page starts the
+file the player chose.
 A refusal shows in the launch box; for a WHDLoad game it names an installed
 Amiga that can start it, or else the one to install.
 For a scanned folder game (any system, including starter games), tenfoot picks
@@ -6906,8 +6908,19 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. While no game runs,
-the same section edits the `fes.machine.model` record of a family core's titles
+**Settings › Core settings** during a Linux port session.
+
+A port's settings come from the core itself, so the agent keeps the menu it
+showed last in `options/<core_id>/menu.json`, bound to the package, each time a
+game has loaded. `POST /v1/library/core/options/inspect` and
+`POST /v1/library/core/options` (agent, the second under the kit lease) and
+`POST /api/v1/library/core-options` (host and paired launcher) read and change
+the core's and a title's choices from that list while the port is stopped:
+`{"core_id":"mister.pce","game_id":"demo","set_game":true,"set":{"id":70,"value":1}}`.
+The list is empty until the port has run once. A core page's **Core settings**
+menu row (`hardware.core_settings`) opens this for a port.
+
+While no game runs, the same section edits the `fes.machine.model` record of a family core's titles
 (`ui/tenfoot/settings_machine.go`): it reads and writes
 `/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
 admits for the paired kit. DE25 FesOS uses
@@ -7860,6 +7873,23 @@ A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 that game, or the page asked for when the list does not have it. The offsets
 allow jump-bar and shelf navigation beyond 2,000 rows without changing the
 `tamago` build boundary.
+
+The system view asks with `hidden_on=<core id>`, and the host leaves out the
+games that don't work on that core (`fogcast/hidden_games.go`):
+
+- WHDLoad games on an Amiga that can't run them (`whdloadFailsOn`, the rule that
+  also refuses the launch);
+- files that were tested and failed there (`knownFailures`). An entry names one
+  exact copy, never a title, because another copy may work: a file in a ZIP by
+  size and CRC-32, a loose one by size and name;
+- games the player hid on that core from the Y menu.
+
+The response's `hidden` counts them, and `show_hidden=1` lists them with
+`hidden_why`. `PUT /api/v1/library/hidden-games/{id}` takes the player's word
+(`{"core_id", "hidden"}`) and keeps it in the user library's `hidden_game`
+table; `hidden: false` lists a game whatever FES knows of it. Other lists (Home,
+search, collections) are not filtered. FesOS's own host does not hide games yet
+(#2004).
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
