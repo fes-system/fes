@@ -55,12 +55,22 @@ func NewPadPrompts(f gfx.PromptFamily, remap *inputmap.Remapper) PadPrompts {
 // apply draws a gamepad hint's button words as p's glyphs.
 func (p PadPrompts) apply(hint string) string { return gfx.PromptHint(hint, p) }
 
-// affinityPromptsLocked is the glyph set of the pad that owns the hints.
+// affinityPromptsLocked is the glyph set of the pad in use. While a keyboard
+// or mouse owns the hints it is the last pad used: rooms and fixed texts name
+// pad buttons whatever was used last, and a pad that sleeps keeps its look.
 func (a *App) affinityPromptsLocked() PadPrompts {
-	if a.affinity.current.Kind != InputGamepad {
-		return nil
+	if a.affinity.current.Kind == InputGamepad {
+		return a.padPrompts[a.affinity.current.ID]
 	}
-	return a.padPrompts[a.affinity.current.ID]
+	for _, used := range a.affinity.recents {
+		if p := a.padPrompts[used.ID]; used.Kind == InputGamepad && p != nil {
+			return p
+		}
+	}
+	for _, id := range a.padIDsLocked() {
+		return a.padPrompts[id]
+	}
+	return a.lostPadPrompts
 }
 
 // padHintLocked draws hint's button words as the affinity pad's glyphs, for

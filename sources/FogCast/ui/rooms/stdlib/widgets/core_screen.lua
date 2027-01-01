@@ -739,7 +739,7 @@ local function readiness()
   if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
   if running_game() then return "Running", "Running on this TV." end
   if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
-    return "Needs BIOS", "Add it in Y Menu › Firmware / BIOS."
+    return "Needs BIOS", "Add it in " .. room.hint("Y Menu") .. " › Firmware / BIOS."
   end
   local k = lst.package_core()
   if k then
@@ -1676,6 +1676,7 @@ local function upper_sig()
     tostring(game ~= nil), game and game.hidden_why or "", lst.hidden or 0, tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
     tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
+    room.hint("Y"),
   }, "|")
 end
 local function build(part, sig, fn)

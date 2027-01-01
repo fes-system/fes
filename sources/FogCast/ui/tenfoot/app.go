@@ -134,6 +134,8 @@ type App struct {
 	affinity                affinityTracker
 	// padPrompts holds each attached pad's hint glyphs by input ID.
 	padPrompts map[int]PadPrompts
+	// lostPadPrompts is the glyphs in use when the last pad detached.
+	lostPadPrompts PadPrompts
 	// pads is the kit's attached pads by input ID, and padDown the physical
 	// buttons each is holding.
 	pads    map[int]PadInfo
