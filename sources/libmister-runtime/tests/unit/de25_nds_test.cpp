@@ -291,8 +291,8 @@ void Persist(const std::string& card, const NdsFiles& files)
 	assert(p.reg[9] == 0x85800480 && p.reg[10] == 0x800 && p.writes == before_touch + 3);
 	assert(l.SetTouch(0,0,false,deadline).ok());
 	assert(p.reg[8] == 0x3e13 && !p.reg[9] && p.reg[10] == 0x800);
-	assert(l.ApplyControls({},deadline).ok() && p.reg[8] == 0x611 && !p.reg[9] && !p.reg[10]);
-	assert(l.ApplyController(1,0,deadline).ok() && p.reg[8] == 0x401);
+	assert(l.ApplyControls({},deadline).ok() && p.reg[8] == 0xa12 && !p.reg[9] && !p.reg[10]);
+	assert(l.ApplyController(1,0,deadline).ok() && p.reg[8] == 0x802);
 	assert(l.ApplyController(0,0,deadline).ok() && !p.reg[8]);
 	Put(p.ram,0x800000,0x76543210);
 	p.ram[0x8001ff] = 0x78;

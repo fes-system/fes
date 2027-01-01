@@ -416,9 +416,11 @@ HDMI coordinates and checks the active generation.
 
 With required `fes.gamepad.ports` 1.0, [`set_controller`](computer-io.md#set_controller)
 combines both ports on one handheld. The directional pad, A, B, Select,
-Start, X, Y, L and R use the loader's 12-bit key field. Host tests check
-the mapping, simultaneous holds, launcher focus and session replacement.
-Physical confirmation of the extended controls is pending.
+Start, X, Y, L and R use the loader's 12-bit key field. Face buttons match
+by place: the pad's A (bottom), B (right), X (left) and Y (top) press the
+DS's B, A, Y and X. Host tests check the mapping, simultaneous holds,
+launcher focus and session replacement. Physical confirmation of the place
+mapping and the extended controls is pending.
 
 A DSi-enabled package can stage readable ARM9i and ARM7i cartridge sections
 in expanded RAM and header-mapped WRAM. An original unit-code-2 cartridge

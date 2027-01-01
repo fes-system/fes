@@ -515,7 +515,9 @@ For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
 routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
 The loader holds one snapshot per port for this guest. It combines both
 with the diagnostic keys, keeps the lid and pause bits and writes only
-the Keys register at offset `0x20`. Keyboard HID remains on GP and the
+the Keys register at offset `0x20`. Face buttons go by their place on the
+pad: its A (bottom), B (right), X (left) and Y (top) press the DS's B, A,
+Y and X. Keyboard HID remains on GP and the
 board combines it with the loader input. Taking launcher focus releases
 both pads and lifts the pen. A new guest starts with neutral controls.
 
