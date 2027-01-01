@@ -1394,8 +1394,10 @@ local function games_list()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
   if lst.looking and titles > 0 then count = count .. ", looking for more" end
   if lst.asked ~= "" then count = titles .. " found" end
-  text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
-  text(library_loaded and count or (lst.asked ~= "" and "Searching…" or "Reading your library…"), x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
+  if not library_loaded then count = lst.asked ~= "" and "Searching…" or "Reading your library…" end
+  -- A long model name is cut short of the count.
+  text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - text_width(count, 8, BODY) - 10, TITLE)
+  text(count, x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
   -- A list that fits on the screen needs no search.
   if library_loaded and lst.asked == "" then
