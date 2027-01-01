@@ -1,6 +1,7 @@
 package btagent
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ const (
 	minorJoystick   = 0x01
 	minorGamepad    = 0x02
 
+	appearanceHID      = 0x03C0
 	appearanceKeyboard = 0x03C1
 	appearanceMouse    = 0x03C2
 	appearanceJoystick = 0x03C3
@@ -87,13 +89,22 @@ func isKeyboardOrMouse(dev devInfo) bool {
 	return dev.Appearance == appearanceKeyboard || dev.Appearance == appearanceMouse
 }
 
+// isUnnamedInput reports whether a low-energy device offers the HID service
+// without saying which kind of input device it is: no Class of Device, and no
+// LE appearance or the generic HID one. Some mice advertise only that.
+func isUnnamedInput(dev devInfo) bool {
+	return dev.Class == 0 && (dev.Appearance == 0 || dev.Appearance == appearanceHID) &&
+		slices.ContainsFunc(dev.UUIDs, func(id string) bool { return strings.EqualFold(id, hogUUID) })
+}
+
 // isInputDevice reports whether a remote device is one the agent pairs,
-// trusts and connects: a gamepad, joystick, keyboard or mouse. Phones,
+// trusts and connects: a gamepad, joystick, keyboard, mouse or a low-energy
+// input device that doesn't say which of these it is. Phones,
 // computers, audio and anything else nearby are ignored. New pairs happen
 // only inside a pairing window the person opened (Settings › Bluetooth, or
 // first-run setup), so a neighbour's keyboard is never taken unasked.
 func isInputDevice(dev devInfo) bool {
-	return isGamepad(dev) || isKeyboardOrMouse(dev)
+	return isGamepad(dev) || isKeyboardOrMouse(dev) || isUnnamedInput(dev)
 }
 
 // controllerProducts contains exact USB/Bluetooth controller identities.
@@ -125,6 +136,16 @@ func oneControllerUUID(id string) bool {
 }
 
 func controllerKindLabel(dev devInfo) string {
+	if !isGamepad(dev) && !isKeyboardOrMouse(dev) {
+		name := strings.ToLower(dev.Name)
+		switch {
+		case strings.Contains(name, "mouse"):
+			return "Mouse"
+		case strings.Contains(name, "keyboard"):
+			return "Keyboard"
+		}
+		return "Input device"
+	}
 	if !isGamepad(dev) {
 		if dev.Appearance == appearanceMouse || (dev.Appearance != appearanceKeyboard && dev.Class&classKeyPointing == classPointing) {
 			return "Mouse"

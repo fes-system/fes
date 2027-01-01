@@ -132,7 +132,6 @@ func (a *agent) handleSwitch2Event(ctx context.Context, ev switch2Event) {
 	}
 	if ev.Kind == switch2EventConnected && ev.Bond {
 		a.pairedAddress = ev.Address
-		a.endPairingAfterPair(ctx)
 	}
 	if ev.AdapterPath != "" && a.switch2PausedDiscovery[ev.AdapterPath] && a.switch2.ConnectingCountForAdapter(ev.AdapterPath) == 0 {
 		delete(a.switch2PausedDiscovery, ev.AdapterPath)

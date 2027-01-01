@@ -275,7 +275,8 @@ without restarting discovery or clearing forgotten devices, and stays open for t
 next device after one has paired) whenever under a
 minute is left, and stops the window once no setup room shows. The DE25-Nano
 adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
-joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+joysticks, keyboards and mice (by Class of Device or LE appearance), plus
+low-energy devices that offer the HID service without naming their kind, and nothing
 else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
