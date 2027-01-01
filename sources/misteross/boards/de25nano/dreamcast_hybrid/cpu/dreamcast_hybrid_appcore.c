@@ -68,6 +68,8 @@ static sh4_state_t   g_cpu;
 static sh4_jit_ctx_t g_jit;
 static uint8_t       g_guest_ram[4096];
 static uint32_t      g_done_once;
+static uint32_t      g_diag_cst0, g_diag_cst1, g_diag_w1, g_diag_c1, g_diag_exp1, g_diag_t1, g_diag_fb, g_diag_t64;
+static uint32_t      g_diag_reg, g_diag_ser_ok, g_diag_c4, g_diag_exp4;
 
 static inline uint64_t hyb_now_ticks(void) {
 #if defined(__aarch64__)
@@ -192,6 +194,10 @@ static void bus_sq_flush_cb(void *user, uint32_t dst_addr, const uint32_t words[
     if (!b || !b->mmio || !b->coh) {
         return;
     }
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+#if defined(__aarch64__)
+    __asm__ volatile("dsb sy" ::: "memory");
+#endif
     b->mmio[FES_SH4_MMIO_COH_KICK / 4u] = __atomic_load_n(&b->coh->sq_head, __ATOMIC_ACQUIRE);
 }
 
@@ -308,6 +314,14 @@ static int run_irq_doorbell_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
 
     /* Reset ring and enable autonomous coherent DMA + initial doorbell. */
     mmio[FES_SH4_MMIO_COH_CTRL / 4u] = FES_SH4_COH_CTRL_RESET_RING;
+    coh->sq_head = 0u;
+    coh->sq_tail = 0u;
+    coh->sq_drops = 0u;
+    coh->arm_sq_pushed = 0u;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+#if defined(__aarch64__)
+    __asm__ volatile("dsb sy" ::: "memory");
+#endif
     mmio[FES_SH4_MMIO_COH_CTRL / 4u] = FES_SH4_COH_CTRL_ENABLE | FES_SH4_COH_CTRL_FORCE_DOORBELL;
     if (!bus_wait_idle(mmio)) {
         out->err_code = 21u;
@@ -355,6 +369,19 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     g_bus.mmio = mmio;
     g_bus.coh = coh;
 
+    g_diag_cst0 = mmio[FES_SH4_MMIO_COH_STATUS / 4u];
+    g_diag_cst1 = 0u;
+    g_diag_w1 = 0u;
+    g_diag_c1 = 0u;
+    g_diag_exp1 = 0u;
+    g_diag_t1 = 0u;
+    g_diag_fb = 0xFFu;
+    g_diag_t64 = 0u;
+    g_diag_reg = 0u;
+    g_diag_ser_ok = 0u;
+    g_diag_c4 = 0u;
+    g_diag_exp4 = 0u;
+
     uint32_t pvr_id = bus_read_cb(&g_bus, PVR_ID, 4u);
     out->pvr_id = pvr_id;
     if (pvr_id != 0x17FD11DBu) {
@@ -387,7 +414,7 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     for (uint32_t b = 0u; b < DC_HYB_SQ_BURSTS; ++b) {
         uint32_t sq_addr = SH4_SQ_BASE + ((b & 1u) * 32u);
         for (uint32_t w = 0u; w < 8u; ++w) {
-            uint32_t val = 0xDC000000u ^ (b << 8) ^ (w * 0x1111u);
+            uint32_t val = ((b + 1u) * 0x9E3779B9u) ^ ((w + 1u) * 0x85EBCA6Bu);
             sh4_write32(&g_cpu, sq_addr + (w * 4u), val);
             exp_csum = ((exp_csum << 1) | (exp_csum >> 31)) ^ val;
         }
@@ -395,6 +422,28 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         emit_u16(g_guest_ram, 0x200u, 0x0483u); /* PREF @R4 */
         g_cpu.pc = 0x8C000200u;
         (void)sh4_step_one(&g_cpu);
+
+        if (b < 4u) {
+            (void)bus_wait_idle(mmio);
+            uint32_t cb = bus_read_cb(&g_bus, TA_CHECKSUM, 4u);
+            if (cb == exp_csum) {
+                g_diag_ser_ok |= (1u << b);
+            }
+            if (b == 0u) {
+                g_diag_cst1 = mmio[FES_SH4_MMIO_COH_STATUS / 4u];
+                g_diag_w1 = bus_read_cb(&g_bus, TA_WORD_COUNT, 4u);
+                g_diag_c1 = cb;
+                g_diag_exp1 = exp_csum;
+                g_diag_t1 = __atomic_load_n(&coh->sq_tail, __ATOMIC_ACQUIRE);
+            } else if (b == 3u) {
+                g_diag_c4 = cb;
+                g_diag_exp4 = exp_csum;
+            }
+        }
+        if (g_diag_fb == 0xFFu &&
+            (mmio[FES_SH4_MMIO_COH_STATUS / 4u] & FES_SH4_COH_STATUS_FAULT) != 0u) {
+            g_diag_fb = b;
+        }
     }
 
     /* Interlock on DMA completion via ordinary PVR_ID read. */
@@ -406,10 +455,13 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     uint32_t got_words = bus_read_cb(&g_bus, TA_WORD_COUNT, 4u);
     uint32_t got_csum  = bus_read_cb(&g_bus, TA_CHECKSUM, 4u);
     uint32_t got_cst   = mmio[FES_SH4_MMIO_COH_STATUS / 4u];
+    g_diag_reg = mmio[FES_SH4_MMIO_COH_DIAG / 4u];
+    g_diag_t64 = __atomic_load_n(&coh->sq_tail, __ATOMIC_ACQUIRE);
 
     out->ta_words = got_words;
     out->ta_csum_got = got_csum;
     out->ta_csum_exp = exp_csum;
+    out->_pad = got_cst;
 
     if ((got_tail - base_tail) != DC_HYB_SQ_BURSTS ||
         got_words != (DC_HYB_SQ_BURSTS * 8u) ||
@@ -436,7 +488,7 @@ static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
         ok = run_sq_ring_check(ctx, st) && ok;
         st->status = ok ? DC_HYB_STATUS_PASS : DC_HYB_STATUS_FAIL;
 
-        char msg[256];
+        char msg[320];
         char *p = msg;
         p = app_str(p, ok ? "DC_HYBRID_SILICON PASS" : "DC_HYBRID_SILICON FAIL");
         p = app_str(p, " jit_ok="); p = app_u64(p, st->jit_ok);
@@ -447,7 +499,29 @@ static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
         p = app_str(p, " sq_ns=");  p = app_u64(p, st->sq_drain_ns);
         p = app_str(p, " words=");  p = app_u64(p, st->ta_words);
         p = app_str(p, " csum=");   p = app_hex32(p, st->ta_csum_got);
+        p = app_str(p, " exp=");    p = app_hex32(p, st->ta_csum_exp);
+        p = app_str(p, " cst=");    p = app_hex32(p, st->_pad);
         p = app_str(p, " err=");    p = app_u64(p, st->err_code);
+        *p++ = '\n';
+        hyb_log(ctx, msg, (uint32_t)(p - msg));
+
+        p = msg;
+        p = app_str(p, "DC_HYBRID_DIAG cst0="); p = app_hex32(p, g_diag_cst0);
+        p = app_str(p, " cst1=");               p = app_hex32(p, g_diag_cst1);
+        p = app_str(p, " w1=");                 p = app_u64(p, g_diag_w1);
+        p = app_str(p, " c1=");                 p = app_hex32(p, g_diag_c1);
+        p = app_str(p, " exp1=");               p = app_hex32(p, g_diag_exp1);
+        p = app_str(p, " t1=");                 p = app_u64(p, g_diag_t1);
+        p = app_str(p, " fb=");                 p = app_u64(p, g_diag_fb);
+        p = app_str(p, " t64=");                p = app_u64(p, g_diag_t64);
+        *p++ = '\n';
+        hyb_log(ctx, msg, (uint32_t)(p - msg));
+
+        p = msg;
+        p = app_str(p, "DC_HYBRID_DIAG2 diag="); p = app_hex32(p, g_diag_reg);
+        p = app_str(p, " ser=");                 p = app_hex32(p, g_diag_ser_ok);
+        p = app_str(p, " c4=");                  p = app_hex32(p, g_diag_c4);
+        p = app_str(p, " exp4=");                p = app_hex32(p, g_diag_exp4);
         *p++ = '\n';
         hyb_log(ctx, msg, (uint32_t)(p - msg));
     }
@@ -468,6 +542,7 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
     dc_hyb_state_t *st = hyb_shared_state(ctx);
     uint32_t slot = fes_presenter_back_slot(ctx, 0u);
     while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
+        slot = fes_presenter_back_slot(ctx, slot);
         uint32_t *fb = (uint32_t *)ctx->scanout_slots[slot & 1u];
         if (fb) {
             uint32_t status = st ? __atomic_load_n(&st->status, __ATOMIC_ACQUIRE) : DC_HYB_STATUS_IDLE;

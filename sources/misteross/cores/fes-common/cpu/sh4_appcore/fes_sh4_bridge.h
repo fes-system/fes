@@ -34,6 +34,7 @@ extern "C" {
 #define FES_SH4_MMIO_COH_STATUS 0x4Cu /* Coherent DMA status & drained burst count */
 #define FES_SH4_MMIO_COH_SQ_TAIL 0x50u /* Autonomous consumer tail index (RO) */
 #define FES_SH4_MMIO_COH_SEQ    0x54u /* Autonomous doorbell sequence counter (RO) */
+#define FES_SH4_MMIO_COH_DIAG   0x58u /* Fault counters: [27:24] first_state, [23:16] db, [15:8] tail, [7:0] rd */
 
 #define FES_SH4_MMIO_CTRL_GO       (1u << 0)
 #define FES_SH4_MMIO_CTRL_WRITE    (1u << 1)
