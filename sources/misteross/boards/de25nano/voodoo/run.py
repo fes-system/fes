@@ -201,6 +201,15 @@ def cpu_sim(verilator, out):
     compile_sim(cmd, dest / "build.log")
     subprocess.run([dest / "Vfes_ia32", program], check=True, timeout=60)
 
+    # Test the polled timer across the complete host handshake, including
+    # a swap that stays blocked for more than two wall-clock ticks.
+    cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",
+           "--Mdir", str(dest), "--top-module", "tb_timer", "-CFLAGS", "-std=c++17 -O2",
+           *[ROOT.parents[1] / path for path in machine.IA32],
+           HERE / "sim/tb_timer.sv", HERE / "sim/timer.cpp"]
+    compile_sim(cmd, dest / "timer-build.log")
+    subprocess.run([dest / "Vtb_timer"], check=True, timeout=150)
+
     # Check values, tags, precision flags and result-port contention
     # independently of the instruction-level test.
     cmd = [verilator, "-Wall", "-Wno-UNUSEDSIGNAL", "--assert", "--cc", "--exe",

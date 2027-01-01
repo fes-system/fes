@@ -655,6 +655,11 @@ second then advances game time by two seconds per real second. The
 card still measures elapsed time and presents frames at the real
 display refresh rate.
 
+The [timer bench](sim/timer.cpp) in the CPU simulation runs a small
+IA-32 program in both modes. It stalls a swap across two wall-clock
+ticks and checks the guest reads, counter wrap, FIFO order and the
+cycle on which the CPU submits each swap. It needs no game files.
+
 The reply contains one 35-word bank per setup and guest swap, then the
 decimal number of delivered writes and a newline. Words 0–22 are the
 card counters below. The CPU adds a tagged sample immediately ahead of
