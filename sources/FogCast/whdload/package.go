@@ -125,12 +125,11 @@ func readMember(member *zip.File) ([]byte, error) {
 
 // IsArchive reports whether name is that of an LhA archive.
 func IsArchive(name string) bool {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".lha", ".lzh":
-		return true
-	}
-	return false
+	return slices.Contains(ArchiveExtensions, strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")))
 }
+
+// ArchiveExtensions are the file types of an LHA archive.
+var ArchiveExtensions = []string{"lha", "lzh"}
 
 func isSlave(name string) bool { return strings.EqualFold(path.Ext(name), ".slave") }
 

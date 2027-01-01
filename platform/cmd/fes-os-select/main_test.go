@@ -135,10 +135,27 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 		t.Fatalf("rebootFn invoked on failed select")
 	}
 
-	// Installing valid UPLOAD.BIN enables select tamago --reboot (both flag orderings).
 	if err := os.WriteFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN"), buildMinimalFIT(t, true), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	// Refuses FesOS, without a change or a restart, when it cannot make the seed.
+	seedPath := filepath.Join(bootDir, "FES", "BOOTSEED.BIN")
+	if err := os.Mkdir(seedPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"select", "fesos", "--reboot", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err == nil || rebootCount != 0 {
+		t.Fatalf("select without a boot seed: err=%v rebootCount=%d", err, rebootCount)
+	}
+	if _, source, _ := dualboot.ReadFile(bootDir); source != "default" {
+		t.Fatalf("refused select wrote BOOT.CFG (source %q)", source)
+	}
+	if err := os.Remove(seedPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Installing valid UPLOAD.BIN enables select tamago --reboot (both flag orderings).
+	out.Reset()
 	out.Reset()
 	if err := run([]string{"select", "fesos", "--reboot", "--json", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
 		t.Fatalf("select tamago failed: %v", err)
@@ -149,6 +166,9 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 	}
 	if res.Selected != dualboot.OSFesOS || res.Next != dualboot.OSFesOS || res.Default != dualboot.OSLinux || rebootCount != 1 {
 		t.Fatalf("unexpected select result=%+v rebootCount=%d", res, rebootCount)
+	}
+	if seed, err := os.ReadFile(seedPath); err != nil || len(seed) != 32 {
+		t.Fatalf("select fesos left no boot seed: %d bytes, err=%v", len(seed), err)
 	}
 
 	// --persist updates default and clears next.
@@ -202,6 +222,20 @@ func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
 	}
 	if res.Cleared {
 		t.Fatalf("expected cleared=false on second ack, got %+v", res)
+	}
+
+	// A card with FesOS gets its boot seed from the first Linux start.
+	if err := os.WriteFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN"), buildMinimalFIT(t, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		out.Reset()
+		if err := run([]string{"ack", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+			t.Fatalf("ack with FesOS failed: %v", err)
+		}
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.SeedCreated != want {
+			t.Fatalf("seed_created=%v, want %v (err=%v)", res.SeedCreated, want, err)
+		}
 	}
 
 	// 2. Preserves next=fesos when acknowledging Linux boot.

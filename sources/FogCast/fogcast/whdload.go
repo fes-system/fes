@@ -40,7 +40,13 @@ func startsWHDLoad(descriptor corepackage.Descriptor) bool {
 // runsWHDLoad reports whether the package can also run it. The Kickstart 1.3 of
 // the plain Amiga can't.
 func runsWHDLoad(descriptor corepackage.Descriptor) bool {
-	return startsWHDLoad(descriptor) && strings.TrimSuffix(descriptor.Core.ID, "-ntsc") != "fes.amiga"
+	return startsWHDLoad(descriptor) && !whdloadFailsOn(descriptor.Core.ID)
+}
+
+// whdloadFailsOn reports whether coreID is an Amiga that no WHDLoad game runs
+// on.
+func whdloadFailsOn(coreID string) bool {
+	return strings.TrimSuffix(coreID, "-ntsc") == "fes.amiga"
 }
 
 // needsGuardRAM reports whether the package's image takes whdload.GuardRAM: an
@@ -83,8 +89,10 @@ func (s *Service) installedWHDLoadModel(ctx context.Context) string {
 // scan lists a zip as a whole only when it holds a WHDLoad game's files; from
 // any other zip it takes the one disk or archive inside.
 func isWHDLoadPackage(extension string) bool {
-	return extension == "zip" || whdload.IsArchive("."+extension)
+	return slices.Contains(whdloadExtensions, extension)
 }
+
+var whdloadExtensions = append([]string{"zip"}, whdload.ArchiveExtensions...)
 
 // importWHDLoadGame makes a hard disk that boots into the game in prepared,
 // with WHDLoad and the Kickstart the game runs on from the BIOS folders of

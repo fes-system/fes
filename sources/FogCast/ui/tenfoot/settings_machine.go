@@ -24,14 +24,16 @@ var machineModelLayout = protocol.MachineModelInterface().ID
 // kit with a host: the model and memory a family core's title starts with. The
 // catalog entry names the choices and the kit keeps them per title.
 type machineSettingsPanel struct {
-	gen     uint64
-	wanted  string // title chosen in Game info
-	titles  []hostclient.CoreEntry
-	title   int
-	listed  bool
-	busy    bool
-	failure string
-	saved   *protocol.CoreData
+	gen    uint64
+	wanted string // title chosen in Game info or on a core's page
+	// wantedCore opens on that core's first title when there is no wanted one.
+	wantedCore string
+	titles     []hostclient.CoreEntry
+	title      int
+	listed     bool
+	busy       bool
+	failure    string
+	saved      *protocol.CoreData
 }
 
 func (a *App) machineSchemaLocked(coreID string) (coreoptions.Schema, bool) {
@@ -53,9 +55,15 @@ func (a *App) machineSettingsAvailableLocked() bool {
 	})
 }
 
+// machineSettingsShownLocked reports that Core settings is the machine panel,
+// not an idle port's.
+func (a *App) machineSettingsShownLocked() bool {
+	return a.machineSettingsAvailableLocked() && !a.savedCoreOptionsLocked()
+}
+
 func (a *App) openMachineSettingsLocked() {
 	p := &a.machineSettings
-	*p = machineSettingsPanel{gen: p.gen + 1, wanted: p.wanted}
+	*p = machineSettingsPanel{gen: p.gen + 1, wanted: p.wanted, wantedCore: p.wantedCore}
 	client := a.client
 	a.machineSettingsAsyncLocked(func(ctx context.Context) (func(), error) {
 		library, err := client.CoreLibrary(ctx)
@@ -68,7 +76,7 @@ func (a *App) openMachineSettingsLocked() {
 				if _, ok := a.machineSchemaLocked(entry.CoreID); !ok {
 					continue
 				}
-				if entry.GameID == p.wanted {
+				if first := len(p.titles) == 0 || p.titles[p.title].CoreID != p.wantedCore; entry.GameID == p.wanted || first && entry.CoreID == p.wantedCore {
 					p.title = len(p.titles)
 				}
 				p.titles = append(p.titles, entry)

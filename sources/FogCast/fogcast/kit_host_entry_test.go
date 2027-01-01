@@ -644,6 +644,78 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 	}
 }
 
+// An Atari ST disk in an IPF file goes in as the sectors on it, under the name
+// of the .st image that the library keeps, and a zip of several is one game.
+func TestKitHostEntryMakesSectorsOfAnAtariSTDisk(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "atari-st", System: protocol.System("atari-st"), Path: t.TempDir()}
+	var set bytes.Buffer
+	archive := zip.NewWriter(&set)
+	for name, file := range map[string]string{"Game (Disk 2).ipf": "atari-st-2.ipf", "Game (Disk 1).ipf": "atari-st-1.ipf"} {
+		data, err := os.ReadFile(filepath.Join("../amigatracks/testdata", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := member.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"Game.zip": set.Bytes(), "amiga.ipf": ipfFixture(1, 0)} {
+		if err := os.WriteFile(filepath.Join(root.Path, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	core, _ := hardwareZX81ContractFixture(t, false, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("3", 40))
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(core)), bytes.NewReader(core))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, game := range games {
+		ids[game.RelativePath] = game.ID
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, ids["Game.zip"])
+	if err != nil || len(entry.Media) != 1 {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	disk := entry.Media[0]
+	if disk.Role != protocol.DiskRole || disk.Name != "Game (Disk 1).st" || len(disk.More) != 1 || disk.More[0].MediaName != "Game (Disk 2).st" {
+		t.Fatalf("media=%+v", disk)
+	}
+	for _, id := range []string{disk.MediaID, disk.More[0].MediaID} {
+		if media, err := s.CoreMedia(ctx, id); err != nil || media.Size != protocol.AtariStFloppyBytes {
+			t.Fatalf("media=%+v err=%v", media, err)
+		}
+	}
+	var refused *protocol.APIError
+	if _, err := s.KitHostEntry(ctx, pkg.PackageID, ids["amiga.ipf"]); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "not an Atari ST disk") {
+		t.Fatalf("an Amiga disk: %v", err)
+	}
+}
+
 // A folder game's machine takes its firmware from the system's BIOS folder,
 // where the games page puts it, and keeps the entry once it has firmware:
 // the next start must not make a second entry that asks again.

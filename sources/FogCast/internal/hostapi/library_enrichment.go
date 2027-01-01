@@ -75,22 +75,17 @@ func stampOf(e catalog.CoreEntry) stampedCore {
 	}
 }
 
-// attachFilteredCoreIdentities resolves exactly the returned rows in a batch.
-// A missing or conflicting identity fails the filtered page closed.
+// attachFilteredCoreIdentities resolves exactly the returned core entries in a
+// batch. A missing or conflicting identity fails the filtered page closed. A
+// folder game listed beside them has no core identity and passes unchanged.
 func attachFilteredCoreIdentities(ctx context.Context, service Service, games []gameResult) error {
-	if len(games) == 0 {
-		return nil
-	}
-	reader, ok := service.(interface {
-		CoreEntriesByIDs(context.Context, []string) ([]catalog.CoreEntry, error)
-	})
-	if !ok {
-		return errors.New("filtered core identities are unavailable")
-	}
 	requested := make(map[string]bool)
 	ids := make([]string, 0, len(games))
 	collect := func(g gameResult) error {
-		if !gameWantsCoreID(g) || strings.TrimSpace(g.ID) == "" {
+		if !gameWantsCoreID(g) {
+			return nil
+		}
+		if strings.TrimSpace(g.ID) == "" {
 			return errors.New("filtered row lacks a core identity")
 		}
 		if !requested[g.ID] {
@@ -108,6 +103,15 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 				return err
 			}
 		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	reader, ok := service.(interface {
+		CoreEntriesByIDs(context.Context, []string) ([]catalog.CoreEntry, error)
+	})
+	if !ok {
+		return errors.New("filtered core identities are unavailable")
 	}
 	if len(ids) > catalog.MaxQueryLimit*(catalog.MaxVariantLimit+1) {
 		return errors.New("filtered identity page exceeds its bound")

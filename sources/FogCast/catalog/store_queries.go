@@ -142,16 +142,20 @@ func (s *Store) Game(ctx context.Context, id string) (Game, error) {
 	return game, nil
 }
 
+// Platforms counts the games of each system. Arcade folders can hold Model 3
+// games too, so the count goes by the game, not by its folder.
 func (s *Store) Platforms(ctx context.Context) ([]PlatformInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT l.system,
-		       COUNT(g.game_id),
-		       MAX(`+onlineSQL+`)
-		FROM libraries AS l
-		LEFT JOIN games AS g ON g.library_id = l.id AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
-		  AND `+visibleGameSQL("g")+`
-		GROUP BY l.system
-		ORDER BY lower(l.system)`)
+		SELECT system, SUM(games), MAX(online) FROM (
+		  SELECT system, 0 AS games, online FROM libraries
+		  UNION ALL
+		  SELECT g.system, 1, `+onlineSQL+`
+		  FROM libraries AS l JOIN games AS g ON g.library_id = l.id
+		  WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
+		    AND `+visibleGameSQL("g")+`
+		)
+		GROUP BY system
+		ORDER BY lower(system)`)
 	if err != nil {
 		return nil, fmt.Errorf("query catalog platforms: %w", err)
 	}
@@ -321,6 +325,11 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 	if query.HideHacks {
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,hack,%'")
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,unl,%'")
+	}
+	if query.Hidden != nil {
+		clause, hiddenArgs := hiddenGameSQL(*query.Hidden, gameAlias)
+		builder.WriteString(" AND NOT " + clause)
+		args = append(args, hiddenArgs...)
 	}
 	switch query.Availability {
 	case AvailabilityReady:

@@ -8,7 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -174,6 +177,7 @@ func (r *Runtime) CoreOptions(ctx context.Context, req protocol.CoreOptionsReque
 			return empty, &protocol.APIError{Code: protocol.CodeInternal, Message: "the setting could not be saved", Phase: "storage", Cause: err}
 		}
 	}
+	r.keepCoreOptionsMenu(coreID, b.PackageID, options.Options)
 	options.GameID = gameID
 	for i, o := range options.Options {
 		options.Options[i].CoreValue = picks.core.value(o)
@@ -283,25 +287,30 @@ func (r *Runtime) savedCoreOptions(coreID, gameID string) (savedOptions, error) 
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxCoreOptionsFileBytes {
-		return nil, errors.New("core settings file is not usable")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	var saved []savedCoreOption
-	if err := json.Unmarshal(data, &saved); err != nil {
+	if err := readCoreOptionsFile(path, &saved); err != nil {
 		return nil, err
 	}
 	return saved, nil
+}
+
+// readCoreOptionsFile leaves out as it is when nothing has been saved yet.
+func readCoreOptionsFile(path string, out any) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxCoreOptionsFileBytes {
+		return errors.New("core settings file is not usable")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
 }
 
 func (r *Runtime) saveCoreOptions(coreID, gameID string, saved savedOptions) error {
@@ -309,7 +318,11 @@ func (r *Runtime) saveCoreOptions(coreID, gameID string, saved savedOptions) err
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(saved, "", "\t")
+	return writeCoreOptionsFile(path, saved)
+}
+
+func writeCoreOptionsFile(path string, value any) error {
+	data, err := json.MarshalIndent(value, "", "\t")
 	if err != nil {
 		return err
 	}
@@ -345,10 +358,11 @@ func (r *Runtime) saveCoreOptions(coreID, gameID string, saved savedOptions) err
 // may show only once another is set or the game is loaded, so the list is read
 // again after each change, and the caller applies them again after the file.
 // The game runs without a setting that could not be applied. The caller holds
-// computerMu.
-func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID, instance string, b protocol.DevelopmentMediaBinding, picks coreOptionPicks, switched bool) {
+// computerMu. loaded is set once the game's file is in: the settings shown then
+// are kept for SavedCoreOptions.
+func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID, instance string, b protocol.DevelopmentMediaBinding, picks coreOptionPicks, switched, loaded bool) {
 	control, ok := r.control.(protocol2CoreOptionsControl)
-	if !ok || !switched && len(picks.core) == 0 && len(picks.game) == 0 {
+	if !ok || !switched && !loaded && len(picks.core) == 0 && len(picks.game) == 0 {
 		return
 	}
 	menu := protocol.DevelopmentMediaBinding{PackageID: b.PackageID, Generation: b.Generation}
@@ -370,6 +384,9 @@ func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID, instance st
 			}
 		}
 		if change == nil {
+			if loaded {
+				r.keepCoreOptionsMenu(coreID, b.PackageID, options.Options)
+			}
 			break
 		}
 		tried[change.ID] = true
@@ -382,4 +399,106 @@ func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID, instance st
 	if refused || err != nil || !response.OK {
 		r.record("core_options.not_applied", "warn", map[string]any{"core_id": coreID})
 	}
+}
+
+// The menu a port last showed lies beside its titles' choices, so its settings
+// can be listed and chosen while it is not running.
+const coreOptionsMenuFile = "menu.json"
+
+// keptCoreOptionsMenu is bound to a package: an update may drop settings.
+type keptCoreOptionsMenu struct {
+	PackageID string                `json:"package_id"`
+	Options   []protocol.CoreOption `json:"options"`
+}
+
+func (r *Runtime) coreOptionsMenuPath(coreID string) (string, error) {
+	path, err := r.coreOptionsPath(coreID, "")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(strings.TrimSuffix(path, ".json"), coreOptionsMenuFile), nil
+}
+
+// keepCoreOptionsMenu saves the settings the running port shows. A setting that
+// only some games show stays listed once seen.
+func (r *Runtime) keepCoreOptionsMenu(coreID, packageID string, shown []protocol.CoreOption) {
+	if len(shown) == 0 {
+		return
+	}
+	menu := make([]protocol.CoreOption, 0, len(shown))
+	for _, o := range shown {
+		// Zero is where a port starts a setting nobody chose.
+		menu = append(menu, protocol.CoreOption{ID: o.ID, Page: o.Page, Label: o.Label, Values: o.Values, NextLaunch: o.NextLaunch})
+	}
+	before, err := r.coreOptionsMenu(coreID)
+	if err == nil && before.PackageID == packageID {
+		for _, o := range before.Options {
+			if !slices.ContainsFunc(menu, func(m protocol.CoreOption) bool { return m.ID == o.ID || m.Page == o.Page && m.Label == o.Label }) {
+				menu = append(menu, o)
+			}
+		}
+		if reflect.DeepEqual(before.Options, menu) {
+			return
+		}
+	}
+	path, err := r.coreOptionsMenuPath(coreID)
+	if err == nil {
+		err = writeCoreOptionsFile(path, keptCoreOptionsMenu{PackageID: packageID, Options: menu})
+	}
+	if err != nil {
+		r.record("core_options.menu_not_kept", "warn", map[string]any{"core_id": coreID, "error": err.Error()})
+	}
+}
+
+func (r *Runtime) coreOptionsMenu(coreID string) (keptCoreOptionsMenu, error) {
+	kept := keptCoreOptionsMenu{Options: []protocol.CoreOption{}}
+	path, err := r.coreOptionsMenuPath(coreID)
+	if err != nil {
+		return kept, err
+	}
+	if err := readCoreOptionsFile(path, &kept); err != nil {
+		return kept, err
+	}
+	if !(protocol.CoreOptions{Options: kept.Options}).Valid() {
+		return kept, errors.New("the kept core menu is not usable")
+	}
+	return kept, nil
+}
+
+// SavedCoreOptions reads or changes the choices a port's next session starts
+// with, from the menu it last showed. It never reaches a running core.
+func (r *Runtime) SavedCoreOptions(ctx context.Context, req protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, *protocol.APIError) {
+	var empty protocol.CoreOptions
+	if !req.Valid() {
+		return empty, protocol.CoreOptionsRequestError()
+	}
+	if err := r.lockComputer(ctx); err != nil {
+		return empty, unavailableError()
+	}
+	defer r.computerMu.Unlock()
+	kept, err := r.coreOptionsMenu(req.CoreID)
+	if err != nil {
+		return empty, &protocol.APIError{Code: protocol.CodeInternal, Message: "the saved settings could not be read", Phase: "storage", Cause: err}
+	}
+	menu := kept.Options
+	picks := r.optionPicks(req.CoreID, req.GameID)
+	if req.Set != nil {
+		i := slices.IndexFunc(menu, func(o protocol.CoreOption) bool { return o.ID == req.Set.ID })
+		if i < 0 || req.Set.Value >= uint(len(menu[i].Values)) {
+			return empty, protocol.CoreOptionsRequestError()
+		}
+		layer, game := &picks.core, ""
+		if req.SetGame {
+			layer, game = &picks.game, req.GameID
+		}
+		*layer = layer.with(menu[i], req.Set.Value, req.Reset)
+		if err := r.saveCoreOptions(req.CoreID, game, *layer); err != nil {
+			return empty, &protocol.APIError{Code: protocol.CodeInternal, Message: "the setting could not be saved", Phase: "storage", Cause: err}
+		}
+	}
+	for i, o := range menu {
+		menu[i].CoreValue, menu[i].GameValue = picks.core.value(o), picks.game.value(o)
+		menu[i].Value, _ = picks.effective(o)
+	}
+	return protocol.CoreOptions{Options: menu, GameID: req.GameID}, nil
 }

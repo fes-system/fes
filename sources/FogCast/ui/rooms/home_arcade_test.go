@@ -139,3 +139,49 @@ func TestCoreScreenForAnArcadeBoard(t *testing.T) {
 		})
 	}
 }
+
+// model3Windows answers as the host does: a Model 3 game is a library row of
+// the system "model3" and belongs to no core id.
+type model3Windows struct{ homeServices }
+
+func (s *model3Windows) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	page := GameWindowPage{LetterOffsets: map[string]int{}}
+	if !slices.Contains(q.Query.Platforms, "model3") ||
+		(len(q.Query.CoreIDs) > 0 && !slices.Contains(q.Query.CoreSystems, "model3")) {
+		return page, nil
+	}
+	page.Games = []hostclient.Game{{ID: "model3-vf3", Title: "Virtua Fighter 3", System: "model3", State: "available", RootOnline: true, Launchable: true}}
+	page.Total = 1
+	return page, nil
+}
+
+func model3Options() Options {
+	board := corecatalog.CoreV2{CoreID: "fes.model3", FamilyID: "fes.model3", Label: "Sega Model 3", System: "model3",
+		CoreClass: corecatalog.ClassArcade, MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".zip"}},
+		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sega Model 3"}}
+	return Options{Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.model3", PackageID: strings.Repeat("a", 64),
+		ABI: "fes.computer", Launchable: true, Cartridge: true}}},
+		CorePresentations: func() []corecatalog.CoreV2 { return []corecatalog.CoreV2{board} }}
+}
+
+// Model 3 is an arcade board with a system to itself, so its tile counts and
+// its screen lists every scanned game of that system.
+func TestModel3ListsTheGamesOfItsSystem(t *testing.T) {
+	opts := model3Options()
+	t.Run("screen", func(t *testing.T) {
+		r := loadCoreScreen(t, &model3Windows{}, "", "fes.model3", opts)
+		f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Virtua Fighter 3") })
+		if text := frameText(f); strings.Contains(text, ".mra") || strings.Contains(text, "No games yet") {
+			t.Fatalf("screen:\n%s", text)
+		}
+	})
+	t.Run("tile", func(t *testing.T) {
+		home := opts
+		home.Services = &model3Windows{}
+		r := loadHome(t, home)
+		stepUntil(t, r, func(Frame) bool {
+			d := r.Destination()
+			return d.Availability == AvailReady && strings.Contains(d.Status, "1 game")
+		})
+	})
+}
