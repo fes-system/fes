@@ -49,6 +49,9 @@ type Core struct {
 	// FirmwareSize is the size of the firmware file the package takes, when
 	// it takes one: the host can take it from the system's BIOS folder.
 	FirmwareSize int64 `json:"firmware_size,omitempty"`
+	// HardDisk is true when the machine has a hard disk the player chooses an
+	// image for. It starts without one, with nothing on it to boot.
+	HardDisk bool `json:"hard_disk,omitempty"`
 	// Settings shows a setting only while an installed core uses it:
 	// VideoParts is a linked video part socket (Video preference),
 	// CPUPicture a picture the CPU draws through HDMI (Picture effects), and
@@ -351,7 +354,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 			protocol.DeclaresModel3(d),
 		VideoParts: descriptorHas(d, expansion.VideoSlot),
 		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
-		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}
+		MIDI:       protocol.DeclaresPc386Machine(d), HardDisk: protocol.DeclaresAtaDisk(d), installPath: path}
 }
 
 // descriptorHas reports that the package declares any of the interfaces.

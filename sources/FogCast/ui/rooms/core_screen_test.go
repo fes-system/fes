@@ -1576,6 +1576,62 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 	}
 }
 
+// A machine with a hard disk says that it starts without one, and offers to
+// choose it: in setup when nothing is set up, else for the machine's entry.
+func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.amiga-next", FamilyID: "fes.amiga", Label: "Amiga Next", System: "amiga", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".adf"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Model: "Next", Media: "Disk .adf"}}}
+	}
+	core := localcores.Core{CoreID: "fes.amiga-next", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true, HardDisk: true}
+	empty := preparedComputer("next", "Amiga Next", core.CoreID)
+	empty.CoreEntryKind, empty.PackageID, empty.Media = "machine", coreZXID, nil
+	full := empty
+	full.Media = []hostclient.SlotMedia{{Role: "hard-disk", MediaID: strings.Repeat("e", 64), Name: "aros.hdf"}}
+	open := func(games ...hostclient.Game) (*Instance, Frame) {
+		t.Helper()
+		svc := &homeServices{fakeServices: fakeServices{games: games}, builtIn: []string{core.CoreID}}
+		r := loadCoreScreen(t, svc, "", core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{core}}, CorePresentations: presented})
+		return r, stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Turn on with no disk") })
+	}
+	for _, tc := range []struct {
+		name  string
+		games []hostclient.Game
+		kind  ActionKind
+	}{{"nothing set up", nil, ActionHardwareSetup}, {"an entry with no disk", []hostclient.Game{empty}, ActionHardwareMedia}} {
+		r, f := open(tc.games...)
+		if !frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") != (len(tc.games) > 0) {
+			t.Fatalf("%s:\n%s", tc.name, frameText(f))
+		}
+		r.Activate("hard_disk")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != tc.kind || acts[0].CoreID != core.CoreID {
+			t.Fatalf("%s: Choose a hard disk = %+v", tc.name, acts)
+		}
+		// The pad reaches it above Turn on.
+		r.Input("left")
+		r.Input("down")
+		r.Input("down")
+		stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
+		for i := 0; i < 2 && !frameHas(r.Frame(), "A Choose a hard disk"); i++ {
+			r.Input("up")
+			stepUntil(t, r, coreScreenSettled)
+		}
+		r.Input("select")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != tc.kind {
+			t.Fatalf("%s: from the pad = %+v", tc.name, acts)
+		}
+	}
+	r, f := open(full)
+	if frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") {
+		t.Fatalf("a machine with its disk still asks for one:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != full.ID {
+		t.Fatalf("its row = %+v", acts)
+	}
+}
+
 // The models of a family core are tabs on its page, and the chosen one is what
 // Turn on and a folder game start.
 func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {

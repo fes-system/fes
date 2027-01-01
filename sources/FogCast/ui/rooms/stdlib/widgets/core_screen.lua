@@ -223,9 +223,28 @@ lst.short_name = function(name, row)
   end
   return string.match(name, "^%((.+)%)$") or name
 end
--- turn_on_label names the chosen model where its short name is a machine's
+-- empty_disk is true for a model with a hard disk while no entry of its list
+-- holds an image for it; the second value is the entry to choose one for.
+lst.has_disk = function()
+  local k = lst.kit_cores and lst.kit_cores[selected_core]
+  return k and k.hard_disk == true
+end
+lst.empty_disk = function()
+  if not lst.has_disk() or lst.has_titles() then return false end
+  local row
+  for _, g in ipairs(lst.machine_rows[selected_core] or {}) do
+    for _, slot in ipairs(g.media or {}) do
+      if slot.role == "hard-disk" and (slot.media_id or "") ~= "" then return false end
+    end
+    row = row or g
+  end
+  return true, row
+end
+-- turn_on_label says that a machine with a hard disk starts without one, as
+-- what is on its disk is set up in the list. Else it names the chosen model where its short name is a machine's
 -- ("128K/+2", not the "PAL" of a Commodore 64) and fits the button.
 lst.turn_on_label = function()
+  if lst.has_disk() then return "Turn on with no disk" end
   local m = lst.model()
   local name = m and lst.short_name(m.label, spec()) or ""
   if name == "" or string.sub(m.label, -#name) ~= name then return "Turn on" end
@@ -533,7 +552,7 @@ end
 -- The plain word for the medium the catalog row names: "disc" for a "GD-ROM".
 lst.row_noun = function()
   local media = string.lower(spec().media or "")
-  return media:match("^[cg]d%-rom") and "disc" or media:match("^%a+") or "media"
+  return media:match("^[cg]d%-rom") and "disc" or media:match("^hard disk") or media:match("^%a+") or "media"
 end
 lst.slot_noun = function(slot)
   local w = lst.slot_word(slot)
@@ -640,7 +659,7 @@ end
 local function game_sub(g)
   if g.core_entry_kind == "machine" then
     if spec().core_class == "console" then return "Start console" end
-    return lst.drive_name(g) or "The computer on its own"
+    return lst.drive_name(g) or lst.has_disk() and "No hard disk" or "The computer on its own"
   end
   local slots = g.media
   if slots and #slots > 1 then
@@ -991,7 +1010,7 @@ local function drive_role(game)
 end
 local function media_noun(game)
   local word = media_word(game or {})
-  return word ~= "" and string.lower(word) or lst.row_noun()
+  return word ~= "" and string.lower(word) or lst.has_disk() and "hard disk" or lst.row_noun()
 end
 -- Choosing a medium for the next start needs a library entry to keep it in,
 -- which a game from a folder does not have: its file is the disk.
@@ -1213,6 +1232,12 @@ local function left_buttons()
     return {id = id, label = lst.turn_on_label(), enabled = idle and library_loaded, primary = primary, fn = function()
       session.launch_core(bare.package_id, spec().label or name, lst.model())
       rev = rev + 1
+    end}
+  end
+  local empty, row = lst.empty_disk()
+  if bare and empty and library_loaded and lst.asked == "" and not running_game() then
+    out[#out + 1] = {id = "hard_disk", label = "Choose a hard disk", enabled = idle, fn = function()
+      if row then lst.choose_media(row) else hardware.setup({core_id = selected_core}) end
     end}
   end
   if running_game() then
@@ -1604,6 +1629,7 @@ local function confirm_word()
   end
   if focus == "model" then return "" end
   if focus == "power" then return "Turn on" end
+  if focus == "hard_disk" then return "Choose a hard disk" end
   if focus == "folders" then return "Games folders" end
   if focus == "game" then
     local game = focused()
@@ -1786,7 +1812,7 @@ local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (not menu and (focus == "start" or focus == "power" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
+  local at = (not menu and (focus == "start" or focus == "power" or focus == "hard_disk" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
     selected_core, lst.model_choice[selected_core] or 0, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
@@ -2373,7 +2399,7 @@ end
 -- The left column, top to bottom.
 local function left_ids()
   local out = {}
-  for _, id in ipairs({"stop", "resume", "folders", "power", "start"}) do
+  for _, id in ipairs({"stop", "resume", "hard_disk", "folders", "power", "start"}) do
     if has_control(id) then out[#out + 1] = id end
   end
   return out
