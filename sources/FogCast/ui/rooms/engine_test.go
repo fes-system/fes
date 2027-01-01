@@ -91,7 +91,7 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			kind := game.CoreEntryKind
 			if kind == "" {
 				kind = "title"
-				if len(game.Media) == 0 {
+				if len(game.Media) == 0 && !slices.Contains(q.CoreSystems, game.System) {
 					kind = "machine"
 				}
 			}

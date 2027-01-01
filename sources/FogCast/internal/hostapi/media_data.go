@@ -35,7 +35,7 @@ func registerMediaDataSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 				writeError(w, 400, "BAD_REQUEST", protocol.MediaUnitRequestError().Message)
 				return
 			}
-			library := protocol.LibraryMediaBinding{MediaUnitBinding: b}
+			library, name := protocol.LibraryMediaBinding{MediaUnitBinding: b}, ""
 			r.Body = http.MaxBytesReader(w, r.Body, 1024)
 			if save {
 				body, err := io.ReadAll(r.Body)
@@ -53,6 +53,8 @@ func registerMediaDataSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 					BaseID string `json:"base_media_id"`
 					// Only pc386's A: and B: take it.
 					WriteProtected bool `json:"write_protected"`
+					// The disk's file name, shown for its drive.
+					Name string `json:"media_name"`
 				}
 				decoder := json.NewDecoder(r.Body)
 				decoder.DisallowUnknownFields()
@@ -63,13 +65,14 @@ func registerMediaDataSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 				library.GameID = req.GameID
 				library.BaseMediaID = req.BaseID
 				library.WriteProtected = req.WriteProtected
-				if !library.Valid() {
+				name = req.Name
+				if !library.Valid() || name != "" && !protocol.AdmitLiveMediaName(name) {
 					writeError(w, 400, "BAD_REQUEST", protocol.MediaUnitRequestError().Message)
 					return
 				}
 			}
 			c := s.forSessionID(ids[0])
-			result, err := c.mediaData(r.Context(), ids[0], library, save)
+			result, err := c.mediaData(r.Context(), ids[0], library, name, save)
 			if err != nil {
 				writeSessionError(w, err)
 				return
@@ -241,7 +244,7 @@ func (s *sessionCoordinator) floppyEject(ctx context.Context, id string, b proto
 func exactMediaJSON(r *http.Request) bool {
 	return len(r.Header.Values("Content-Type")) == 1 && r.Header.Get("Content-Type") == "application/json" && r.ContentLength > 0 && r.ContentLength <= 1024
 }
-func (s *sessionCoordinator) mediaData(ctx context.Context, id string, b protocol.LibraryMediaBinding, save bool) (sessionResult, error) {
+func (s *sessionCoordinator) mediaData(ctx context.Context, id string, b protocol.LibraryMediaBinding, name string, save bool) (sessionResult, error) {
 	dev := protocol.DevelopmentMediaBinding{PackageID: b.PackageID, Generation: b.Generation, Target: b.Target, TargetID: b.TargetID}
 	if !s.matchesSessionTargetBinding(ctx, dev) {
 		return sessionResult{}, protocol.MediaUnitIdentityError()
@@ -266,9 +269,14 @@ func (s *sessionCoordinator) mediaData(ctx context.Context, id string, b protoco
 		status, err = loader.SaveMedia(ctx, b.MediaUnitBinding)
 	} else {
 		status, err = loader.InsertLibraryDisk(ctx, b)
-		// Clear only the mutated unit's confirmed name when the loader does not
-		// guarantee that a rejected operation left the unit unchanged.
-		if err == nil || !protocol.LiveMediaNoChange(err) {
+		if err == nil && name != "" {
+			s.ensureFlight()
+			s.mu.Lock()
+			s.setLiveMediaUnitNameLocked(b.Unit, name, dev, s.flightID)
+			s.mu.Unlock()
+		} else if err == nil || !protocol.LiveMediaNoChange(err) {
+			// Clear only the mutated unit's confirmed name when the loader does
+			// not guarantee that a rejected operation left the unit unchanged.
 			s.mu.Lock()
 			s.clearLiveMediaUnitNameLocked(b.Unit)
 			s.mu.Unlock()

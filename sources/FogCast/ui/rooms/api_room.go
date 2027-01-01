@@ -101,6 +101,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// family_label, mark, model, media, disk, cassette, hint, drive,
 	// maker, year, system, systems (every system it plays, its own first),
 	// origin, core_class, shelf, adf (its floppy drives take Amiga disks),
+	// disc (its system's games are discs),
 	// icon (the icon blob's digest when the entry names one; pass it to
 	// image.core_icon) and facts ({label, value} pairs). stdlib/systems.lua
 	// builds its rows from it.
@@ -624,6 +625,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		}
 		if slices.Contains(c.MediaProfile.Extensions, ".adf") {
 			row.RawSetString("adf", lua.LTrue)
+		}
+		if own, ok := systems.Lookup(protocol.System(c.System)); ok && slices.Contains(own.Extensions, ".chd") {
+			row.RawSetString("disc", lua.LTrue)
 		}
 		if c.Icon != nil && r.opts.CoreIcon != nil {
 			row.RawSetString("icon", lua.LString(c.Icon.SHA256))

@@ -468,3 +468,37 @@ func TestNDSStackedCaptureAndPictureRect(t *testing.T) {
 		}
 	}
 }
+
+type racingBackend struct {
+	*fakeWorkerBackend
+	seqReads int
+}
+
+func (b *racingBackend) ReadTrailerWord(slot, word int) uint32 {
+	if word == trailerSeqWord {
+		if b.seqReads++; b.seqReads == 2 {
+			return 2 // the core has begun a new frame in this slot
+		}
+	}
+	return b.fakeWorkerBackend.ReadTrailerWord(slot, word)
+}
+
+func TestRacedCaptureReusesItsBuffer(t *testing.T) {
+	b := &racingBackend{fakeWorkerBackend: newFakeWorkerBackend(t)}
+	m, err := b.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	publishFakeSlot(b.fakeWorkerBackend, 0, 1, 800, 600, FormatBGRX8888, func(s []uint32) { s[1] = 0x112233 })
+	frame := capturedFrame{sequence: 1, width: 800, height: 600, format: FormatBGRX8888}
+	var buf []byte
+	if _, ok := captureRawFrameRGB24(b, m, frame, nil, &buf); ok || len(buf) != 800*600*3 {
+		t.Fatalf("a raced frame was taken, or left %d bytes", len(buf))
+	}
+	first := &buf[0]
+	got, ok := captureRawFrameRGB24(b, m, frame, nil, &buf)
+	if !ok || &got.RGB24[0] != first || string(got.RGB24[:6]) != "\x00\x00\x00\x11\x22\x33" {
+		t.Fatalf("the retry failed or used another buffer (ok=%v)", ok)
+	}
+}

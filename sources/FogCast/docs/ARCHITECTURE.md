@@ -2361,7 +2361,8 @@ binding identity or weaken composition validation.
 
 The host routes `POST /api/v1/session/disk/insert` and `…/disk/save` retain the
 captured session ID and package/generation/target/unit binding. Insert takes
-JSON `{game_id,base_media_id}` and verifies the selected library entry and base;
+JSON `{game_id,base_media_id}`, with an optional `media_name` for the drive's
+label, and verifies the selected library entry and base;
 Save has an empty body. Successful active-session responses for disk, live-media,
 display and input operations retain the coordinator's execution classification,
 as does session status, even when the target reports a recognized library
@@ -2664,8 +2665,9 @@ the games for the selected model. Each model launches
 its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
-(`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
-window, read as the list scrolls; at most six windows are kept, around the
+(`core_entry_kind = "title"`, `editions = true`, title order; a model that
+starts folder games adds `core_systems`, so the entries set up for it and its
+folder games are one list), 50 rows a window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
 titles, from the window's `letter_offsets`. A search (the field over a list
@@ -6541,8 +6543,8 @@ and preserves per-slot navigation state while switching between slots. A set
 disk chosen there, or with the core screen's Next disk, goes in by media ID:
 through `/api/v1/session/disk/insert` for a `fes.media.pc-floppy` drive (PC and
 Amiga), which binds the game's saved changes to that disk, and through the live
-media replace for every other unit. That insert records no file name, so the
-picker and the core screen find the set disk in such a drive by the unit's
+media replace for every other unit. Both record the disk's file name. The
+picker and the core screen find the set disk in a floppy drive by the unit's
 observed `persistence.base_media_id`, and by `media_names[unit]` elsewhere. On
 single-unit cores it opens directly into that slot. The selector header shows
 `media_names[unit]` (with legacy unit-0 fallback to `media_name`) from the last

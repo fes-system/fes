@@ -79,6 +79,9 @@ func decoded(s string, limit int) []byte {
 
 func main() {
 	de25nano.StartupCheckpoint("go_main")
+	// The heap may otherwise grow to twice what is live, and there is no more
+	// than about 170 MiB for it.
+	debug.SetMemoryLimit(128 << 20)
 	panicReboot, panicFlagErr := psci.ParsePanicRebootFlag(expectedPanicReboot)
 	if panicFlagErr != nil {
 		panic(panicFlagErr)

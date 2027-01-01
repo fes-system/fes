@@ -163,7 +163,7 @@ func sessionSetDiskRows(entry hostclient.CoreEntry, session hostclient.SessionRe
 // takes it through the live media change.
 func putSetDisk(ctx context.Context, client *Client, prior hostclient.SessionResult, unit uint8, mediaID, name string) (hostclient.SessionResult, error) {
 	if u, ok := sessionMediaUnit(prior.CorePackage, unit); ok && u.Interface == protocol.PcFloppyInterface() {
-		return client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, mediaID, false)
+		return client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, mediaID, name, false)
 	}
 	return client.ReplaceUnitMediaForSession(ctx, prior, unit, mediaID, name)
 }

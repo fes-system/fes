@@ -308,7 +308,7 @@ func importAndArmUnit(ctx context.Context, client *Client, prior hostclient.Sess
 		return result, true, err
 	}
 	if hasUnit && u.Interface == protocol.PcFloppyInterface() {
-		result, err := client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, media.MediaID, false)
+		result, err := client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, media.MediaID, name, false)
 		return result, true, err
 	}
 	result, err := client.ReplaceUnitMediaForSession(ctx, prior, unit, media.MediaID, name)
