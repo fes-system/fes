@@ -570,7 +570,7 @@ BURST_RTL = {
     SH4 + "fes_sh4_fsca.sv": "c83261aaedc68f6d3d9dd9ab67e3854aaecd90cb744d2eaf375aabc67076287f",
     SH4 + "fes_sh4_multiplier.sv": "56c4226e83c4b2ada3bf067c7870505a6a4a4317b9b8073d88df41cdd8b8d208",
     SH4 + "fes_sh7091_sci.sv": "4987aea2de6f62c5adc5f5eda41f86798181fdf0ff1f9c5f9ec5f1aa00132d6a",
-    SH4 + "fes_sh7091_scif.sv": "c0a360f8ae166dbddf4698fb00871cb859c9dfa138c5190f58eabb92f7e502a7",
+    SH4 + "fes_sh7091_scif.sv": "4c3935f7cd6ee23e8c17e27836d1ba81ac249ad2ad4b9c325592725db49be3bd",
 }
 BURST_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
