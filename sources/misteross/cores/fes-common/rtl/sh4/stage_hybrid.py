@@ -43,8 +43,8 @@ def stage_sh7091(text: str) -> str:
     )
     text = replace_once(
         text,
-        "        .retired, .retired_pc, .fault, .fault_pc\n    );",
-        "        .retired, .retired_pc, .fault, .fault_pc,\n"
+        "        .retired(core_retired), .retired_pc, .fault(core_fault), .fault_pc\n    );",
+        "        .retired(core_retired), .retired_pc, .fault(core_fault), .fault_pc,\n"
         "        .bridge_write, .bridge_read, .bridge_addr, .bridge_wdata, .bridge_rdata, .bridge_rvalid\n"
         "    );",
         "fes_sh7091.sv cpu bridge ports",

@@ -99,11 +99,17 @@ struct CosimRig {
         dut.watchdog_tick = 1;
         dut.peripheral_tick = 1;
         dut.ext_mem_ready = 1;
+        dut.ext_mem_line_done = 0;
         dut.ext_mem_rvalid = 0;
         dut.ext_mem_r_last = 1;
         dut.ext_mem_pair = 0;
         dut.ext_mem_first = 0;
+        dut.ext_mem_partner = 0;
+        dut.ext_mem_full = 0;
+        dut.ext_mem_payload = 0;
         dut.ext_mem_rdata = 0;
+        dut.pvr_mem_pack_next = 0;
+        dut.pvr_mem_pack_prefetch = 0;
         dut.sci_rxd = 1;
         dut.sci_sck = 1;
         dut.scif_rxd = 1;
@@ -145,6 +151,7 @@ struct CosimRig {
         dut.gd_dmarq = 0;
         dut.gd_rx_valid = 0;
         dut.gd_tx_ready = 1;
+        dut.gd_task_ready = 1;
         dut.gd_rx_data = 0;
         dut.g2_hardware_trigger = 0;
         dut.g2_ready = 0;

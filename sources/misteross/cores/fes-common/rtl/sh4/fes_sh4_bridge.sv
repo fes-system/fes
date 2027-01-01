@@ -34,12 +34,13 @@ module fes_sh4_bridge #(
     input  logic [3:0]  sq_tap_index,
     output logic [31:0] sq_tap_data,
     output logic [31:0] mem_addr,
-    output logic [1:0]  mem_io_page,
+    output logic        mem_io_page,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
     output logic [14:0] mem_preview,
     output logic [223:0] mem_victim,
-    input  logic        mem_rvalid, mem_r_last,
+    input  logic        mem_rvalid, mem_r_last, mem_double,
+    input  logic [31:0] mem_second,
     input  logic [31:0] mem_rdata,
     output logic        retired,
 `ifdef FES_DC_LEAN_TELEMETRY
@@ -98,7 +99,8 @@ module fes_sh4_bridge #(
     wire unused_ok = &{1'b0,
         RESET_PC[0], RESET_CCR[0], STOP_ON_RESET_EXCEPTION, ONE_HOT_STAGE, STREAM_WRAM_REFILL,
         manual_reset, peripheral_restart_ready, nmi, nmi_while_blocked,
-        standby, standby_ready, sq_bus_edge, sq_tap_index[3], mem_r_last, irq_above_mask[15]};
+        standby, standby_ready, sq_bus_edge, sq_tap_index[3], mem_r_last, mem_double, mem_second,
+        irq_above_mask[15]};
 
     // Unused fes_sh4 outputs tied off cleanly.
 `ifdef FES_DC_GAPC_DIAGNOSTIC
@@ -194,12 +196,7 @@ module fes_sh4_bridge #(
     assign mem_wdata = (state == SQ_SEND) ? sq_buf[sq_word] : single_wdata;
 
     // Must match fes_sh7091.sv's Verilator assertion on cpu_io_page.
-    assign mem_io_page = {
-        (&mem_addr[31:24]) && (mem_addr[19:8] == 12'h800),
-        ((&mem_addr[31:24]) && (~|mem_addr[19:8])) ||
-        (mem_addr[31:12] == 20'hff900) ||
-        (mem_addr[31:12] == 20'hff940)
-    };
+    assign mem_io_page = (&mem_addr[31:24]) && (~|mem_addr[17:12]);
 
     // Combinational register read mux registered on bridge_read.
     logic [31:0] read_mux;
