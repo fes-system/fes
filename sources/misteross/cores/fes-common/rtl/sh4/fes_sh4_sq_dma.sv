@@ -116,8 +116,9 @@ module fes_sh4_sq_dma (
     wire [16:0] cur_irq_sig        = {bridge_irq_pending, bridge_irq_level, bridge_irq_event};
     wire        unused_ok          = &{1'b0, bridge_status[1], bridge_status[11:3], bridge_status[31:28]};
 
-    wire sq_pending = (sq_tail != sq_target_head);
-    wire dma_busy   = (state != ST_IDLE);
+    wire doorbell_pending = coh_enabled && (doorbell_force || event_dirty || (cur_irq_sig != last_pub_irq));
+    wire sq_pending       = (sq_tail != sq_target_head);
+    wire dma_busy         = (state != ST_IDLE) || doorbell_pending;
     wire [31:0] coh_status_word = {
         sq_drained_count,
         12'd0,
@@ -272,7 +273,7 @@ module fes_sh4_sq_dma (
             unique case (state)
                 ST_IDLE: begin
                     coh_req_valid <= 1'b0;
-                    if (coh_enabled && (doorbell_force || event_dirty || (cur_irq_sig != last_pub_irq))) begin
+                    if (doorbell_pending) begin
                         pub_irq_pending  <= bridge_irq_pending;
                         pub_irq_level    <= bridge_irq_level;
                         pub_irq_event    <= bridge_irq_event;

@@ -369,7 +369,12 @@ struct CohRig {
     void wait_dma_idle(uint32_t max_ticks = 8192u) {
         for (uint32_t i = 0; i < max_ticks; ++i) {
             uint32_t cst = mmio_read(REG_COH_STATUS);
-            if (!(cst & (FES_SH4_COH_STATUS_DMA_BUSY | FES_SH4_COH_STATUS_SQ_PENDING))) return;
+            if (!(cst & (FES_SH4_COH_STATUS_DMA_BUSY | FES_SH4_COH_STATUS_SQ_PENDING))) {
+                // Allow fes_de25_coherent_arena_control's 2-FF db_toggle_sync CDC
+                // synchronizer to update DOORBELL_COUNT before callers read CSRs.
+                for (int j = 0; j < 4; ++j) tick();
+                return;
+            }
         }
         ++bus_timeout_errors;
     }
@@ -541,6 +546,7 @@ static bool test_tmu0_autonomous_doorbell_wake(CohRig &rig) {
     // Clear TMU0 and verify fes_sh4_sq_dma autonomously publishes cleared IRQ.
     sh4_write8(&st, TMU_TSTR, 0u);
     sh4_write16(&st, TMU_TCR0, 0u);
+    for (int i = 0; i < 4; ++i) rig.tick();
     rig.wait_dma_idle();
     const uint32_t db_cleared = rig.csr_read(CSR_DOORBELL_COUNT);
 
