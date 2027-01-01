@@ -152,7 +152,10 @@ local function build_rows(snap)
       row.detail = "Already on this FES"
       if #held > 0 then row.detail = row.detail .. "  ·  free " .. table.concat(held, ", ") .. " included" end
     elseif row.needs_rom then
-      row.detail = "Needs your ROM files"
+      -- FES reads them from a folder named BIOS beside the games, at the
+      -- top of the share or drive, or on the card, with nothing to pick. A
+      -- BIOS folder outside the share FES mounted is out of its reach.
+      row.detail = "Needs your ROM files, in a BIOS folder on your games share"
     elseif fw then
       -- A permission (LicenseRef-*) reads better by its name.
       local licence = fw.licence
