@@ -49,7 +49,6 @@ type Backend interface {
 	CPUOn(targetMPIDR, entryPoint, slotAddr uint64) error
 	AffinityInfo(targetMPIDR uint64) (psci.AffinityState, error)
 	SendEvent()
-	WaitEvent()
 	WindowWriteFence()
 	ExecLocal(k Kernel, arg0, arg1, arg2, arg3 uint64) uint64
 	Now() time.Time
@@ -292,6 +291,8 @@ func (p *Pool) Dispatch(workerIdx int, k Kernel, arg0, arg1, arg2, arg3 uint64) 
 }
 
 // Wait blocks until the outstanding job submitted to workerIdx completes or faults.
+// It polls: a WFE here would stop all of FesOS until the job is done, because
+// every goroutine runs on CPU 0.
 func (p *Pool) Wait(workerIdx int) (uint64, error) {
 	if p == nil {
 		return 0, ErrPoolClosed
@@ -310,7 +311,6 @@ func (p *Pool) Wait(workerIdx int) (uint64, error) {
 				workerIdx, atomic.LoadUint64(&slot.faultESR),
 				atomic.LoadUint64(&slot.faultELR), atomic.LoadUint64(&slot.faultFAR))
 		}
-		p.backend.WaitEvent()
 		runtime.Gosched()
 	}
 }

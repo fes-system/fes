@@ -204,7 +204,6 @@ func (b *fakeBackend) SendEvent() {
 	b.sendEvents++
 	b.mu.Unlock()
 }
-func (b *fakeBackend) WaitEvent() { time.Sleep(50 * time.Microsecond) }
 func (b *fakeBackend) WindowWriteFence() {
 	b.mu.Lock()
 	b.fences++
