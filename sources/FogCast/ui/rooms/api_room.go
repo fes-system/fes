@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -103,7 +104,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	// origin, core_class, shelf, adf (its floppy drives take Amiga disks),
 	// disc (its system's games are discs),
 	// icon (the icon blob's digest when the entry names one; pass it to
-	// image.core_icon) and facts ({label, value} pairs). stdlib/systems.lua
+	// image.core_icon), machine_models (a family core's models, each {value,
+	// label}) and facts ({label, value} pairs). stdlib/systems.lua
 	// builds its rows from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
@@ -459,7 +461,7 @@ func (r *Instance) installSession() *lua.LTable {
 			if coreID == "" {
 				L.ArgError(2, "core id required")
 			}
-			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID, Model: luaKitHostModel(L, 3)})
 			return 0
 		},
 		"launch_core": func(L *lua.LState) int {
@@ -467,7 +469,7 @@ func (r *Instance) installSession() *lua.LTable {
 			if protocol.ValidateDigest(packageID) != nil {
 				L.ArgError(1, "installed core package ID required")
 			}
-			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, "")), Model: luaKitHostModel(L, 3)})
 			return 0
 		},
 		"state": func(L *lua.LState) int {
@@ -476,6 +478,24 @@ func (r *Instance) installSession() *lua.LTable {
 		},
 	})
 	return t
+}
+
+// luaKitHostModel reads an optional {value=, label=} choice of a row's
+// machine_models. The core's default model goes without a name.
+func luaKitHostModel(L *lua.LState, arg int) protocol.KitHostModel {
+	t := L.OptTable(arg, nil)
+	if t == nil {
+		return protocol.KitHostModel{}
+	}
+	value, ok := t.RawGetString("value").(lua.LNumber)
+	model := protocol.KitHostModel{Value: uint16(value)}
+	if model.Value != 0 {
+		model.Name = optString(t, "label")
+	}
+	if !ok || lua.LNumber(model.Value) != value || !model.Valid() {
+		L.ArgError(arg, "machine model required")
+	}
+	return model
 }
 
 // The host process ID alone is not a play identity. Carry the exact observed
@@ -642,10 +662,33 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			}
 			row.RawSetString("facts", facts)
 		}
+		if models := machineModels(c.Options); len(models) > 1 {
+			list := L.NewTable()
+			for _, m := range models {
+				choice := L.NewTable()
+				choice.RawSetString("value", lua.LNumber(m.Value))
+				choice.RawSetString("label", lua.LString(m.Label))
+				list.Append(choice)
+			}
+			row.RawSetString("machine_models", list)
+		}
 		out.Append(row)
 	}
 	L.Push(out)
 	return 1
+}
+
+// machineModels is the models of a family core, its default (0) first.
+func machineModels(options *coreoptions.Schema) []coreoptions.Choice {
+	if options == nil || options.Layout != protocol.MachineModelInterface().ID {
+		return nil
+	}
+	for _, option := range options.Options {
+		if option.Word == 0 {
+			return option.Choices
+		}
+	}
+	return nil
 }
 
 func (r *Instance) luaSetupStatus(L *lua.LState) int {

@@ -55,8 +55,8 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 // packages is the installed packages to offer the host, best first; it starts
 // the first that takes the game. disc says that the game's disc is copied to
 // the kit first, anyCopy that the player chose the game and not a file, so the
-// host may take another copy of it.
-func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, disc, anyCopy bool) {
+// host may take another copy of it. model is the one of a family core to start.
+func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, disc, anyCopy bool, model protocol.KitHostModel) {
 	if a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}
@@ -77,9 +77,9 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 	}
 	prepare := func(packages []string) (hostclient.CoreEntry, error) {
 		if gameID == "" {
-			return a.client.PrepareLocalMachine(ctx, packages[0], system)
+			return a.client.PrepareLocalMachine(ctx, packages[0], system, model)
 		}
-		return a.client.PrepareLocalCoreEntry(ctx, packages, gameID, anyCopy)
+		return a.client.PrepareLocalCoreEntry(ctx, packages, gameID, anyCopy, model)
 	}
 	go func() {
 		var err error
@@ -132,7 +132,7 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		a.status = ""
 		a.bumpSessionGenLocked()
 		a.launch = LaunchSnapshot{GameID: gameID, Title: label, Phase: "error", Message: "could not prepare the game",
-			kitHostRetry: &kitHostStart{packages, gameID, label, disc, anyCopy}}
+			kitHostRetry: &kitHostStart{packages, gameID, label, disc, anyCopy, model}}
 		a.launch.setErrorFrom(err)
 	}()
 }
@@ -163,6 +163,7 @@ type kitHostStart struct {
 	packages      []string
 	gameID, label string
 	disc, anyCopy bool
+	model         protocol.KitHostModel
 }
 
 // watchKitHostDisc shows how far the copy of a disc is until done closes.

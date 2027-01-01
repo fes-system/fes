@@ -559,6 +559,8 @@ An older agent omits `inputs`.
   (a library row with `kit_cartridge`) on that installed kit core, which must
   boot one cartridge image (`kit.cores` `cartridge`) and play the game's
   system. The kit host prepares the entry; elsewhere it does nothing but say why.
+  A third argument, one of the core's `machine_models` (`{value, label}`), is
+  the model of a family core to start it on.
 - `session.stop(snapshot.session)` requests the ordinary Stop/save path;
   `session.open_tape(snapshot.session)`
   opens the live tape or disk picker only for an eligible active session.

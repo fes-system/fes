@@ -11,8 +11,8 @@ import (
 )
 
 type kitHostEntryService interface {
-	KitHostEntryFrom(context.Context, []string, string, bool) (catalog.CoreEntry, error)
-	KitHostMachine(context.Context, string, protocol.System) (catalog.CoreEntry, error)
+	KitHostEntryFrom(context.Context, []string, string, bool, protocol.KitHostModel) (catalog.CoreEntry, error)
+	KitHostMachine(context.Context, string, protocol.System, protocol.KitHostModel) (catalog.CoreEntry, error)
 }
 
 func registerKitHostEntry(mux *http.ServeMux, service Service) {
@@ -43,11 +43,13 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 			AnyCopy    bool     `json:"any_copy"`
 			// System is the system id (a slug) of a computer started without a game.
 			System protocol.System `json:"system"`
+			// Model is the model of a family core to start.
+			Model protocol.KitHostModel `json:"model"`
 		}
 		if decodeSingleJSON(w, r, &req) != nil {
 			return
 		}
-		if len(req.PackageIDs) == 0 || len(req.PackageIDs) > protocol.MaxLocalCoreEntryPackages ||
+		if len(req.PackageIDs) == 0 || !req.Model.Valid() || len(req.PackageIDs) > protocol.MaxLocalCoreEntryPackages ||
 			slices.ContainsFunc(req.PackageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) ||
 			(req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) ||
 			(req.System != "" && (req.GameID != "" || protocol.ValidateGameID(string(req.System)) != nil)) {
@@ -62,9 +64,9 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 		var entry catalog.CoreEntry
 		var err error
 		if req.GameID == "" {
-			entry, err = s.KitHostMachine(r.Context(), req.PackageIDs[0], req.System)
+			entry, err = s.KitHostMachine(r.Context(), req.PackageIDs[0], req.System, req.Model)
 		} else {
-			entry, err = s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy)
+			entry, err = s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy, req.Model)
 		}
 		if err != nil {
 			writeCoreLibraryError(w, err)

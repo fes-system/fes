@@ -30,8 +30,9 @@ const maxLocalCartridgeBytes = 8 << 20
 // game's file. When none does, the first says why. With anyCopy the player
 // chose the game and not a file: a core that can't start gameID may start
 // another copy of it, and a copy that can't be prepared gives way to the next
-// copy and then to the next core. When all fail, the first says why.
-func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (catalog.CoreEntry, error) {
+// copy and then to the next core. When all fail, the first says why. model is
+// the one the game starts on, unless its file needs another.
+func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool, model protocol.KitHostModel) (catalog.CoreEntry, error) {
 	if len(packageIDs) == 0 {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -67,7 +68,7 @@ func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gam
 	}
 	var firstErr error
 	for _, try := range starts {
-		entry, err := s.KitHostEntry(ctx, try.packageID, try.gameID)
+		entry, err := s.kitHostEntry(ctx, try.packageID, try.gameID, "", model)
 		if err == nil {
 			return entry, nil
 		}
@@ -148,19 +149,21 @@ func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool 
 // paths, and picks the package: the launcher knows which installed core plays
 // the cartridge's system from the catalog.
 func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (catalog.CoreEntry, error) {
-	return s.kitHostEntry(ctx, packageID, gameID, "")
+	return s.kitHostEntry(ctx, packageID, gameID, "", protocol.KitHostModel{})
 }
 
 // KitHostMachine is KitHostEntry for the computer on its own, with nothing in
 // its drives. system is the one the launcher's catalog gives the core, whose
 // BIOS folders hold firmware that FES doesn't bring itself; it may be empty.
-func (s *Service) KitHostMachine(ctx context.Context, packageID string, system protocol.System) (catalog.CoreEntry, error) {
-	return s.kitHostEntry(ctx, packageID, "", system)
+// model is the one of a family core to start.
+func (s *Service) KitHostMachine(ctx context.Context, packageID string, system protocol.System, model protocol.KitHostModel) (catalog.CoreEntry, error) {
+	return s.kitHostEntry(ctx, packageID, "", system, model)
 }
 
-// kitHostEntry takes a game's own system over system.
-func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, system protocol.System) (catalog.CoreEntry, error) {
-	if !s.kitHost || protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
+// kitHostEntry takes a game's own system over system. Each model has an entry
+// of its own, and with it its own saves.
+func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, system protocol.System, model protocol.KitHostModel) (catalog.CoreEntry, error) {
+	if !s.kitHost || !model.Valid() || protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	s.kitHostEntryMu.Lock()
@@ -176,7 +179,7 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
-	if pkg.Descriptor.Core.ID == "" || pkg.Descriptor.Core.ID == "fes.menu" {
+	if pkg.Descriptor.Core.ID == "" || pkg.Descriptor.Core.ID == "fes.menu" || (model.Value != 0 && !protocol.DeclaresMachineModel(pkg.Descriptor)) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	selected := false
@@ -305,7 +308,7 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 			mediaName = cartridgeFileName(game, prepared.Content.Extension, "blob")
 		}
 	}
-	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID)
+	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID, model.Name)
 	entryMediaID := mediaID
 	if romID != "" {
 		entryMediaID = ""
@@ -324,6 +327,9 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 	source := packageID + "\x00" + gameID + "\x00" + mediaID
 	for _, disk := range more {
 		source += "\x00" + disk.MediaID
+	}
+	if model.Value != 0 {
+		source += fmt.Sprintf("\x00model=%d", model.Value)
 	}
 	digest := sha256.Sum256([]byte(source))
 	identity := fmt.Sprintf("%x", digest)
@@ -356,10 +362,12 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 		if matches && mediaName != "" && entry.Media[0].Name != mediaName {
 			// Older kit software kept no name. The game keeps its entry, and
 			// with it its saves.
-			return store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName)
+			if entry, err = store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName); err != nil {
+				return catalog.CoreEntry{}, err
+			}
 		}
 		if matches {
-			return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
+			return entry, s.completeKitHostEntry(ctx, entry, pkg.Descriptor, system, model)
 		}
 		// The user changed this entry. Keep it, and retire only our own
 		// mapping before preparing a separate entry for the old identity.
@@ -443,9 +451,61 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 			return catalog.CoreEntry{}, err
 		}
 
-		return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
+		return entry, s.completeKitHostEntry(ctx, entry, pkg.Descriptor, system, model)
 	}
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
+}
+
+// completeKitHostEntry gives an entry its firmware and its model.
+func (s *Service) completeKitHostEntry(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, system protocol.System, model protocol.KitHostModel) error {
+	if err := s.kitHostFolderFirmware(ctx, entry, descriptor, system); err != nil {
+		return err
+	}
+	return s.kitHostModel(ctx, entry, descriptor, model)
+}
+
+// kitHostModel saves the model an entry starts with on the kit: the one asked
+// for, or the one its file needs. Unlike a change in Core settings this is not
+// the player's edit, so the entry stays the host's own and the next start of
+// the same game finds it again.
+func (s *Service) kitHostModel(parent context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, model protocol.KitHostModel) error {
+	if !protocol.DeclaresMachineModel(descriptor) {
+		return nil
+	}
+	want := model.Value
+	if needed := s.modelForMedia(parent, entry, descriptor); needed != nil {
+		want = needed(want)
+	}
+	if want == 0 {
+		return nil // what the kit starts a new entry with
+	}
+	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
+	defer cancel()
+	release, err := s.acquireLifecycle(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if s.chosenModelROM(ctx, entry, want) != nil {
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+			Message: "This model needs a ROM that doesn't come with FES."}
+	}
+	saved, err := s.inspectInstalledCoreData(ctx, entry.PackageID, entry.GameID, nil)
+	if err != nil {
+		return err
+	}
+	if saved.MachineModel == nil {
+		return canonicalError(protocol.CodeMiSTerUnavailable, nil)
+	}
+	if saved.MachineModel.Model == want {
+		return nil
+	}
+	settings := *saved.MachineModel
+	settings.Model = want
+	_, err = s.inspectInstalledCoreData(ctx, entry.PackageID, entry.GameID, &protocol.CoreSettingsUpdate{
+		ExpectedPackageID: entry.PackageID, ExpectedRevision: saved.Revision, MachineModel: &settings,
+	})
+	return err
 }
 
 // importMoreDisks stores the disks of a zipped set after its first, whose ID
@@ -611,13 +671,17 @@ func cartridgeSlotRole(descriptor corepackage.Descriptor, extension string) (str
 	return "", false
 }
 
-func kitHostEntryTitle(name, coreID string) string {
+// kitHostEntryTitle names an entry, with its model in brackets when it has one.
+func kitHostEntryTitle(name, coreID, model string) string {
+	if model != "" {
+		model = " (" + model + ")"
+	}
 	var b strings.Builder
 	for _, r := range strings.TrimSpace(name) {
 		if unicode.IsControl(r) {
 			continue
 		}
-		if b.Len()+utf8.RuneLen(r) > 240 {
+		if b.Len()+utf8.RuneLen(r)+len(model) > 240 {
 			break
 		}
 		b.WriteRune(r)
@@ -625,7 +689,7 @@ func kitHostEntryTitle(name, coreID string) string {
 	if b.Len() == 0 {
 		b.WriteString(coreID)
 	}
-	return b.String()
+	return b.String() + model
 }
 
 // KitHostCores reports the agent's verified selected factory and durable

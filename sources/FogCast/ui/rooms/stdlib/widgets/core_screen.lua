@@ -194,11 +194,63 @@ lst.bare_core = function()
   if k.launchable or families.host_starts(k, lst.built_in) or (k.needs == "firmware" and lst.firmware_in_bios(k)) then return k end
   return nil
 end
+-- A family core holds several models (48K, 128K, +3) in one package: its row
+-- lists them as machine_models, and each is a tab like a model with a core of
+-- its own. model_choice: core id -> value of the tab last chosen.
+lst.model_choice = type(nav.machine_models) == "table" and nav.machine_models or {}
+-- model is the selected tab's {value, label}, or nil for a core of one model.
+lst.model = function(core_id)
+  local models = systems.row(core_id or selected_core).machine_models
+  if not models then return nil end
+  local value = lst.model_choice[core_id or selected_core] or 0
+  for _, m in ipairs(models) do if m.value == value then return m end end
+  return models[1]
+end
+-- short_name is a model's name on its tab, beside the family's title: "PAL"
+-- of "Commodore 64 (PAL)" and "128K/+2" of "ZX Spectrum 128K/+2".
+lst.short_name = function(name, row)
+  for _, known in ipairs({opened.label or "", row.label or "", row.maker or ""}) do
+    if known ~= "" and string.sub(name, 1, #known + 1) == known .. " " then
+      name = string.sub(name, #known + 2)
+      break
+    end
+  end
+  return string.match(name, "^%((.+)%)$") or name
+end
+-- turn_on_label names the chosen model where its short name is a machine's
+-- ("128K/+2", not the "PAL" of a Commodore 64) and fits the button.
+lst.turn_on_label = function()
+  local m = lst.model()
+  local name = m and lst.short_name(m.label, spec()) or ""
+  if name == "" or #name > 10 or string.sub(m.label, -#name) ~= name then return "Turn on" end
+  return "Turn on the " .. name
+end
+-- tabs is the model row: {id, core, name, model}.
+lst.tabs = function()
+  local list = variants()
+  if lst.tabs_for == list then return lst.tabs_list end
+  local out = {}
+  for _, v in ipairs(list) do
+    if v.machine_models then
+      for _, m in ipairs(v.machine_models) do
+        out[#out + 1] = {id = v.id .. "#" .. m.value, core = v, name = lst.short_name(m.label, v), model = m}
+      end
+    else
+      out[#out + 1] = {id = v.id, core = v, name = model_name(v)}
+    end
+  end
+  lst.tabs_for, lst.tabs_list = list, out
+  return out
+end
+lst.on_tab = function(tab)
+  return tab.core.id == selected_core and (not tab.model or tab.model.value == lst.model().value)
+end
 -- name is the selected model's name in a sentence. A computer with no other
 -- model beside it goes by its own name: its catalog model may list several
 -- ("48K, 128K, +3 and Pentagon").
 lst.name = function()
   local row = spec()
+  if lst.model() then return lst.model().label end
   if row.core_class == "computer" and #variants() < 2 then return row.label or model_name(row) end
   return model_name(row)
 end
@@ -612,7 +664,7 @@ local function remember()
   end
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
-    core_id = selected_core,
+    core_id = selected_core, machine_models = lst.model_choice,
   })
 end
 -- A search lists titles alone, without the computer on its own.
@@ -799,12 +851,20 @@ local function choose_core(core_id)
   open_list(core_choices[core_id])
   remember()
 end
+lst.choose_tab = function(tab)
+  if not tab or lst.on_tab(tab) then return end
+  if tab.model then lst.model_choice[tab.core.id] = tab.model.value end
+  if tab.core.id ~= selected_core then return choose_core(tab.core.id) end
+  -- The models of one core play the same games: the list stays as it is.
+  lst.start_pending, message = nil, library_error
+  rev = rev + 1
+  remember()
+end
 local function step_model(d)
-  local list = variants()
-  for i, v in ipairs(list) do
-    if v.id == selected_core then
-      local to = list[i + d]
-      if to then choose_core(to.id) end
+  local list = lst.tabs()
+  for i, tab in ipairs(list) do
+    if lst.on_tab(tab) then
+      lst.choose_tab(list[i + d])
       return
     end
   end
@@ -834,7 +894,7 @@ local function launch(game)
   elseif not game.launchable then
     message = "This game can't start yet."
   elseif game.cartridge_core then
-    session.launch_cartridge(game.id, game.cartridge_core)
+    session.launch_cartridge(game.id, game.cartridge_core, lst.model(game.cartridge_core))
   else
     session.launch(game.id)
   end
@@ -1058,14 +1118,14 @@ local function models()
   local label = string.upper(opened.label)
   local tw = text_width(label, 16, TITLE)
   text(label, 8, 26, 16, ink(T.highlight, "background"), W - 16, TITLE)
-  local list = variants()
+  local list = lst.tabs()
   if #list < 2 then return end
   local x, y, h = 8 + tw + 12, 27, 14
   -- Tabs that do not fit start from the selected one's neighbourhood.
   local widths, first = {}, 1
   for i, v in ipairs(list) do
-    widths[i] = text_width(model_name(v), 8, TITLE) + 10 + (tab_origin(v) ~= "" and text_width(tab_origin(v), 8, "pixel") + 10 or 0)
-    if v.id == selected_core then
+    widths[i] = text_width(v.name, 8, TITLE) + 10 + (tab_origin(v.core) ~= "" and text_width(tab_origin(v.core), 8, "pixel") + 10 or 0)
+    if lst.on_tab(v) then
       local room_w, j = W - 8 - x, i
       local used = widths[i]
       while j > 1 and used + widths[j - 1] + 4 <= room_w / 2 do
@@ -1077,12 +1137,12 @@ local function models()
   end
   for i = first, #list do
     local v = list[i]
-    local w = widths[i] or (text_width(model_name(v), 8, TITLE) + 10)
+    local w = widths[i] or (text_width(v.name, 8, TITLE) + 10)
     if x + w > W - 8 then break end
-    local on = v.id == selected_core
+    local on = lst.on_tab(v)
     if on then select_bar(x, y, w, h) else bevel(x, y, w, h) end
-    text(model_name(v), x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
-    local from = tab_origin(v)
+    text(v.name, x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
+    local from = tab_origin(v.core)
     if from ~= "" then
       badge(from, x + w - text_width(from, 8, "pixel") - 9, y + 1, class_color("arcade"))
     end
@@ -1103,8 +1163,8 @@ local function left_buttons()
   local name = lst.name()
   local bare = state ~= "active" and not hardware_unavailable and lst.bare_core()
   local function turn_on(id, primary)
-    return {id = id, label = "Turn on", enabled = idle and library_loaded, primary = primary, fn = function()
-      session.launch_core(bare.package_id, name)
+    return {id = id, label = lst.turn_on_label(), enabled = idle and library_loaded, primary = primary, fn = function()
+      session.launch_core(bare.package_id, spec().label or name, lst.model())
       rev = rev + 1
     end}
   end
@@ -1138,10 +1198,12 @@ local function left_buttons()
     out[#out + 1] = {id = "resume", label = "Return to play", enabled = true, fn = function() session.resume() end}
     out[#out + 1] = {id = "start", label = "Another game is running", enabled = false}
   else
-    -- The computer's own row in the list is the same start as Turn on.
-    local machine = game and game.core_entry_kind == "machine"
+    -- The computer's own row in the list is the same start as Turn on, unless
+    -- there is a model to choose: that row keeps the model it was set up with.
+    local own = game and game.core_entry_kind == "machine"
+    local machine = own and not lst.model()
     if bare and not machine then out[#out + 1] = turn_on("power") end
-    out[#out + 1] = {id = "start", label = bare and (machine and "Turn on" or "Start this game") or "Start",
+    out[#out + 1] = {id = "start", label = bare and (machine and "Turn on" or not own and "Start this game") or "Start",
       enabled = game and game.launchable and idle, primary = true, fn = function() launch(focused()) end}
   end
   return out
@@ -1165,7 +1227,7 @@ local function machine_panel()
     text(spec().mark or "", ix, yy + 16, 8, ink(T.label_bar, ground), bw, "pixel", "center")
   end
   local tx = ix + bw + 6
-  text(spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
+  text(lst.model() and lst.name() or spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
   local from = spec().origin_name or ""
   if from ~= "" then badge(from, tx, yy + 15, class_color(from == "FES" and "computers" or "handhelds")) end
   local state, line = readiness()
@@ -1186,13 +1248,18 @@ local function machine_panel()
   local top_y = y + h - pad - #buttons * bh2 - (#buttons - 1) * gap
   -- The label column is as wide as the widest label shown, within reason.
   local label_w = 0
-  for i, fact in ipairs(spec().facts or {}) do
+  -- The tabs already say which models there are.
+  local facts = {}
+  for _, fact in ipairs(spec().facts or {}) do
+    if not (lst.model() and fact[1] == "Models") then facts[#facts + 1] = fact end
+  end
+  for i, fact in ipairs(facts) do
     if i > 5 then break end
     label_w = math.max(label_w, text_width(fact[1], 8, BODY) + 8)
   end
   label_w = math.min(label_w, math.floor(iw * 0.45))
   local shown = 0
-  for _, fact in ipairs(spec().facts or {}) do
+  for _, fact in ipairs(facts) do
     if shown == 5 then break end
     local lines = wrap(fact[2], iw - label_w)
     local fh = #lines * 14
@@ -1530,7 +1597,7 @@ local function footer()
     parts[#parts + 1] = {menu == "about" and "B Menu" or "B Close", "menu_back"}
   else
     parts[#parts + 1] = {"Y Menu", "menu"}
-    if #variants() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
+    if #lst.tabs() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
     if focus == "game" and title_count() > visible_games then parts[#parts + 1] = {"X A-Z"} end
     if lst.query ~= "" and play_state() ~= "active" then
       parts[#parts + 1] = {"B Clear search", "clear_search"}
@@ -1665,7 +1732,7 @@ end
 -- What the header and model row show.
 local function head_sig()
   local at = (focus == "model" and not menu) and focus or ""
-  return table.concat({selected_core, at, tostring(overlay), room.width, room.height, #variants()}, "|")
+  return table.concat({selected_core, lst.model_choice[selected_core] or 0, at, tostring(overlay), room.width, room.height, #lst.tabs()}, "|")
 end
 -- What the machine panel shows. A move in the games list leaves it alone
 -- unless the chosen game changes one of these.
@@ -1682,7 +1749,7 @@ local function upper_sig()
   local run = find_running()
   local at = (not menu and (focus == "start" or focus == "power" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
-    selected_core, at, play_state(), run and run.id or "", tostring(this_machine()),
+    selected_core, lst.model_choice[selected_core] or 0, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
@@ -2127,8 +2194,12 @@ local function activate(id)
   return true
 end
 local function pointer(id)
-  local core = id:match("^model:(.+)$")
-  if core then return "model", function() choose_core(core) end end
+  local tab = id:match("^model:(.+)$")
+  if tab then
+    return "model", function()
+      for _, t in ipairs(lst.tabs()) do if t.id == tab then return lst.choose_tab(t) end end
+    end
+  end
   local i = tonumber(id:match("^game:(%d+)$") or "")
   if i then
     return "game", function()

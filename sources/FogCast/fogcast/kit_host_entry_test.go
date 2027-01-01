@@ -448,7 +448,7 @@ func TestKitHostEntrySkipsRetainedUserTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	title := kitHostEntryTitle(inspection.Descriptor.Core.Name, "fes.pong")
+	title := kitHostEntryTitle(inspection.Descriptor.Core.Name, "fes.pong", "")
 	store := s.catalog.(*catalog.Store)
 	user, err := store.CreateCoreEntry(ctx, title, "fes.pong", pkg)
 	if err != nil {
@@ -715,7 +715,7 @@ func testKitHostEntryBIOSFolder(t *testing.T, slowShare bool) {
 		t.Fatalf("again=%+v err=%v, want the same entry %s", again, err, entry.GameID)
 	}
 	// Turned on without a game, the computer takes the same file by its system.
-	machine, err := s.KitHostMachine(ctx, pkg.PackageID, root.System)
+	machine, err := s.KitHostMachine(ctx, pkg.PackageID, root.System, protocol.KitHostModel{})
 	if err != nil || len(machine.Media) != 0 || machine.GameID == entry.GameID {
 		t.Fatalf("machine=%+v err=%v", machine, err)
 	}
