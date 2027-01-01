@@ -173,7 +173,7 @@ PROCESSOR_SPREAD = (
      'Retirement and the synchronous clear on the GPR change flags qualify the next probe.'),
     ('probe-dependencies', r'(?:changed\[[0-7]\]' + RETIMED_MUX + r'|stable_index~' + SYNTH_COPY + r'_' + MUX + r')',
      'The change mask and index dependency check prevent a stale operand from satisfying a load.'),
-    ('memory-state', r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?',
+    ('memory-state', r'state\.(?:(?:LOAD|WRITE)(?:~DUPLICATE)?|LOAD~RTM)',
      'The LOAD and WRITE control flops qualify memory completion.'),
     # In 49d53a97c the four service inputs at (58, 29) have the same
     # 6057 endpoints at mean distance 19. The IDLE and start pair at
@@ -208,7 +208,7 @@ PROCESSOR_SPREAD = (
     # The fitted 125 MHz register list for eee753b33 contains copies
     # of dst_mem, and two sets of copies of src_mem. The existing
     # dst_mem~DUPLICATE_Duplicate_2 singleton remains separate.
-    ('memory-dispatch', r'fetch\|insn\.(?:(?:src|dst)_mem~_Duplicate(?:_\d+)?'
+    ('memory-dispatch', r'fetch\|insn\.(?:dst_mem~RTM|(?:src|dst)_mem~_Duplicate(?:_\d+)?'
      r'|src_mem~DUPLICATE_Duplicate(?:_1\d|_2[01])?)',
      'Copies of the decoded memory operands select the read and write paths at issue.'),
     # In a5f018ea0 the two input muxes have identical load distributions
@@ -221,6 +221,10 @@ PROCESSOR_SPREAD = (
     # (53, 36) and (54, 37). Their endpoints have mean distance 16.
     ('bank-redirect', r'fetch\|(?:redirect~xsyn_' + PLACED + r'|i(?:3456037|3456297)~1_' + MUX + r')',
      'A redirect restarts fetch at the jump target or the saved successor.'),
+    # TimeQuest in c1704caee places this input between PC, valid
+    # and predicted on one side and checking and SERVICE on the other.
+    ('fetch-check', r'fetch\|i3456296~0xsyn_C4' + LOCATION,
+     'The fitted fetch control mux feeds instruction checks and memory service.'),
     # In 61c1e18ed pop and i3456037~0 at (62, 37) have 8792
     # endpoints. The adjacent reload and hit pair has 8793.
     # 56f1cad2a places pop~0 alongside i3456037~0 at (59, 38).
@@ -278,6 +282,10 @@ PROCESSOR_SPREAD = (
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?|i\d+~xsyn)_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
+    # In c1704caee the five retimed copies have 8070 endpoints at
+    # (49, 33). The input paths include the valid RAM and current line.
+    ('cache-valid-input', r'cache\|i1703040~15_' + MUX + r'IRTM(?:_\d+)?',
+     'Retiming the L1 mux input keeps the current line and valid lookup in the CPU domain.'),
     ('cache-comparison', r'cache\|reduce_nor_3~[78]xsyn_\d+_' + MUX,
      'Replicated inputs of the cache comparison share the address distribution.'),
     # In 36a47996d these two input cells at (66, 28), the proposed
@@ -361,7 +369,7 @@ PROCESSOR_SPREAD = (
      r'source\[0\]~' + SYNTH_COPY + r'|i(?:2500|2582)~' + X87_MAGNITUDE +
      r'(?:xsyn(?:_\d+)?)?)_' + PLACED,
      'The operand selection muxes feed the x87 arithmetic request and magnitude comparison.'),
-    ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
+    ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+|' + PLACED + r')',
      'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))' + X87_FIELD,
      'The destination index and short-pipeline valid bit select result forwarding and write-back.'),

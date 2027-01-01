@@ -793,6 +793,24 @@ class ReplayFitTests(unittest.TestCase):
                      "bad_memory~18" + placed, "fpu|i5~4" + placed, "fpu|normal|i5~4"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # Retimed L1 valid input plus the dispatch and rounding controls
+        # on the timed posting ring fit. Match roles independently of location.
+        valid = "cache|i1703040~15" + placed + "IRTM"
+        fetch_check = "fetch|i3456296~0xsyn_C4_X59_Y28_N0_I25_dff"
+        rounded = "fpu|rounding|valid[2]~"
+        inputs = [valid, valid + "_28", "state.LOAD~RTM", "fetch|insn.dst_mem~RTM",
+                  fetch_check, rounded + placed[1:], rounded + "R6_X33_Y44_N0_I2_dff"]
+        counts = {g["name"]: g["rows"]
+                  for g in review([sync] + ["processor|" + node for node in inputs])[0]["groups"]}
+        for group, number in (("cache-valid-input", 2), ("memory-state", 1), ("memory-dispatch", 1),
+                              ("fetch-check", 1), ("x87-forward", 2)):
+            self.assertEqual(counts["guest-" + group], number)
+        for node in (valid.replace("~15", "~16"), valid + "_1_extra", valid.replace("cache|", "fetch|"),
+                     "state.STORE~RTM", "fetch|insn.op~RTM", fetch_check.replace("~0xsyn", "~1xsyn"),
+                     fetch_check.replace("fetch|", "fpu|"), rounded.replace("[2]", "[3]") + placed[1:],
+                     rounded + "R6_X33_Y44_N0_I2"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
