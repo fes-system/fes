@@ -589,10 +589,12 @@ A write-back invalidates the matching entry. A new
 launch, a hold or a bus fault invalidates all entries. Header reads
 and dirty write-backs still use exactly two 128-bit beats.
 
-The CPU uses a free read port cycle to look up the next simple operand.
-Each instruction bank reads its base and adds the displacement
-in parallel with its tag check. The matching bank selects the proposed
-address. An in-range load within one line can consume a hit at issue. Aligned
+The CPU uses a free read port cycle to look up the next operand.
+Each instruction bank adds two terms in parallel with its tag check.
+The terms can be a base register, a scaled index or a displacement.
+The matching bank selects the proposed address. A load can consume a hit
+at issue if neither source register changed and all the bytes lie in
+one valid RAM line. Aligned
 32-bit MOV stores and register or immediate pushes can update a hit at
 issue after checking that the destination is writable. The probe
 checks the address early. The store takes its value from the register
@@ -600,9 +602,10 @@ file at issue, including the preceding instruction's result, or from
 the immediate operand. The stack probe
 predicts implicit increments and decrements, then compares the actual
 stack pointer on issue. A write forwards the merged data to the next
-access to that line. A conflicting tag in the same set, a stale address,
-an indexed address, a split access, the timer, the BAR or a cache miss
-sends the operation through the normal checked path.
+access to that line. A base plus scaled index with a nonzero displacement
+uses the normal checked path. A conflicting tag in the same set, a
+stale address, a split access, the timer, the BAR or a cache miss also
+uses that path.
 An aligned single-precision x87 store looks up the destination while the
 FPU rounds the value. The checked write uses that result on the following
 clock and holds it through a miss or a stalled post. Unaligned and wider
@@ -628,28 +631,24 @@ writes. The launch register carries a count and a mode bit.
 
 The [posting queue](ia32/fes_ia32_ring.sv) uses 128–130 MiB of the
 granted window only when the renderer falls behind. Neither the guest
-nor the receiver addresses this area. Short runs forward locally.
-If the CPU spends more than five eighths of a 60 Hz refresh on a
-draw, its snapshot enables DDR posting for the next eight draws.
-This excludes time blocked on a full queue. Without a recent long
-draw the local buffer stops one record before spilling. A full
+nor the receiver addresses this area. The queue allows full blocks to
+spill to DDR for the first nine draws. A draw using at least 1,171,874
+CPU clocks (nine sixteenths of one refresh, rounded down) allows spill
+for the next eight draws. This excludes time blocked on a full queue.
+Otherwise the queue stops one record before spilling. A full
 block packs 64 entries including marker bits into a 32-beat
 burst. The 4,096 blocks are reused in order after the last read beat.
 Capture and guest memory take priority between bursts. A stalled or
 partly transferred burst must drain even on hold. Errors stop playback.
 
-The queue starts with room for one pending swap. A draw that uses at
-least 1,769,472 CPU clocks (about 14.16 ms) adds room for one more,
-up to six swaps. After two consecutive draws below 1,179,648 clocks
-(about 9.44 ms), the limit falls by one to a minimum of one. The CPU
-counts cycles before accepting the swap, excluding blocked posts.
-The queue changes the limit once per swap,
-independently of the DDR spill window. Reducing the limit stops new
-admissions until enough queued swaps drain.
+The ring admits at most two pending swaps. It counts a swap from
+accepting the record to handing it off downstream. A full ring stops
+accepting records until a swap leaves. The same limit applies whether
+or not the queue can spill to DDR.
 
 The crossing FIFO and the 2,048-entry command FIFO can hold more
-work on either side. A
-fast producer can therefore finish several draws before presentation.
+work on either side. The CPU can therefore finish more than two draws
+before presentation.
 Use the normal timer to measure game pacing. The two-tick throughput
 test measures rendering capacity and can build up substantial latency.
 

@@ -121,20 +121,24 @@ module fes_ia32_fetch (
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,extension(bank[1]));
     // Run each speculative base read and displacement add in parallel
-    // with its tag compare. The tag winner selects the sum. Indexed
-    // operands do not consume the speculative probe.
+    // with its tag compare. Select the sum only after tag comparison.
+    // The CPU checks both source registers again on issue.
     wire [31:0] proposed [4];
     for (genvar n=0; n<4; n++) begin : g_address
         decoded_t candidate;
         assign candidate = expand_op(bank[n],extension(bank[1]));
         wire [31:0] base = candidate.use_base ? gpr[candidate.base] : 0;
-        assign proposed[n] = base + candidate.disp;
+        wire [31:0] scaled_offset = gpr[candidate.index] << candidate.scale;
+        wire [31:0] a = candidate.use_index ? scaled_offset : base;
+        wire [31:0] b = candidate.use_index && candidate.use_base ? base : candidate.disp;
+        assign proposed[n] = a + b;
     end
     assign preview_address = (proposed[0] & {32{select[0]}}) | (proposed[1] & {32{select[1]}}) |
                              (proposed[2] & {32{select[2]}}) | (proposed[3] & {32{select[3]}});
     // synthesis translate_off
-    always_ff @(posedge clk) if (!reset && preview_valid)
-        assert (preview_address == (preview.use_base ? gpr[preview.base] : 0) + preview.disp);
+    always_ff @(posedge clk) if (!reset && preview_valid && (!preview.use_index || !preview.use_base || preview.disp == 0))
+        assert (preview_address == (preview.use_base ? gpr[preview.base] : 0) +
+                (preview.use_index ? gpr[preview.index] << preview.scale : 0) + preview.disp);
     // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
     wire [31:0] sequential = probing + {28'd0,selected.len};

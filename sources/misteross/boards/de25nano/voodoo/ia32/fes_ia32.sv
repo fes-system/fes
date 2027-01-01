@@ -229,9 +229,9 @@ module fes_ia32 (
     wire load_ready = cache_done || (timer && checking) || (bar_read && bar_done);
     wire moving = u.op == MOV || u.op == MOVSX || u.op == MOVZX;
     logic do_store, read_data, advance_string;
-    // Look up a simple memory operand while the preceding instruction
+    // Look up a memory operand while the preceding instruction
     // executes. Only use the result on issue, with a matching tag,
-    // a stable base register and an in-range, single-line RAM address.
+    // stable source registers and an in-range, single-line RAM address.
     // Complex operands, I/O, misses and conflicts use the regular port.
     wire preview_stack = preview.op == RET || preview.op == POP ||
                          preview.op == LEAVE || preview.op == POP_SEG;
@@ -254,7 +254,8 @@ module fes_ia32 (
                        stack_read || push_reg ? expected_sp == esp :
                        !u.use_base || !changed[u.base];
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
-    wire operand_hit = previewed && preview_hit && !u.use_index && u.op != MOVS &&
+    wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
+    wire operand_hit = previewed && preview_hit && stable_index && u.op != MOVS &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
     // Aligned dwords can commit directly to a checked line.
     // Code, the timer and the BAR still use the checked slow path.

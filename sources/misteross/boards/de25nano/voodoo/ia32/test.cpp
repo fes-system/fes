@@ -338,15 +338,104 @@ static void four_banks() {
     test(code, 2, {{4,4}}, 0x202, false, 14);
 }
 
+// Cover all 256 scale/index/base bytes with each memory displacement
+// mode, including no base, no index and an aliased base and index. Set
+// up each word using an absolute address and read it back that way
+// after an indexed store, so two matching addressing errors cannot hide.
+static void sib_matrix() {
+    for (unsigned batch = 0; batch < 768; batch += 32) {
+        Bytes code;
+        std::vector<Write> expected;
+        auto put = [&](unsigned x) { code.push_back(uint8_t(x)); };
+        auto word = [&](Word x) { for (unsigned i = 0; i < 32; i += 8) put(x >> i); };
+        auto init = [&](unsigned reg, Word x) { put(0xb8 | reg); word(x); };
+        for (unsigned id = batch; id < batch + 32; ++id) {
+            unsigned mod = id >> 8, sib = id & 255, scale = sib >> 6;
+            unsigned base = sib & 7, index = (sib >> 3) & 7;
+            bool no_base = mod == 0 && base == 5;
+            auto value = [&](unsigned reg) { return 0x210000u + 257 * reg + ((id * 17) & 31); };
+            Word disp = no_base ? 0x244444 : mod == 0 ? 0 :
+                        mod == 1 ? Word(int(sib & 127) - 64) : (sib & 1 ? -0x61234u : 0x34567u);
+            Word addr = (no_base ? 0 : value(base)) + disp;
+            if (index != 4) addr += value(index) << scale;
+            auto operand = [&] {
+                put(sib);
+                if (no_base || mod == 2) word(disp);
+                else if (mod == 1) put(disp);
+            };
+            std::vector<unsigned> free;
+            for (unsigned r : {0,1,2,3,6,7}) if (r != base && r != index) free.push_back(r);
+            unsigned dst = free[0], src = free[1], count = free[2];
+            auto post = [&](unsigned bar) { put(0x89); put(5 | (dst << 3)); word(0xd0000000u + bar); };
+            Word start = 0x5ca10000u + id, data = 0xa7210000u + id * 8;
+            init(base, value(base));
+            if (index != 4) init(index, value(index));
+            put(0xc7); put(5); word(addr); word(start);
+            init(src, data);
+            init(count, 5);
+            auto head = code.size();
+            // The first pass decodes. Later passes must reject a stale
+            // indexed probe even if it would hit the same cache line.
+            if (index != 4) { put(0x40 | index); put(0x48 | index); }
+            put(0x8b); put((mod << 6) | (dst << 3) | 4); operand();
+            post(4);
+            put(0x89); put((mod << 6) | (src << 3) | 4); operand();
+            put(0x8b); put(5 | (dst << 3)); word(addr);
+            post(8);
+            put(0x8b); put((mod << 6) | (dst << 3) | 4); operand();
+            post(12);
+            put(0x40 | src); put(0x48 | count);
+            put(0x75); put(head - code.size() - 1);
+            for (unsigned i = 0; i < 5; ++i) {
+                expected.emplace_back(4, i ? data + i - 1 : start);
+                expected.emplace_back(8, data + i);
+                expected.emplace_back(12, data + i);
+            }
+        }
+        code.insert(code.end(), {0x0f,0x0b});
+        test(code, 2, expected);
+    }
+    std::puts("PASS 768 IA-32 SIB encodings, 11520 checked BAR writes");
+}
+
 static void early_lookup() {
     // The address is available early. INC supplies fresh data for the
     // store, followed immediately by a read from the same word.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,0,0,0,
           0x40, 0x89,0x43,12, 0x8b,0x53,12, 0x49,0x75,0xf6,
           0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,68}}, 0x202, false, 0, 0, 5);
+    // Scale ESI by each legal factor. An indexed store followed by a
+    // load from the same word must sustain the five-instruction loop.
+    for (unsigned scale=0; scale<4; ++scale) {
+        const auto sib = uint8_t(0x33 | (scale << 6));  // [ebx+esi*(1<<scale)]
+        test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xbe,4,0,0,0,
+              0x40, 0x89,0x04,sib, 0x8b,0x14,sib, 0x49,0x75,0xf6,
+              0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,64}}, 0x202, false, 0, 0, 5);
+    }
+    // A scaled index without a base uses the full displacement. Change
+    // just the low byte of the index before reading the other word.
+    test({0xbb,2,0,0,0, 0xb9,64,0,0,0, 0xb8,4,0,0,0,
+          0x40, 0x89,0x04,0xdd,0,0,8,0, 0x8b,0x14,0xdd,0,0,8,0,
+          0x49,0x75,0xee, 0xb3,3, 0x8b,0x34,0xdd,0,0,8,0,
+          0x89,0x15,4,0,0,0xd0, 0x89,0x35,8,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,68},{8,0}}, 0x202, false, 0, 0, 5);
+    // The preview has room for only two terms. Warm three words on
+    // the same line. A signed displacement must select the first or
+    // last word and must never forward the centre word by mistake.
+    test({0xbb,0,0,8,0, 0xbe,2,0,0,0, 0xb9,8,0,0,0, 0xb8,0xd4,0,0,0,
+          0xc7,0x43,4,0xa1,0,0,0, 0xc7,0x43,8,0xb2,0,0,0,
+          0x8b,0x54,0xb3,0xfc, 0x89,0x44,0xb3,4, 0x8b,0x7b,8, 0x8b,0x6b,12,
+          0x49,0x75,0xef, 0x89,0x15,4,0,0,0xd0, 0x89,0x3d,8,0,0,0xd0,
+          0x89,0x2d,12,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0xa1},{8,0xb2},{12,0xd4}});
+    // A scaled index can wrap in 32 bits and still address valid RAM.
+    test({0xbb,0,0,8,0, 0xbe,2,0,0,0x80, 0xc7,0x43,8,0xac,0,0,0,
+          0x8b,0x04,0xb3, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0xac}});
+    // Protect the timer on an indexed read and write, even on a hit.
+    test({0xbb,0,0,3,0, 0xbe,1,0,0,0, 0x8b,0x03, 0x8b,0x04,0xb3,
+          0xa3,4,0,0,0xd0, 0x89,0x04,0xb3, 0x0f,0x0b}, 3, {{4,1200}});
     // Warm both adjacent words. Reject a changed index on a load and
     // on a store, even with both addresses in the same line. A scaled
-    // index addresses the other word and must use the regular port.
+    // index addresses the other word in the same cache line.
     test({0xbb,0,0,8,0, 0xb9,8,0,0,0, 0xbe,0,0,0,0,
           0xc7,0x43,4,0xa1,0,0,0, 0xc7,0x43,8,0xb2,0,0,0,
           0x83,0xc6,8, 0x8b,0x14,0x33, 0x83,0xee,4, 0x89,0x0c,0x33,
@@ -596,6 +685,7 @@ int main(int argc, char** argv) {
         {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501},
         {184, 0x40000000}, {188, 0x55555555}, {192, 0x3fd55555}, {196, 0x20}, {0x128, 1}
     }, 0x202, true);
+    sib_matrix();
     products();
     divisions();
     // The second pass hits in the decode cache. Abort at issue, in the

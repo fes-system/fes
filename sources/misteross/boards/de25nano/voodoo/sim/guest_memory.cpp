@@ -152,96 +152,79 @@ void restart() {
 }
 void queue_test() {
     restart();
-    // Short draws stay on chip even under sustained backpressure.
-    // A long draw's marker opens the spill path for eight more swaps.
-    for (unsigned count : {0u,7u,8u}) {
-        if (count) {
-            d.app_ready=1;
-            send(5ull<<54);
-            for (unsigned i=0; i<=count; ++i) {
-                send(uint64_t(0x128)<<32);
-                // A cold queue has one swap credit. Let it return.
-                tick();
-                tick();
-            }
-            d.app_ready=0;
-        }
-        for (unsigned i=0; i<64; ++i) send(uint64_t(0x104)<<32);
-        for (unsigned i=0; i<8; ++i) {
-            tick();
-            check(!d.win_write && !d.win_read && d.posted_ready==(count==7),
-                  "wrong posting window");
-        }
-        restart();
-    }
-    constexpr unsigned ceiling = 6, decay = 2;
-    auto submit = [](unsigned hint) {
-        d.app_ready = 1;
-        uint64_t marker = (hint==2 ? 5ull : 4ull)<<54 | uint64_t(hint)<<52;
-        for (unsigned i=0; i<12; ++i) send(marker|i);
-        send(uint64_t(0x128)<<32);
+    constexpr uint64_t swap = uint64_t(0x128)<<32;
+    auto submit = [](bool expensive) {
+        d.app_ready=1;
+        for (unsigned i=0; i<12; ++i) send(((expensive ? 5ull : 4ull)<<54)|i);
+        send(swap);
         tick();
         tick();
-        d.app_ready = 0;
+        check(!d.app_valid && d.posted_ready, "stuck snapshot");
+        d.app_ready=0;
     };
-    auto capacity = [](unsigned depth) {
-        for (unsigned i=0; i<depth; i++) send((uint64_t(0x128)<<32)|i);
-        for (unsigned i=0; i<20; i++) {
-            tick();
-            check(!d.posted_ready && !d.win_read && !d.win_write, "wrong swap credit count");
+    // Reset opens the spill window for nine draws. An expensive
+    // snapshot reopens it for the triggering swap and eight more.
+    for (bool refresh : {false,true}) {
+        for (unsigned count : {0u,8u,9u}) {
+            if (refresh) for (unsigned i=0; i<9; ++i) submit(false);
+            for (unsigned i=0; i<count; ++i) submit(refresh && !i);
+            // One held output and 63 FIFO entries. Only an open
+            // window can admit the 64th entry to complete a burst.
+            for (unsigned i=0; i<64; ++i) send(uint64_t(0x104)<<32);
+            bool open = refresh ? count==8 : count<9;
+            for (unsigned i=0; i<8; ++i) {
+                tick();
+                check(!d.win_write && !d.win_read && d.posted_ready==open,
+                      "wrong posting window");
+            }
+            restart();
         }
-        d.app_ready = 1;
-        for (unsigned i=0; i<depth; i++) {
-            check(d.app_valid && d.app_word==((uint64_t(0x128)<<32)|i), "lost local swap");
+    }
+
+    // Only FBI swaps consume a credit. The broadcast and FBI alias
+    // count, a TMU-only write and a snapshot at the same offset do not.
+    constexpr uint64_t alias = uint64_t(0x528)<<32;
+    constexpr uint64_t texture = uint64_t(0x928)<<32;
+    constexpr uint64_t sample = (4ull<<54)|swap;
+    for (unsigned count : {0u,9u,10u}) {
+        for (unsigned i=0; i<count; ++i) submit(i==9);
+        for (auto item : {texture,sample,swap,alias}) send(item);
+        // Keep offering a third swap through the stall, then accept
+        // it in the same cycle that the second swap leaves.
+        d.posted_valid=1;
+        d.posted_word=swap|1;
+        for (unsigned i=0; i<20; ++i) {
+            d.eval();
+            check(!d.posted_ready && !d.win_read && !d.win_write, "wrong swap credit count");
+            tick();
+        }
+        d.app_ready=1;
+        for (auto item : {texture,sample,swap,alias}) {
+            d.eval();
+            check(d.app_valid && d.app_word==item, "lost local record");
+            check(d.posted_ready==(item==alias), "wrong credit release");
+            tick();
+        }
+        d.app_ready=0;
+        send(alias|2);
+        check(!d.posted_ready, "lost simultaneous swap update");
+        d.app_ready=1;
+        for (auto item : {swap|1,alias|2}) {
+            check(d.app_valid && d.app_word==item, "lost replacement swap");
             tick();
         }
         check(!d.app_valid && d.posted_ready, "swap credits lost");
-        d.app_ready = 0;
-    };
-    capacity(1);
-    for (unsigned i=1; i+1<ceiling; ++i) submit(2);
-    capacity(ceiling-1);
-    submit(2);
-    submit(2);
-    capacity(ceiling);
-    for (unsigned i=1; i<decay; ++i) submit(1);
-    submit(0);
-    for (unsigned i=1; i<decay; ++i) submit(1);
-    capacity(ceiling);
-    for (unsigned i=0; i<decay; ++i) submit(1);
-    capacity(ceiling-1);
-    for (unsigned i=0; i<decay*ceiling; ++i) submit(1);
-    capacity(1);
-    for (unsigned i=1; i<ceiling; ++i) submit(2);
-    // Drop a credit on the final queued packet. Previously accepted
-    // packets remain intact even with more pending swaps than credits.
-    for (unsigned i=0; i<ceiling-1; ++i) send(uint64_t(0x128)<<32);
-    for (unsigned i=0; i<decay; ++i) {
-        if (i) {
-            d.app_ready=1;
-            tick();
-            d.app_ready=0;
-        }
-        send((4ull<<54)|(1ull<<52));
-        send(uint64_t(0x128)<<32);
+        restart();
     }
-    d.app_ready=1;
-    tick();
-    check(!d.posted_ready, "premature credit after a decrease");
-    tick();
-    check(d.posted_ready, "missing credit after a decrease");
-    for (unsigned i=0; i<ceiling+decay; ++i) tick();
-    check(!d.app_valid, "held record after a decrease");
-    restart();
-    capacity(1);
-    for (unsigned i=1; i<ceiling; ++i) submit(2);
 
     // Back up across the entire 2 MiB aperture, resume from an odd
     // column and wrap both pointers. Only the synthesised controller
     // knows which records went to memory and which stayed local.
     constexpr unsigned records=570003;
     auto word=[](unsigned i) {
-        unsigned n=i%54000;
+        // More than 4096 blocks between swaps so the ring fills
+        // before the second swap reaches the stalled sink.
+        unsigned n=i%270000;
         uint64_t header=n<12 ? 5u<<22 : n==12 ? 0x528 : 0x4104;
         if (i==records-1) header=3u<<23;
         return (header<<32) | (i*0xc7234501u);
