@@ -19,6 +19,8 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Options) *Instance {
@@ -1318,6 +1320,29 @@ func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
 	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
 		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
+// The games list's heading stops short of a five-digit count.
+func TestCoreScreenHeadingKeepsClearOfTheCount(t *testing.T) {
+	games := make([]hostclient.Game, 20402)
+	for i := range games {
+		games[i] = hostclient.Game{ID: fmt.Sprintf("spectrum-%d", i), Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, &fullWindowServices{fakeServices{games: games}}, "", "fes.spectrum", Options{Local: local, Theme: theme.Retro()})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "20402 in your library") })
+	var heading, count Op
+	for _, op := range f.Ops {
+		if op.Kind == OpText && strings.HasPrefix(op.Text, "GAMES FOR THE ") {
+			heading = op
+		} else if op.Kind == OpText && strings.HasSuffix(op.Text, "in your library") {
+			count = op
+		}
+	}
+	end, start := int(heading.X)+heading.MaxW, int(count.X)-gfx.MeasureTextWeight(count.Text, count.Size, count.Face)
+	if heading.MaxW <= 0 || end >= start {
+		t.Fatalf("the heading may reach %d, the count starts at %d", end, start)
 	}
 }
 
