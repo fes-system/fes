@@ -253,6 +253,7 @@ type App struct {
 	// screen is picking a new place for (Change folder), or nil.
 	settingsFolderOpen    int
 	gamesPlacesReplace    *hostclient.LibraryRoot
+	gamesPlacesPick       string // "bios" while that screen is Settings › Firmware's BIOS folder picker
 	settingsRegionIndex   int
 	settingsOSKKind       settingsOSKKind
 	settingsOSKIndex      int

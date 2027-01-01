@@ -745,9 +745,15 @@ local function this_machine()
   local game = focused()
   return live and game and live.state == "active" and live.game_id == game.id
 end
+-- machine_word is what a sentence calls the selected machine.
+lst.machine_word = function()
+  local class = spec().core_class
+  if class == "console" or class == "handheld" then return "console" end
+  return class == "arcade" and "game" or "computer"
+end
 -- What the machine panel says about starting: a word and one line.
 local function readiness()
-  if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
+  if hardware_unavailable then return "Unavailable", "Can't check this " .. lst.machine_word() .. " right now." end
   if running_game() then return "Running", "Running on this TV." end
   if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
     return "Needs BIOS", "Add it in " .. room.hint("Y Menu") .. " › Firmware / BIOS."
@@ -762,7 +768,7 @@ local function readiness()
   if c and not c.ready then
     local why = c.unavailable_reason or ""
     if why == "Needs a video part" then why = "Display setup incomplete." end
-    return "Unavailable", why ~= "" and why or "This computer can't start yet."
+    return "Unavailable", why ~= "" and why or "This " .. lst.machine_word() .. " can't start yet."
   end
   local game = focused()
   if game and game.firmware_required and not game.firmware_ready then
@@ -826,7 +832,7 @@ local function launch(game)
   end
   lst.start_pending = nil
   if hardware_unavailable then
-    message = "Can't check this computer right now."
+    message = "Can't check this " .. lst.machine_word() .. " right now."
   elseif live and live.state == "active" and live.game_id == game.id then
     session.resume()
   elseif play_state() ~= "idle" then
