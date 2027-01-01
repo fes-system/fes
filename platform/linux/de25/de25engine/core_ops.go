@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -282,7 +283,7 @@ var (
 )
 
 func readRegularFileBounded(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

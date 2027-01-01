@@ -11,6 +11,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"golang.org/x/sys/unix"
 )
 
 func TestLoadMediaStreamDispatchesArcadeNeoGeoAndN64(t *testing.T) {
@@ -199,5 +200,12 @@ func TestReadRegularFileBounded(t *testing.T) {
 	}
 	if _, err := readRegularFileBounded("/dev/zero", 16); !errors.Is(err, errNotRegularFile) {
 		t.Fatalf("/dev/zero err = %v want errNotRegularFile", err)
+	}
+	fifoPath := filepath.Join(dir, "pipe.fifo")
+	if err := unix.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+	if _, err := readRegularFileBounded(fifoPath, 16); !errors.Is(err, errNotRegularFile) {
+		t.Fatalf("fifo err = %v want errNotRegularFile", err)
 	}
 }
