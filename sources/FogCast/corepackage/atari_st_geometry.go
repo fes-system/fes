@@ -1,7 +1,5 @@
 package corepackage
 
-import "encoding/binary"
-
 // Geometry is an opt-in extension of the raw ST image contract. Its physical
 // shape is determined by length; compressed and flux images are not admitted.
 const AtariStGeometryInterfaceID = "fes.media.atari-st-floppy-geometry"
@@ -35,20 +33,11 @@ func DeclaresAtariStGeometry(d Descriptor) bool {
 	return false
 }
 
-// ValidAtariStBase checks immutable source bytes. The original 720 KiB
-// contract deliberately permits arbitrary boot sectors. Other layouts need
-// a matching BPB; durable mutable snapshots retain their admitted geometry.
-func ValidAtariStBase(data []byte, extended bool) bool {
-	if len(data) == InitialMediaBytes {
-		return true
-	}
-	if !extended {
-		return false
-	}
-	g, ok := AtariStGeometryForSize(int64(len(data)))
-	if !ok || len(data) < 28 {
-		return false
-	}
-	le := binary.LittleEndian
-	return le.Uint16(data[11:13]) == 512 && int(le.Uint16(data[19:21])) == len(data)/512 && int(le.Uint16(data[24:26])) == g.Sectors && int(le.Uint16(data[26:28])) == g.Heads
+// AdmitsAtariStSize reports whether a package takes a raw ST image of size
+// bytes: 720 KiB, or with the geometry extension any of the twelve layouts.
+// The size alone gives the layout. A boot sector need not name it: games that
+// load by themselves keep what they like there.
+func AdmitsAtariStSize(size int64, extended bool) bool {
+	_, ok := AtariStGeometryForSize(size)
+	return size == InitialMediaBytes || extended && ok
 }

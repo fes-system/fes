@@ -267,6 +267,27 @@ func ParseGamepad(data []byte) (*Gamepad, error) {
 	return pad, nil
 }
 
+// RightStick gives a state's right stick. HID names no such control, so it goes
+// by the axes the pad declares: Z and Rz where it has both, as most pads do
+// (with any triggers on Rx and Ry), else Rx and Ry.
+func (g *Gamepad) RightStick(st GamepadState) (x, y int16) {
+	declared := [6]bool{}
+	for _, r := range g.reports {
+		for _, f := range r.fields {
+			if f.usage >= 0x10030 && f.usage <= 0x10035 {
+				declared[f.usage-0x10030] = true
+			}
+		}
+	}
+	switch {
+	case declared[2] && declared[5]:
+		return st.Axes[2], st.Axes[5]
+	case declared[3] && declared[4]:
+		return st.Axes[3], st.Axes[4]
+	}
+	return 0, 0
+}
+
 func (g *Gamepad) DescriptorSHA256() [32]byte { return g.digest }
 func (g *Gamepad) MaxReportBytes() int {
 	n := 0

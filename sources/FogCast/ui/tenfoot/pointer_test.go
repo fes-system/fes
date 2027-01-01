@@ -78,7 +78,7 @@ func TestPointerMoveDismissesAttract(t *testing.T) {
 }
 
 func TestMediaReturnDoesNotExposeHiddenRoomTargets(t *testing.T) {
-	snap := Snapshot{Screen: testDrawGrid(), Room: RoomSnapshot{Open: true}, Session: SessionSnapshot{State: "active", MediaSelector: true, ControlsOpen: true}}
+	snap := Snapshot{Screen: testDrawGrid(), Room: RoomSnapshot{Open: true}, Session: SessionSnapshot{State: "active", OverPlay: true, ControlsOpen: true}}
 	for _, point := range [][2]int{{10, 10}, {640, 360}, {1270, 710}} {
 		if hit := HitTest(snap, point[0], point[1]); hit.Kind != PointerNone {
 			t.Fatalf("hidden UI received pointer: %+v", hit)

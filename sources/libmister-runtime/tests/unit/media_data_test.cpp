@@ -80,12 +80,6 @@ int main()
         assert(inferred.tracks==tracks&&inferred.heads==heads&&inferred.sectors==sectors);
         assert(AtariStSizeAdmitted(size,true));
         assert(AtariStSizeAdmitted(size,false)==(size==737280));
-        std::vector<unsigned char> boot(512);
-        const auto word=[&](unsigned at,unsigned value){boot[at]=value;boot[at+1]=value>>8;};
-        word(11,512);word(19,size/512);word(24,sectors);word(26,heads);
-        assert(AtariStBaseBpbValid(boot.data(),boot.size(),size));
-        word(26,3);
-        assert(AtariStBaseBpbValid(boot.data(),boot.size(),size)==(size==737280));
         auto variable=record;variable.bytes.resize(size);
         std::vector<unsigned char> wire;assert(EncodeMediaData(variable,&wire).ok());
         assert(wire[108]==(size==737280?0:1));

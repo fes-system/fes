@@ -91,121 +91,80 @@ func renderRoomLabelSource(t *testing.T, snap Snapshot, slot string) string {
 	return ""
 }
 
-func TestHardwareRoomCanReturnDuringPlayWithoutRelaunch(t *testing.T) {
+func TestPlayMenuOpensAndReturnsWithoutRelaunch(t *testing.T) {
 	h := newTapeHost(t)
 	app := newLiveHardwareApp(t, h)
 	app.mu.Lock()
 	original := app.room
-	beforeResumes := luaGlobalNumber(app, "resume_count")
 	app.mu.Unlock()
 	if !strings.Contains(app.Snapshot().HeaderHint(), "menu") {
 		t.Fatalf("missing visible route: %q", app.Snapshot().HeaderHint())
 	}
 	app.HandleCommand(CmdHome, time.Now())
 	app.Tick(time.Now())
-	snap := app.Snapshot()
-	if snap.GPUParked || !snap.Room.DuringPlay || snap.Room.ID != hardwareRoomID {
-		t.Fatalf("room did not resume: %+v", snap.Room)
+	if snap := app.Snapshot(); snap.GPUParked || !snap.PlayMenu.Open {
+		t.Fatalf("no menu over play: %+v", snap.PlayMenu)
+	}
+	app.HandleCommand(CmdBack, time.Now())
+	if snap := app.Snapshot(); !snap.GPUParked || snap.PlayMenu.Open {
+		t.Fatal("Back must return to the running session")
+	}
+	button, ok := playMenuButton(app.Snapshot())
+	if !ok || HitTest(app.Snapshot(), button.X+2, button.Y+2).Kind != PointerPlayMenuButton {
+		t.Fatal("play menu pointer route is missing")
+	}
+	app.PointerClick(button.X+2, button.Y+2, time.Now())
+	if !app.Snapshot().PlayMenu.Open {
+		t.Fatal("pointer did not open the menu")
+	}
+	// Select/View and a host window's Guide button are the same toggle.
+	for _, cmd := range []Command{CmdLayoutCycle, CmdSettings} {
+		app.HandleCommand(cmd, time.Now())
+		if !app.Snapshot().GPUParked {
+			t.Fatalf("%v must return to the session", cmd)
+		}
+		app.HandleCommand(cmd, time.Now())
+		if !app.Snapshot().PlayMenu.Open {
+			t.Fatalf("%v must open the menu", cmd)
+		}
 	}
 	app.mu.Lock()
 	same := app.room == original
-	focus := luaGlobalNumber(app, "focus")
-	resumes := luaGlobalNumber(app, "resume_count")
 	app.mu.Unlock()
-	if !same || focus != 2 || resumes != beforeResumes+1 {
-		t.Fatalf("resume lost room/focus: same=%v focus=%v", same, focus)
-	}
-	app.HandleCommand(CmdSelect, time.Now())
-	assertLiveHardwareIdentity(t, app, h)
-	app.HandleCommand(CmdBack, time.Now())
-	if !app.Snapshot().GPUParked {
-		t.Fatal("Back must return to the running session")
-	}
-	button, ok := hardwareRoomButton(app.Snapshot())
-	if !ok || HitTest(app.Snapshot(), button.X+2, button.Y+2).Kind != PointerHardwareRoom {
-		t.Fatal("hardware room pointer route is missing")
-	}
-	app.PointerClick(button.X+2, button.Y+2, time.Now())
-	if !app.Snapshot().Room.DuringPlay {
-		t.Fatal("pointer did not return to hardware room")
-	}
-	app.HandleCommand(CmdLayoutCycle, time.Now())
-	if !app.Snapshot().GPUParked {
-		t.Fatal("Select/View must return to session")
-	}
-	app.HandleCommand(CommandFromButton(ButtonBack), time.Now())
-	if !app.Snapshot().Room.DuringPlay {
-		t.Fatal("single controller Select/View must return to hardware room")
+	if !same {
+		t.Fatal("the menu replaced the room play started from")
 	}
 	assertLiveHardwareIdentity(t, app, h)
 }
 
-func TestHardwareRoomOpensFromLibraryDuringPlay(t *testing.T) {
-	h := newTapeHost(t)
-	app := newLiveHardwareApp(t, h)
-	app.mu.Lock()
-	app.closeAllRoomsLocked()
-	app.mu.Unlock()
-	app.HandleCommand(CmdHome, time.Now())
-	if snap := app.Snapshot(); !snap.Room.DuringPlay || snap.Room.ID != hardwareRoomID || snap.GPUParked {
-		t.Fatalf("library launch cannot open hardware room: %+v", snap.Room)
-	}
-	assertLiveHardwareIdentity(t, app, h)
-}
-
-func TestHardwareRoomNorthOpensMediaPicker(t *testing.T) {
+func TestPlayMenuMediaRowKeepsSession(t *testing.T) {
 	h := newTapeHost(t)
 	app := newLiveHardwareApp(t, h)
 	app.HandleCommand(CmdHome, time.Now())
-	app.Tick(time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	snap := app.Snapshot()
-	if !snap.Room.DuringPlay || snap.TapePicker.Open {
-		t.Fatalf("room not open over the session: %+v", snap.Room)
-	}
-	if want := northWord(snap.Affinity) + " "; !strings.Contains(snap.HeaderHint(), want) {
-		t.Fatalf("room hint %q does not offer %q", snap.HeaderHint(), want)
-	}
-	app.HandleCommand(CmdSearch, time.Now())
-	snap = app.Snapshot()
-	if !snap.TapePicker.Open || !snap.Room.DuringPlay {
-		t.Fatalf("Y did not open the media picker: picker=%+v room=%+v", snap.TapePicker, snap.Room)
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	if snap := app.Snapshot(); snap.TapePicker.Open || !snap.Room.DuringPlay {
-		t.Fatalf("Back from the picker left the room: picker=%+v room=%+v", snap.TapePicker, snap.Room)
-	}
-}
-
-func TestHardwareRoomTapeUsesExistingPickerAndKeepsFocus(t *testing.T) {
-	h := newTapeHost(t)
-	app := newLiveHardwareApp(t, h)
-	app.HandleCommand(CmdHome, time.Now())
-	app.Tick(time.Now())
-	app.HandleCommand(CmdFilterNext, time.Now())
-	snap := app.Snapshot()
-	if !snap.TapePicker.Open || !snap.Room.DuringPlay {
-		t.Fatalf("room did not open tape picker: %+v", snap.TapePicker)
-	}
 	panel, ok := tapePickerPanel(snap)
 	if !ok {
 		t.Fatal("missing tape picker")
 	}
+	app.HandleCommand(CmdBack, time.Now())
+	if snap := app.Snapshot(); snap.TapePicker.Open || !snap.PlayMenu.Open {
+		t.Fatalf("Back from the picker left the menu: %+v", snap.PlayMenu)
+	}
+	app.HandleCommand(CmdSelect, time.Now())
 	x, y := panel.X+20, panel.rowY(0)+panel.RowH/2
-	if hit := HitTest(snap, x, y); hit.Kind != PointerTapePicker {
+	if hit := HitTest(app.Snapshot(), x, y); hit.Kind != PointerTapePicker {
 		t.Fatalf("tape picker did not receive pointer: %+v", hit)
 	}
 	app.PointerClick(x, y, time.Now())
-	waitFor(t, app, "ejected in room", func(s Snapshot) bool { return !s.TapePicker.Open && strings.Contains(s.Status, "Tape ejected") })
-	app.mu.Lock()
-	focus := luaGlobalNumber(app, "focus")
-	app.mu.Unlock()
-	if !app.Snapshot().Room.DuringPlay || focus != 2 || h.clearCount() != 1 {
-		t.Fatalf("tape return lost room: focus=%v clear=%d room=%+v", focus, h.clearCount(), app.Snapshot().Room)
+	waitFor(t, app, "ejected", func(s Snapshot) bool { return !s.TapePicker.Open && strings.Contains(s.Status, "Tape ejected") })
+	if !app.Snapshot().GPUParked || h.clearCount() != 1 {
+		t.Fatalf("a change must return to the game: clear=%d", h.clearCount())
 	}
 	assertLiveHardwareIdentity(t, app, h)
 }
 
-func TestHardwareRoomTapeFailuresKeepSessionAndNavigation(t *testing.T) {
+func TestPlayMenuMediaFailuresKeepSessionAndNavigation(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		busy        int
@@ -219,15 +178,15 @@ func TestHardwareRoomTapeFailuresKeepSessionAndNavigation(t *testing.T) {
 			h.clearBusyLeft, h.clearUnavailable = tc.busy, tc.unavailable
 			app := newLiveHardwareApp(t, h)
 			app.HandleCommand(CmdHome, time.Now())
-			app.HandleCommand(CmdFilterNext, time.Now())
+			choosePlayMenuRow(t, app, playMenuMedia)
 			app.HandleCommand(CmdSelect, time.Now())
 			snap := waitFor(t, app, "live tape rejection", func(s Snapshot) bool { return s.TapePicker.Open && !s.TapePicker.Busy && h.clearCount() == 3 })
 			if !strings.Contains(strings.ToLower(snap.TapePicker.Status), tc.name) {
 				t.Fatalf("missing failure: %q", snap.TapePicker.Status)
 			}
 			app.HandleCommand(CmdBack, time.Now())
-			if snap := app.Snapshot(); snap.TapePicker.Open || !snap.Room.DuringPlay || snap.GPUParked {
-				t.Fatalf("failure did not return to room: %+v", snap.Room)
+			if snap := app.Snapshot(); snap.TapePicker.Open || !snap.PlayMenu.Open || snap.GPUParked {
+				t.Fatalf("failure did not return to the menu: %+v", snap.PlayMenu)
 			}
 			assertLiveHardwareIdentity(t, app, h)
 		})
@@ -282,14 +241,13 @@ func TestHardwareRoomEntryReleasesHeldKeysBeforeMenu(t *testing.T) {
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
-	app.rememberPlayingSetupLocked("fes.zx81")
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
 	if !app.HandlePlayHIDScancode("a", 0x04, true, time.Now()) {
 		t.Fatal("core did not accept key")
 	}
-	if !app.HandlePlayHIDScancode("home", 0x4a, true, time.Now()) || !app.Snapshot().Room.DuringPlay {
-		t.Fatal("Home did not enter live room")
+	if !app.HandlePlayHIDScancode("home", 0x4a, true, time.Now()) || !app.Snapshot().PlayMenu.Open {
+		t.Fatal("Home did not open the play menu")
 	}
 	if app.ForwardsPlayHID() || app.HandlePlayHIDScancode("d", 0x07, true, time.Now()) {
 		t.Fatal("menu key forwarded to running machine")
@@ -372,7 +330,7 @@ func TestHardwareRoomQueuedInputDoesNotReachReplacementSession(t *testing.T) {
 
 // The surround hint says "Home or F12". A session with no live media still
 // opens its setup room on F12, and F12 is never forwarded to the core (#1132).
-func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
+func TestF12OpensThePlayMenuWithoutRooms(t *testing.T) {
 	var forwarded atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/session/input/event" {
@@ -387,14 +345,13 @@ func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
-	app.rememberPlayingSetupLocked("fes.zx81")
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
-	if snap := app.Snapshot(); !snap.Session.HardwareRoom || snap.Session.MediaSelector || snap.Session.CartridgeSwap {
-		t.Fatalf("fixture should offer only the setup room: %+v", snap.Session)
+	if snap := app.Snapshot(); !snap.Session.PlayMenu || snap.Session.OverPlay {
+		t.Fatalf("fixture should offer the play menu: %+v", snap.Session)
 	}
-	if !app.HandlePlayHIDScancode("F12", hidKeyboardF12, true, time.Now()) || !app.Snapshot().Room.DuringPlay {
-		t.Fatal("F12 did not open the setup room")
+	if !app.HandlePlayHIDScancode("F12", hidKeyboardF12, true, time.Now()) || !app.Snapshot().PlayMenu.Open {
+		t.Fatal("F12 did not open the play menu")
 	}
 	if !app.HandlePlayHIDScancode("F12", hidKeyboardF12, false, time.Now()) {
 		t.Fatal("F12 release reached the core")
