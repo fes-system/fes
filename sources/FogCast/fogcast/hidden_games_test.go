@@ -135,7 +135,7 @@ func TestListsLeaveOutTheGamesThatDontWorkOnACore(t *testing.T) {
 		{"Zipped.zip", []string{old, a1200}, false, old},
 		{"Loose.adf", []string{old}, false, old},
 	} {
-		entry, err := s.KitHostEntryFrom(ctx, c.offered, ids[c.name], c.anyCopy)
+		entry, err := s.KitHostEntryFrom(ctx, c.offered, ids[c.name], c.anyCopy, protocol.KitHostModel{})
 		if err != nil || entry.PackageID != c.want {
 			t.Errorf("%+v: entry=%+v err=%v", c, entry, err)
 		}

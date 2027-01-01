@@ -20,14 +20,15 @@ type kitEntryService struct {
 	packageID, gameID string
 	anyCopy           bool
 	machine           protocol.System
+	model             protocol.KitHostModel
 }
 
-func (s *kitEntryService) KitHostMachine(_ context.Context, pkg string, system protocol.System) (catalog.CoreEntry, error) {
-	s.machine = system
+func (s *kitEntryService) KitHostMachine(_ context.Context, pkg string, system protocol.System, model protocol.KitHostModel) (catalog.CoreEntry, error) {
+	s.machine, s.model = system, model
 	return catalog.CoreEntry{GameID: "fpga-machine", CoreID: "fes.c64", PackageID: pkg}, nil
 }
 
-func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string, anyCopy bool) (catalog.CoreEntry, error) {
+func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string, anyCopy bool, model protocol.KitHostModel) (catalog.CoreEntry, error) {
 	s.packageID, s.gameID = strings.Join(pkgs, " "), game
 	s.anyCopy = anyCopy
 	return catalog.CoreEntry{GameID: "fpga-game", CoreID: "fes.sms", PackageID: pkgs[0]}, nil
@@ -45,7 +46,9 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","any_copy":true}`, http.StatusOK},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"../game"}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
-		{`{"package_ids":["` + pkg + `"],"system":"c64"}`, http.StatusOK},
+		{`{"package_ids":["` + pkg + `"],"system":"c64","model":{"value":1,"name":"Commodore 64 (NTSC)"}}`, http.StatusOK},
+		{`{"package_ids":["` + pkg + `"],"system":"c64","model":{"value":1,"name":""}}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `"],"system":"c64","model":{"value":99,"name":"Commodore 64"}}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `"],"system":"../c64"}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `"],"game_id":"sms-game","system":"c64"}`, http.StatusBadRequest},
 	} {
@@ -57,7 +60,7 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 			t.Fatalf("%s: status %d body %s", tc.body, w.Code, w.Body.String())
 		}
 	}
-	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy || service.machine != "c64" {
+	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy || service.machine != "c64" || service.model.Value != 1 {
 		t.Fatalf("resolved %q %q %v %q", service.packageID, service.gameID, service.anyCopy, service.machine)
 	}
 }

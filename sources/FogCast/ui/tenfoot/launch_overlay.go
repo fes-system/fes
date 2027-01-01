@@ -222,7 +222,7 @@ func (a *App) retryLaunchOverlayLocked() {
 	if start := a.launch.kitHostRetry; start != nil {
 		if !a.hostAwaitStatus && !a.sessionStopOfferedLocked() {
 			a.dismissLaunchOverlayLocked()
-			a.startKitHostEntryLocked(start.packages, start.gameID, start.label, start.disc, start.anyCopy)
+			a.startKitHostEntryLocked(start.packages, start.gameID, start.label, start.disc, start.anyCopy, start.model)
 		}
 		return
 	}

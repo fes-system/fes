@@ -86,6 +86,7 @@ type Action struct {
 	Systems           []string
 	FamilyID          string
 	FamilyLabel       string
+	Model             protocol.KitHostModel // of a family core to start
 	FirstUse          bool
 	Collection        string
 	Layout            string

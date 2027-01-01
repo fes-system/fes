@@ -175,7 +175,7 @@ var table = []Row{
 	{
 		PlatformID: "atari-st", Label: "Atari ST",
 		Tags:       []string{"cpu:m68k", "class:computer"},
-		Extensions: []string{".st"}, Capability: CapabilityCatalog,
+		Extensions: []string{".st", ".ipf"}, Capability: CapabilityCatalog,
 	},
 	{
 		PlatformID: "c64", Label: "Commodore 64",
