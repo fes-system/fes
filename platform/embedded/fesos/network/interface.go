@@ -33,11 +33,12 @@ type Interface struct {
 }
 
 const (
-	// fesosTCPBufSize is the largest multiple of the IPv4 TCP MSS (1460) that
-	// fits in an unscaled 16-bit TCP receive window (65535 bytes). Using
-	// go-net's cyw43439 default (3 * 1460 = 4380) caps LAN uploads at ~0.3 MB/s.
-	fesosTCPBufSize  = 44 * (gnet.MTU - 40)
-	fesosTCPQueueLen = 32
+	// The DE25 XGMAC RX ring has 32 descriptors. Keep the advertised receive
+	// window to half that ring so a burst upload leaves headroom for packet-loop
+	// scheduling and other traffic.
+	fesosTCPWindowSegments = 16
+	fesosTCPBufSize        = fesosTCPWindowSegments * (gnet.MTU - 40)
+	fesosTCPQueueLen       = 32
 )
 
 func interfaceLnetoConfig() *gnet.LnetoConfig {
