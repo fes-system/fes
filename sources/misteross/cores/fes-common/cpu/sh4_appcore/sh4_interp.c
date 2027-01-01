@@ -264,7 +264,14 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
     const uint32_t *words = st->sq[bank];
 
     if (st->coherent) {
-        (void)fes_sh4_sq_try_push(st->coherent, dst, words);
+        if (fes_sh4_sq_try_push(st->coherent, dst, words) != 0 && st->sq_flush_cb) {
+            st->sq_flush_cb(st->bus_user, dst, words);
+            uint32_t head = __atomic_load_n(&st->coherent->sq_head, __ATOMIC_RELAXED);
+            uint32_t tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
+            if ((head - tail) < FES_SH4_SQ_RING_CAPACITY) {
+                (void)fes_sh4_sq_try_push(st->coherent, dst, words);
+            }
+        }
     }
     if (st->sq_flush_cb) {
         st->sq_flush_cb(st->bus_user, dst, words);
