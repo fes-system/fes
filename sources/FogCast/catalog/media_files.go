@@ -16,13 +16,15 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// Media larger than databaseMediaLimit are files in the directory
+// Hard disk images larger than databaseMediaLimit are files in the directory
 // <catalog>.media, named <media ID>.img. Their core_media row has no chunks.
 // Import checks the digest and the kit checks it again when it stages the
-// image, so other reads check only the file's size: hashing gigabytes at each
-// selection or launch would take minutes.
+// image, so other reads check only the file's size. Media in the database are
+// hashed at each selection and launch, at about 10 MB/s on a kit. Images of up
+// to 2 GiB imported by older hosts are still in the database; importing one
+// again moves it to a file.
 const (
-	databaseMediaLimit = protocol.AtaDiskPagedMaxBytes
+	databaseMediaLimit = 32 << 20
 	mediaFileSuffix    = ".img"
 	mediaImportPrefix  = ".import-"
 	// abandonedImportAge is how long an unfinished import file goes without a
@@ -127,6 +129,11 @@ func (s *Store) importMediaFile(ctx context.Context, size int64, body io.Reader)
 	changed, err := result.RowsAffected()
 	if err != nil {
 		return CoreMedia{}, false, err
+	}
+	if changed == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM core_media_chunks WHERE media_id = ?`, media.MediaID); err != nil {
+			return CoreMedia{}, false, err
+		}
 	}
 	if err := s.recordMediaImport(ctx, tx, media.MediaID); err != nil {
 		return CoreMedia{}, false, err

@@ -131,7 +131,8 @@ func (s *Store) ImportRemoteCassetteStream(ctx context.Context, size int64, body
 }
 
 // ImportHardDiskMediaStream imports a raw hard-disk image: at least 1 MiB in
-// whole 512-byte sectors. Past 2 GiB it becomes a file beside the database.
+// whole 512-byte sectors. Past databaseMediaLimit it becomes a file beside the
+// database.
 func (s *Store) ImportHardDiskMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
 	if !protocol.AdmitHardDiskImportSize(size) {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
@@ -304,11 +305,17 @@ func (s *Store) verifyCoreMedia(ctx context.Context, q coreMediaQuerier, id stri
 		return CoreMedia{}, ErrInvalidCoreMedia
 	}
 	if size > s.databaseMediaLimit {
-		file, err := s.openMediaFile(id, size)
-		if err != nil {
+		var chunks bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM core_media_chunks WHERE media_id = ?)`, id).Scan(&chunks); err != nil {
 			return CoreMedia{}, err
 		}
-		return CoreMedia{MediaID: id, Size: size}, file.Close()
+		if !chunks {
+			file, err := s.openMediaFile(id, size)
+			if err != nil {
+				return CoreMedia{}, err
+			}
+			return CoreMedia{MediaID: id, Size: size}, file.Close()
+		}
 	}
 	hash := sha256.New()
 	sink := io.MultiWriter(dst, hash)
@@ -400,7 +407,7 @@ func (s *Store) OpenCoreMedia(ctx context.Context, id string) (CoreMedia, io.Rea
 		return CoreMedia{}, nil, err
 	}
 	var size int64
-	if err := s.db.QueryRowContext(ctx, `SELECT size FROM core_media WHERE media_id = ? AND size <= ?`, id, s.databaseMediaLimit).Scan(&size); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := s.db.QueryRowContext(ctx, `SELECT size FROM core_media WHERE media_id = ?`, id).Scan(&size); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CoreMedia{}, nil, err
 	}
 	snapshot, err := s.newCoreMediaSnapshot(size)
@@ -408,7 +415,12 @@ func (s *Store) OpenCoreMedia(ctx context.Context, id string) (CoreMedia, io.Rea
 		return CoreMedia{}, nil, err
 	}
 	media, err := s.readCoreMediaSnapshot(ctx, id, snapshot.file)
-	if err == nil && media.Size > s.databaseMediaLimit {
+	var copied int64
+	if err == nil {
+		copied, err = snapshot.file.Seek(0, io.SeekCurrent)
+	}
+	if err == nil && copied == 0 {
+		// Nothing was copied: it is a media file.
 		file, openErr := s.openMediaFile(id, media.Size)
 		if err := errors.Join(openErr, snapshot.Close()); err != nil {
 			if file != nil {
