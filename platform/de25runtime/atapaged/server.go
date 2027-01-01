@@ -277,13 +277,19 @@ func (s *Server) Start(ctx context.Context) error {
 	go func() {
 		defer close(done)
 		idlePolls := 0
+		d := newTiming()
 		for {
 			if runCtx.Err() != nil {
 				return
 			}
+			d.report()
 			handled, _ := s.ServiceOnce(runCtx)
+			d.polled(handled)
 			if handled {
 				idlePolls = 0
+				continue
+			}
+			if d.spin() {
 				continue
 			}
 			idlePolls++
@@ -530,7 +536,9 @@ func (s *Server) readSectorLocked(ctx context.Context, lba uint32, dst []byte) e
 func (s *Server) readChunkLocked(ctx context.Context, chunkIdx uint32) (*residentChunk, error) {
 	c := s.takeReadChunkLocked(chunkIdx)
 	if c == nil {
+		t0 := time.Now()
 		data, err := s.loadChunkDataLocked(ctx, chunkIdx)
+		noteLoad(time.Since(t0))
 		if err != nil {
 			return nil, err
 		}
