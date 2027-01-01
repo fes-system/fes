@@ -186,10 +186,10 @@ class ReplayFitTests(unittest.TestCase):
             "processor|fpu|Mux_0~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I74_dff",
         ]
         self.assertEqual(review([sync] + fitted)[0]["violations"], 1 + len(fitted))
-        for node in (fitted[0].replace("[29]", "[28]"), fitted[1].replace("gpr[1]", "gpr[2]"),
+        for node in (fitted[0].replace("[29]", "[32]"), fitted[1].replace("gpr[1]", "gpr[2]"),
                      fitted[5].replace("dst_mem", "src_mem"), fitted[6].replace("top[1]", "top[0]"),
                      fitted[7].replace("slot[2]", "slot[3]"), fitted[8].replace("valid[2]", "valid[1]"),
-                     fitted[9].replace("I38", "I-1"), fitted[10].replace("Mux_0", "Mux_2")):
+                     fitted[9].replace("I38", "I-1"), fitted[10].replace("Mux_0", "Mux_3")):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
         # The parallel probe placement reported one duplicate of raster
@@ -480,7 +480,7 @@ class ReplayFitTests(unittest.TestCase):
                      "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[3]~RTM_1DUPLICATE",
                      "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
                      "fpu|arithmetic|slow|out_valid~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE_1",
-                     "fpu|left[63]~RTM" + placed, "fpu|normal|i4~3" + placed):
+                     "fpu|left[63]~RTM" + placed, "fpu|normal|i4~4" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         retired = ["gpr[1][%d]~RTM" % bit for bit in range(16, 29)]
@@ -502,10 +502,32 @@ class ReplayFitTests(unittest.TestCase):
         for node in once:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync] + ["processor|" + node] * 2)
-        for node in ("gpr[1][15]~RTM", "gpr[1][31]~RTM", "gpr[3][16]~RTM", "fetch|selected.data[12]~20" + placed,
+        for node in ("gpr[1][01]~RTM", "gpr[1][32]~RTM", "gpr[3][16]~RTM", "fetch|selected.data[12]~20" + placed,
                      "fpu|operation[2]~DUPLICATE", "fpu|rounding|valid[1]~DUPLICATE_Duplicate_10",
                      "fpu|right[10]~_Duplicate0RTMDUPLICATE", "fpu|normal|i54~2" + placed,
-                     "reduce_or_11~13xsyn_R4_X66_Y36_N0_I6_dff", "reduce_or_11~10" + placed):
+                     "reduce_or_11~13xsyn_R4_X66_Y36_N0_I6", "reduce_or_11~14" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        lookup = ["checked_write~_Duplicate", "checking~RTM_Duplicate",
+                  "fetch|reload~" + placed[1:], "fetch|i3456037~0" + placed, "fetch|pop~0xsyn" + placed,
+                  "fetch|hit~1" + placed, "fetch|valid~SCLR_dff", "fetch|selected.op[0]~2xsyn" + placed,
+                  "gpr[1][6]~RTM_428ENA_dff", "reduce_or_11~10" + placed, "reduce_or_11~12xsyn_15" + placed,
+                  "loaded[0]", "loaded[1]~DUPLICATE" + placed, "fpu|Mux_2~2xsyn" + placed,
+                  "fpu|Mux_8~8xsyn_C4_X39_Y34_N0_I23_dff", "fpu|normal|i4~3" + placed,
+                  "fpu|normal|i23~0" + placed, "fpu|left[8]~C4_X33_Y41_N0_I37_dff",
+                  "fpu|round_mode[1]~" + placed[1:], "fpu|arithmetic|slow_reserved",
+                  "fpu|used[1]~DUPLICATE_R6_X38_Y32_N0_I16_dff", "fpu|used[7]~" + placed[1:],
+                  "fpu|invalid~5" + placed, "fpu|i2271~1" + placed]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in lookup])[0]["groups"]}
+        self.assertEqual(counts["guest-stack-occupied"], 4)
+        self.assertEqual(counts["guest-bank-lookup"], 4)
+        self.assertEqual(counts["guest-return-data"], 2)
+        self.assertEqual(counts["guest-stack-mux"], 2)
+        for node in ("loaded[32]", "fetch|i3456037~2" + placed, "fetch|hit~1", "fetch|hit~2" + placed,
+                     "gpr[2][6]~RTM_428ENA_dff", "fpu|used[8]~" + placed[1:], "fpu|invalid~6" + placed,
+                     "fpu|normal|i23~1" + placed, "fpu|arithmetic|slow_reserved~_Duplicate",
+                     "fpu|round_mode[2]~" + placed[1:], "fpu|i2272~1" + placed, "fpu|normal|used[0]"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
@@ -547,7 +569,7 @@ class ReplayFitTests(unittest.TestCase):
                       "link|tag_sync[1]~" + placed[1:], "fifo|wgray[0]~" + placed[1:],
                       "link|active_sync[1]~DUPLICATE", "link|active_sync[1]~R6_X3_Y3_N0_I4_dff",
                       "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
-                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~7" + placed,
+                      "processor|checked_write~RTM", "processor|reduce_or_11~14" + placed,
                       "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
                       "processor|bar_read", "processor|read_status~ENA_dff", "link|read_status", "processor|cache|strobe[24]",
                       "processor|cache|strobe[23]~DUPLICATEENA_dff",
@@ -591,6 +613,21 @@ class ReplayFitTests(unittest.TestCase):
             key = name.removeprefix("sources/misteross/")
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
+
+    def test_reviewed_processor_is_on_one_clock(self):
+        interface = {"fes_ia32_fifo.sv", "fes_ia32_link.sv", "fes_ia32_host.sv", "fes_ia32_ring.sv"}
+        processor = [common.ROOT / p.removeprefix("sources/misteross/") for p in build.IA32
+                     if Path(p).name not in interface]
+        self.assertEqual(len(processor), 16)
+        edges = []
+        for file in processor:
+            source = re.sub(r"//[^\n]*|/\*.*?\*/", "", file.read_text(), flags=re.DOTALL)
+            edges.extend(re.findall(r"\b(?:pos|neg)edge\s+\w+", source))
+            for connection in re.findall(r"\.clk\s*\(([^)]*)\)", source):
+                self.assertEqual(connection.strip(), "clk", file)
+        self.assertEqual(edges, ["posedge clk"] * 37)
+        host = (build.HERE / "ia32/fes_ia32_host.sv").read_text()
+        self.assertRegex(host, r"fes_ia32 processor \(\s*\.clk\(cpu_clk\),")
 
     def test_posting_queue_and_clock_crossing(self):
         key = "boards/de25nano/voodoo/fes_de25_voodoo.sv"
