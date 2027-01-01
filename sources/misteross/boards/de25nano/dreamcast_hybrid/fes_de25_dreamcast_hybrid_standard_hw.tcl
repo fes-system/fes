@@ -25,7 +25,7 @@ foreach file {fes_de25_computer.vh fes_de25_scanout.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
 }
 foreach file {fes_core.vh fes_computer.vh fes_application.vh fes_display_plane.vh} {
-    add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
+    add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
 foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n} {
     add_interface $clock clock sink

@@ -56,8 +56,6 @@ module fes_de25_sh4_hybrid_mmio (
     end
     assign core_hold = ext_hold_sync[1];
 
-    wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse, mem_addr[1:0]};
-
     // Host MMIO decode: words 0x00..0x3F (byte offsets 0x00..0xFC).
     wire mmio_sel   = (avs_address[15:8] == 8'd0);
     wire mmio_write = avs_write && mmio_sel;
@@ -92,6 +90,8 @@ module fes_de25_sh4_hybrid_mmio (
     wire        mem_rvalid;
     wire [31:0] mem_rdata;
     wire        irq_ack;
+
+    wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse, mem_addr[1:0]};
 
     wire [15:0] cpu_above_mask;
     wire [11:0] cpu_event;
