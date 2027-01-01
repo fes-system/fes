@@ -209,16 +209,16 @@ class ReplayFitTests(unittest.TestCase):
             ("header[15][23]~" + placed[1:], 75),
             ("link|done", 1),
             ("processor|checked[31]~DUPLICATE_Duplicate_66", 108),
-            ("processor|probed[31]~_Duplicate_10", 76),
+            ("processor|probed[31]~_Duplicate_10", 78),
             ("processor|state.WRITE~DUPLICATE", 3),
-            ("processor|address[0]~211xsyn" + placed, 19),
+            ("processor|address[0]~211xsyn" + placed, 28),
             ("processor|Decoder_4~2" + placed, 33),
             ("processor|i1571~BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I79_dff", 2),
             ("processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y31_N0_I77_dff", 4),
             ("processor|fetch|insn.base[2]~DUPLICATE", 9),
-            ("processor|fetch|select[3]~4" + placed, 2),
+            ("processor|fetch|select[3]~4" + placed, 3),
             ("processor|fetch|g_way[3].slots[0].tag_rtl_rtl_0|auto_generated|altera_syncram_impl1|"
-             "address_reg_b[0]~" + placed[1:], 3),
+             "address_reg_b[0]~" + placed[1:], 6),
             ("processor|cache|current[18]", 12),
             ("processor|cache|strobe[38]~DUPLICATEENA_dff", 11),
             ("processor|cache|bypass_way[1]", 6),
@@ -238,18 +238,18 @@ class ReplayFitTests(unittest.TestCase):
         alternate_probe = [
             ("checking~_Duplicate_1", 108),
             ("checked_size[1]~DUPLICATE", 108),
-            ("changed[5]~DUPLICATE" + placed, 76),
-            ("expected_sp[10]~_Duplicate", 76),
-            ("previewed~_Duplicate", 76),
+            ("changed[5]~DUPLICATE" + placed, 78),
+            ("expected_sp[10]~_Duplicate", 78),
+            ("previewed~_Duplicate", 78),
             ("state.WRITE", 3),
-            ("proposed[0]~65" + placed, 19),
-            ("reduce_or_10~2xsyn" + placed, 19),
+            ("proposed[0]~65" + placed, 28),
+            ("reduce_or_10~2xsyn" + placed, 28),
             ("reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47_dff", 2),
             ("fetch|insn.use_index~DUPLICATEENA_dff", 9),
             ("fetch|preview.base[0]~2" + placed, 4),
             ("fetch|select[2]~2" + placed, 6),
             (tag + "mux4|rtl~31" + placed, 8),
-            (tag.replace("way[2]", "way[3]") + "address_reg_b[0]~DUPLICATE" + placed, 3),
+            (tag.replace("way[2]", "way[3]") + "address_reg_b[0]~DUPLICATE" + placed, 6),
             ("cache|current[10]~" + placed[1:], 2),
             ("cache|offset[1]~DUPLICATE", 11),
             ("cache|state.LOOK", 6),
@@ -264,6 +264,48 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync] + ["processor|" + node] * (limit + 1))
         with self.assertRaises(machine_findings.BuildError):
             review([sync] + muxes + muxes[:1])
+        # The next fit moved the set lookup and line increment muxes.
+        # Keep each group bounded independently of the other cache logic.
+        lookup_mux = sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I28_dff"
+        fourth = "processor|" + tag.replace("way[2]", "way[3]")
+        lookup = [
+            (lookup_mux, 3),
+            ("header[15][1]~DUPLICATE", 2),
+            ("header[15][24]", 2),
+            ("header[13][14]", 50),
+            ("header[14][24]", 50),
+            ("processor|checking~DUPLICATE", 108),
+            ("processor|bar_read~DUPLICATE", 1),
+            ("processor|address[0]~135" + placed, 7),
+            ("processor|proposed[0]~25xsyn" + placed, 9),
+            ("processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I76_dff", 7),
+            ("processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y30_N0_I36_dff", 7),
+            ("processor|fetch|insn.use_base", 9),
+            ("processor|fetch|preview.repeat_string~1" + placed, 1),
+            (fourth + "ram_block2a124~" + placed[1:], 6),
+            ("processor|cache|current[19]~DUPLICATEENA_dff", 6),
+            ("processor|cache|current[6]~" + placed[1:], 6),
+            ("processor|cache|second~DUPLICATE" + placed, 4),
+            ("processor|cache|strobe[16]~ENA_dff", 4),
+            ("processor|cache|state.LOOK~DUPLICATE" + placed, 7),
+            ("processor|cache|i1702480~2_R6_X84_Y31_N0_I15_dff", 10),
+            ("processor|cache|reduce_nor_3~7" + placed, 10),
+            ("processor|cache|add_2~76" + placed, 7),
+        ]
+        self.assertEqual(review([sync] + [n for n, _ in lookup])[0]["violations"], 1 + len(lookup))
+        for node, limit in lookup:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + [node] * (limit + 1))
+        for node in (lookup_mux.replace("[1]", "[0]"), lookup_mux.replace("I28", "I29"),
+                     "header[15][0]~DUPLICATE", "header[15][25]", "processor|bar_done~DUPLICATE",
+                     "processor|address[0]~136" + placed, "processor|proposed[0]~24xsyn" + placed,
+                     fourth + "ram_block2a125~" + placed[1:], "processor|fetch|preview.repeat_string~2" + placed,
+                     "processor|reg_number[2]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I75_dff",
+                     "processor|cache|current[20]~DUPLICATEENA_dff", "processor|cache|strobe[15]~ENA_dff",
+                     "processor|cache|state.RETRY~DUPLICATE" + placed, "processor|cache|i1702480~1" + placed,
+                     "processor|cache|reduce_nor_3~9" + placed, "processor|cache|add_2~77" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         for node in ("checking~_Duplicate_2", "checked_size[2]~DUPLICATE", "state.WRITING",
                      "expected_sp[32]~_Duplicate", "changed[7]~DUPLICATE" + placed,
                      "fetch|preview.base[3]~2" + placed, tag + "mux4|rtl~32" + placed,

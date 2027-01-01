@@ -91,28 +91,36 @@ PROBE_SPREAD = (
      r'stage\.START~' + PLACED),
     ('text-limits', 50, 'Header words 13 and 14 bound fetches and protect the executable from stores.',
      r'header\[(?:13|14)\]' + RAM_BIT + r'(?:~DUPLICATE|~(?:DUPLICATE_)?' + PLACED + r')'
-     r'|header\[13\]\[(?:1[78]|2[2-4])\]|header\[14\]\[(?:1[079]|2[023])\]'),
+     r'|header\[13\]\[(?:1[4578]|2[1-4])\]|header\[14\]\[(?:1[079]|2[0234])\]'),
     ('tick-address', 75, 'The timer address in header word 15 qualifies polled loads and protects the timer.',
      r'header\[15\]' + RAM_BIT + r'~(?:DUPLICATE_)?' + PLACED),
+    ('tick-bounds', 2, 'The timer alignment and high address bits feed the header and range checks.',
+     r'header\[15\](?:\[1\]~DUPLICATE|\[24\])'),
     ('acknowledged', 1, 'The registered cache acknowledgement follows the second answer synchronizer stage.',
      r'link\|done'),
 )
-# The 4342d0b6c placement also spread the bank selection, L1 state
-# and register write muxes. These are fabric copies inside the same
-# clocked datapath. The two run synchronizer fanouts are separate.
+# The 4342d0b6c and c0b9dccc6 placements also spread bank selection,
+# L1 state and register write muxes. These are copies inside the same
+# clocked datapath. Run synchronizer fanouts are checked separately.
 TAG_IMPL = r'\.slots\[0\]\.tag_rtl_rtl_0\|auto_generated\|altera_syncram_impl1\|'
 PROCESSOR_SPREAD = (
     ('access-check', 108, 'The registered access, width and direction select RAM, BAR or timer.',
      r'(?:checked' + WORD_BIT + PROBE_COPY + r'|checked_size\[[01]\]|checked_size\[1\]~DUPLICATE|checked_write|'
-     r'checking(?:~(?:DUPLICATE_Duplicate_[23]|_Duplicate(?:_1)?))?)'),
-    ('operand-probe', 76, 'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.',
+     r'checking(?:~(?:DUPLICATE(?:_Duplicate_[23])?|_Duplicate(?:_1)?))?)'),
+    ('bar-status', 1, 'The registered status request selects the CPU result of the link handshake.',
+     r'bar_read~DUPLICATE'),
+    ('operand-probe', 78, 'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.',
      r'(?:probed' + WORD_BIT + PROBE_COPY + r'|expected_sp' + WORD_BIT + r'|expected_sp\[10\]~_Duplicate|'
      r'changed\[[0-7]\]|(?:changed\[[0-2]\]~|changed\[5\]~DUPLICATE_)' + PLACED + r'|previewed(?:~_Duplicate)?)'),
     ('memory-state', 3, 'The LOAD and WRITE control flops qualify memory completion.',
      r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?'),
-    ('address-mux', 19, 'These fitted low address and reduction muxes distribute the proposed and issued access.',
+    ('address-mux', 28, 'These fitted low address and reduction muxes distribute the proposed and issued access.',
      r'(?:address\[0\]~(?:15[45]|(?:21[01])?xsyn)|proposed\[0\]~(?:59xsyn|65)|reduce_nor_17~0|'
      r'reduce_or_10~2xsyn)_' + PLACED),
+    ('address-input', 7, 'These issued address muxes feed the cache lookup and the registered access check.',
+     r'address\[0\]~(?:35|53|66|79|95|111|135)_' + PLACED),
+    ('probe-input', 9, 'The base and displacement sums feed the speculative cache index and tag check.',
+     r'proposed\[0\]~(?:(?:7|11|15|19|23|25|27|33)xsyn|62)_' + PLACED),
     ('decode-mux', 33, 'These processor-local decoder and operand selection muxes feed the execution datapath.',
      r'(?:Decoder_0~6|Decoder_4~2|Select_85~1|Select_86~0|i6402~xsyn)_' + PLACED),
     ('mask-mux', 2, 'The fitted internal muxes next to the GPR byte mask stay within the execution datapath.',
@@ -122,18 +130,23 @@ PROCESSOR_SPREAD = (
     ('destination-mux', 2, 'The byte mask and destination register index steer partial GPR writes.',
      r'(?:reg_mask\[31\]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I45|'
      r'reg_number\[2\]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y32_N0_I47)_dff'),
+    ('write-port', 7, 'The fitted GPR write muxes distribute the high byte enable and destination bit two.',
+     r'(?:reg_mask\[31\]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X(?:55_Y30_N0_I(?:36|63)|57_Y30_N0_I21|58_Y31_N0_I(?:0|72))|'
+     r'reg_number\[2\]~4_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y31_N0_I(?:2|76))_dff'),
     ('address-fields', 9, 'Base, index enable and width fields select and bound simple operand probes.',
-     r'fetch\|insn\.(?:(?:base\[[0-2]\]|width\[[01]\])' + COPY + r'|use_base~DUPLICATE|use_index~(?:DUPLICATE)?ENA_dff)'),
-    ('preview-select', 2, 'The fourth bank select and index flag qualify the next simple operand.',
+     r'fetch\|insn\.(?:(?:base\[[0-2]\]|width\[[01]\])' + COPY + r'|use_base(?:~DUPLICATE)?|use_index~(?:DUPLICATE)?ENA_dff)'),
+    ('preview-select', 3, 'The fourth bank select and index flag qualify the next simple operand.',
      r'fetch\|(?:select\[3\]~4|preview\.use_index~1)_' + PLACED),
+    ('repeat-input', 1, 'The preview repeat bit selects string iteration on dispatch.',
+     r'fetch\|preview\.repeat_string~1_' + PLACED),
     ('preview-base', 4, 'The decoded base register and enable select the speculative GPR value.',
      r'fetch\|preview\.(?:base\[0\]~[024]|use_base~0)_' + PLACED),
     ('even-select', 6, 'The first and third bank hit signals select the proposed address.',
      r'fetch\|(?:select\[0\]~8|select\[2\]~2)_' + PLACED),
     ('even-tag', 8, 'The first and third decoded instruction RAMs select their read data with these muxes.',
      r'fetch\|g_way\[[02]\]' + TAG_IMPL + r'mux4\|rtl~(?:2[89]|3[01])_' + PLACED),
-    ('fourth-tag', 3, 'Index and tag RAM muxes from the fourth instruction bank feed the same lookup.',
-     r'fetch\|g_way\[3\]' + TAG_IMPL + r'(?:ram_block2a(?:42|122)~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED),
+    ('fourth-tag', 6, 'Index and tag RAM muxes from the fourth instruction bank feed the same lookup.',
+     r'fetch\|g_way\[3\]' + TAG_IMPL + r'(?:ram_block2a(?:4[24]|12[24])~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED),
     ('line-tag', 12, 'Bits 19 to 10 identify the current line in each write-back cache way.',
      r'cache\|current\[1\d\](?:~DUPLICATE)?'),
     ('line-tag-mux', 2, 'Copies of the tag compare inputs select L1 hits.',
@@ -149,6 +162,16 @@ PROCESSOR_SPREAD = (
      r'cache\|(?:i1701770~[0-35]xsyn|i1702485~1)_' + PLACED),
     ('line-mux', 19, 'L1-local comparison, shift and data selection muxes control access to a cache line.',
      r'cache\|(?:Mux_560~0|i1701770~6|i1702591~[06]|reduce_nor_3~(?:[0-46]|[68]xsyn)|shift_left_1~[0-3])_' + PLACED),
+    ('line-address', 6, 'The folded set index and current line tag select the 32-byte cache entry.',
+     r'cache\|current(?:\[(?:5|9|11|18|19)\]~DUPLICATEENA_dff|\[6\]~' + PLACED + r')'),
+    ('line-byte', 4, 'Word alignment, split-line selection and the byte 16 strobe steer line updates.',
+     r'cache\|(?:offset\[0\]|offset\[1\]~DUPLICATEENA_dff|strobe\[16\]~ENA_dff|second~DUPLICATE_' + PLACED + r')'),
+    ('line-lookup', 7, 'The LOOK state controls hit, miss and split-line handling.',
+     r'cache\|state\.LOOK~(?:DUPLICATE_)?' + PLACED),
+    ('line-select', 10, 'These cache-local mux and reduction replicas distribute the L1 access controls.',
+     r'cache\|(?:i1702480~[02]|reduce_nor_3~[78])_' + PLACED),
+    ('line-add', 7, 'These adder inputs belong to the cache line selection and increment logic.',
+     r'cache\|add_2~(?:[1-6]1|76)_' + PLACED),
 )
 BASES = (
     *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': count, 'minimum': 0, 'sdc': (),
@@ -165,6 +188,11 @@ BASES = (
                    'The asynchronous first stage and the return crossing retain their separate checks.'),
      'match': {0: GUEST + re.escape('link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_') +
                r'(?:X63_Y28_N0_I4|X61_Y33_N0_I72)_dff'}},
+    {'rule': 'TMC-20602', 'name': 'guest-run-lookup', 'count': 3, 'minimum': 0, 'sdc': RUN_SDC,
+     'qualifier': ('The c0b9dccc6 fit distributed the final run stage to three synchronous reset muxes. '
+                   'Only the synchronous fanout is covered. Both synchronizer paths retain their SDC checks.'),
+     'match': {0: GUEST + re.escape('link|active_sync[1]~BLOCK_INPUT_MUX_PASSTHROUGH_') +
+               r'(?:X78_Y3[12]_N0_I28|X76_Y34_N0_I37)_dff'}},
     # f8ad63ea5 and b902113d7 each reported one passthrough on i1570.
     # The two locations are alternatives for the same CPU cell.
     {'rule': 'TMC-20602', 'name': 'guest-passthrough', 'count': 1, 'minimum': 0, 'sdc': (),
