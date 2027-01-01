@@ -10,7 +10,7 @@ import "time"
 // enough for the network, the input and the picture.
 const (
 	nextRequestWait = 400 * time.Microsecond
-	holdLimit       = 5 * time.Millisecond
+	holdLimit       = 2 * time.Millisecond
 )
 
 type pollPace struct {

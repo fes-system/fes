@@ -22,10 +22,10 @@ func TestPollPace(t *testing.T) {
 	step(300*time.Microsecond, false, true, false) // the next sector may come
 	step(200*time.Microsecond, false, false, false)
 
-	// A long read: others get their turn every 5 ms, also if a request is
+	// A long read: others get their turn every 2 ms, also if a request is
 	// always waiting.
 	for range 4 {
-		for range 20 {
+		for range 8 {
 			step(250*time.Microsecond, true, true, false)
 		}
 		step(250*time.Microsecond, true, true, true)
