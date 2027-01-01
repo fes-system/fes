@@ -87,6 +87,7 @@ RETIMED_INPUT = r'(?:' + RETIMED_CELL + r'|' + RETIMED_MUX + r')'
 # before or after retiming. Keep the RTL name and bit width in their own
 # groups. Match the complete register suffix independently of the bit.
 X87_FIELD = r'(?:' + COPY + r'|' + REPLICA + r'|' + RETIMED_INPUT + r'|~(?:DUPLICATE)?SCLR_dff)'
+X87_MAGNITUDE = r'(?:[0-9]|[1-6]\d|7[0-8])'
 SYNTH_COPY = r'\d+(?:xsyn(?:_\d+)?)?'
 WORD_BIT = r'\[(?:[0-9]|[12]\d|3[01])\]'
 PACKED_BIT = r'\[(?:[0-9]|1\d|2[0-3])\]'
@@ -349,9 +350,13 @@ PROCESSOR_SPREAD = (
     # mean distance 17, next to the exponent and operation inputs.
     # In b7c537f66 another 22 of these same two muxes have 5904
     # endpoints at (44, 36), including a retimed R4 input and xsyn copies.
-    ('x87-selection', r'fpu\|(?:(?:first\[(?:6[4-9]|7[0-8])\]~\d+xsyn|source\[0\]~\d+)_' + MUX +
-     r'|i(?:2500|2582)~(?:1[1-9]|[2-6][0-9]|7[0-8])(?:xsyn)?_' + PLACED + r')',
-     'The operand selection muxes feed the x87 arithmetic request.'),
+    # fd0024098 places i2500~2 through ~13 at (36, 42), with 7,065
+    # endpoints and distance 116975 each. The low significand bits feed
+    # the full-width comparison even in 53-bit mode. Sign is separate.
+    ('x87-selection', r'fpu\|(?:first\[' + X87_MAGNITUDE + r'\]~\d+xsyn(?:_\d+)?|'
+     r'source\[0\]~' + SYNTH_COPY + r'|i(?:2500|2582)~' + X87_MAGNITUDE +
+     r'(?:xsyn(?:_\d+)?)?)_' + PLACED,
+     'The operand selection muxes feed the x87 arithmetic request and magnitude comparison.'),
     ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
      'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))' + X87_FIELD,

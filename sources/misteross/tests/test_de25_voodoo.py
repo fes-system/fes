@@ -764,6 +764,15 @@ class ReplayFitTests(unittest.TestCase):
                      "processor|probed[32]~RTM", "processor|probed[13]~RTM|other", "probed[13]~RTM"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        # fd0024098 includes low significand inputs to the same x87 mux.
+        magnitude = [f"processor|fpu|i{mux}~{bit}" + ("xsyn" if bit % 2 else "") + placed
+                     for mux in (2500, 2582) for bit in range(79)]
+        counts = {g["name"]: g["rows"] for g in review([sync] + magnitude)[0]["groups"]}
+        self.assertEqual(counts["guest-x87-selection"], 158)
+        for node in ("fpu|i2500~79" + placed, "fpu|i2582~00" + placed, "fpu|first[79]~2xsyn" + placed,
+                     "fpu|normal|i2500~2" + placed, "fpu|source[1]~10_C4_X42_Y42_N0_I1_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
