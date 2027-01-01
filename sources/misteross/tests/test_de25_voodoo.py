@@ -640,6 +640,20 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync, "processor|" + node])
         with self.assertRaises(machine_findings.BuildError):
             review(rows + [rows[-1]])
+        # 9243c8b6f. These six registers are in the 125 MHz domain.
+        bank = tag.replace("way[2]", "way[3]") + "mux4|rtl~"
+        indexed = [bank + n + placed for n in ("24", "25", "27")] + [
+            "fpu|left[36]~_Duplicate0RTM_R6_X31_Y40_N0_I7_dff",
+            "fetch|preview_address[0]~45xsyn_C4_X61_Y34_N0_I5_dff",
+            "fpu|i2271~1xsyn_C4_X44_Y35_N0_I8_dff"]
+        rows = [sync] + ["processor|" + node for node in indexed]
+        counts = {g["name"]: g["rows"] for g in review(rows)[0]["groups"]}
+        self.assertEqual(counts["guest-bank-tag"], 3)
+        self.assertEqual(sum(counts.values()), len(rows))
+        for node in (bank + "32" + placed, indexed[3].replace("[36]", "[80]"),
+                     indexed[4].replace("[0]", "[1]"), indexed[5].replace("~1", "~2")):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

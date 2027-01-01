@@ -152,7 +152,7 @@ PROCESSOR_SPREAD = (
      'Stack operations select the predicted stack pointer in place of the ordinary preview address.'),
     # In eee753b33 the two synthesised preview muxes at (63, 37)
     # and (63, 38) share 6955 endpoints centred at (44, 35).
-    ('probe-address', r'fetch\|preview_address\[0\]~\d+xsyn_' + MUX,
+    ('probe-address', r'fetch\|preview_address\[0\]~\d+xsyn_' + PLACED,
      'The low-bit input muxes belong to the same speculative operand address.'),
     ('probe-retire', r'(?:changed\[[0-7]\]~(?:DUPLICATE)?SCLR_dff|(?:i5701~|retire~\d+xsyn_)' + MUX + r')',
      'Retirement and the synchronous clear on the GPR change flags qualify the next probe.'),
@@ -228,7 +228,9 @@ PROCESSOR_SPREAD = (
      'Instruction bank hit and decoded base and index controls select the speculative address.'),
     ('preview-source', r'fetch\|preview\.src_mem~0_' + MUX,
      'The preview source flag distinguishes a register push from a memory push.'),
-    ('bank-tag', TAG_IMPL + r'(?:mux4\|rtl~(?:2[89]|3[01])_|ram_block2a\d+~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED,
+    # In 9243c8b6f the extra mux4 copies all drive 6731 endpoints
+    # from (51, 42). The fitted register clock is the processor clock.
+    ('bank-tag', TAG_IMPL + r'(?:mux4\|rtl~(?:2[45789]|3[01])_|ram_block2a\d+~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED,
      'Only the four inferred instruction tag memories supply these index and read muxes.'),
     ('cache-line', r'cache\|current' + LINE_BIT + COPY,
      'The folded set index and current line tag select the 32-byte cache entry.'),
@@ -267,7 +269,7 @@ PROCESSOR_SPREAD = (
      'The low significand bits feed full precision arithmetic, short lane eligibility and comparison.'),
     ('x87-retimed', r'fpu\|(?:left|right)(?:\[(?:3|7|10)\]~RTM(?:_' + PLACED +
      r')?|\[(?:6[4-9]|7[0-9])\]~RTM(?:ENA_dff|_' + PLACED +
-     r')?|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE|ENA_dff|_' + MUX + r')?)',
+     r')?|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE|ENA_dff|_' + PLACED + r')?)',
      'The retimed significand and exponent inputs retain the precision split of the operands.'),
     # TOP, names and the two selection muxes in f045bd53e have
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
@@ -277,7 +279,7 @@ PROCESSOR_SPREAD = (
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
     # In 61c1e18ed used, invalid and Mux_2 at (43, 34) share 7468
     # endpoints. The loaded operands and i2271 have 7469 at (43, 35).
-    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|invalid~5_' + PLACED + r'|i2271~1_' + MUX + r')',
+    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|invalid~5_' + PLACED + r'|i2271~1(?:xsyn)?_' + PLACED + r')',
      'The eight x87 register occupancy bits qualify the operand and stack validity checks.'),
     # The operation[1] replica in 56f1cad2a and the mode bits share
     # the centroid (45, 35). ADD through DIV use only bits 0 and 1.
