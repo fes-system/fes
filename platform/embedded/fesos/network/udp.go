@@ -319,12 +319,29 @@ func (c *UDPConn) SendTo(ctx context.Context, dst netip.AddrPort, payload []byte
 	}
 	ipID := uint16(c.ipID.Add(1))
 	frames := buildUDPv4Frames(c.link.mac, dstMAC, c.link.prefix.Addr().As4(), dst.Addr().As4(), c.localPort, dst.Port(), ipID, payload)
+	// RFC 6762 §11: mDNS packets sent to 224.0.0.251:5353 must use IPv4 TTL 255.
+	if dst.Addr() == netip.AddrFrom4([4]byte{224, 0, 0, 251}) && dst.Port() == 5353 {
+		for _, frame := range frames {
+			setIPv4TTL(frame, 255)
+		}
+	}
 	for _, frame := range frames {
 		if err := c.link.SendRawFrame(frame); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func setIPv4TTL(frame []byte, ttl uint8) {
+	if len(frame) < ethHeaderLen+ipv4MinLen {
+		return
+	}
+	ip := frame[ethHeaderLen : ethHeaderLen+ipv4MinLen]
+	ip[8] = ttl
+	ip[10] = 0
+	ip[11] = 0
+	binary.BigEndian.PutUint16(ip[10:12], internetChecksum(ip))
 }
 
 // Close detaches the receive tap and releases the bound UDP port. It is idempotent.
