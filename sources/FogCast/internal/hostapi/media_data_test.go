@@ -226,6 +226,16 @@ func TestDiskDataHostRoutesKeepSessionAndRejectStaleBinding(t *testing.T) {
 	if strings.Contains(serve(t, handler, "GET", "/api/v1/session").Body.String(), `"media_name"`) {
 		t.Fatal("library disk insertion retained the live-media filename")
 	}
+	named := strings.TrimSuffix(body, "}") + `,"media_name":"Disk 2.adf"}`
+	if inserted := send("/api/v1/session/disk/insert", named, nil); inserted.Code != http.StatusOK || !strings.Contains(inserted.Body.String(), `"media_name":"Disk 2.adf"`) {
+		t.Fatalf("named library insert = %d %s", inserted.Code, inserted.Body)
+	}
+	if !strings.Contains(serve(t, handler, "GET", "/api/v1/session").Body.String(), `"media_name":"Disk 2.adf"`) {
+		t.Fatal("the session lost the inserted disk's name")
+	}
+	if send("/api/v1/session/disk/insert", strings.TrimSuffix(body, "}")+`,"media_name":"../x"}`, nil).Code != http.StatusBadRequest {
+		t.Fatal("a bad disk name was taken")
+	}
 	if live := liveInsert("saved.d64"); live.Code != http.StatusOK || !strings.Contains(live.Body.String(), `"media_name":"saved.d64"`) {
 		t.Fatalf("second live insert status=%d body=%s", live.Code, live.Body)
 	}
@@ -238,7 +248,7 @@ func TestDiskDataHostRoutesKeepSessionAndRejectStaleBinding(t *testing.T) {
 	if send("/api/v1/session/disk/save", "", func(r *http.Request) { r.Header.Set(protocol.HostSessionIDHeader, "stale") }).Code == http.StatusOK {
 		t.Fatal("stale session")
 	}
-	if s.inserts != 5 || s.saves != 1 || s.replaceCalls != 2 {
+	if s.inserts != 6 || s.saves != 1 || s.replaceCalls != 2 {
 		t.Fatal("invalid request dispatched")
 	}
 	s.err = &protocol.APIError{Code: protocol.CodeSaveFailed, Message: "publish failed", Phase: "save"}

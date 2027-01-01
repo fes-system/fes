@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -248,7 +249,7 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	}
 	pkg := strings.Repeat("b", 64)
 	var mu sync.Mutex
-	var routes []string
+	var routes, names []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/storage/drives" {
 			mu.Lock()
@@ -265,8 +266,12 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 			var req struct {
 				GameID string `json:"game_id"`
 				BaseID string `json:"base_media_id"`
+				Name   string `json:"media_name"`
 			}
 			json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			names = append(names, req.Name)
+			mu.Unlock()
 			cp := pc386SessionPackage(pkg)
 			cp.MediaUnits[1].State = protocol.MediaUnitReady
 			cp.MediaUnits[1].Persistence = &protocol.MediaDataStatus{Mode: "persistent", GameID: req.GameID, BaseMediaID: req.BaseID, Revision: strings.Repeat("c", 64)}
@@ -352,6 +357,9 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	}
 	if _, err := clearUnitMediaWithRetry(context.Background(), client, prior, 3); err != nil {
 		t.Fatalf("eject CD: %v", err)
+	}
+	if want := []string{"boot144.img", "setup2.img", "setup.img"}; !slices.Equal(names, want) {
+		t.Fatalf("inserted disk names = %q, want %q", names, want)
 	}
 	want := []string{
 		"/api/v1/core-media:", "/api/v1/session/disk/insert:1",
