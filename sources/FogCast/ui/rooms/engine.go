@@ -83,6 +83,9 @@ type SetupStatus struct {
 	// games screen picks a new place for (Settings › Games folders ›
 	// Change folder); all "" otherwise.
 	ReplaceID, ReplaceSystem, ReplaceRoot string
+	// Pick is "bios" when the games screen opens as the BIOS folder picker
+	// alone (Settings › Firmware), else "".
+	Pick string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -200,6 +203,8 @@ type Options struct {
 	// CorePresentations lists installed cores whose catalog entry carries a
 	// presentation block, in catalog order. Nil lists none.
 	CorePresentations func() []corecatalog.CoreV2
+	// CoreHasSettings reports a core with settings to choose between games.
+	CoreHasSettings func(coreID string) bool
 	// CoreIcon returns the stored catalog icon of an installed core
 	// (image.core_icon). Nil has none.
 	CoreIcon func(coreID string) ([]byte, bool)

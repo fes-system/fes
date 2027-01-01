@@ -129,7 +129,7 @@ type programService struct {
 	coreV2Capabilities        uint64
 	coreV2KeyEvents           bool
 	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
-	misterLastAnalog          [4][2]int8
+	misterLastAnalog          [4][4]int8
 	misterKeyboard            mistershell.Keyboard
 	misterKeyboardPending     atomic.Bool
 	misterShellActive         bool
@@ -744,7 +744,7 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.coreV2Capabilities = 0
 		p.coreV2KeyEvents = false
 		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
-		p.misterLastAnalog = [4][2]int8{}
+		p.misterLastAnalog = [4][4]int8{}
 		p.misterKeyboard.Reset()
 		p.misterKeyboardPending.Store(false)
 		p.misterShellActive = false
@@ -933,7 +933,7 @@ func (p *programService) fail(err error) error {
 	p.coreV2Capabilities = 0
 	p.coreV2KeyEvents = false
 	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
-	p.misterLastAnalog = [4][2]int8{}
+	p.misterLastAnalog = [4][4]int8{}
 	p.misterKeyboard.Reset()
 	p.misterKeyboardPending.Store(false)
 	p.misterShellActive = false
@@ -1227,7 +1227,7 @@ func (s *ProgramService) launchWithRetainer(
 	if ms != nil {
 		p.misterPadActions = ms.PadActions()
 	}
-	p.misterLastAnalog = [4][2]int8{}
+	p.misterLastAnalog = [4][4]int8{}
 	p.misterKeyboard.Reset()
 	p.misterKeyboardPending.Store(false)
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
@@ -1946,6 +1946,13 @@ func (s *ProgramService) ControllerButtons(ctx context.Context, session ProgramS
 }
 
 func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSession, port uint8, mask uint16, stick [2]int8) error {
+	return s.controllerSticks(ctx, session, port, mask, [4]int8{stick[0], stick[1]})
+}
+
+// controllerSticks sends one pad: its buttons, then the left and the right
+// stick (x, y). Only a MiSTer core with fes.gamepad.analog gets the right one.
+func (s *ProgramService) controllerSticks(ctx context.Context, session ProgramSession, port uint8, mask uint16, sticks [4]int8) error {
+	stick := [2]int8{sticks[0], sticks[1]}
 	return s.controlService(ctx, session, func(p *programService) error {
 		if d := p.computer.dreamcast; d != nil {
 			if port != 0 {
@@ -1969,14 +1976,14 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			if port > 3 {
 				return nil
 			}
-			if err := m.SetButtonsForPort(ctx, port, mask); err != nil {
+			if err := m.SetPadForPort(ctx, port, mask, sticks[2], sticks[3]); err != nil {
 				return err
 			}
-			if stick != p.misterLastAnalog[port] {
-				if err := m.SetAnalog(ctx, port, stick[0], stick[1], 0, 0); err != nil {
+			if sticks != p.misterLastAnalog[port] {
+				if err := m.SetAnalog(ctx, port, sticks[0], sticks[1], sticks[2], sticks[3]); err != nil {
 					return err
 				}
-				p.misterLastAnalog[port] = stick
+				p.misterLastAnalog[port] = sticks
 			}
 			return nil
 		}

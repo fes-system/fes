@@ -1406,9 +1406,11 @@ func TestSessionManagedPlayerPortLEDsAndOverflowPromotion(t *testing.T) {
 		}
 	}
 	openConn(dsAddr, 0x0041, 0x0050, 0x0051)
+	pump(2)
 	openConn(swAddr, 0x0042, 0x0060, 0x0061)
+	pump(2)
 	openConn(ds4Addr, 0x0043, 0x0070, 0x0071)
-	pump(6)
+	pump(2)
 	// Complete Switch Pro SPI cal + Full Mode.
 	bus.aclInPipe.inQueue = append(bus.aclInPipe.inQueue, makeHIDACL(0x0042, 0x0041, makeSwitchProSPICalReply(0x90)))
 	pump(1)

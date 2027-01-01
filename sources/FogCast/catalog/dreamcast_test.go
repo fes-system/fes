@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"io"
 	"os"
@@ -29,7 +28,7 @@ func TestDreamcastDiscImage(t *testing.T) {
 	write(name, []byte("3\n1 0 4 2048 tracks.bin 0\n2 2 0 2352 audio.raw 0\n3 45000 4 2352 tracks.bin 2048\n"))
 	three := write("tracks.bin", track)
 	two := write("audio.raw", audio)
-	disc, err := OpenDreamcast(context.Background(), root, name, bios, flash)
+	disc, err := OpenDreamcast(root, name, bios, flash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,7 @@ func TestDreamcastDiscImage(t *testing.T) {
 	}
 	reject := func(gdi, boot, save string) {
 		t.Helper()
-		if f, err := OpenDreamcast(context.Background(), root, gdi, boot, save); err == nil {
+		if f, err := OpenDreamcast(root, gdi, boot, save); err == nil {
 			f.Close()
 			t.Fatalf("accepted %q %q %q", gdi, boot, save)
 		}
@@ -142,9 +141,9 @@ func TestDreamcastGDROMCHD(t *testing.T) {
 		}
 		write(base, data)
 	}
-	read := func(name string) (string, []byte) {
+	read := func(name string) []byte {
 		t.Helper()
-		image, err := OpenDreamcast(t.Context(), dir, name, bios, "")
+		image, err := OpenDreamcast(dir, name, bios, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,16 +152,38 @@ func TestDreamcastGDROMCHD(t *testing.T) {
 		if err != nil || int64(len(got)) != image.Size {
 			t.Fatalf("stream %s: %v (%d bytes)", name, err, len(got))
 		}
-		return image.Digest, got
+		return got
 	}
-	digest, want := read("disc.gdi")
-	gotDigest, got := read(name)
-	if gotDigest != digest || !bytes.Equal(got, want) {
-		t.Fatalf("CHD and GDI differ: %s vs %s", gotDigest, digest)
+	if !bytes.Equal(read(name), read("disc.gdi")) {
+		t.Fatal("CHD and GDI differ")
+	}
+	// The kit's copy is found again without reading the disc, until the disc or
+	// either firmware file changes.
+	key := func(flash string) string {
+		t.Helper()
+		image, err := OpenDreamcast(dir, name, bios, flash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer image.Close()
+		key, err := image.SourceKey(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	first := key("")
+	if key("") != first {
+		t.Fatal("the same disc got two keys")
+	}
+	flash := make([]byte, dreamcast.FlashSize)
+	flash[dreamcast.FlashSize-1] = 1
+	if key(write("flash.bin", flash)) == first {
+		t.Fatal("another flash kept the disc's key")
 	}
 	reject := func(file string) {
 		t.Helper()
-		if img, err := OpenDreamcast(t.Context(), dir, file, bios, ""); err == nil {
+		if img, err := OpenDreamcast(dir, file, bios, ""); err == nil {
 			img.Close()
 			t.Fatalf("accepted %q", file)
 		}

@@ -86,14 +86,20 @@ The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
 capture device.
 
 Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit
-with a local USB-serial console attached to Powerboat. `de25_pool.py` checks
+with a local USB-serial console attached to Powerboat. For a lab kit,
+`de25_pool.py` checks
 `/dev/serial/by-id/usb-TERASIC_DE25-Nano_<SERIAL>-if02-port0` dynamically (override
-with `DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`): pass
-`--needs-serial` (for example `--needs-video no --needs-serial --wait --run`)
-so serial/FesOS jobs route automatically to a serial-attached kit without
-`--kit`, while non-serial Linux jobs (`--needs-video network|no`) continue using
-kits whose USB-serial is attached elsewhere (such as `CBL`). Joined kits never
-advertise `serial`. Automated `hilq` classifies deployed `platform/embedded/`
+with `DE25_SERIAL_BY_ID_DIR`, `DE25_SERIAL_KITS`, or `DE25_NO_SERIAL_KITS`).
+A kit that joined by itself advertises `serial` only when its restore record
+names a verified `uart_dev` that exists on this host. Pass `--needs-serial`
+(for example `--needs-video no --needs-serial --wait --run`) so serial/FesOS
+jobs route automatically to a serial-attached kit without `--kit`. Add
+`--joined-kits` when that job may also use a joined kit with a verified
+console. Non-serial Linux jobs (`--needs-video network|no`) continue using
+kits whose USB-serial is attached elsewhere (such as `CBL`). Check a joined
+kit's live serial capability as
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md) describes.
+Automated `hilq` classifies deployed `platform/embedded/`
 PRs as `de25-fesos`, builds `UPLOAD.BIN` with
 [scripts/powerboat/build-de25-fesos.sh](../scripts/powerboat/build-de25-fesos.sh)
 (staging durable inputs from `FESOS_INPUTS_DIR`, default
@@ -785,7 +791,9 @@ SD reflash. After image recovery, restore or activate the named baseline bundle
 as image compatibility requires, boot and identify the kit, and rerun
 `scripts/de25_restore.py` before FREE. Reimage/reflash is a destructive kit
 action and needs Deano's explicit OK first (see `AGENTS.md`). Use that kit's
-own serial-by-id console. Do not recover one DE25 kit through the other's ports.
+own serial console when the pool reports one. A joined kit without a
+verified local USB-serial binding has no serial console. Do not recover one
+DE25 kit through another kit's ports.
 
 ## B1 image update, rollback and watchdog gate
 

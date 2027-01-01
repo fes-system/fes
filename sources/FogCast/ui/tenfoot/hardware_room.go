@@ -96,7 +96,7 @@ func (a *App) playingHardwareRoomAvailableLocked() bool {
 
 // On a kit, open the active machine's media selector directly. The running
 // session and kit lease are preserved.
-const playingHardwareRoomStatus = "Hardware room · the machine is still running"
+const playingHardwareRoomStatus = "Menu · the machine is still running"
 
 // The captured launch or exact active package identifies the running model.
 // A filtered or reloading shelf is not a source of live session identity.
@@ -670,7 +670,7 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 		return
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
-	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint("Hardware room · "+hardwareRoomWord(snap.Session, snap.Affinity)))
+	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint("Menu · "+hardwareRoomWord(snap.Session, snap.Affinity)))
 }
 
 func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {

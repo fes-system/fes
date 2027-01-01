@@ -95,7 +95,7 @@ func TestSpectrumProgrammingShortcutFromF12(t *testing.T) {
 		}
 		waitFor(t, app, "drive picker", func(s Snapshot) bool { return machineMediaPanel(s) && !s.TapePicker.Busy })
 		s := app.Snapshot()
-		if !strings.Contains(s.TapePicker.Hint, "S Stop → Tenfoot") {
+		if !strings.Contains(s.TapePicker.Hint, "S stop game") {
 			t.Fatalf("no Stop hint on drive picker: %q", s.TapePicker.Hint)
 		}
 		if got := s.TapePicker.KeyboardHint; got != "X Keyboard → "+action {

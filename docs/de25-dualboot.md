@@ -96,6 +96,11 @@ next=
   fes-os-select select fesos --persist --reboot # persistent default
   fes-os-select ack                              # consume next=linux manually (automatic via S31fes-dualboot)
   ```
+  `select fesos`, and `ack` at every Linux start, also make
+  `FES/BOOTSEED.BIN` if the card has FesOS but no usable seed: 32 random bytes
+  that FesOS takes its boot ID from. Without them FesOS has no network, so
+  `select fesos` refuses if it can't write them. A downloaded card never
+  carries a seed, because every card would share it.
 - **From FesOS:**
   - **UART1 serial (`ttyS0`):** Press `Ctrl-B` (`0x02`) to stop any running
     core, park MENU, write `next=linux`, quiesce SD, and issue a PSCI system

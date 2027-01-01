@@ -141,7 +141,12 @@ func WriteFileAtomic(bootDir string, cfg Config) error {
 	if err := os.MkdirAll(fesDir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(fesDir, ".BOOT.CFG.tmp-*")
+	return writeBootFileAtomic(fesDir, "BOOT.CFG", raw, 0o644)
+}
+
+// writeBootFileAtomic replaces fesDir/name as WriteFileAtomic describes.
+func writeBootFileAtomic(fesDir, name string, raw []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(fesDir, "."+name+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -156,7 +161,7 @@ func WriteFileAtomic(bootDir string, cfg Config) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -167,8 +172,7 @@ func WriteFileAtomic(bootDir string, cfg Config) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	finalPath := filepath.Join(fesDir, "BOOT.CFG")
-	if err := os.Rename(tmpName, finalPath); err != nil {
+	if err := os.Rename(tmpName, filepath.Join(fesDir, name)); err != nil {
 		return err
 	}
 	cleanup = false

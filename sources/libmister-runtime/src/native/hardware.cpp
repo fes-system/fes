@@ -2622,13 +2622,8 @@ Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& 
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	if (info->interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID) {
-        std::array<unsigned char, 512> boot{};
-        error = snapshot.Read(0, boot.data(), boot.size(), clock_, deadline);
-        if (!error.ok()) return WithPhase(error, "request");
-        if (!AtariStBaseBpbValid(boot.data(), boot.size(), size))
-            return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "request"};
-    }
+	if (info->interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID && !AtariStSizeAdmitted(size, true))
+		return {ErrorCode::invalid_request, "size is no Atari ST disk layout", "request"};
 	// Unit 1 (e.g. Datassette PLAY) never owns or replaces unit 0's saved disk.
 	if (media_data_file_ && durable_media_.identity.unit != unit)
 		return driver->InsertMedia(unit, snapshot, clock_, deadline, timeouts_.core_io_ms);
@@ -3098,8 +3093,6 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     for(std::uint32_t offset=0;offset<size && error.ok();offset+=bytes.size()) {
         const auto count = std::min<std::size_t>(bytes.size(), size - offset);
         error=base.Read(offset,bytes.data(),count,clock_,deadline);
-        if(error.ok() && !c64 && !pcxt && offset==0 && !AtariStBaseBpbValid(bytes.data(),bytes.size(),size))
-            return {ErrorCode::invalid_request,"Atari ST base BPB disagrees with geometry","request"};
         if(error.ok()) source.Update(bytes.data(),count);
     }
     if(!error.ok()) return WithPhase(error,"request");
@@ -3998,8 +3991,6 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		// 683 sectors leave one 256-byte tail in a 512-byte mailbox chunk.
 		const auto count = std::min<std::size_t>(bytes.size(), request.size - offset);
 		error = prepared->base.Read(offset, bytes.data(), count, clock_, deadline);
-		if (error.ok() && st && offset == 0 && !AtariStBaseBpbValid(bytes.data(), bytes.size(), request.size))
-            return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "admission"};
         if (error.ok()) hash.Update(bytes.data(), count);
 	}
 	if (!error.ok()) return WithPhase(error, "admission");

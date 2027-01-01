@@ -327,6 +327,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openGamesPlacesLocked()
 		}
+	case settingsBIOSFoldersRow:
+		if cmd == CmdSelect {
+			a.openBIOSFoldersLocked()
+		}
 	case "rescan-folders":
 		if cmd == CmdSelect {
 			a.startSettingsScanLocked()

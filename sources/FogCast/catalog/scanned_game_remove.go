@@ -36,14 +36,15 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	}
 	defer func() { err = errors.Join(err, release()) }()
 
+	var system protocol.System
 	var relativePath, kind string
 	var size, modified int64
 	err = s.db.QueryRowContext(ctx, `
-		SELECT g.relative_path, g.source_kind, g.source_size, g.modified_ns
+		SELECT g.system, g.relative_path, g.source_kind, g.source_size, g.modified_ns
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_id = ? AND g.source_kind IN ('raw', 'zip')
 		  AND l.id = ? AND l.system = ? AND l.root = ?`,
-		gameID, root.ID, root.System, root.Path).Scan(&relativePath, &kind, &size, &modified)
+		gameID, root.ID, root.System, root.Path).Scan(&system, &relativePath, &kind, &size, &modified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrScannedGameNotFound
 	}
@@ -54,7 +55,7 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	if err != nil {
 		return ErrScannedGameNotFound
 	}
-	if root.System == protocol.Model3Platform {
+	if system == protocol.Model3Platform {
 		if strings.Contains(relativePath, "#") {
 			if _, set := SplitModel3Path(relativePath); set != nil {
 				return ErrScannedGameShared

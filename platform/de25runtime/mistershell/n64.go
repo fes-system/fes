@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
 	"strings"
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
@@ -386,4 +387,22 @@ func N64ReadBound(ctx context.Context, r io.ReaderAt, size int64) ([]byte, error
 		off += int64(got)
 	}
 	return stream, nil
+}
+
+// n64Stick stretches a pad's stick onto the octagon of the console's own: 85
+// along an axis and 69 on each axis of a diagonal. It mirrors MisterN64Stick in
+// sources/libmister-runtime/src/native/mister_n64.cpp.
+func n64Stick(x, y int8) (int8, int8) {
+	const along, diagonal, full = 85.0, 69.0, 127.0
+	across, down := math.Abs(float64(x)), math.Abs(float64(y))
+	length := math.Hypot(across, down)
+	if length == 0 {
+		return 0, 0
+	}
+	// The octagon's edge in this direction: the line from (85, 0) to (69, 69),
+	// mirrored into every octant.
+	major, minor := math.Max(across, down)/length, math.Min(across, down)/length
+	edge := along / (major + (along-diagonal)/diagonal*minor)
+	scale := math.Min(length/full, 1) * edge / length
+	return int8(math.Round(float64(x) * scale)), int8(math.Round(float64(y) * scale))
 }

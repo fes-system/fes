@@ -719,6 +719,24 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 	if err != nil || dir != "fesdata3/games/zx81" || rel != "games/zx81/Mazogs.P" {
 		t.Fatalf("ValidateFESData3Upload valid = (%q, %q, %v)", dir, rel, err)
 	}
+	dir, rel, err = ValidateFESData3Upload("neogeo", "mslug.neo", 1024)
+	if err != nil || dir != "fesdata3/games/neogeo" || rel != "games/neogeo/mslug.neo" {
+		t.Fatalf("ValidateFESData3Upload neogeo .neo = (%q, %q, %v)", dir, rel, err)
+	}
+	dir, rel, err = ValidateFESData3Upload("neogeo", "mslug.zip", 1024)
+	if err != nil || dir != "fesdata3/games/neogeo" || rel != "games/neogeo/mslug.zip" {
+		t.Fatalf("ValidateFESData3Upload neogeo .zip = (%q, %q, %v)", dir, rel, err)
+	}
+	foundNeo := false
+	for _, sys := range systems {
+		if sys.ID == "neogeo" && sys.Label == "Neo Geo" {
+			foundNeo = true
+			break
+		}
+	}
+	if !foundNeo {
+		t.Fatalf("FESData3Systems missing neogeo / Neo Geo: %+v", systems)
+	}
 	for _, bad := range []struct {
 		sys, name string
 		size      int64

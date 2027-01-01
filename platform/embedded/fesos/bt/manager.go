@@ -35,8 +35,9 @@ type Manager struct {
 	OnKeyboardReport     func(report []byte)
 	OnSlotKeyboardReport func(slot uint8, report []byte)
 	OnSlotMouseReport    func(slot uint8, dx, dy int8, buttons uint8)
-	OnSlotChanged        func(slot uint8, connected bool, kind controllers.Kind, name string)
-	OnDongleChanged      func(connected bool, spec hci.DongleSpec)
+	OnSlotChanged         func(slot uint8, connected bool, kind controllers.Kind, name string)
+	OnDongleChanged       func(connected bool, spec hci.DongleSpec)
+	OnPasskeyNotification func(addr l2cap.BDAddr, passkey uint32)
 	// Optional bounded control-plane trace sink for BT adapter and pairing state.
 	OnTrace func(string)
 }
@@ -78,6 +79,15 @@ func (m *Manager) PairingRemaining() time.Duration {
 		return 0
 	}
 	return m.sess.PairingRemaining()
+}
+
+// ActivePasskey returns the current 6-digit SSP passkey to display for a
+// pairing keyboard, if one has been notified.
+func (m *Manager) ActivePasskey() (l2cap.BDAddr, uint32, bool) {
+	if m == nil || m.sess == nil {
+		return l2cap.BDAddr{}, 0, false
+	}
+	return m.sess.ActivePasskey()
 }
 
 // ForgetDevice closes any open pairing window, deletes any stored bond for
@@ -228,6 +238,11 @@ func (m *Manager) attachDongle(dev usb.BusDevice) {
 	sess.OnSlotChanged = func(slot uint8, connected bool, kind controllers.Kind, name string) {
 		if m.OnSlotChanged != nil {
 			m.OnSlotChanged(slot, connected, kind, name)
+		}
+	}
+	sess.OnPasskeyNotification = func(addr l2cap.BDAddr, passkey uint32) {
+		if m.OnPasskeyNotification != nil {
+			m.OnPasskeyNotification(addr, passkey)
 		}
 	}
 	if m.gameplayActive {

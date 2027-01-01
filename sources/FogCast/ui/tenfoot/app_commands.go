@@ -434,6 +434,9 @@ func (a *App) DetachInput(kind InputKind, id int) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if _, ok := a.pads[id]; ok && kind == InputGamepad {
+		a.lostPadPrompts = a.affinityPromptsLocked()
+	}
 	a.affinity.Detach(kind, id)
 	if kind == InputGamepad {
 		a.dropPadInfoLocked(id)

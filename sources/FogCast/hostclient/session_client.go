@@ -55,9 +55,14 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 		return SessionResult{}, err
 	}
 	client := c.launchHTTP
-	if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
+	if strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
+		// A client that did not prepare the disc has it copied by the launch.
+		disc := *client
+		disc.Timeout = discPrepareTimeout + 5*time.Minute
+		client = &disc
+	} else if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
-		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
+		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
 		client = c.directMediaHTTP()
 	} else if strings.HasPrefix(gameID, coreEntryIDPrefix) {
 		diskClient := *client
@@ -68,12 +73,16 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 }
 
 // discPrepareTimeout is longer than the host's own limit for one disc.
-const discPrepareTimeout = 11 * time.Minute
+const discPrepareTimeout = 21 * time.Minute
 
 // NeedsDiscPreparation reports a game whose disc the host copies to the kit
 // before the core loads.
 func (g Game) NeedsDiscPreparation() bool {
-	return g.System == string(protocol.PsxPlatform) || g.System == string(protocol.AmigaCD32Platform)
+	switch protocol.System(g.System) {
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform:
+		return true
+	}
+	return false
 }
 
 // PrepareDisc copies a game's disc to the kit and returns once a launch can

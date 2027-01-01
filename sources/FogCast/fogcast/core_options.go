@@ -49,3 +49,41 @@ func (s *Service) CoreOptions(ctx context.Context, req protocol.CoreOptionsReque
 	}
 	return out, nil
 }
+
+// SavedCoreOptions reads or changes the settings a MiSTer port's next session
+// on the kit starts with.
+func (s *Service) SavedCoreOptions(parent context.Context, req protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, error) {
+	var empty protocol.CoreOptions
+	if !req.Valid() {
+		return empty, protocol.CoreOptionsRequestError()
+	}
+	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
+	defer cancel()
+	release, err := s.acquireLifecycle(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer release()
+	if SessionTargetFromContext(ctx) != "" || s.protocolAdmissionEnabled() {
+		if _, err := s.refreshTargetAdmission(ctx); err != nil {
+			return empty, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		}
+	}
+	s.targetMu.RLock()
+	defer s.targetMu.RUnlock()
+	client, ok := s.clientForSessionContextLocked(ctx)
+	if !ok {
+		return empty, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+	}
+	target, ok := client.(interface {
+		SavedCoreOptions(context.Context, protocol.SavedCoreOptionsRequest) (protocol.CoreOptions, error)
+	})
+	if !ok {
+		return empty, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	out, err := target.SavedCoreOptions(ctx, req)
+	if err != nil {
+		return empty, preserveCorePackageError(err)
+	}
+	return out, nil
+}

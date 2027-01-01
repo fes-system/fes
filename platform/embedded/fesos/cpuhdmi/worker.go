@@ -132,6 +132,24 @@ func readInProgressFormat(b Backend, slot int, token uint32) CaptureFormat {
 	return FormatBGRX8888
 }
 
+// captureRestarted reports that the capture numbers its frames from 1 again. A
+// core's reset does that, and clears the trailers. A slot's own number never
+// goes back otherwise. Seen holds each slot's last number.
+func captureRestarted(b Backend, seen *[CaptureSlotCount]uint32) bool {
+	restarted := false
+	for i := range seen {
+		seq := b.ReadTrailerWord(i, trailerSeqWord)
+		if seq == 0 || seq == seen[i] {
+			continue
+		}
+		if !isNewerSequence(seq, seen[i]) {
+			restarted = true
+		}
+		seen[i] = seq
+	}
+	return restarted
+}
+
 func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
 	var best capturedFrame
 	found := false
@@ -501,6 +519,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		activeSlotCropped    bool
 		activeSlotDocked     bool
 		lastPresented        uint32
+		slotSequences        = initial
 		lastFrame            capturedFrame
 		hasLastFrame         bool
 		lastInterlaced       bool
@@ -562,14 +581,27 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.mu.Lock()
 			dispSeq := w.status.LastDisplayedSequence
 			w.mu.Unlock()
-			dispFrame, dispErr = captureDisplayFrameRGB24(mapping, activeSlot, activeSlotCropped, dispSeq)
+			dispFrame, dispErr = captureDisplayFrameRGB24(scaler, mapping, activeSlot, activeSlotCropped, dispSeq)
 			return dispFrame, dispErr
 		}
 
 		if len(rawBatch) > 0 || len(autoBatch) > 0 {
 			var rawFrame CapturedFrame
-			var rawBuf []byte
 			gotRaw := false
+			if hasLastFrame && hasActiveSlot && lastFrame.format == FormatDirect &&
+				activeOverlay == nil && lastRenderedOvGen == overlayGenSeen {
+				// The output is the core's picture, and the core can't change it
+				// during the copy.
+				if picture, err := scaler.copyPicture(mapping.ScanoutSlots[activeSlot], OutWidth); err == nil {
+					rawFrame, gotRaw = directFrameRGB24(picture, lastFrame.sequence), true
+				}
+			}
+			capture := func(frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
+				if frame.format == FormatDirect {
+					return captureDirectFrameRGB24(w.backend, scaler, frame)
+				}
+				return captureRawFrameRGB24(w.backend, scaler, mapping, frame, palette)
+			}
 			for attempt := 0; attempt < maxRawCaptureRetries && !gotRaw; attempt++ {
 				if hasLastFrame {
 					curSeq := w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerSeqWord)
@@ -579,7 +611,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 						if lastFrame.format == FormatIndex8 {
 							palPtr = &lastFramePalette
 						}
-						if cf, ok := captureRawFrameRGB24(w.backend, mapping, lastFrame, palPtr, &rawBuf); ok {
+						if cf, ok := capture(lastFrame, palPtr); ok {
 							rawFrame = cf
 							gotRaw = true
 							break
@@ -588,7 +620,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				}
 				var zeroInit [CaptureSlotCount]uint32
 				if newest, ok := chooseNewestFrame(w.backend, &mapping, &zeroInit, 0); ok {
-					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil, &rawBuf); ok {
+					if cf, ok := capture(newest, nil); ok {
 						rawFrame = cf
 						gotRaw = true
 						break
@@ -649,6 +681,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			overlayGenSeen = w.ovSeq.Load()
 			w.ovMu.Unlock()
 			pillarboxVersion++
+		}
+
+		if captureRestarted(w.backend, &slotSequences) {
+			lastPresented = 0
 		}
 
 		var frame capturedFrame

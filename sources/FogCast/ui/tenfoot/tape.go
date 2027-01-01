@@ -81,7 +81,11 @@ func tapePickerHint(kind InputKind) string {
 // S is a menu command only while the picker owns input. Esc navigates back
 // through folders and slots without stopping the running machine.
 func mediaControlsHint(kind InputKind) string {
-	return selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back  S Stop → Tenfoot"
+	hint := selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
+	if kind == InputKeyboard || kind == InputMouse {
+		hint += "  S stop game"
+	}
+	return hint
 }
 
 func appendTapePickerFilesystemRoot(rows []TapePickerRow, name, path string) []TapePickerRow {

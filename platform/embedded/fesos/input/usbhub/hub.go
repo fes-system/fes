@@ -50,6 +50,8 @@ type GamepadPadState struct {
 	Buttons    controllers.Button
 	LeftX      int16
 	LeftY      int16
+	RightX     int16
+	RightY     int16
 	RawButtons uint32
 	RawAxes    [6]int16
 }
@@ -163,6 +165,8 @@ type GamepadDevice struct {
 	Buttons      controllers.Button
 	LeftX        int16
 	LeftY        int16
+	RightX       int16
+	RightY       int16
 	RawButtons   uint32
 	RawAxes      [6]int16
 }
@@ -398,7 +402,8 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		h.btCtrlState[slot] = state
 		h.btMasks[slot] = state.ToComputerMask()
 		h.btHome[slot] = state.Buttons&controllers.ButtonHome != 0
-		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY {
+		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY ||
+			state.RightX != prevCtrl.RightX || state.RightY != prevCtrl.RightY {
 			h.padGeneration++
 		}
 		h.recomputeGamepad()

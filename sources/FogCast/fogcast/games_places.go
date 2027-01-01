@@ -39,6 +39,10 @@ const (
 	kitGamesPlacesDir = "/run/fogcast/fesdata3/games-places"
 	gamesPlacesFile   = "places.json"
 	gamesPlacesIndex  = "index.json"
+	// gamesPlacesBIOS holds the BIOS folders the player chose. It is a file
+	// of its own because older software rewrites places.json with only the
+	// fields it knows, which would drop them.
+	gamesPlacesBIOS = "bios.json"
 )
 
 // Matched folders are added while a place is being listed: first after
@@ -55,6 +59,7 @@ var (
 var (
 	ErrGamesPlace        = errors.New("a games place must be a whole path to a folder that FES can open")
 	ErrUnknownGamesPlace = errors.New("that is not one of the games places")
+	ErrUnknownBIOSFolder = errors.New("that is not one of the BIOS folders you chose")
 	ErrFixedGamesPlace   = errors.New("the card's own games folder always stays")
 	ErrGamesSystem       = errors.New("FES finds no games folders for that system")
 	ErrNoGamesPlaces     = errors.New("this host keeps no games places")
@@ -112,6 +117,13 @@ type placesState struct {
 	Adopted bool `json:"adopted,omitempty"`
 }
 
+// biosState is bios.json.
+type biosState struct {
+	// Folders are the folders the player chose to hold BIOS files,
+	// anywhere: FES reads each as a shared BIOS folder (shared_bios.go).
+	Folders []string `json:"folders"`
+}
+
 type placedFolder struct {
 	System protocol.System `json:"system"`
 	Path   string          `json:"path"`
@@ -142,6 +154,7 @@ type gamesPlaces struct {
 
 	mu     sync.Mutex
 	state  placesState
+	bios   biosState
 	listed map[string]listedPlace
 	live   map[string]*livePlace
 	again  map[string]bool // asked for while it was being listed
@@ -183,6 +196,9 @@ func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	if p.state.Automatic == nil {
 		p.state.Automatic = map[string]placedFolder{}
 	}
+	if err := readPlacesFile(filepath.Join(dir, gamesPlacesBIOS), &p.bios); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -198,6 +214,8 @@ func readPlacesFile(path string, into any) error {
 }
 
 func (p *gamesPlaces) saveLocked() error { return p.writeFile(gamesPlacesFile, p.state) }
+
+func (p *gamesPlaces) saveBIOSLocked() error { return p.writeFile(gamesPlacesBIOS, p.bios) }
 
 func (p *gamesPlaces) saveIndexLocked() error { return p.writeFile(gamesPlacesIndex, p.listed) }
 
@@ -273,6 +291,7 @@ func (p *gamesPlaces) run(ctx context.Context) {
 		_ = p.adoptLocked(roots)
 		p.mu.Unlock()
 	}
+	p.moveBIOSPlaces(ctx)
 	p.mu.Lock()
 	paths := p.pathsLocked()
 	p.mu.Unlock()
@@ -662,6 +681,11 @@ func (p *gamesPlaces) add(path string) error {
 	if info, err := os.Stat(clean); err != nil && !p.away(clean, err) || err == nil && !info.IsDir() {
 		return ErrGamesPlace
 	}
+	// A folder named BIOS holds BIOS files, not games: picked as games, it
+	// becomes a BIOS folder.
+	if systems.IsBIOSFolderName(filepath.Base(clean)) {
+		return p.chooseBIOS(clean)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.wake()
@@ -896,4 +920,63 @@ func (s *Service) SetGamesFoldersAutomatic(ctx context.Context, system protocol.
 func gameFileSorter() systems.FileSorter {
 	order, exts := gameFileTypes()
 	return systems.NewFileSorter(order, exts)
+}
+
+// chooseBIOS keeps path as a BIOS folder the player chose.
+func (p *gamesPlaces) chooseBIOS(path string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slices.Contains(p.bios.Folders, path) {
+		return nil
+	}
+	previous := p.bios
+	p.bios.Folders = append(slices.Clone(p.bios.Folders), path)
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
+		return err
+	}
+	return nil
+}
+
+// forgetBIOS drops a BIOS folder the player chose.
+func (p *gamesPlaces) forgetBIOS(path string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Contains(p.bios.Folders, path) {
+		return ErrUnknownBIOSFolder
+	}
+	previous := p.bios
+	p.bios.Folders = slices.DeleteFunc(slices.Clone(p.bios.Folders), func(have string) bool { return have == path })
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
+		return err
+	}
+	return nil
+}
+
+// moveBIOSPlaces makes a BIOS folder of each place named BIOS, which a
+// player picked as games before such a pick counted as a BIOS folder, and
+// takes the games folders FES added from it (Kickstart and MAME zips) out of
+// the library.
+func (p *gamesPlaces) moveBIOSPlaces(ctx context.Context) {
+	p.mu.Lock()
+	var move []string
+	for _, place := range p.state.Places {
+		if place != p.fixed && systems.IsBIOSFolderName(filepath.Base(place)) {
+			move = append(move, place)
+		}
+	}
+	p.mu.Unlock()
+	for _, place := range move {
+		if p.chooseBIOS(place) == nil {
+			_ = p.remove(ctx, place)
+		}
+	}
+}
+
+// chosenBIOS are the BIOS folders the player chose.
+func (p *gamesPlaces) chosenBIOS() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.bios.Folders)
 }

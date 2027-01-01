@@ -24,6 +24,20 @@ const (
 	PadY      uint16 = 1 << 9
 	PadL      uint16 = 1 << 10
 	PadR      uint16 = 1 << 11
+	// A pad with sticks (fes.gamepad.analog) has four more buttons.
+	PadL2 uint16 = 1 << 12
+	PadR2 uint16 = 1 << 13
+	PadL3 uint16 = 1 << 14
+	PadR3 uint16 = 1 << 15
+)
+
+// The right stick as four controls: pushed past half way. They are derived from
+// the stick, so they sit above the sixteen button bits.
+const (
+	padRightStickUp uint32 = 1 << (16 + iota)
+	padRightStickRight
+	padRightStickDown
+	padRightStickLeft
 )
 
 // FileEntry identifies a core file slot and primary extension parsed from a
@@ -36,22 +50,30 @@ type FileEntry struct {
 // JoystickEntry binds one FES gamepad bit to one upstream MiSTer 32-bit
 // joystick word bit.
 type JoystickEntry struct {
-	PadBit  uint16
+	PadBit  uint32
 	CoreBit uint32
 }
 
 var padButtonNames = []struct {
 	name string
-	bit  uint16
+	bit  uint32
 }{
-	{name: "a", bit: PadA},
-	{name: "b", bit: PadB},
-	{name: "x", bit: PadX},
-	{name: "y", bit: PadY},
-	{name: "l", bit: PadL},
-	{name: "r", bit: PadR},
-	{name: "select", bit: PadSelect},
-	{name: "start", bit: PadStart},
+	{name: "a", bit: uint32(PadA)},
+	{name: "b", bit: uint32(PadB)},
+	{name: "x", bit: uint32(PadX)},
+	{name: "y", bit: uint32(PadY)},
+	{name: "l", bit: uint32(PadL)},
+	{name: "r", bit: uint32(PadR)},
+	{name: "select", bit: uint32(PadSelect)},
+	{name: "start", bit: uint32(PadStart)},
+	{name: "l2", bit: uint32(PadL2)},
+	{name: "r2", bit: uint32(PadR2)},
+	{name: "l3", bit: uint32(PadL3)},
+	{name: "r3", bit: uint32(PadR3)},
+	{name: "rs up", bit: padRightStickUp},
+	{name: "rs right", bit: padRightStickRight},
+	{name: "rs down", bit: padRightStickDown},
+	{name: "rs left", bit: padRightStickLeft},
 }
 
 // ConfigString decodes the User I/O 0x14 configuration string response. The first
@@ -221,10 +243,10 @@ func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEn
 // actions, while defaults select the FES controls which actually send them.
 func joystickBindings(config, buttonNames, buttonDefaults string) ([]JoystickEntry, map[string]string) {
 	entries := []JoystickEntry{
-		{PadBit: PadRight, CoreBit: 1 << 0},
-		{PadBit: PadLeft, CoreBit: 1 << 1},
-		{PadBit: PadDown, CoreBit: 1 << 2},
-		{PadBit: PadUp, CoreBit: 1 << 3},
+		{PadBit: uint32(PadRight), CoreBit: 1 << 0},
+		{PadBit: uint32(PadLeft), CoreBit: 1 << 1},
+		{PadBit: uint32(PadDown), CoreBit: 1 << 2},
+		{PadBit: uint32(PadUp), CoreBit: 1 << 3},
 	}
 	fields := strings.Split(config, ";")
 	findField := func(prefix string) string {

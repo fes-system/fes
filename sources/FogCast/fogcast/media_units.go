@@ -105,13 +105,6 @@ func (s *Service) insertBoundMediaUnitWithInterface(ctx context.Context, size in
 	if expected != nil && unit.Interface != *expected {
 		return prior, mediaUnchanged(protocol.DiskMediaRequestError())
 	}
-	if unit.Interface == protocol.AtariStFloppyInterface() && size != protocol.AtariStFloppyBytes {
-		data, err := io.ReadAll(io.LimitReader(body, size+1))
-		if err != nil || int64(len(data)) != size || !corepackage.ValidAtariStBase(data, protocol.AtariStFloppyGeometryCapable(prior.CorePackage)) {
-			return prior, mediaUnchanged(protocol.DiskMediaRequestError())
-		}
-		body = bytes.NewReader(data)
-	}
 	if protocol.MediaDataBound(prior.CorePackage) {
 		owner := ctx
 		if len(owners) > 0 {

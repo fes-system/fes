@@ -407,3 +407,30 @@ func TestSurroundNoticeKeepsThePictureClear(t *testing.T) {
 		f.Close()
 	}
 }
+
+// The case names Select as the pad in hand marks it. A DualSense prints no
+// word on that button, so its own mark stands there and never "CREATE".
+func TestSurroundNamesSelectAsThePadDoes(t *testing.T) {
+	for family, want := range map[gfx.PromptFamily]string{
+		gfx.PromptPlayStation: string(gfx.PromptRune(gfx.PromptPlayStation, gfx.PromptSelect)),
+		gfx.PromptDualShock4:  string(gfx.PromptRune(gfx.PromptDualShock4, gfx.PromptSelect)),
+		gfx.PromptGeneric:     "SELECT",
+	} {
+		app := newTestApp(nil, 1280, 720)
+		display, err := gfx.NewMenuDisplayWithPresenter(&countingSessionMenu{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.SetMenuDisplay(display)
+		app.SetPadInfo(7, PadInfo{Family: family, Player: 1})
+		app.mu.Lock()
+		app.session.State, app.session.CorePackage = "active", nil
+		got := app.surroundPadLocked("amiga").Menu
+		app.mu.Unlock()
+		app.Stop()
+		display.Close()
+		if got != want {
+			t.Errorf("family %d shows %q, want %q", family, gfx.PromptWords(got), gfx.PromptWords(want))
+		}
+	}
+}
