@@ -580,6 +580,56 @@ class TrialRunnerTests(unittest.TestCase):
             with patch.object(org_trial_runner, 'run', side_effect=lambda *a, **k: 'c' * 40 if 'refs/trial/pr^{commit}' in a else run(*a, **k)):
                 with self.assertRaisesRegex(ValueError, 'moved'): org_trial_runner.setup(Path(d), Path(d), b, FES, 'C64_MiSTer', '9', HEAD)
 
+    def test_single_project_shared_fork_preflight_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = Path(d) / 'build'; b.mkdir(); (b / 'wt-seal').mkdir()
+            projects = ['mister.saturn']
+            root_port = ''
+            core_id = 'mister.saturn'
+
+            def run(*args, **kwargs):
+                if 'status' in args:
+                    return ''
+                if 'refs/trial/pr^{commit}' in args:
+                    return HEAD
+                if 'HEAD' in args:
+                    return FES
+                if 'show' in args and args[-1] == f'{HEAD}:fes/port.toml':
+                    if not root_port:
+                        raise RuntimeError('git failed: path fes/port.toml does not exist')
+                    return root_port
+                if 'ls-tree' in args and args[-1] == 'fes/port.toml':
+                    return 'fes/port.toml' if root_port else ''
+                if 'ls-tree' in args and args[-1] == f'{HEAD}:fes/ports':
+                    return '\n'.join(projects)
+                if 'ls-tree' in args and args[-1] == 'fes/ports':
+                    return 'fes/ports' if projects else ''
+                if 'show' in args and args[-1] == f'{HEAD}:fes/ports/mister.saturn/fes/port.toml':
+                    return f'core_id = "{core_id}"\n'
+                return ''
+
+            with patch.object(org_trial_runner, 'run', side_effect=run):
+                plan = org_trial_runner.setup(Path(d), Path(d), b, FES, 'Saturn_MiSTer', '1', HEAD)
+                self.assertEqual(plan['core_id'], 'mister.saturn')
+                self.assertNotIn('trial_head', plan)
+
+                # Mismatched core_id fails closed.
+                core_id = 'mister.other'
+                with self.assertRaisesRegex(ValueError, 'core_id mismatch'):
+                    org_trial_runner.setup(Path(d), Path(d), b, FES, 'Saturn_MiSTer', '1', HEAD)
+                core_id = 'mister.saturn'
+
+                # Multiple projects under fes/ports fail closed (non-jtcores).
+                projects[:] = ['mister.saturn', 'mister.other']
+                with self.assertRaisesRegex(ValueError, 'exactly one project'):
+                    org_trial_runner.setup(Path(d), Path(d), b, FES, 'Saturn_MiSTer', '1', HEAD)
+                projects[:] = ['mister.saturn']
+
+                # Mixed root fes/port.toml and fes/ports fails closed.
+                root_port = 'core_id = "mister.saturn"\n'
+                with self.assertRaisesRegex(ValueError, 'mixed root'):
+                    org_trial_runner.setup(Path(d), Path(d), b, FES, 'Saturn_MiSTer', '1', HEAD)
+
     def test_fit_invokes_producer_and_checks_timing_signoff_and_provenance(self):
         with tempfile.TemporaryDirectory() as d:
             b = Path(d); (b / 'logs').mkdir(); root = b / 'wt-seal/sources/misteross'; root.mkdir(parents=True)
