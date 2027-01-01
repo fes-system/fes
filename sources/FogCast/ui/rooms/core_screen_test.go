@@ -408,6 +408,23 @@ func TestCoreScreenListsEachEditionAsItsOwnRow(t *testing.T) {
 	}
 }
 
+// A scanned file's title often names its region already.
+func TestCoreScreenNamesARegionOnce(t *testing.T) {
+	var games []hostclient.Game
+	for id, title := range map[string]string{"a": "Arctic (Europe)", "b": "Basalt (USA, Europe) (Disk 1)", "c": "Europe Racer"} {
+		g := preparedComputer(id, title, "fes.spectrum-plus3")
+		g.CoreEntryKind, g.Region = "title", "europe"
+		games = append(games, g)
+	}
+	r := loadCoreScreen(t, &fakeServices{games: games}, "a", "fes.spectrum-plus3", Options{})
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Europe Racer (europe)") }))
+	for _, want := range []string{"Arctic (Europe)\n", "Basalt (USA, Europe) (Disk 1)\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("no %q in\n%s", want, text)
+		}
+	}
+}
+
 // A running title past the windows the list has read still shows as
 // running: the view reads it on its own.
 func TestCoreScreenRunningTitleOutsideTheReadWindows(t *testing.T) {

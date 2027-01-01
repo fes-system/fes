@@ -500,11 +500,6 @@ end
 local function is_system(g)
   return type(g) == "table" and in_view(g.core_id) and g.id and g.id ~= ""
 end
-local function title_of(g)
-  local line = g.title or g.id
-  if g.region and g.region ~= "" then line = line .. " (" .. g.region .. ")" end
-  return line
-end
 local function media_word(g)
   local m = g.media
   local slot = m and m[1]
@@ -986,10 +981,10 @@ end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
   -- A folder game's file goes in when it starts.
-  if game and game.cartridge_core then return title_of(game) end
+  if game and game.cartridge_core then return systems.title_line(game) end
   local slot = game and game.media and game.media[1]
   if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
-  if game.core_entry_kind ~= "machine" then return title_of(game) end
+  if game.core_entry_kind ~= "machine" then return systems.title_line(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
 local function drive_role(game)
@@ -1416,7 +1411,7 @@ local function drive_part()
         if slot.name and slot.name ~= "" then
           name = slot.name
         elseif game.core_entry_kind ~= "machine" then
-          name = title_of(game)
+          name = systems.title_line(game)
         else
           name = (unit == 0 and machine_media[game.id]) or ("Saved " .. lst.slot_noun(slot))
         end
@@ -1608,7 +1603,7 @@ local function games_list()
       -- is first shown.
       if not g.sub_line then g.sub_line = game_sub(g) end
       local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
-      text(title_of(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
+      text(systems.title_line(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
       if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), right - sub_x, BODY) end
     end
     if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end
