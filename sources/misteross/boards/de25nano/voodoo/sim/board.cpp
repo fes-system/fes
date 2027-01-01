@@ -425,7 +425,7 @@ static void dma_stream(Board& b, FeedBus& bus, Bytes stream, unsigned first) {
 // Author a protected-mode program, independent of the private game input.
 // The HPS command stream contains only the initial clear. The CPU performs
 // split writeback and polls the timer and card. Queue enough swaps to
-// exhaust all eight credits, then send another long clear to stall the
+// fill the posting queue, then send another long clear to stall the
 // producer. Every marker must still accompany its own frame.
 static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes& triangle) {
     auto& w = b.capture;

@@ -346,6 +346,39 @@ class ReplayFitTests(unittest.TestCase):
                      "processor|cache|device~0" + placed, "processor|device~0_C1_X69_Y38_N0_I1_dff"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, node])
+        service = ["state.SERVICE~" + placed[1:], "cache_start~2" + placed,
+                   "cd|state.FLAGS~DUPLICATE" + placed, "cd|state.COMPLETE~DUPLICATE" + placed,
+                   "cache|state.IDLE~" + placed[1:], "cache_start~2xsyn" + placed,
+                   "fetch|preview.src_mem~0" + placed]
+        arithmetic = ["fpu|left[76]", "fpu|right[79]~DUPLICATE", "fpu|left[56]~_Duplicate0",
+                      "fpu|right[29]~_Duplicate0DUPLICATE_C4_X32_Y38_N0_I28_dff",
+                      "fpu|right[57]~_Duplicate0_C4_X38_Y41_N0_I8_dff",
+                      "fpu|names[7][2]", "fpu|names[0][0]", "fpu|normal|divider|busy", "cache|store"]
+        timer = ["header[15][4]~_Duplicate", "header[15][16]~DUPLICATE_Duplicate_104",
+                 "header[15][24]~_Duplicate_53"]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + timer + ["processor|" + n for n in service + arithmetic])[0]["groups"]}
+        self.assertEqual(counts["guest-service-request"], 4)
+        self.assertEqual(counts["guest-cache-admission"], 2)
+        self.assertEqual(counts["guest-preview-source"], 1)
+        self.assertEqual(counts["guest-x87-operands"], 5)
+        self.assertEqual(counts["guest-stack-map"], 2)
+        self.assertEqual(counts["guest-tick-address"], 3)
+        for key, leaf in (("writeback", "cache|store"), ("divide-busy", "fpu|normal|divider|busy")):
+            self.assertEqual(counts["guest-" + key], 1)
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync] + ["processor|" + leaf] * 2)
+        for node in ("state.SERVICE", "cd|state.FINISH~DUPLICATE" + placed, "cache_start~3" + placed,
+                     "cache|state.IDLE", "cache_start~2xsyn", "fetch|preview.src_mem~1" + placed,
+                     "cache|store~DUPLICATE", "link|store", "fpu|normal|divider|complete",
+                     "fpu|left[80]", "fpu|left[56]~_Duplicate0_C4", "fpu|right[03]", "fpu|wrong[79]",
+                     "fpu|left[10]~_Duplicate0", "fpu|left[64]~_Duplicate0", "fpu|right[63]",
+                     "fpu|names[8][0]", "fpu|names[6][3]", "fpu|names[0][0]~DUPLICATE"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        for node in ("header[15][25]~_Duplicate_53", "header[16][16]~DUPLICATE_Duplicate_104"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
                   "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
                   "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]

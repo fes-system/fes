@@ -107,7 +107,7 @@ HOST_SPREAD = (
      'Header words 4 to 11 load the eight integer registers.'),
     ('text-limits', r'header\[(?:13|14)\]' + RAM_BIT + COPY,
      'The two 25-bit text limits bound fetches and protect the executable from stores.'),
-    ('tick-address', r'header\[15\]' + RAM_BIT + COPY,
+    ('tick-address', r'header\[15\]' + RAM_BIT + '(?:' + COPY + '|' + REPLICA + ')',
      'The aligned timer address qualifies polled loads and protects the timer word.'),
 )
 PROCESSOR_SPREAD = (
@@ -138,6 +138,13 @@ PROCESSOR_SPREAD = (
      'Retirement and the synchronous clear on the GPR change flags qualify the next probe.'),
     ('memory-state', r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?',
      'The LOAD and WRITE control flops qualify memory completion.'),
+    # In 49d53a97c the four service inputs at (58, 29) have the same
+    # 19 loads and spread 6057. The IDLE and start pair at (66, 30)
+    # have 17 loads and spread 5932. Both feed L1 admission.
+    ('service-request', r'(?:state\.SERVICE~|cd\|state\.(?:FLAGS|COMPLETE)~DUPLICATE_|cache_start~2_)' + MUX,
+     'Service requests write completion status and saved flags through the data cache.'),
+    ('cache-admission', r'(?:cache\|state\.IDLE~|cache_start~2xsyn_)' + MUX,
+     'The idle cache accepts a new processor request on start.'),
     ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn)|reduce_nor_17~0|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
      'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
     ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
@@ -153,6 +160,8 @@ PROCESSOR_SPREAD = (
      'Base, index enable and width fields select and bound simple operand probes.'),
     ('preview', r'fetch\|(?:select\[[0-3]\]|preview\.(?:base\[[0-2]\]|repeat_string|use_base|use_index))~\d+_' + PLACED,
      'Instruction bank hit and decoded base and index controls select the speculative address.'),
+    ('preview-source', r'fetch\|preview\.src_mem~0_' + MUX,
+     'The preview source flag distinguishes a register push from a memory push.'),
     ('bank-tag', TAG_IMPL + r'(?:mux4\|rtl~(?:2[89]|3[01])_|ram_block2a\d+~|address_reg_b\[0\]~(?:DUPLICATE_)?)' + PLACED,
      'Only the four inferred instruction tag memories supply these index and read muxes.'),
     ('cache-line', r'cache\|current' + LINE_BIT + COPY,
@@ -168,6 +177,14 @@ PROCESSOR_SPREAD = (
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
     ('stack-selection', r'fpu\|(?:top\[1\]~RTM(?:_1DUPLICATE)?|top\[2\]~DUPLICATE)_Duplicate(?:_\d+)?',
      'The x87 TOP bits index the physical register map.'),
+    ('stack-map', r'fpu\|names\[[0-7]\]\[[0-2]\]',
+     'Eight three-bit entries map stack positions to physical x87 registers.'),
+    # The normal lane takes sign and exponent [79:64] and the high 53
+    # significand bits [63:11]. Only the latter have _Duplicate0 copies
+    # in 49d53a97c. Leave the low bits and other copy types unclassified.
+    ('x87-operands', r'fpu\|(?:left|right)\[(?:(?:6[4-9]|7[0-9])\](?:~DUPLICATE)?|'
+     r'(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0(?:DUPLICATE)?(?:_C4' + LOCATION + r')?)',
+     'The two x87 operands feed the 53-bit lane, comparison and the full x87 unit.'),
     ('stack-mux', r'fpu\|(?:short_head~0|Mux_[01]~2xsyn)_' + MUX,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY +
@@ -190,6 +207,11 @@ BASES = (
        'match': {0: GUEST + re.escape(node)}}
       for name, node, reason in (
           ('acknowledged', 'link|done', 'The cache acknowledgement follows the second answer synchronizer.'),
+          ('writeback', 'processor|cache|store',
+           'The pending write-back selects the victim address and orders BAR traffic. '
+           'The link registers the payload before crossing to the machine clock.'),
+          ('divide-busy', 'processor|fpu|normal|divider|busy',
+           'The normal precision divider holds busy through acceptance of its quotient.'),
           # In 87158f7c2 the Hyper-Register and the input mux for add_6~16
           # each have 21 loads, sink centre (52, 36) and spread 6333.
           ('adder-copy', 'processor|add_6~16hyper_reg',
