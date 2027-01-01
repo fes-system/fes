@@ -341,7 +341,6 @@ struct CosimRig {
                 ++bus_timeout_errors;
                 break;
             }
-            wait_idle();
             coh.sq_tail += 1u;
             ++sq_drained_bursts;
         }
@@ -614,6 +613,14 @@ static bool test_sq_pref_to_holly_ta(CosimRig &rig) {
         emit_u16(rig.ram, 0x1800u, op_pref(4));
         st.pc = 0x8C001800u;
         sh4_step_one(&st);
+    }
+
+    // Immediately issue an ordinary MMIO read without an extra wait_idle()
+    // after the final SQ burst; bus_read() must interlock cleanly on BUSY.
+    uint32_t id_after_sq = sh4_read32(&st, PVR_ID);
+    if (id_after_sq != 0x17FD11DBu) {
+        std::fprintf(stderr, "FAIL: post-SQ PVR_ID readback mismatch: 0x%08x\n", id_after_sq);
+        return false;
     }
 
     // Allow Holly TA OPB init (300 tiles for 640x480 @ ~2 ticks/tile) and the
