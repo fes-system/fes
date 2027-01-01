@@ -861,6 +861,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "browse systems", "", leave)
 	case settingsAddGamesID:
 		return settingsActionHint(kind, "add games", "", leave)
+	case settingsBIOSFoldersRow:
+		return settingsActionHint(kind, "see and add folders", "", leave)
 	case "rescan-folders":
 		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":

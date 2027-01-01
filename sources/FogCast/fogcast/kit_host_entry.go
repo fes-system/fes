@@ -249,6 +249,9 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
+		if err := folderDiskSizeError(pkg.Descriptor, game); err != nil {
+			return catalog.CoreEntry{}, err
+		}
 		zipLimit := limit
 		if !cartridge {
 			zipLimit *= catalog.MaxCoreEntryDisks // a zip may hold a set
@@ -493,6 +496,25 @@ func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMe
 		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
 	}
 	return size >= medium.MinBytes && size <= medium.MaxBytes
+}
+
+// folderDiskSizeError tells the player about a disk image of a size that the
+// package's drive does not read.
+func folderDiskSizeError(descriptor corepackage.Descriptor, game catalog.Game) error {
+	name, size := game.RelativePath, game.Fingerprint.SourceSize
+	if game.Kind == catalog.SourceKindZIP {
+		name, size = game.Fingerprint.ZIPMember, game.Fingerprint.ZIPSize
+	}
+	medium, ok := protocol.FolderMediaFor(descriptor, path.Ext(name))
+	if !ok || medium.Role != protocol.DiskRole || size >= medium.MinBytes && size <= medium.MaxBytes {
+		return nil
+	}
+	takes := fmt.Sprint(medium.MinBytes >> 10)
+	if medium.MaxBytes != medium.MinBytes {
+		takes += fmt.Sprintf(" to %d", medium.MaxBytes>>10)
+	}
+	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+		Message: fmt.Sprintf("This disk image holds %d KB. The %s reads disks of %s KB.", size>>10, descriptor.Core.Name, takes)}
 }
 
 // zipDiskName is the name of one disk of a zipped set.

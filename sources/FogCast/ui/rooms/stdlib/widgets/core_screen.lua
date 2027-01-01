@@ -751,9 +751,15 @@ local function this_machine()
   local game = focused()
   return live and game and live.state == "active" and live.game_id == game.id
 end
+-- machine_word is what a sentence calls the selected machine.
+lst.machine_word = function()
+  local class = spec().core_class
+  if class == "console" or class == "handheld" then return "console" end
+  return class == "arcade" and "game" or "computer"
+end
 -- What the machine panel says about starting: a word and one line.
 local function readiness()
-  if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
+  if hardware_unavailable then return "Unavailable", "Can't check this " .. lst.machine_word() .. " right now." end
   if running_game() then return "Running", "Running on this TV." end
   if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
     return "Needs BIOS", "Add it in " .. room.hint("Y Menu") .. " › Firmware / BIOS."
@@ -768,7 +774,7 @@ local function readiness()
   if c and not c.ready then
     local why = c.unavailable_reason or ""
     if why == "Needs a video part" then why = "Display setup incomplete." end
-    return "Unavailable", why ~= "" and why or "This computer can't start yet."
+    return "Unavailable", why ~= "" and why or "This " .. lst.machine_word() .. " can't start yet."
   end
   local game = focused()
   if game and game.firmware_required and not game.firmware_ready then
@@ -794,7 +800,7 @@ end
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
   lst.start_pending = nil
-  lst.looking, lst.scan_due, lst.hidden = nil, 0, nil
+  lst.looking, lst.unread, lst.scan_due, lst.hidden = nil, 0, 0, nil
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -834,7 +840,7 @@ local function launch(game)
   end
   lst.start_pending = nil
   if hardware_unavailable then
-    message = "Can't check this computer right now."
+    message = "Can't check this " .. lst.machine_word() .. " right now."
   elseif live and live.state == "active" and live.game_id == game.id then
     session.resume()
   elseif play_state() ~= "idle" then
@@ -1445,6 +1451,13 @@ lst.search_field = function(x, y, w)
   control("search", x, y, w, 15, true, function() lst.start_typing() end)
 end
 
+-- unread_line says why a model whose folders hold files lists no game.
+lst.unread_line = function()
+  return "FES read " .. families.files_count(lst.unread) .. " in the " .. lst.name() ..
+    " games folders, but none holds a game it can start." ..
+    (lst.bare_core() and " You can still turn the computer on and use it as it is." or "")
+end
+
 local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
@@ -1478,6 +1491,7 @@ local function games_list()
       (library_loaded and lst.looking and "Looking for " .. lst.name() .. " games. They show here as FES finds them.") or
       (library_loaded and (lst.hidden or 0) > 0 and lst.hidden_line()) or
       (library_loaded and family().arcade and lst.arcade_needs()) or
+      (library_loaded and (lst.unread or 0) > 0 and lst.unread_line()) or
       (library_loaded and lst.bare_core() and "No games yet. Choose a games folder, or turn the computer on and use it as it is.") or
       (library_loaded and ("No " .. lst.name() .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
@@ -2122,8 +2136,9 @@ lst.read_scan = function(scan, err)
   if err or not scan then return end
   local core, played = selected_core, lst.cart_systems()
   local looking, files, found = families.scan_of(scan, played)
-  if looking ~= lst.looking or files ~= lst.files then rev = rev + 1 end
-  lst.looking, lst.files = looking, files
+  local unread = (looking or found > 0) and 0 or files
+  if looking ~= lst.looking or files ~= lst.files or unread ~= lst.unread then rev = rev + 1 end
+  lst.looking, lst.files, lst.unread = looking, files, unread
   if not played then return end
   if lst.found_core ~= core then lst.found_core, lst.found = core, looking and 0 or found end
   if found ~= lst.found and library_loaded and (not looking or not lst.has_titles()) then

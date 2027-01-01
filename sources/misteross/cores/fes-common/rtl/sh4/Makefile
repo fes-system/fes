@@ -181,6 +181,40 @@ hybrid-holly-cosim:
 		"$(abspath hybrid_holly_cosim.cpp)"
 	cd "$(BUILD)/hybrid-holly-cosim" && ./V$(TOP)
 
+DE25_SHARED := ../../../../boards/de25nano/shared-rtl
+
+hybrid-coh-cosim:
+	rm -rf "$(BUILD)/hybrid-coh-cosim" && mkdir -p "$(BUILD)/hybrid-coh-cosim"
+	$(PYTHON) -B stage_hybrid.py "$(BUILD)/hybrid-coh-cosim"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(BUILD)/hybrid-coh-cosim"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_interp.c)" -o "$(BUILD)/hybrid-coh-cosim/sh4_interp.o"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_jit_arm64.c)" -o "$(BUILD)/hybrid-coh-cosim/sh4_jit_arm64.o"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_appcore.c)" -o "$(BUILD)/hybrid-coh-cosim/sh4_appcore.o"
+	$(VERILATOR) $(VERILATOR_WAIVERS) "$(abspath hybrid_holly_cosim.vlt)" "$(abspath hybrid_coh_cosim.vlt)" --cc --exe --build -Wall \
+		--top-module hybrid_coh_cosim_top \
+		"-I$(abspath $(DE25_SHARED))" \
+		-CFLAGS "-std=c++20 -O2 -ffp-contract=off -DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait -I$(abspath $(APPCORE_SH4)) -I$(abspath $(APPCORE_INC))" \
+		-LDFLAGS "$(BUILD)/hybrid-coh-cosim/sh4_interp.o $(BUILD)/hybrid-coh-cosim/sh4_jit_arm64.o $(BUILD)/hybrid-coh-cosim/sh4_appcore.o" \
+		--Mdir "$(BUILD)/hybrid-coh-cosim" \
+		"$(abspath $(DE25_SHARED)/fes_de25_coherent_arena_control.v)" \
+		"$(abspath $(DE25_SHARED)/fes_de25_coherent_arena.v)" \
+		fes_sh4_sq_dma.sv \
+		hybrid_coh_cosim_top.sv \
+		$(HYBRID_COSIM_RTL) \
+		"$(BUILD)/hybrid-coh-cosim/fes_sh7091.sv" "$(BUILD)/hybrid-coh-cosim/$(TOP).sv" \
+		$(BIOS_CITY) -F "$(BUILD)/hybrid-coh-cosim/city.f" \
+		"$(abspath hybrid_coh_cosim.cpp)"
+	cd "$(BUILD)/hybrid-coh-cosim" && ./Vhybrid_coh_cosim_top
+
 CROSS_COMPILE ?= sh4-linux-gnu-
 .PHONY: gdrom-read-test
 gdrom-read-test: bios-lpddr4-model

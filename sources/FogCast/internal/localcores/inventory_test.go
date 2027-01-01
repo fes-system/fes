@@ -833,6 +833,29 @@ func TestDE25FirmwareUploadCoreNeedsFirmware(t *testing.T) {
 
 // The inventory says which installed cores use the Settings rows only some
 // cores need: a video part socket, a picture the CPU draws, the PC's MIDI.
+// A Dreamcast package declares no media interface, yet the discs in its games
+// folder are its games: without the flag its page lists none of them.
+func TestDreamcastPlaysItsFolderGames(t *testing.T) {
+	d := corepackage.Descriptor{Format: 2, ABI: corepackage.Contract{ID: "fes.application", Major: 1}}
+	d.Core.ID, d.Core.System = protocol.DreamcastCore, string(protocol.DreamcastPlatform)
+	d.Target.Platform, d.Target.ProgrammingProfile = "de25_nano", protocol.DreamcastProfile
+	for _, id := range []string{"fes.video.fixed-720p60", "fes.fabric.de25-scanout", "fes.gamepad.ports", "fes.memory.hps-ddr",
+		"fes.fabric.de25-hps-window", "fes.video.session-display", "fes.capture.de25-native"} {
+		iface := corepackage.Interface{ID: id, Major: 1, Required: id != "fes.capture.de25-native"}
+		if id == "fes.fabric.de25-scanout" {
+			iface.Minor = 3
+		}
+		d.Interfaces = append(d.Interfaces, iface)
+	}
+	if !protocol.DeclaresDreamcast(d) {
+		t.Fatal("the fixture is not a Dreamcast package")
+	}
+	got := FromInspection(corepackage.Inspection{PackageID: strings.Repeat("a", 64), Descriptor: d}, "/installed/package")
+	if !got.Cartridge {
+		t.Fatalf("Dreamcast package does not play its folder games: %+v", got)
+	}
+}
+
 func TestInventorySaysWhatACoreUses(t *testing.T) {
 	inspect := func(ifaces ...string) Core {
 		var d corepackage.Descriptor
