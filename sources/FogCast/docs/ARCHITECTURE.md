@@ -932,7 +932,10 @@ DIP switches last (index 254). When none of the zips an MRA names is in the
 library, the launch answers with their file names for the player to add
 (`fogcast/arcade_zip_missing.go`); only plain names show. The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. When the selected package
+runtime sends to the core while holding it in reset. For the JT cores
+`catalog/arcade_buttons.go` first turns the defaults into FES's places: fighting
+games with three punches and three kicks get left, top, L over bottom, right, R,
+and a layout the MRA chose for a Super Nintendo pad keeps its places. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
 the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
