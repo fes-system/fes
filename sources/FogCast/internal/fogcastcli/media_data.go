@@ -51,7 +51,7 @@ func floppyThroughHostAPI(ctx context.Context, origin string, args []string) com
 	}
 	var after hostclient.SessionResult
 	if insert {
-		after, err = client.InsertPcFloppyForSession(ctx, prior, unit, args[2], args[3], len(args) == 5)
+		after, err = client.InsertPcFloppyForSession(ctx, prior, unit, args[2], args[3], "", len(args) == 5)
 	} else {
 		after, err = client.EjectPcFloppyForSession(ctx, prior, unit)
 	}
