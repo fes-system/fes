@@ -277,6 +277,12 @@ class HilqSealDispatchTests(unittest.TestCase):
         saved = json.loads((self.home / "queue.json").read_text())
         self.assertEqual(saved["602"]["seal_started_at"], NOW)
 
+    def test_misteross_scripts_alone_need_no_kit(self) -> None:
+        tool = "sources/misteross/scripts/verilator_jobs.py"
+        self.assertTrue(self.hilq.EXEMPT_PATH.search(tool))
+        self.assertFalse(self.hilq.pc386_pr("pc386: faster simulation jobs", [tool]))
+        self.assertTrue(self.hilq.pc386_pr("pc386: fix", [tool, "sources/misteross/cores/fes-pc386/rtl/cpu.v"]))
+
 
 if __name__ == "__main__":
     unittest.main()

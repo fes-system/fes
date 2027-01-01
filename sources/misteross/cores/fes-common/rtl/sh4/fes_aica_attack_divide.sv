@@ -9,7 +9,7 @@ module fes_aica_attack_divide (
 );
     typedef enum logic [2:0] {IDLE, ESTIMATE, LOW, HIGH, CORRECT} state_t;
     state_t state;
-    logic [25:0] value, factor, upper;
+    logic [24:0] factor;
     logic [31:0] denominator;
     logic [51:0] product;
     logic [41:0] low_product;
@@ -21,9 +21,9 @@ module fes_aica_attack_divide (
         lhs = 0;
         rhs = 0;
         case (state)
-            ESTIMATE: begin lhs = value; rhs = factor; end
+            ESTIMATE: begin lhs = aeg; rhs = {1'b0, factor}; end
             LOW: begin lhs = candidate; rhs = {10'd0,denominator[15:0]}; end
-            HIGH: begin lhs = upper; rhs = {10'd0,denominator[31:16]}; end
+            HIGH: begin lhs = quotient; rhs = {10'd0,denominator[31:16]}; end
             default: ;
         endcase
     end
@@ -31,6 +31,8 @@ module fes_aica_attack_divide (
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
         (load_denominator || load_factor) |-> !busy && !start);
+    assert property (@(posedge clk) disable iff (reset)
+        busy |-> $stable(aeg));
 `endif
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -41,14 +43,13 @@ module fes_aica_attack_divide (
             // The caller has these two words ready while still loading
             // voice configuration, before the next start can be asserted.
             if (load_denominator) denominator <= table_word;
-            if (load_factor) factor <= table_word[25:0];
+            if (load_factor) factor <= table_word[24:0];
             case (state)
                 IDLE: if (start) begin
                     case (rate)
                         0,1: begin quotient <= 0; done <= 1; end
                         62,63: begin quotient <= aeg; done <= 1; end
                         default: begin
-                            value <= aeg;
                             state <= ESTIMATE;
                             done <= 0;
                         end
@@ -59,7 +60,7 @@ module fes_aica_attack_divide (
                     state <= LOW;
                 end
                 LOW: begin
-                    upper <= candidate;
+                    quotient <= candidate;
                     product <= multiplied;
                     state <= HIGH;
                 end
@@ -69,7 +70,7 @@ module fes_aica_attack_divide (
                     state <= CORRECT;
                 end
                 CORRECT: begin
-                    quotient <= correction <= {1'b0,value,16'b0} ? upper : upper - 26'd1;
+                    quotient <= correction <= {1'b0,aeg,16'b0} ? quotient : quotient - 26'd1;
                     done <= 1;
                     state <= IDLE;
                 end

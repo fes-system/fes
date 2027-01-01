@@ -52,6 +52,8 @@ type Set struct {
 	SoundPrg       ROM         // raw .21 (up to 512 KiB, zero-padded)
 	SoundSamples   [2]ROM      // raw .22 + .24 (2 x 4 MiB)
 	SoundSamplesHi [2]ROM      // optional raw .23 + .25 (2 x 4 MiB for 16 MiB sound boards)
+	Dsb2Prg        ROM         // optional raw DSB2 68000 program ROM (up to 128 KiB, zero-padded)
+	Dsb2Mpeg       []ROM       // optional raw DSB2 MPEG Layer II ROM chips (16 MiB or 32 MiB total)
 	Patches        []CromPatch // optional 32-bit fixed CROM patches
 }
 
@@ -63,7 +65,7 @@ type BuiltStream struct {
 }
 
 func (s *Set) allROMs() []ROM {
-	out := make([]ROM, 0, 4+len(s.BankedCrom)*4+len(s.BankedCromAt)*4+16+1+4)
+	out := make([]ROM, 0, 4+len(s.BankedCrom)*4+len(s.BankedCromAt)*4+16+1+4+1+len(s.Dsb2Mpeg))
 	out = append(out, s.FixedCrom[:]...)
 	for _, b := range s.BankedCrom {
 		out = append(out, b[:]...)
@@ -77,6 +79,10 @@ func (s *Set) allROMs() []ROM {
 	if s.SoundSamplesHi[0].Size > 0 || s.SoundSamplesHi[1].Size > 0 {
 		out = append(out, s.SoundSamplesHi[:]...)
 	}
+	if s.Dsb2Prg.Size > 0 {
+		out = append(out, s.Dsb2Prg)
+	}
+	out = append(out, s.Dsb2Mpeg...)
 	return out
 }
 
@@ -438,6 +444,45 @@ var (
 	magtruckSoundPrg       = ROM{"epr-21438.21", 512 << 10, 0x6815af9e}
 	magtruckSoundSamples   = [2]ROM{{"mpr-21427.22", 4 << 20, 0x884566f6}, {"mpr-21428.24", 4 << 20, 0x162d1e43}}
 	magtruckSoundSamplesHi = [2]ROM{{"mpr-21431.23", 4 << 20, 0x0ef8f7bb}, {"mpr-21432.25", 4 << 20, 0x59c0f6df}}
+	srally2VROM            = [16]ROM{
+		{"mpr-20616.26", 4 << 20, 0xe11dcf8b}, {"mpr-20617.27", 4 << 20, 0x96acef3f},
+		{"mpr-20618.28", 4 << 20, 0x6c281281}, {"mpr-20619.29", 4 << 20, 0x0fa65819},
+		{"mpr-20620.30", 4 << 20, 0xee79585f}, {"mpr-20621.31", 4 << 20, 0x3a99148f},
+		{"mpr-20622.32", 4 << 20, 0x0618f056}, {"mpr-20623.33", 4 << 20, 0xccf31b85},
+		{"mpr-20624.34", 4 << 20, 0x90f30936}, {"mpr-20625.35", 4 << 20, 0x04f804fa},
+		{"mpr-20626.36", 4 << 20, 0x2d6c97d6}, {"mpr-20627.37", 4 << 20, 0xa14ee871},
+		{"mpr-20628.38", 4 << 20, 0xbba829a3}, {"mpr-20629.39", 4 << 20, 0xead2eb31},
+		{"mpr-20630.40", 4 << 20, 0xcc5881b8}, {"mpr-20631.41", 4 << 20, 0x5cb69ffd},
+	}
+	srally2Banks = [][4]ROM{
+		{{"mpr-20605.4", 4 << 20, 0x00513401}, {"mpr-20604.3", 4 << 20, 0x99c5f396}, {"mpr-20603.2", 4 << 20, 0xad0d8eb8}, {"mpr-20602.1", 4 << 20, 0x60cfa72a}},
+		{{"mpr-20609.8", 4 << 20, 0xc03cc0e5}, {"mpr-20608.7", 4 << 20, 0x0c9b0571}, {"mpr-20607.6", 4 << 20, 0x6da85aa3}, {"mpr-20606.5", 4 << 20, 0x072498fd}},
+		{{"mpr-20613.12", 4 << 20, 0x2938c0d9}, {"mpr-20612.11", 4 << 20, 0x721a44b6}, {"mpr-20611.10", 4 << 20, 0x5d9f8ba2}, {"mpr-20610.9", 4 << 20, 0xb6e0ff4e}},
+	}
+	srally2SoundPrg     = ROM{"epr-20636.21", 512 << 10, 0x7139ebf8}
+	srally2SoundSamples = [2]ROM{{"mpr-20614.22", 4 << 20, 0xa3930e4a}, {"mpr-20615.24", 4 << 20, 0x62e8a94a}}
+	srally2Dsb2Prg      = ROM{"epr-20641.2", 128 << 10, 0xc9b82035}
+	srally2Dsb2Mpeg     = []ROM{
+		{"mpr-20637.57", 4 << 20, 0xd66e8a02}, {"mpr-20638.58", 4 << 20, 0xd1513382},
+		{"mpr-20639.59", 4 << 20, 0xf6603b7b}, {"mpr-20640.60", 4 << 20, 0x9eea07b7},
+	}
+	srally2dxVROM = [16]ROM{
+		{"mpr-20486.26", 4 << 20, 0xdab1f70f}, {"mpr-20487.27", 4 << 20, 0xffb38774},
+		{"mpr-20488.28", 4 << 20, 0x0c25a1fb}, {"mpr-20489.29", 4 << 20, 0x6e8a911a},
+		{"mpr-20490.30", 4 << 20, 0x93da0363}, {"mpr-20491.31", 4 << 20, 0xc4808e7a},
+		{"mpr-20492.32", 4 << 20, 0xd1b27b2b}, {"mpr-20493.33", 4 << 20, 0xe43cc6af},
+		{"mpr-20494.34", 4 << 20, 0xb997b531}, {"mpr-20495.35", 4 << 20, 0x72480f09},
+		{"mpr-20496.36", 4 << 20, 0x96f6d3a8}, {"mpr-20497.37", 4 << 20, 0x7dc700a3},
+		{"mpr-20498.38", 4 << 20, 0x4e844081}, {"mpr-20499.39", 4 << 20, 0x09d9c7d1},
+		{"mpr-20500.40", 4 << 20, 0x3766fd87}, {"mpr-20501.41", 4 << 20, 0x741da4ac},
+	}
+	srally2dxBanks = [][4]ROM{
+		{{"mpr-20475.4", 4 << 20, 0xd0f059ee}, {"mpr-20474.3", 4 << 20, 0x66cb4c8e}, {"mpr-20473.2", 4 << 20, 0xdd8e3131}, {"mpr-20472.1", 4 << 20, 0xdb8d6a00}},
+		{{"mpr-20479.8", 4 << 20, 0x82ec5488}, {"mpr-20478.7", 4 << 20, 0x5dfd59f7}, {"mpr-20477.6", 4 << 20, 0x0b5ac3ad}, {"mpr-20476.5", 4 << 20, 0xcc97d758}},
+		{{"mpr-20483.12", 4 << 20, 0x7d487f3a}, {"mpr-20482.11", 4 << 20, 0xd21668d1}, {"mpr-20481.10", 4 << 20, 0x42acc4f9}, {"mpr-20480.9", 4 << 20, 0x1e486a2e}},
+	}
+	srally2dxSoundPrg     = ROM{"epr-20506.21", 512 << 10, 0x855af67b}
+	srally2dxSoundSamples = [2]ROM{{"mpr-20484.22", 4 << 20, 0x8ac3fbc4}, {"mpr-20485.24", 4 << 20, 0xcfd8c19b}}
 
 	setsByName = map[string]*Set{
 		"vf3": {
@@ -938,6 +983,50 @@ var (
 			SoundSamples:   magtruckSoundSamples,
 			SoundSamplesHi: magtruckSoundSamplesHi,
 		},
+		"srally2": {
+			Name: "srally2", Title: "Sega Rally 2 (Export)",
+			Stepping: Stepping20, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"epr-20635.20", 2 << 20, 0x7937473f}, {"epr-20634.19", 2 << 20, 0x45a09245}, {"epr-20633.18", 2 << 20, 0xf5a24f24}, {"epr-20632.17", 2 << 20, 0x6829a801}},
+			BankedCrom:   srally2Banks,
+			VROM:         srally2VROM,
+			SoundPrg:     srally2SoundPrg,
+			SoundSamples: srally2SoundSamples,
+			Dsb2Prg:      srally2Dsb2Prg,
+			Dsb2Mpeg:     srally2Dsb2Mpeg,
+		},
+		"srally2dx": {
+			Name: "srally2dx", Title: "Sega Rally 2 (Export, Deluxe)", Parent: "srally2",
+			Stepping: Stepping20, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"epr-20505.20", 2 << 20, 0xc24a5097}, {"epr-20504.19", 2 << 20, 0x30bbc46d}, {"epr-20503.18", 2 << 20, 0x6e238b3d}, {"epr-20502.17", 2 << 20, 0xaf16846d}},
+			BankedCrom:   srally2dxBanks,
+			VROM:         srally2dxVROM,
+			SoundPrg:     srally2dxSoundPrg,
+			SoundSamples: srally2dxSoundSamples,
+			Dsb2Prg:      srally2Dsb2Prg,
+			Dsb2Mpeg:     srally2Dsb2Mpeg,
+		},
+		"srally2p": {
+			Name: "srally2p", Title: "Sega Rally 2 (Prototype)", Parent: "srally2",
+			Stepping: Stepping20, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"ic20.20", 2 << 20, 0x5cc4fea1}, {"ic19.19", 2 << 20, 0xef8c5fd0}, {"ic18.18", 2 << 20, 0xde4f06e9}, {"ic17.17", 2 << 20, 0x328796e5}},
+			BankedCrom:   srally2Banks,
+			VROM:         srally2VROM,
+			SoundPrg:     ROM{"ic21.21", 512 << 10, 0x82a4eb2e},
+			SoundSamples: srally2SoundSamples,
+			Dsb2Prg:      ROM{"ic2.2", 128 << 10, 0x61c3f8bc},
+			Dsb2Mpeg:     srally2Dsb2Mpeg,
+		},
+		"srally2pa": {
+			Name: "srally2pa", Title: "Sega Rally 2 (Prototype Version A)", Parent: "srally2",
+			Stepping: Stepping20, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:    [4]ROM{{"prog0.20", 2 << 20, 0xa904227d}, {"prog1.19", 2 << 20, 0xb486bb74}, {"prog2.18", 2 << 20, 0xac1053f8}, {"prog3.17", 2 << 20, 0xe71d3f2d}},
+			BankedCrom:   srally2Banks,
+			VROM:         srally2VROM,
+			SoundPrg:     ROM{"ic21.21", 512 << 10, 0x82a4eb2e},
+			SoundSamples: srally2SoundSamples,
+			Dsb2Prg:      ROM{"ic2.2", 128 << 10, 0x61c3f8bc},
+			Dsb2Mpeg:     srally2Dsb2Mpeg,
+		},
 	}
 )
 
@@ -1213,6 +1302,46 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		Region{BankBOffset: BankBBankedCromOffset, ByteLen: uint32(len(banked)), MirrorOffset: bankedMirror},
 	)
 	sections = append(sections, sndPrg, sndSamples, banked)
+
+	// Optional DSB2 68000 program ROM (raw low-byte-first, zero-padded to 128 KiB)
+	// and raw MPEG Layer II stream ROM (16 MiB or 32 MiB).
+	if s.Dsb2Prg.Size > 0 || len(s.Dsb2Mpeg) > 0 {
+		if s.Dsb2Prg.Size <= 0 || s.Dsb2Prg.Size > int64(BankBDsb2PrgSize) {
+			return nil, fmt.Errorf("model3 set %s has invalid DSB2 program size %d", s.Name, s.Dsb2Prg.Size)
+		}
+		if len(s.Dsb2Mpeg) == 0 {
+			return nil, fmt.Errorf("model3 set %s has DSB2 program without MPEG music ROMs", s.Name)
+		}
+		rawDsb2Prg, err := readROM(s.Dsb2Prg)
+		if err != nil {
+			return nil, err
+		}
+		dsb2Prg := make([]byte, BankBDsb2PrgSize)
+		copy(dsb2Prg, rawDsb2Prg)
+		var mpegTotal int64
+		for _, r := range s.Dsb2Mpeg {
+			if r.Size <= 0 {
+				return nil, fmt.Errorf("model3 set %s has invalid DSB2 MPEG ROM size %d for %s", s.Name, r.Size, r.Name)
+			}
+			mpegTotal += r.Size
+		}
+		if mpegTotal != int64(BankBDsb2MpegBankSize) && mpegTotal != int64(BankBDsb2MpegMaxSize) {
+			return nil, fmt.Errorf("model3 set %s has invalid DSB2 MPEG total size %d (want 16 MiB or 32 MiB)", s.Name, mpegTotal)
+		}
+		dsb2Mpeg := make([]byte, 0, mpegTotal)
+		for _, r := range s.Dsb2Mpeg {
+			part, err := readROM(r)
+			if err != nil {
+				return nil, err
+			}
+			dsb2Mpeg = append(dsb2Mpeg, part...)
+		}
+		regions = append(regions,
+			Region{BankBOffset: BankBDsb2PrgOffset, ByteLen: BankBDsb2PrgSize},
+			Region{BankBOffset: BankBDsb2MpegOffset, ByteLen: uint32(len(dsb2Mpeg))},
+		)
+		sections = append(sections, dsb2Prg, dsb2Mpeg)
+	}
 	hdr := Header{
 		Version:       Version,
 		InputMode:     s.InputMode,

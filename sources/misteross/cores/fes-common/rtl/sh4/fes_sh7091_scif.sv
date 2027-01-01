@@ -158,7 +158,16 @@ module fes_sh7091_scif (
     assign txd = control[5] ? serial_pin : port_control[0];
     assign rts_n = fifo_control[3] ? rx_count >= 15 : port_control[5] && port_control[4];
 
-    assign baud_limit = (({6'b0, baud, 1'b0} + 15'd2) << {mode[1:0], 1'b0}) - 15'd1;
+    // 2^(1+2*CKS) times (baud+1), less one. Fill the low bits
+    // directly, including the maximum divider at baud 255.
+    always_comb begin
+        case (mode[1:0])
+            2'd0: baud_limit = {6'b0, baud, 1'b1};
+            2'd1: baud_limit = {4'b0, baud, 3'b111};
+            2'd2: baud_limit = {2'b0, baud, 5'b11111};
+            default: baud_limit = {baud, 7'b1111111};
+        endcase
+    end
     assign sample_tick = !stopped && (control[1] ? external_tick : peripheral_tick && baud_counter == baud_limit);
     assign frame_samples = (mode[6] ? 8'd144 : 8'd160) + (mode[5] ? 8'd16 : 8'd0);
     assign break_received = low_samples >= {frame_samples, 1'b0} - 9'd8 && !rx_pin;

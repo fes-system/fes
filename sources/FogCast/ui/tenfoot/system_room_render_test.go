@@ -35,7 +35,7 @@ func TestSystemRoomRetroRender(t *testing.T) {
 			app.mu.Lock()
 			// The first-use firmware card is its own test (firmware_card_test).
 			app.firmwareCardSeen = map[string]bool{"c64": true, "fes.c64": true}
-			app.openRoomWithSelectionLocked(systemRoomID, game.ID, game.CoreID)
+			app.openRoomWithSelectionLocked(systemRoomID, game.ID, roomModel{coreID: game.CoreID})
 			app.mu.Unlock()
 			s := waitFor(t, app, "system room", func(s Snapshot) bool {
 				if s.Room.Err != "" {

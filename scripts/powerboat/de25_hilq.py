@@ -7,13 +7,15 @@ from pathlib import Path
 import re
 
 
-_NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|_test\.(?:go|py|c|cc|cpp|sv|v)$|/test_)", re.I)
+_NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|_test\.(?:go|py|c|cc|cpp|sv|v)$|/test_|^sources/libmister-runtime/tests/)", re.I)
 # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so its
 # core tree routes to D25 directly; dual-board cores keep A/B routing.
+# The Linux runtime (libmister-runtime) is a DE25 kit path even when the file
+# name has no "de25". Bare-metal FesOS stays in _FESOS_DEPLOYED.
 _D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
     r"^sources/misteross/cores/fes-pcp5/|^sources/misteross/cores/[^/]+/fes/|"
-    r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
+    r"^sources/mister-packages/.*de25|^sources/libmister-runtime/|"
     r"^sources/FogCast/.*de25)", re.I
 )
 _FESOS_DEPLOYED = re.compile(r"^platform/embedded/", re.I)

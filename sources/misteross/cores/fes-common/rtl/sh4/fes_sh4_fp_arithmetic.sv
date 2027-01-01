@@ -326,25 +326,10 @@ module fes_sh4_fp_arithmetic (
         endcase
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
-    // The existing NORMALIZE_SHIFT edge captures the composed product.
-    logic [15:0] norm_factor;
-    // NORMALIZE_SHIFT reads the factor and count from the same
-    // NORMALIZE edge. Keep the one-hot decode off the DSP input.
-    always_ff @(posedge clk)
-        norm_factor <= 16'b1 << left_count;
-`ifdef VERILATOR
-    always @(posedge clk) if (!reset && state == NORMALIZE_SHIFT)
-        assert (norm_factor == (16'b1 << normalize_shift));
-`endif
-    // Each product owns a disjoint output slice. Include the 15
-    // lower input bits that can shift into it, avoiding an OR of
-    // adjacent DSP results on the feedback path to norm_sig.
-    (* multstyle = "dsp" *) wire [26:0] norm_low = norm_sig[26:0] * norm_factor;
-    (* multstyle = "dsp" *) wire [26:0] norm_mid = norm_sig[38:12] * norm_factor;
-    (* multstyle = "dsp" *) wire [26:0] norm_upper = norm_sig[50:24] * norm_factor;
-    (* multstyle = "dsp" *) wire [19:0] norm_high = norm_sig[55:36] * norm_factor;
-    wire [55:0] norm_scaled = {norm_high[19:15], norm_upper[26:15], norm_mid[26:15], norm_low};
-    wire unused_norm = &{1'b0, norm_high[14:0], norm_upper[14:0], norm_mid[14:0]};
+    // The exponent and rounding logic already use this registered count.
+    // Shift locally so each normalization step avoids feeding a DSP result
+    // back through another DSP input register.
+    wire [55:0] norm_scaled = norm_sig << normalize_shift;
 
     function automatic round_hint_t rounding_hint(
         input logic wide_guard, wide_sticky, wide_low,

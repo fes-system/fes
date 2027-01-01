@@ -1859,7 +1859,7 @@ int main(int argc, char** argv) {
                 encoding='utf-8',
             )
             subprocess.run(
-                [verilator, '--cc', '--exe', '--build', '--quiet', '-Wall',
+                [verilator, *lint_config(), '--cc', '--exe', '--build', '--quiet', '-Wall',
                  '-Wno-UNUSED', '-Wno-SYNCASYNCNET', '-Wno-DECLFILENAME',
                  '--prefix', 'Vfes_hdmi_pr_audio_mux',
                  '--Mdir', str(tdir / 'obj'),

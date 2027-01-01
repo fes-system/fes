@@ -18,7 +18,8 @@ import (
 
 type fakeFPGA struct {
 	verifyErr error
-	leaseErr  error
+	leaseErr         error
+	sawLeaseDeadline bool
 	stageErr  error
 	applyErr  error
 	removeErr error
@@ -38,7 +39,8 @@ func newFakeFPGA() *fakeFPGA {
 }
 
 func (f *fakeFPGA) VerifyBoardModel() error         { return f.verifyErr }
-func (f *fakeFPGA) AcquireLease(context.Context) error {
+func (f *fakeFPGA) AcquireLease(ctx context.Context) error {
+	_, f.sawLeaseDeadline = ctx.Deadline()
 	if f.leaseErr != nil {
 		return f.leaseErr
 	}
@@ -85,6 +87,9 @@ type fakeShell struct {
 	quiesced    bool
 	cartridge   mistershell.Cartridge
 	extension   string
+	arcadeCalls int
+	neogeoCalls int
+	n64Calls    int
 	options     []protocol.CoreOption
 }
 
@@ -124,6 +129,20 @@ func (s *fakeShell) LoadCartridge(_ context.Context, cartridge mistershell.Cartr
 	s.cartridge = cartridge
 	s.extension = extension
 	return nil
+}
+func (s *fakeShell) LoadArcade(context.Context, []byte, []byte) error {
+	s.arcadeCalls++
+	return nil
+}
+func (s *fakeShell) LoadNeoGeo(context.Context, []byte) error {
+	s.neogeoCalls++
+	return nil
+}
+func (s *fakeShell) LoadN64(_ context.Context, cartridge mistershell.Cartridge, extension string, _ mistershell.OptionResolver) (mistershell.N64Game, error) {
+	s.cartridge = cartridge
+	s.extension = extension
+	s.n64Calls++
+	return mistershell.N64Game{}, nil
 }
 func (s *fakeShell) CoreOptions(context.Context) ([]protocol.CoreOption, error) {
 	return append([]protocol.CoreOption(nil), s.options...), nil
@@ -362,5 +381,26 @@ func TestEnginePartialOverlayFailureLatchesRebootRequired(t *testing.T) {
 	}
 	if !fpga.leased {
 		t.Fatal("expected FPGA lease to stay held when overlay rollback fails")
+	}
+}
+
+func TestAcquireLeaseHasDeadline(t *testing.T) {
+	fpga := newFakeFPGA()
+	fpga.leaseErr = context.DeadlineExceeded
+	eng, err := New(Config{
+		FPGA:           fpga,
+		SkipBoardCheck: true,
+		ReadFile:       func(string) ([]byte, error) { return []byte("rbf"), nil },
+		BuildOverlay:   func() ([]byte, error) { return []byte("dtbo"), nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	resp := eng.LoadDevelopmentRBF(context.Background(), "/tmp/test.rbf")
+	if !fpga.sawLeaseDeadline {
+		t.Fatal("expected AcquireLease to receive a context with a deadline")
+	}
+	if resp.OK || resp.Error == nil || resp.Error.Code != "busy" {
+		t.Fatalf("expected busy error on lease deadline, got %+v", resp)
 	}
 }

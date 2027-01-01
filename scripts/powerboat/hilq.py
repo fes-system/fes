@@ -194,12 +194,13 @@ def baseline_id(baseline):
 PC386 = re.compile(r"pc386|i386", re.I)
 PC386_PRODUCER = "cores/fes-pc386/tools/build_pc386_product.py"
 DOCS_ONLY = re.compile(r"(^docs/|\.md$)")
-EXEMPT_PATH = re.compile(r"(^docs/|\.md$|^tools?/|^scripts/|^\.github/|nextpnr|yosys|mistral)")
+MISTEROSS_TOOLING = re.compile(r"(^|/)misteross/scripts/")
+EXEMPT_PATH = re.compile(r"(?:^docs/|\.md$|^tools?/|^scripts/|^\.github/|nextpnr|yosys|mistral)|" + MISTEROSS_TOOLING.pattern)
 CORE_PATH = re.compile(r"((^|/)misteross(?:/|$)|(^|/)(cores?|rtl|fpga)/|\.(?:qsf|svh?|vhdl?|vh?)$)")
 ABI_TITLE = re.compile(r"(?:\b(?:bump|add|extend|introduce|new|support)\b.*\b(?:ABI|capabilit(?:y|ies))\b|\b(?:ABI|capabilit(?:y|ies))\b.*\b(?:bump|add|extend|introduce|new)\b)", re.I)
 def pc386_pr(title, files):
     """pc386/i386 by title or by any non-docs/non-test path. Docs/test-only PRs are not pc386 work."""
-    kit_facing = [f for f in files if not DOCS_ONLY.search(f) and not IGNORED.search(f)]
+    kit_facing = [f for f in files if not DOCS_ONLY.search(f) and not IGNORED.search(f) and not MISTEROSS_TOOLING.search(f)]
     if not kit_facing: return False
     return bool(PC386.search(title or "")) or any(PC386.search(f) for f in kit_facing)
 def classify(pr):

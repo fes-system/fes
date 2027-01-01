@@ -9,7 +9,7 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
     logic busy, pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
     logic [28:0] pvr_address;
     logic [31:0] pvr_data;
-    logic complete;
+    logic complete, may_stage;
     fes_dreamcast_c2dma dut (.*);
 
     task automatic access(input logic [28:0] address, input logic write, input logic [31:0] value,
@@ -38,12 +38,13 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
         assert (busy && !ddt_valid);
     endtask
 
-    task automatic send_unit(input logic [28:0] base);
+    task automatic send_unit(input logic [28:0] base, input logic staging = 0);
         for (int i = 0; i < 8; i++) begin
             device_valid = 1;
             device_last = i == 7;
             device_wdata = 32'(i);
             #1;
+            assert (may_stage == staging);
             assert (pvr_valid && !device_ready && pvr_address == base + (29'(i) << 2) &&
                     pvr_data == 32'(i) && pvr_last == (i == 7) && pvr_lmmode);
             pvr_ready = 1;
@@ -80,6 +81,15 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
         assert (!busy && !ddt_valid && complete);
         access('h5f6804, 0, 0);
         access('h5f6800, 0, 'h1340_0140);
+        // Only a non-terminal unit with no pending stop may stage.
+        access('h5f6804, 1, 64);
+        access('h5f6808, 1, 1);
+        unit_request();
+        send_unit('h1340_0140, 1);
+        assert (!may_stage && ddt_valid && !complete);
+        unit_request();
+        send_unit('h1340_0160);
+        assert (!busy && !may_stage && complete);
         finished = 1;
     end
 endmodule

@@ -39,7 +39,7 @@ module fes_dreamcast_frameburst_tb;
     bit awready, wready, bvalid, rvalid;
     logic loader_started, loader_ready, idle;
     bit sys_valid, loader_write;
-    logic sys_ready, sys_rvalid;
+    logic sys_ready, sys_rvalid, unused_line_done;
     logic [23:0] sys_address;
     logic [3:0] sys_mask;
     logic [24:2] loader_word;
@@ -56,7 +56,11 @@ module fes_dreamcast_frameburst_tb;
     wire [22:4] region_fill_line = address[24] ? address[22:4] : {address[2],address[22:5]};
     logic region_hit, checked;
     logic [31:0] region_word;
+    wire walk_hit, walk_known;
+    always @(posedge clk)
+        assert ({walk_hit, walk_known} == {region_hit, checked});
     fes_holly_region_line region_line(
+        .walk_line(region_probe[22:4]), .walk_hit, .walk_known,
         .clk, .reset(reset || !memory_ready), .fill(ready && valid && !writing && !fault),
         .advance(1'b0), .fill_line(region_fill_line), .fill_data(read_line),
         .snoop(region_snoop), .snoop_line(region_snoop_line),
@@ -69,25 +73,37 @@ module fes_dreamcast_frameburst_tb;
     wire row_inflight, row_retire;
     wire unused_region_offer, unused_texture_offer, unused_pair;
     wire [22:4] unused_region_tag;
-    wire [31:0] unused_first;
+    wire [31:0] unused_first, unused_partner;
+    wire unused_full;
+    wire [63:0] unused_payload;
+    wire [255:0] unused_wram_prefix;
+    wire [127:0] unused_wram_pixels;
+    wire [1:0] unused_wram_source;
+    wire [1:0] unused_pack_next, unused_pack_prefetch;
     fes_dreamcast_vram_axi dut (
+        .wram_prefix(unused_wram_prefix), .wram_pixels(unused_wram_pixels),
+        .wram_source(unused_wram_source),
+        .wram_line(unused_wram_prefix), .wram_overlay(9'd0), .wram_row_ready(wready),
         .row_inflight, .row_retire, .region_offer(unused_region_offer),
         .texture_offer(unused_texture_offer), .region_line_tag(unused_region_tag),
         .sys_bundle(1'b0), .sys_victim('0), .sys_preview('0),
-        .sys_narrow(1'b1), .sys_first(unused_first), .sys_pair(unused_pair),
+        .sys_full(unused_full), .sys_payload(unused_payload),
+        .sys_narrow(1'b1), .sys_first(unused_first), .sys_partner(unused_partner), .sys_pair(unused_pair),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .mvc_bus(unused_mvc_bus),
         .sys_read_line, .sys_r_last,
+        .sys_held(1'b1), .sys_held_addr(sys_address),
+        .sys_read_aligned(sys_mask == 0 && sys_address[1:0] == 0 && (!sys_read_line || sys_address[4:2] == 0)),
         .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid(valid && !row_inflight), .write(writing),
-        .pvr_mem_pack_data({384'd0,PACK_WORD}), .pvr_mem_pack_mask({12'd0,pack_mask}),
+        .pvr_mem_pack_next(unused_pack_next), .pvr_mem_pack_prefetch(unused_pack_prefetch), .pvr_mem_pack_data(PACK_WORD), .pvr_mem_pack_mask({12'd0,pack_mask}),
         .framebuffer_write(fb), .framebuffer_read, .framebuffer_read_beat, .framebuffer_row_beat,
         .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
         .sys_valid, .sys_ram(!flash_select), .sys_flash(flash_select), .sys_address,
-        .sys_mask, .sys_wdata, .sys_ready,
+        .sys_mask, .sys_wdata, .sys_ready, .sys_line_done(unused_line_done),
         .sys_rvalid, .sys_rdata(sys_data),
         .wave_valid, .wave_write, .wave_word, .wave_mask, .wave_wdata, .wave_ready, .wave_rdata,
         .loader_valid, .loader_write, .loader_word, .loader_mask(4'b0001),
@@ -526,7 +542,7 @@ module fes_dreamcast_frameburst_tb;
         fork
             begin
                 row(0,0,31);
-                mask = 3; // clip the outside bytes only, across both bursts
+                mask = 3; // clip the outside bytes only, across both physical quarters
                 row(1,29,38);
                 mask = 0;
                 // Request the loader while the single-pixel row is already in flight.
@@ -551,8 +567,7 @@ module fes_dreamcast_frameburst_tb;
             end
             begin
                 burst(0,0,31,1);
-                burst(1,29,31,0);
-                burst(1,32,38,1);
+                burst(1,29,38,0);
                 burst(0,2,2,0);
             end
         join
@@ -616,8 +631,7 @@ module fes_dreamcast_frameburst_tb;
         fork
             row(1,29,38);
             begin
-                burst(1,29,31,0);
-                burst(1,32,38,1);
+                burst(1,29,38,0);
             end
         join
         assert (!dut.cache_ready);
@@ -677,8 +691,7 @@ module fes_dreamcast_frameburst_tb;
         fork
             row(1,29,38);
             begin
-                burst(1,29,31,0);
-                burst(1,32,38,1);
+                burst(1,29,38,0);
             end
         join
         read_beat[31:0] = 32'h01020304;
@@ -703,8 +716,7 @@ module fes_dreamcast_frameburst_tb;
         fork
             row(1, 29, 38);
             begin
-                burst(1, 29, 31, 0);
-                burst(1, 32, 38, 1);
+                burst(1,29,38,0);
             end
         join
         probe_region(21'h000010, 0, 0);
@@ -789,6 +801,16 @@ module fes_dreamcast_frameburst_tb;
             burst(0,8,15,0);
         join
         assert (!fault && prefetch_count == 15);
+        // At the last group of a 4 KiB page the clipped row must split.
+        mask = 0;
+        fork
+            row(1,1021,1030);
+            begin
+                burst(1,1021,1023,0);
+                burst(1,1024,1030,1);
+            end
+        join
+        assert(!fault && prefetch_count == 17);
         isp_pack(0, 4'b0110);
         isp_pack(1, 4'b1111);
         $display("PASS ISP partial and full beats, both banks, and retirement after B");
@@ -796,7 +818,8 @@ module fes_dreamcast_frameburst_tb;
         $finish;
     end
     // Account only for the extra deterministic region clear above.
-    localparam int REGION_ROWS = 1 << $bits(region_line.clear_index);
+    localparam int REGION_ROWS = 1 << 14;
+    initial assert (REGION_ROWS == 1 << $bits(region_line.clear_index));
     localparam int EXTRA_CLEAR = REGION_ROWS > 2048 ? REGION_ROWS - 2048 : 0;
     initial #(100000 + 10 * EXTRA_CLEAR) $fatal(1,"framebuffer burst timeout");
 endmodule

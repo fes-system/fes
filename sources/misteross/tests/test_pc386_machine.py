@@ -620,7 +620,8 @@ class A20TestTest(unittest.TestCase):
                                          'protected_steps': 0}, 'stops': [], 'gaps': []}}
         args = mock.Mock(cpu='rtl', download=False, jobs=1, limit_seconds=10)
         with mock.patch.object(sim.firmware, 'images', return_value={}), \
-                mock.patch.object(sim, 'machine_testbench'), mock.patch.object(sim, 'fixture_with'), \
+                mock.patch.object(sim, 'machine_testbench'), \
+                mock.patch.object(sim, 'fixture_with', return_value=Path('a20.img')), \
                 mock.patch.object(sim.freedos, 'image'), mock.patch.object(sim, 'run_machine', run_machine), \
                 mock.patch('builtins.print'):
             return sim.run_a20(args, [])['failures']

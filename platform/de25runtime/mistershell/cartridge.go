@@ -30,16 +30,22 @@ func (c Cartridge) Game() []byte { return c.game }
 // Boot ROM overhead is bounded separately (MaxMisterBootOverheadBytes) so a
 // 32 MiB game (e.g. GBA) still launches alongside its BIOS (#724).
 func ParseCartridge(data []byte) (Cartridge, error) {
-	if len(data) == 0 {
+	return ParseCartridgeLimit(data, protocol.MaxMediaStreamBytes)
+}
+
+// ParseCartridgeLimit behaves like ParseCartridge with an explicit game-payload
+// ceiling (for example 64 MiB for N64 ROMs).
+func ParseCartridgeLimit(data []byte, maxGameBytes int64) (Cartridge, error) {
+	if len(data) == 0 || maxGameBytes <= 0 {
 		return Cartridge{}, fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
 	}
 	if !bytes.HasPrefix(data, []byte("FESBOOT1")) {
-		if int64(len(data)) > protocol.MaxMediaStreamBytes {
+		if int64(len(data)) > maxGameBytes {
 			return Cartridge{}, fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
 		}
 		return Cartridge{game: data}, nil
 	}
-	if int64(len(data)) > protocol.MaxMediaStreamBytes+protocol.MaxMisterBootOverheadBytes {
+	if int64(len(data)) > maxGameBytes+protocol.MaxMisterBootOverheadBytes {
 		return Cartridge{}, fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
 	}
 	invalid := fmt.Errorf("%w: invalid MiSTer boot ROM envelope", computer.ErrArgument)
@@ -67,7 +73,7 @@ func ParseCartridge(data []byte) (Cartridge, error) {
 		c.boot = append(c.boot, bootROM{index: uint8(index), data: file[:size]})
 		file = file[size:]
 	}
-	if int64(len(file)) > protocol.MaxMediaStreamBytes {
+	if int64(len(file)) > maxGameBytes {
 		return Cartridge{}, fmt.Errorf("%w: invalid MiSTer game length %d", computer.ErrArgument, len(file))
 	}
 	c.game = file

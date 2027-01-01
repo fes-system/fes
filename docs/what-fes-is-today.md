@@ -144,7 +144,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*, encrypted *Fighting Vipers 2*, *Harley-Davidson and L.A. Riders*, encrypted *Cyber Troopers Virtual-On Oratorio Tangram*, *Ski Champ*), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*, encrypted *The Ocean Hunter*, encrypted *L.A. Machineguns*, encrypted *Emergency Call Ambulance*, encrypted *Magical Truck Adventure*) with live audio, 64 MiB VROM, and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*, encrypted *Fighting Vipers 2*, *Harley-Davidson and L.A. Riders*, encrypted *Cyber Troopers Virtual-On Oratorio Tangram*, *Ski Champ*, and *Sega Rally 2* with optional DSB2 MPEG audio), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*, encrypted *The Ocean Hunter*, encrypted *L.A. Machineguns*, encrypted *Emergency Call Ambulance*, encrypted *Magical Truck Adventure*) with live audio, 64 MiB VROM, and persistence. It is pinned in the official catalog as `v2` / `supported` (DE25-only, via [fes-distribution#103](https://github.com/fes-system/fes-distribution/pull/103)); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
@@ -174,10 +174,11 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-DE25 Linux supports separate JTFRAME packages for CPS-1, CPS-1.5,
-CPS-2 and Sega System 16B. FogCast also recognises System 16A and 18
-games. The distribution pins and nightly qualification determine when
-the new packages appear in the catalog.
+DE25 Linux has six experimental JTFRAME packages in the v2 nightly
+catalog. Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
+**Sega System 16B** for Golden Axe or **Sega System 18** for Shadow
+Dancer (World). The Capcom packages cover CPS-1, CPS-1.5 and CPS-2.
+See the [gameplay checks and package IDs](https://github.com/fes-system/fes-distribution/pull/105#issuecomment-8269148158).
 
 Use your own arcade ROM sets. FogCast can launch the built-in sets by
 zip alone. For other sets supply the matching JTCPS1, JTCPS15, JTCPS2,
@@ -210,7 +211,9 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16` | Sega System 16A | v2 |
 | `mister.jts16b` | Sega System 16B | v2 |
+| `mister.jts18` | Sega System 18 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 

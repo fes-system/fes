@@ -226,10 +226,13 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 			const std::uint64_t end = static_cast<std::uint64_t>(base) + r.byte_len;
 			const std::uint64_t hi_base = FesDe25Model3LoaderBankBVromHiOffset;
 			const std::uint64_t hi_end = hi_base + FesDe25Model3LoaderBankBVromHiBytes;
+			const std::uint64_t dsb2_base = FesDe25Model3LoaderBankBDsb2MpegOffset;
+			const std::uint64_t dsb2_end = dsb2_base + FesDe25Model3LoaderBankBDsb2MpegBytes;
 			const bool in_low = end <= FesDe25Model3LoaderBankBBytes;
 			const bool in_hi = base >= hi_base && end <= hi_end;
-			if (!in_low && !in_hi)
-				return {ErrorCode::invalid_request, "model3 region exceeds Bank B or upper VROM window", "admission"};
+			const bool in_dsb2 = base >= dsb2_base && end <= dsb2_end;
+			if (!in_low && !in_hi && !in_dsb2)
+				return {ErrorCode::invalid_request, "model3 region exceeds Bank B, upper VROM, or DSB2 MPEG window", "admission"};
 			const Range cand{base, end};
 			for (const auto& prev : occupied) {
 				if (RangesOverlap(prev, cand))
@@ -830,16 +833,39 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		cfg |= FesDe25Model3LoaderCfgStep21;
 	}
 	bool needs_vrom64 = false;
-	for (const auto& r : h.regions) {
-		if (r.bank_b_offset >= FesDe25Model3LoaderBankBVromHiOffset ||
-			r.mirror_offset >= FesDe25Model3LoaderBankBVromHiOffset) {
+	bool needs_dsb2 = false;
+	bool needs_dsb2_32m = false;
+	const std::uint64_t vrom_hi_base = FesDe25Model3LoaderBankBVromHiOffset;
+	const std::uint64_t vrom_hi_end = vrom_hi_base + FesDe25Model3LoaderBankBVromHiBytes;
+	const std::uint64_t dsb2_mpeg_base = FesDe25Model3LoaderBankBDsb2MpegOffset;
+	const std::uint64_t dsb2_mpeg_end = dsb2_mpeg_base + FesDe25Model3LoaderBankBDsb2MpegBytes;
+	const std::uint64_t dsb2_bank1_end = dsb2_mpeg_base + (16u << 20);
+	auto inspect_span = [&](std::uint32_t base, std::uint32_t byte_len) {
+		const std::uint64_t end = static_cast<std::uint64_t>(base) + byte_len;
+		if (base >= vrom_hi_base && end <= vrom_hi_end) {
 			needs_vrom64 = true;
-			break;
+		}
+		if (base == FesDe25Model3LoaderBankBDsb2PrgOffset) {
+			needs_dsb2 = true;
+		}
+		if (base >= dsb2_mpeg_base && end <= dsb2_mpeg_end) {
+			needs_dsb2 = true;
+			if (end > dsb2_bank1_end) {
+				needs_dsb2_32m = true;
+			}
+		}
+	};
+	for (const auto& r : h.regions) {
+		inspect_span(r.bank_b_offset, r.byte_len);
+		if (r.mirror_offset != 0u) {
+			inspect_span(r.mirror_offset, r.byte_len);
 		}
 	}
 	if (needs_vrom64) cfg |= FesDe25Model3LoaderCfgVrom64;
 	const bool needs_ski = (h.input_mode == FesDe25Model3LoaderInputModeSki);
 	if (needs_ski) cfg |= FesDe25Model3LoaderCfgSki;
+	if (needs_dsb2) cfg |= FesDe25Model3LoaderCfgDsb2;
+	if (needs_dsb2_32m) cfg |= FesDe25Model3LoaderCfgDsb232m;
 	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
 	if (!err.ok()) return err;
 	if (cfg != 0u) {
@@ -849,7 +875,11 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		if ((cfg_rb & cfg) != cfg) {
 			const std::uint32_t missing = cfg & ~cfg_rb;
 			const char* msg = "loaded Model 3 core does not support Step 1.5";
-			if (missing & FesDe25Model3LoaderCfgVrom64) {
+			if (missing & FesDe25Model3LoaderCfgDsb232m) {
+				msg = "loaded Model 3 core does not support 32 MiB DSB2 MPEG audio";
+			} else if (missing & FesDe25Model3LoaderCfgDsb2) {
+				msg = "loaded Model 3 core does not support DSB2 MPEG audio";
+			} else if (missing & FesDe25Model3LoaderCfgVrom64) {
 				msg = "loaded Model 3 core does not support 64 MiB VROM";
 			} else if (missing & FesDe25Model3LoaderCfgSki) {
 				msg = "loaded Model 3 core does not support Ski Champ drive board";

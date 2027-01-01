@@ -186,6 +186,25 @@ class BootScriptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symlink"):
                 boot_script.sealed_splash(root)
 
+    def test_bootargs_panic_timeout_accepted_and_extras_rejected(self):
+        text = boot_script.BOOT_SCRIPT_TEXT
+        self.assertIn('setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait panic=30";', text)
+        self.assertEqual(
+            contract.inspect_boot_script(text, "/dev/mmcblk0p2", allow_boot_splash=True)["root_device"],
+            "/dev/mmcblk0p2",
+        )
+        without_panic = text.replace(" rootwait panic=30", " rootwait")
+        self.assertEqual(
+            contract.inspect_boot_script(without_panic, "/dev/mmcblk0p2", allow_boot_splash=True)["root_device"],
+            "/dev/mmcblk0p2",
+        )
+        for bad in (
+            text.replace("panic=30", "panic=0"),
+            text.replace("panic=30", "panic=30 init=/bin/sh"),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "bootargs differ"):
+                contract.inspect_boot_script(bad, "/dev/mmcblk0p2", allow_boot_splash=True)
+
 
 if __name__ == "__main__":
     unittest.main()

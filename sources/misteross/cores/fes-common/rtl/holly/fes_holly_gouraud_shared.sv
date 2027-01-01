@@ -1,6 +1,6 @@
 // Two fragment contexts share the textured channel-pair pipeline.
 // Untextured color uses the head context and the exact stock recurrence.
-module fes_holly_gouraud_shared(
+module fes_holly_gouraud_shared #(parameter bit TEXTURED_PAIRS = 1)(
     input logic clk, reset, cancel, in_valid, tex, out_take, slot_in, slot_out,
     input logic [34:0] area,
     input logic [104:0] weights,
@@ -8,6 +8,9 @@ module fes_holly_gouraud_shared(
     output logic in_ready, out_valid, out_zero,
     output logic [63:0] result
 );
+    // The projected sampler owns its own color pipeline. Its companion
+    // untextured engine never launches a channel pair into FILL.
+    wire textured = TEXTURED_PAIRS && tex;
     typedef enum logic [1:0] {IDLE, FILL, U_DRAW, DONE} state_t;
     state_t state[2];
     logic [104:0] held_weights[2];
@@ -61,14 +64,14 @@ module fes_holly_gouraud_shared(
     wire [3:0] issue_mask = pending_pairs[issue_slot];
     wire [1:0] issue_pair = issue_mask[0] ? 2'd0 : issue_mask[1] ? 2'd1 :
                             issue_mask[2] ? 2'd2 : 2'd3;
-    wire issue = state[issue_slot] == FILL && (|issue_mask);
+    wire issue = TEXTURED_PAIRS && state[issue_slot] == FILL && (|issue_mask);
     wire table_write = v2 && !reset && !cancel;
     wire table_read = v4 && !reset && !cancel;
     always_ff @(posedge clk) begin
         // Earliest issue is launch + 1. ROM at +1 and slot update at +2
         // precede the first v2 product at +4, without stalling either slot.
-        lookup_valid <= !reset && !cancel && launch && tex;
-        if (launch && tex) lookup_slot <= slot_in;
+        lookup_valid <= !reset && !cancel && launch && textured;
+        if (launch && textured) lookup_slot <= slot_in;
         seed_valid <= !reset && !cancel && lookup_valid;
         if (lookup_valid && !reset && !cancel) begin
             seed_q <= color_seeds[color_bin];
@@ -82,9 +85,16 @@ module fes_holly_gouraud_shared(
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset || cancel)
+        launch && !TEXTURED_PAIRS |-> !tex);
+    assert property (@(posedge clk) disable iff (reset || cancel)
         table_write && table_read |-> tag2 != tag4);
     assert property (@(posedge clk) disable iff (reset || cancel)
         out_valid && !out_take |=> out_valid && $stable({out_zero,result}));
+    // Untextured channels share the remainder and quotient until completion.
+    assert property (@(posedge clk) disable iff (reset || cancel)
+        (state[slot_out]==U_DRAW) && !(&u_bit) && !out_take |=> $stable(slot_out));
+    assert property (@(posedge clk) disable iff (reset || cancel)
+        launch && !textured |-> state[!slot_in] != U_DRAW);
 `endif
     logic [7:0] shade [2];
     logic [7:0] uresult [2];
@@ -124,18 +134,19 @@ module fes_holly_gouraud_shared(
         end
         assign shade[l] = estimate_fix + 8'(scratch_q[34*l+:34] >= threshold);
         logic [34:0] rem_q;
-        logic [7:0] quotient;
+        logic [6:0] quotient;
         wire [36:0] subtotal = (u_bit==0 ? 37'b0 : {1'b0,rem_q,1'b0}) +
              {2'b0,u_operand[0]} + {2'b0,u_operand[1]} + {2'b0,u_operand[2]};
         wire [37:0] diff0 = {1'b0,subtotal} - {3'b0,denominator[slot_out]};
         wire [37:0] diff1 = {1'b0,subtotal} - {2'b0,denominator[slot_out],1'b0};
+        wire [3:0] unused_overflow = {diff0[36:35],diff1[36:35]};
         wire [1:0] digit = !diff1[37] ? 2'd2 : !diff0[37] ? 2'd1 : 2'd0;
         // Eight modular updates discard any prior channel's quotient bits.
         // Match stock even for over-area weights and a wrapped 37-bit sum.
-        assign uresult[l] = {quotient[6:0],1'b0} + 8'(digit);
+        assign uresult[l] = {quotient,1'b0} + 8'(digit);
         always_ff @(posedge clk) if(state[slot_out]==U_DRAW) begin
             rem_q <= digit==2 ? diff1[34:0] : digit==1 ? diff0[34:0] : subtotal[34:0];
-            quotient <= uresult[l];
+            quotient <= uresult[l][6:0];
         end
     end
     // The pair is tagged with its context all the way through correction.
@@ -155,7 +166,7 @@ module fes_holly_gouraud_shared(
             if (v2) tag3<=tag2;
             if (v3) tag4<=tag3;
             if (v4) tag5<=tag4;
-            if (v5) begin
+            if (TEXTURED_PAIRS && v5) begin
                 slot_result[tag5[2]][16*tag5[1:0]+:16]<={shade[1],shade[0]};
                 if (tag5[1:0]==last_pair[tag5[2]]) state[tag5[2]]<=DONE;
             end
@@ -174,16 +185,16 @@ module fes_holly_gouraud_shared(
             if (out_take) state[slot_out]<=IDLE;
             if (launch) begin
                 held_weights[slot_in]<=weights;
-                if (!tex) begin u_group<=0;u_bit<=0;end
+                if (!textured) begin u_group<=0;u_bit<=0;end
                 pending_pairs[slot_in]<=varying_pairs;
                 last_pair[slot_in]<=varying_pairs[3] ? 2'd3 : varying_pairs[2] ? 2'd2 :
                                     varying_pairs[1] ? 2'd1 : 2'd0;
-                denominator[slot_in]<=tex ? {9'b0,normalized_total} : area;
-                slot_zero[slot_in]<=tex && normalized_total==0;
-                if (tex ? normalized_total==0 : area==0) begin
-                    slot_result[slot_in]<=tex ? 64'd0 : 64'h00000000fefefefe;
+                denominator[slot_in]<=textured ? {9'b0,normalized_total} : area;
+                slot_zero[slot_in]<=textured && normalized_total==0;
+                if (textured ? normalized_total==0 : area==0) begin
+                    slot_result[slot_in]<=textured ? 64'd0 : 64'h00000000fefefefe;
                     state[slot_in]<=DONE;
-                end else if (tex) begin
+                end else if (textured) begin
                     slot_result[slot_in]<=channels[63:0];
                     state[slot_in]<=|varying_pairs ? FILL : DONE;
                 end else begin

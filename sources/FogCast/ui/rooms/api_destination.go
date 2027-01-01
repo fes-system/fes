@@ -102,6 +102,7 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 			d.Availability = AvailChecking
 		}
 		d.Models = optString(opts, "models")
+		d.OneModel = optBool(opts, "model")
 		d.Details = optStrings(opts, "details")
 		d.FamilyNeeds = optString(opts, "needs")
 		d.Status = optString(opts, "status")

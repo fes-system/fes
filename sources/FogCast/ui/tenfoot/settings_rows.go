@@ -823,7 +823,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			extra = "Left/Right · " + westWord(kind) + " reset"
 		}
 		return settingsActionHint(kind, "change", extra, leave)
-	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none":
+	case "versions", "kit-id", "wired", "bt-adapter", "bt-none", "override-none", settingsFirmwareNoneRow:
 		return backWord(kind) + " " + leave
 	case "bt-pair":
 		st := a.bluetoothStatusLocked()

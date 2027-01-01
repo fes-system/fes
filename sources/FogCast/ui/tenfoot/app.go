@@ -108,8 +108,10 @@ type App struct {
 	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
-	driveRootsGen           int
-	driveSettings           driveSettingsState
+	// gamesMounts names the mounts of network shares and USB games drives, by path.
+	gamesMounts   map[string]string
+	driveRootsGen int
+	driveSettings driveSettingsState
 
 	coreLibrary coreLibraryState
 	client      *Client

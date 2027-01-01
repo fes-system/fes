@@ -56,10 +56,10 @@ MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K
 MMU_CAM_RTL = "fes_sh4_mmu.sv"
 ICACHE_VALIDITY_KEY = "sh4_icache_validity_storage"
 ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
-ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
+ICACHE_VALIDITY_POLICY = "de25-explicit-256x9-epoch-tdp-m20k-v1"
 ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
 ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
-ICACHE_VALIDITY_RTL_SHA256 = "5a4962db3220780d0236aa2c249e196f31ebd187a5ac3211e5904e2e9a61be2b"
+ICACHE_VALIDITY_RTL_SHA256 = "6193b3deaeb55bc35a1b57512a6229913e0cce20d963231f80e06608b3fed11f"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -148,9 +148,10 @@ MEMORY_PORTS = {
         "mem_mem_dqs_c": ("inout", "[3:0]"), "mem_mem_dmi": ("inout", "[3:0]"),
         "mem_ck_mem_ck_t": ("output", ""), "mem_ck_mem_ck_c": ("output", ""),
         "mem_reset_n_mem_reset_n": ("output", ""), "oct_oct_rzqin": ("input", "")}.items()}}
-OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
-            "ext_mem_read_line", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first",
-            "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow",
+OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_line_done", "ext_mem_rvalid", "ext_mem_rdata",
+            "ext_mem_read_line", "ext_mem_read_aligned", "ext_mem_held", "ext_mem_held_addr", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first", "ext_mem_partner",
+            "ext_mem_full", "ext_mem_payload",
+            "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow", "ext_mem_map",
             "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
             "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
 
@@ -213,9 +214,38 @@ def rtl_source(name):
     return RTL / group / name
 
 
+def local_wram_bus(exposed_axi):
+    """Keep the original single-ID AXI port and the guest response order."""
+    # Address and payload handshakes remain independent. AR length, AR
+    # address and R control pass through to the existing scanout mux.
+    write = ("awaddr", "awlen", "awvalid", "awready", "wdata", "wstrb", "wvalid",
+             "wready", "wlast", "bresp", "bvalid", "bready")
+    adapter = {"axi_" + k: "wram_" + k for k in (*write, "arvalid", "arready")}
+    text = "".join(wire(name, exposed_axi[port]) for port, name in adapter.items())
+    text += """
+    wire adapter_idle, adapter_fault;
+    wire [1:0] wram_clean_error;
+    assign idle = adapter_idle && !wram_cleaning;
+    assign vram_fault = adapter_fault || (|wram_clean_error);
+"""
+    text += instance("fes_dreamcast_wram_local", "wram_local", {
+        "clk": "clk", "reset": "reset || memory_reset", "memory_ready": "memory_ready",
+        "allocate": "running && !vram_fault", "clean_error": "wram_clean_error", "cleaning": "wram_cleaning",
+        "wram_prefix": "wram_prefix", "wram_pixels": "wram_pixels", "wram_source": "wram_source",
+        "wram_overlay": "wram_overlay", "wram_line": "wram_line",
+        "wram_row_ready": "wram_row_ready",
+        **{"s_" + port[4:]: name for port, name in adapter.items()},
+        "s_araddr": "axi_araddr", "s_rready": "axi_rready",
+        **{"p_" + k: "axi_" + k for k in (*write, "arvalid", "arready", "rvalid", "rlast", "rdata")},
+    })
+    return text, adapter
+
+
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
                    menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-                   jtag_loader=True, marvel_trace=False, write_gather=False):
+                   jtag_loader=True, marvel_trace=False, write_gather=False, local_wram=False):
+    if local_wram and not (board_loader and hps_boot and not jtag_loader):
+        raise ValueError("Local WRAM requires the HPS-only boot loader")
     if gapc_diagnostic and not (board_loader and board_gdrom):
         raise ValueError("GAPC requires the board GD-ROM mailbox")
     if not jtag_loader and not hps_boot:
@@ -235,7 +265,15 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
     adapter = ports(HERE / (AXI + ".sv"))
-    isp_pack_ports = ("pvr_mem_pack_data", "pvr_mem_pack_mask")
+    isp_pack_ports = ("pvr_mem_pack_next", "pvr_mem_pack_prefetch", "pvr_mem_pack_data", "pvr_mem_pack_mask")
+    for port in isp_pack_ports:
+        direction = "input" if port in ("pvr_mem_pack_next", "pvr_mem_pack_prefetch") else "output"
+        peer = "output" if direction == "input" else "input"
+        width = {"pvr_mem_pack_next": "[1:0]", "pvr_mem_pack_prefetch": "[1:0]",
+                 "pvr_mem_pack_data": "[127:0]",
+                 "pvr_mem_pack_mask": "[15:0]"}[port]
+        if core[port] != (direction, width) or adapter[port] != (peer, width):
+            raise ValueError("inconsistent ISP pack port: " + port)
     scene_ports = ("pvr_bin_select", "pvr_texture_select", "pvr_bin_pending", "pvr_bin_done",
                    "pvr_bin_unretired", "pvr_row_inflight", "pvr_row_retire",
                    "pvr_region_offer", "pvr_texture_offer", "pvr_region_line_tag",
@@ -270,8 +308,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core = {name: spec for name, spec in core.items() if name not in (
         "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write",
         "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat", "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
-        "ext_mem_read_line", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first",
-            "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow", *isp_pack_ports)}
+        "ext_mem_read_line", "ext_mem_read_aligned", "ext_mem_held", "ext_mem_held_addr", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first", "ext_mem_partner",
+        "ext_mem_full", "ext_mem_payload", "ext_mem_line_done",
+        "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow", "ext_mem_map", "gd_task_ready", *isp_pack_ports)}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
@@ -304,9 +343,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
                        core_pvr_mem_address[28:24] == 5'h05;
     // Other external addresses (including the GD drive) retain their device bus.
-    wire select_ram = ext_mem_addr[28:26] == 3'b011;
-    wire select_rom = ext_mem_addr[28:21] == 0;
-    wire select_flash = ext_mem_addr[28:17] == 12'h010;
+    wire select_ram = core_ext_mem_map[0];
+    wire select_rom = core_ext_mem_map[1];
+    wire select_flash = core_ext_mem_map[2];
     wire select_system = select_ram || select_rom || select_flash;
     // The SH-4 handles operand RAM internally while it is enabled. Requests
     // in its window that reach this bus complete with zero or discard writes.
@@ -319,7 +358,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     // policy. No read is sent to the FIFO and store queue traffic is unchanged.
     wire polygon_read = (ext_mem_addr[28:26] == 3'b100) &&
                         (ext_mem_addr[24:23] == 2'b00) && !(|ext_mem_wstrb);
-    wire local_zero = select_disabled_ocr || polygon_read;
+    // No device answers reads in this P0 mirror of Area 7. As in Flycast,
+    // return zero. Keep the operand RAM window and P4 registers distinct.
+    wire area7_read = ext_mem_addr[31:26] == 6'b001111 && !(|ext_mem_wstrb);
+    wire local_zero = select_disabled_ocr || polygon_read || area7_read;
     reg local_zero_rvalid;
     always @(posedge clk)
         local_zero_rvalid <= !reset && core_ext_mem_valid &&
@@ -390,7 +432,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
 """, f"""\
-    wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
+    wire select_gdrom = core_ext_mem_map[3];
     wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
     wire [1:0] gd_irq;
     wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
@@ -409,6 +451,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    machine_ports["gd_task_ready"] = "gd_pio_ready" if board_gdrom else "core_ext_mem_ready"
     if gapc_diagnostic:
         if any(spec is None for spec in gapc_machine.values()) or not set(GAPC_MAILBOX) <= gdrom.keys():
             raise ValueError("missing GAPC owned-domain ports")
@@ -470,8 +513,16 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign boot_host_writedata = hps_boot_data;
     assign boot_host_byteenable = 4'hf;
     assign boot_host_read = hps_boot_read;
-    assign boot_host_write = hps_boot_write;
 """
+                if local_wram:
+                    # A stop may land during a background write. Hold a
+                    # following command until B, including a failed B.
+                    text += """    wire wram_cleaning;
+    wire wait_wram = !running && wram_cleaning && hps_boot_write && hps_boot_addr == 8;
+    assign boot_host_write = hps_boot_write && !wait_wram;
+"""
+                else:
+                    text += "    assign boot_host_write = hps_boot_write;\n"
             text += """    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
     assign gdrom_writeresponsevalid = hps_boot_wvalid || media_wvalid;
     assign gdrom_readdata = hps_boot_rvalid ? hps_boot_result : media_result;
@@ -483,7 +534,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "rvalid": "hps_boot_rvalid", "wvalid": "hps_boot_wvalid", "rdata": "hps_boot_result",
                 "loader_address": "hps_boot_addr", "loader_wdata": "hps_boot_data",
                 "loader_read": "hps_boot_read", "loader_write": "hps_boot_write",
-                "loader_wait": "boot_host_waitrequest", "loader_valid": "boot_host_readdatavalid",
+                "loader_wait": "boot_host_waitrequest || wait_wram" if local_wram else "boot_host_waitrequest",
+                "loader_valid": "boot_host_readdatavalid",
                 "loader_rdata": "boot_host_readdata",
                 "loader_busy": "host_read || host_write || running" if jtag_loader else "running",
             })
@@ -682,12 +734,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
                 "axi_rready", "axi_rvalid", "axi_arready && axi_arvalid", "axi_arvalid",
-                "system_rvalid", "system_ready", "core_ext_mem_valid && select_gdrom",
+                "system_rvalid", "system_ready", "select_gdrom",
                 "core_ext_mem_valid && select_flash", "core_ext_mem_valid && select_system",
                 "g2_valid && g2_write", "g2_valid && g2_pio", "gd_g2_ready", "g2_valid",
                 "core_ext_mem_rvalid", "core_ext_mem_valid && core_ext_mem_ready", "core_ext_mem_valid",
             )) + "}",
-            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[28:0]",
+            "pio_valid": "select_gdrom", "pio_address": "ext_mem_addr[28:0]",
             "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
             "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
             "pio_ready": "gd_pio_ready", "pio_rvalid": "gd_pio_rvalid", "pio_rdata": "gd_pio_rdata",
@@ -723,7 +775,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     );
 """
     text += instance(CORE, "machine", machine_ports, f" #({parameters})", before={
-        "pvr_mem_pack_data": (
+        "pvr_mem_pack_next": (
             ".pvr_bin_select, .pvr_texture_select, .pvr_bin_pending, .pvr_bin_done, .pvr_bin_unretired,\n"
             "        .pvr_row_inflight, .pvr_row_retire,\n"
             "        .pvr_region_offer, .pvr_texture_offer, .pvr_region_line_tag,\n"
@@ -740,6 +792,33 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         scene += (".sys_cpu_owner(1'b0), .trace_wram_phase(), .trace_wram_write(),\n"
                   "        .trace_wram_events(), ")
         scene += ".trace_gather_b(),\n        " if write_gather else "\n        "
+    bus = {name: name for name in exposed_axi}
+    for name, width in (("wram_prefix", "[255:0]"), ("wram_pixels", "[127:0]"),
+                        ("wram_source", "[1:0]")):
+        if adapter.get(name) != ("output", width):
+            raise ValueError("unexpected local WRAM payload port " + name)
+        bus[name] = name if local_wram else "unused_" + name
+        text += wire(bus[name], adapter[name])
+    for name, width in (("wram_overlay", "[8:0]"), ("wram_line", "[255:0]")):
+        if adapter.get(name) != ("input", width):
+            raise ValueError("unexpected local WRAM read port " + name)
+        if local_wram:
+            text += wire(name, adapter[name])
+            bus[name] = name
+        else:
+            bus[name] = "9'd0" if name == "wram_overlay" else "unused_wram_prefix"
+    if adapter.get("wram_row_ready") != ("input", ""):
+        raise ValueError("unexpected local WRAM row handshake")
+    if local_wram:
+        text += wire("wram_row_ready", adapter["wram_row_ready"])
+        bus["wram_row_ready"] = "wram_row_ready"
+    else:
+        bus["wram_row_ready"] = "axi_wready"
+    if local_wram:
+        bridge, local = local_wram_bus(exposed_axi)
+        text += bridge
+        bus.update(local)
+        loader_ports["idle"] = "adapter_idle"
     text += instance(AXI, "vram", {
         **({"mvc_bus": "mvc_bus", "trace_vram_read": "trace_vram_read"} if marvel_trace else {}),
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
@@ -751,8 +830,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         **{name: name for name in isp_pack_ports},
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
+        "sys_read_aligned": "core_ext_mem_read_aligned",
+        "sys_held": "core_ext_mem_held", "sys_held_addr": "core_ext_mem_held_addr",
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
+        "sys_full": "core_ext_mem_full", "sys_payload": "core_ext_mem_payload",
         "sys_pair": "core_ext_mem_pair", "sys_first": "core_ext_mem_first",
+        "sys_partner": "core_ext_mem_partner",
         "sys_bundle": "core_ext_mem_bundle", "sys_victim": "core_ext_mem_victim",
         "sys_preview": "core_ext_mem_preview", "sys_narrow": "core_ext_mem_narrow",
         **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
@@ -761,10 +844,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
+        "sys_line_done": "core_ext_mem_line_done",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
-        "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata", "read_line": "texture_line",
+        "ready": "vram_ready", "fault": "adapter_fault" if local_wram else "vram_fault",
+        "rdata": "vram_rdata", "read_line": "texture_line",
         "region_snoop": "pvr_region_snoop", "region_snoop_line": "pvr_region_snoop_line",
-        **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
+        **loader_ports, **wave_ports, **bus,
     }, before={"sys_valid": scene})
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
     return exposed_core, {**extras, **host_ports, **media}
@@ -871,7 +956,8 @@ def board_top(directory, core, extras, *, managed=False, live_video=False, aica_
             "clk": "CLOCK0_50", "cap_clk": "~CLOCK0_50", "reset": "!wave_reset_n",
             "ready": "sdram_phy_initialized",
             **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
-            "stop": "1'b0", "busy": "sdram_phy_busy",
+            # Audio uses the default refresh scheduler at all times.
+            "stop": "1'b0", "refresh_allow": "1'b1", "refresh_owed": "", "busy": "sdram_phy_busy",
             **{role: "DRAM_" + pin for role, pin in (
                 ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_ba", "BA"),
                 ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},
@@ -1076,7 +1162,8 @@ def prepare(directory, *, managed=False, board_gdrom=False, live_video=False, na
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
                                   aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                   gapc_diagnostic=gapc_diagnostic,
-                                  **({"marvel_trace": True, "write_gather": city_renderer} if lean_telemetry else {}),
+                                  **({"marvel_trace": True, "write_gather": city_renderer,
+                                      "local_wram": city_renderer and mmu_off} if lean_telemetry else {}),
                                   **({} if jtag_loader else {"jtag_loader": False}))
     # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
     # its requested frequencies and exported interface metadata together.

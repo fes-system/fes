@@ -447,6 +447,9 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		p.ataServer = srv
+		if err := c.AtaDiskControl(ctx, uint16(cg.FesComputerDiskControlPrepare)); err != nil {
+			return fmt.Errorf("prepare-ata: %w", err)
+		}
 		if err := c.CommitAtaDisk(ctx, sectors, ataCyls, ataHeads, ataSpt, 0, ataFlags, controlDeadline); err != nil {
 			return fmt.Errorf("commit-ata: %w", err)
 		}
