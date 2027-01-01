@@ -166,7 +166,11 @@ does not enable input, media controls or Programming mode.
 
 On DE25 Linux and FesOS, hold the button mapped to Select alone for one
 second to open the running controls or live disk picker. The Amiga surround
-shows the first player's mapped fire buttons. In the focused guest keyboard,
+shows the first player's mapped fire buttons. On an Amiga session with a
+mouse interface, player one's mapped left and right shoulders hold the left
+and right mouse buttons. Tenfoot combines those holds with physical mouse
+buttons so releasing either device preserves the other's held buttons.
+In the focused guest keyboard,
 Tab returns to media or setup and Esc resumes play. X is a guest key during
 play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
 is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the
@@ -927,7 +931,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b` and `mister.jts18`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun` and `mister.jtharier`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -2764,6 +2768,9 @@ light runs along, and one line such as "Reading games: 412 files" or
 "Downloading Amiga: 45%". In Settings it takes the place of the kit name.
 Tenfoot asks the catalog jobs and then the library scan status every 1.5 s
 while a menu shows, and shows only work that lasts longer than a second.
+The files read are added up over the scan's folders (`scanFilesRead`): the
+host counts each folder from 0, so one folder's count would fall back each
+time the scan moved on to the next system.
 
 Every press on a room runs through `pressRoomLocked` (`room_answer.go`): the
 reason it leaves in the status line is shown above the footer of a room
@@ -3080,7 +3087,7 @@ theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
 `example.setup-update`, `example.setup-start`, `example.setup-systems`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked, unless `firmware_on_kit` says the kit already holds a ROM for that core, as its kit software does for the Spectrum); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked, unless `firmware_on_kit` says the kit already holds a ROM for that core, as its kit software does for the Spectrum); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs and every 5 s otherwise, since a scan can start after the page opened, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows, including one that needs the owner's ROM files (they are often in the BIOS folder FES reads beside the games); ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -7425,7 +7432,9 @@ to the paired target, managing installed themes through
 timer in `App.Tick` until confirmed with `Select`), and updating source
 channels live when **Settings › Updates › Update channel** switches between
 Stable and Nightly (Experimental holds test images only and is not offered;
-`update_channel` in `tenfoot.json` still accepts it). **Experimental cores** on
+`update_channel` in `tenfoot.json` still accepts it). Setup's Update step
+switches it with its Lane button, which names the new lane itself, so that press
+leaves no status line (one would cover the step's buttons). **Experimental cores** on
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came

@@ -12,8 +12,9 @@ func TestSurroundPadProfile(t *testing.T) {
 	defer a.mu.Unlock()
 	a.pads = map[int]PadInfo{3: {Player: 1, GUID: "test", Family: gfx.PromptXbox}}
 	a.padProfiles = map[string]inputmap.Profile{"test": {Bindings: map[string]string{"x": "a", "a": "x", "select": "l", "l": "select"}}}
+	a.session.CoreMouse = true
 	got := a.surroundPadLocked("amiga")
-	if got.Player != 1 || got.Fire1 != "X" || got.Fire2 != "B" || got.Menu != "LB" {
+	if got.Player != 1 || got.Fire1 != "X" || got.Fire2 != "B" || got.Menu != "LB" || got.MouseLeft != "VIEW" || got.MouseRight != "RB" {
 		t.Fatalf("profile %+v", got)
 	}
 	if a.surroundPadLocked("spectrum").Player != 0 {

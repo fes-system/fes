@@ -28,13 +28,37 @@ func TestBackgroundWorkNamesWhatRuns(t *testing.T) {
 	for want, scan := range map[string]hostclient.LibraryScanStatus{
 		"":                          {Roots: []hostclient.LibraryScanRoot{{State: "done", Checked: 5}}},
 		"Reading games":             {Running: true, Roots: []hostclient.LibraryScanRoot{{State: "waiting"}, {State: "done", Checked: 5}}},
-		"Reading games: 12 files":   {Running: true, Roots: []hostclient.LibraryScanRoot{{State: "done", Checked: 5}, {State: "scanning", Checked: 12}}},
+		"Reading games: 12 files":   {Running: true, Roots: []hostclient.LibraryScanRoot{{RootID: "a", State: "done", Checked: 5}, {RootID: "b", State: "scanning", Checked: 12}}},
 		"Finding games: 1698 files": {Listing: true, ListingFiles: 1698},
 		"Finding games":             {Listing: true},
 	} {
-		if got := scanWorkLine(scan); got != want {
+		var read scanFilesRead
+		if got := read.line(scan); got != want {
 			t.Errorf("%+v: %q, want %q", scan, got, want)
 		}
+	}
+}
+
+// The count goes on from folder to folder: the host counts each folder's
+// files from 0, and the bar showed one folder's count alone.
+func TestBottomBarCountsTheFilesOfEveryFolderRead(t *testing.T) {
+	var read scanFilesRead
+	step := func(gen int64, roots ...hostclient.LibraryScanRoot) string {
+		return read.line(hostclient.LibraryScanStatus{Generation: gen, Running: true, Roots: roots})
+	}
+	nes := hostclient.LibraryScanRoot{RootID: "nes", State: "scanning", Checked: 700}
+	snes := hostclient.LibraryScanRoot{RootID: "snes", State: "waiting"}
+	if got := step(3, nes, snes); got != "Reading games: 700 files" {
+		t.Fatalf("first folder: %q", got)
+	}
+	nes.State, nes.Checked = "done", 723
+	snes.State, snes.Checked = "scanning", 40
+	if got := step(3, nes, snes); got != "Reading games: 763 files" {
+		t.Fatalf("next folder: %q", got)
+	}
+	// A new scan counts from 0.
+	if got := step(4, hostclient.LibraryScanRoot{RootID: "nes", State: "scanning", Checked: 9}); got != "Reading games: 9 files" {
+		t.Fatalf("new scan: %q", got)
 	}
 }
 

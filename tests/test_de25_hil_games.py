@@ -96,6 +96,8 @@ class GamesTest(unittest.TestCase):
         cores = {
             "mister.jts16": ("fantzone",),
             "mister.jts18": ("shdancer",),
+            "mister.jtoutrun": ("outrun",),
+            "mister.jtharier": ("sharrier",),
             "mister.jts16b": ("goldnaxe",),
             "mister.jtcps1": ("ffight",),
             "mister.jtcps15": ("dino", "qsound"),
