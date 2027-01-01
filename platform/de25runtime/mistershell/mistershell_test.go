@@ -391,14 +391,14 @@ func TestConfigAndJoystickParsing(t *testing.T) {
 		t.Fatalf("FirstFileEntry(mask=1)=%+v ok=%v", e, ok)
 	}
 	jmap := JoystickMap("NES;;J1,B,A,Select,Start;jn,A|Fire,B,,Start;")
-	want := map[uint16]uint32{
-		PadRight: 1 << 0,
-		PadLeft:  1 << 1,
-		PadDown:  1 << 2,
-		PadUp:    1 << 3,
-		PadA:     1 << 4,
-		PadB:     1 << 5,
-		PadStart: 1 << 7,
+	want := map[uint32]uint32{
+		uint32(PadRight): 1 << 0,
+		uint32(PadLeft):  1 << 1,
+		uint32(PadDown):  1 << 2,
+		uint32(PadUp):    1 << 3,
+		uint32(PadA):     1 << 4,
+		uint32(PadB):     1 << 5,
+		uint32(PadStart): 1 << 7,
 	}
 	if len(jmap) != len(want) {
 		t.Fatalf("JoystickMap=%+v want len %d", jmap, len(want))

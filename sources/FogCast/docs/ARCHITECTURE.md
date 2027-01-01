@@ -559,7 +559,10 @@ a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
 keeps the gap after each track in the disc address space and excludes it
 from the staged bytes. Four-frame alignment applies only inside the CHD.
 The host validates the density break and streams the same `FESGDI1` image
-and digest for either representation, including firmware. The agent stages that image by digest before the library load.
+for either representation, including firmware. The kit keeps that image in the
+same store, found by the same kind of source key, as a [PlayStation disc](core-package-library.md#playstation-discs):
+the host unpacks a disc once, and the kit's own menu has it copied, with its
+progress on screen, before it hands over the display.
 Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
@@ -939,7 +942,10 @@ DIP switches last (index 254). When none of the zips an MRA names is in the
 library, the launch answers with their file names for the player to add
 (`fogcast/arcade_zip_missing.go`); only plain names show. The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. When the selected package
+runtime sends to the core while holding it in reset. For the JT cores
+`catalog/arcade_buttons.go` first turns the defaults into FES's places: fighting
+games with three punches and three kicks get left, top, L over bottom, right, R,
+and a layout the MRA chose for a Super Nintendo pad keeps its places. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
 the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
@@ -2356,7 +2362,7 @@ is isolated by core ID, game ID, unit and immutable base digest.
 The target library insert route has the existing package/generation/target/unit
 headers plus `X-FogCast-Media-Game` and `X-FogCast-Media-Base`; it requires one
 exact admitted raw-ST octet stream, with non-720 KiB geometry requiring the
-active extension and a matching immutable-source BPB. `POST /v1/library/media/save` has the unit
+active extension. `POST /v1/library/media/save` has the unit
 binding and an empty body. Both retain the existing kit lease and update
 exclusion. The agent chooses the storage root; callers never send target paths.
 Live status exposes optional unit `persistence` with `mode:"persistent"`,
@@ -4818,9 +4824,10 @@ folders up and never past the top of its share or drive (`Games/Sony/PSX`
 finds `BIOS` beside `Games`), at the top of each mounted network share and
 USB games drive (a share itself named BIOS counts), and on a kit in
 `/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
-player picks (`fogcast/bios_folders.go`): the picks are saved with the games
-places (`bios` in `games-places/places.json`) and read as shared BIOS
-folders at once. A folder named BIOS picked as games becomes such a pick, and
+player picks (`fogcast/bios_folders.go`): the picks are saved beside the games
+places in a file of their own (`folders` in `games-places/bios.json`, since
+older software rewrites `places.json` with only the fields it knows) and read
+as shared BIOS folders at once. A folder named BIOS picked as games becomes such a pick, and
 a games place named BIOS from before is moved there when FES starts, with the
 games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
 (host-local) lists the shared BIOS folders with their state (`read`,
@@ -7113,9 +7120,8 @@ The original `fes.media.atari-st-floppy` and writable extension keep their
 `fes.media.atari-st-floppy-geometry` 1.0 to admit the twelve layouts formed by
 80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Length uniquely
 identifies geometry; other sizes and compressed MSA/STX streams are refused.
-Non-720 KiB immutable sources require little-endian boot BPB fields matching
-their sector size, total sector count, sectors per track and heads. Legacy
-720 KiB sources still permit arbitrary boot sectors. The target independently
+The boot sector may hold anything: games that load by themselves often have no
+BPB, or one that names another layout. The target independently
 stages and checks immutable sources before runtime insertion. Durable mutable
 snapshots retain their admitted length even if guest writes alter the BPB.
 

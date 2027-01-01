@@ -889,6 +889,22 @@ func (s *Session) cmdCore(ctx context.Context, args []string, stdout, stderr io.
 	}
 }
 
+// printSSHLogin says how to log in after a change. A change to SSH that is
+// already on closes its open sessions a moment later.
+func (s *Session) printSSHLogin(ctx context.Context, stdout io.Writer) {
+	if s.cfg.Tools.SSH.Status == nil {
+		return
+	}
+	st, err := s.cfg.Tools.SSH.Status(ctx)
+	switch {
+	case err != nil:
+	case st.Running:
+		fmt.Fprintf(stdout, "SSH is on: user %q, port %d\n", st.Username, st.Port)
+	default:
+		fmt.Fprintln(stdout, "SSH is not running: it needs a wired network and FesOS's hardware random numbers")
+	}
+}
+
 func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ops := s.cfg.Tools.SSH
 	if ops == nil {
@@ -912,9 +928,6 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 		}
 		fmt.Fprintf(stdout, "%-14s %t\n", "Configured:", st.Configured)
 		fmt.Fprintf(stdout, "%-14s %t\n", "Running:", st.Running)
-		if st.DevModeKnown {
-			fmt.Fprintf(stdout, "%-14s %t\n", "DevMode:", st.DevMode)
-		}
 		if st.ListenAddr != "" {
 			fmt.Fprintf(stdout, "%-14s %s\n", "Listen:", st.ListenAddr)
 		}
@@ -923,6 +936,8 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintf(stdout, "%-14s %s\n", "Username:", st.Username)
 			fmt.Fprintf(stdout, "%-14s %t\n", "PasswordSet:", st.HasPassword)
 			fmt.Fprintf(stdout, "%-14s %d\n", "AuthKeys:", st.AuthorizedKeys)
+		} else {
+			fmt.Fprintln(stdout, "To turn SSH on, set a password: ssh password <new-password>")
 		}
 		return 0
 	case "enable":
@@ -947,7 +962,8 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintf(stderr, "ssh enable: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "SSH enabled for %q on port %d (takes effect on next reboot)\n", args[1], port)
+		fmt.Fprintln(stdout, "SSH login saved")
+		s.printSSHLogin(ctx, stdout)
 		return 0
 	case "password":
 		if len(args) != 2 {
@@ -962,7 +978,8 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintf(stderr, "ssh password: %v\n", err)
 			return 1
 		}
-		fmt.Fprintln(stdout, "SSH password updated (takes effect on next reboot)")
+		fmt.Fprintln(stdout, "SSH password saved")
+		s.printSSHLogin(ctx, stdout)
 		return 0
 	case "port":
 		if len(args) != 2 {
@@ -982,7 +999,8 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintf(stderr, "ssh port: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "SSH port updated to %d (takes effect on next reboot)\n", p)
+		fmt.Fprintln(stdout, "SSH port saved")
+		s.printSSHLogin(ctx, stdout)
 		return 0
 	case "disable":
 		if ops.Disable == nil {
@@ -993,7 +1011,7 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintf(stderr, "ssh disable: %v\n", err)
 			return 1
 		}
-		fmt.Fprintln(stdout, "SSH disabled (takes effect on next reboot)")
+		fmt.Fprintln(stdout, "SSH is off and its login is deleted")
 		return 0
 	default:
 		fmt.Fprintln(stderr, "usage: ssh [status|enable <user> <password> [port]|password <pw>|port <p>|disable]")

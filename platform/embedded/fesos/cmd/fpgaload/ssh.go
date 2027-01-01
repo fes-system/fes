@@ -80,6 +80,7 @@ type programShellRuntime struct {
 	frameCapture *shell.FrameCapture
 	directFrame  func() (*image.RGBA, string)
 	backend      *nativefabric.ProgramBackend
+	sshMgr       *sshd.Manager
 	sshRunning   bool
 	sshAddr      string
 }
@@ -158,6 +159,33 @@ func (r *programShellRuntime) captureFrame(ctx context.Context) (*image.RGBA, st
 	return fc.Capture(ctx)
 }
 
+func (r *programShellRuntime) setSSHManager(m *sshd.Manager) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.sshMgr = m
+	r.mu.Unlock()
+}
+
+// applySSH makes SSH follow the login just saved; nil means it was removed.
+// The rescue shell runs no SSH, so there the change waits for the next start.
+func (r *programShellRuntime) applySSH(prov *sshd.Provisioning) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	m := r.sshMgr
+	r.mu.RUnlock()
+	if m == nil {
+		return nil
+	}
+	if err := m.Apply(prov); err != nil {
+		return fmt.Errorf("saved, but SSH did not start: %w", err)
+	}
+	return nil
+}
+
 func (r *programShellRuntime) setSSHRunning(running bool, addr string) {
 	if r == nil {
 		return
@@ -234,7 +262,6 @@ type programDevModeController struct {
 	service *nativefabric.ProgramService
 	lease   *sdcontrol.Session
 	cached  storagepolicy.DevModeSettings
-	sshMgr  *programSSHManager
 }
 
 func newProgramDevModeController(
@@ -251,15 +278,6 @@ func newProgramDevModeController(
 	}
 }
 
-func (c *programDevModeController) SetSSHManager(m *programSSHManager) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	c.sshMgr = m
-	c.mu.Unlock()
-}
-
 func (c *programDevModeController) Get(context.Context) (storagepolicy.DevModeSettings, error) {
 	if c == nil {
 		return storagepolicy.DevModeSettings{}, errors.New("developer mode unavailable")
@@ -274,14 +292,12 @@ func (c *programDevModeController) Set(ctx context.Context, enabled, hold bool) 
 	if c == nil || c.vol == nil {
 		return storagepolicy.DevModeSettings{}, errors.New("read-only storage")
 	}
-	c.mu.Lock()
-	before := c.cached
-	mgr := c.sshMgr
 	next := storagepolicy.DevModeSettings{Enabled: enabled, Hold: hold}
 	if _, err := storagepolicy.EncodeDevMode(next); err != nil {
-		c.mu.Unlock()
 		return storagepolicy.DevModeSettings{}, err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var saved storagepolicy.DevModeSettings
 	err := runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
 		var wErr error
@@ -289,21 +305,14 @@ func (c *programDevModeController) Set(ctx context.Context, enabled, hold bool) 
 		return wErr
 	})
 	if err != nil {
-		c.mu.Unlock()
 		return storagepolicy.DevModeSettings{}, err
 	}
 	c.cached = saved
-	c.mu.Unlock()
-	if before.Enabled != saved.Enabled && mgr != nil {
-		if syncErr := mgr.Sync(saved.Enabled); syncErr != nil {
-			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", syncErr)
-		}
-	}
 	return saved, nil
 }
 
 // loadProgramSSHProvisioning reads optional FES/SSH.JSON while SD storage is open.
-// A missing file disables SSH silently. Parse errors are value-free.
+// A missing file leaves SSH off silently. Parse errors are value-free.
 func loadProgramSSHProvisioning(vol fs.FS) (*sshd.Provisioning, error) {
 	if vol == nil {
 		return nil, nil
@@ -1065,7 +1074,8 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			if programWritableVol == nil {
 				return errors.New("read-only storage")
 			}
-			return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+			var saved sshd.Provisioning
+			if err := runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 				var cfg sshd.Provisioning
 				if existing, err := loadProgramSSHProvisioning(programWritableVol); err == nil && existing != nil {
 					cfg = *existing
@@ -1077,8 +1087,14 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				if err != nil {
 					return err
 				}
+				if saved, err = sshd.ParseProvisioning(raw); err != nil {
+					return err
+				}
 				return writeShellFATFile(rCtx, sshd.ProvisioningPath, raw)
-			})
+			}); err != nil {
+				return err
+			}
+			return deps.runtime.applySSH(&saved)
 		}
 		sshOps = &shell.SSHOps{
 			Status: func(sCtx context.Context) (shell.SSHConfigSummary, error) {
@@ -1086,12 +1102,6 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				out := shell.SSHConfigSummary{
 					Running:    running,
 					ListenAddr: addr,
-				}
-				if deps.devMode != nil {
-					if dm, dmErr := deps.devMode.Get(sCtx); dmErr == nil {
-						out.DevMode = dm.Enabled
-						out.DevModeKnown = true
-					}
 				}
 				err := runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
 					prov, loadErr := loadProgramSSHProvisioning(rootVol)
@@ -1133,12 +1143,15 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				if programWritableVol == nil {
 					return errors.New("read-only storage")
 				}
-				return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				if err := runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 					if err := programWritableVol.RemoveFile(rCtx, sshd.ProvisioningPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 						return err
 					}
 					return programWritableVol.Flush()
-				})
+				}); err != nil {
+					return err
+				}
+				return deps.runtime.applySSH(nil)
 			},
 		}
 	}
@@ -1998,94 +2011,15 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 	return true
 }
 
-type programSSHManager struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	deps    programShellDeps
-	prov    *sshd.Provisioning
-	stop    func()
-	running bool
-}
-
-func newProgramSSHManager(ctx context.Context, prov *sshd.Provisioning, deps programShellDeps) *programSSHManager {
-	return &programSSHManager{
-		ctx:  ctx,
-		deps: deps,
-		prov: prov,
-	}
-}
-
-func (m *programSSHManager) Sync(enabled bool) error {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !enabled {
-		if m.running {
-			if m.stop != nil {
-				m.stop()
-				m.stop = nil
-			}
-			m.running = false
-			fmt.Println("FES_NATIVE_SSH_STOPPED reason=dev-mode-off")
-			return nil
-		}
-		if m.prov != nil {
-			fmt.Println("FES_NATIVE_SSH_DISABLED reason=dev-mode-off")
-		}
-		return nil
-	}
-	if m.running {
-		return nil
-	}
-	if m.prov == nil && programVolume != nil {
-		var reloaded *sshd.Provisioning
-		_ = runWithShellStorage(m.ctx, m.deps.service, m.deps.lease, func(context.Context) error {
-			p, err := loadProgramSSHProvisioning(programVolume)
-			if err != nil {
-				fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err)
-				return nil
-			}
-			reloaded = p
-			return nil
-		})
-		m.prov = reloaded
-	}
-	if m.prov == nil {
-		return nil
-	}
-	stopFn, err := startProgramSSH(m.ctx, m.prov, m.deps)
-	if err != nil {
-		return err
-	}
-	if running, _ := m.deps.runtime.sshStatus(); running {
-		m.stop = stopFn
-		m.running = true
-	}
-	return nil
-}
-
-func (m *programSSHManager) Stop() {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stop != nil {
-		m.stop()
-		m.stop = nil
-	}
-	m.running = false
-}
-
+// startProgramSSH returns a nil stop function without an error when this board
+// cannot run SSH now.
 func startProgramSSH(
 	ctx context.Context,
-	prov *sshd.Provisioning,
+	prov sshd.Provisioning,
 	deps programShellDeps,
 ) (func(), error) {
-	if prov == nil || deps.iface == nil {
-		return func() {}, nil
+	if deps.iface == nil {
+		return nil, nil
 	}
 
 	shellCfg, vfs := buildProgramShellConfig(
@@ -2109,12 +2043,12 @@ func startProgramSSH(
 	if err != nil {
 		if errors.Is(err, sshd.ErrHardwareEntropyRequired) {
 			fmt.Println("FES_NATIVE_SSH_UNAVAILABLE reason=hardware-entropy-unavailable")
-			return func() {}, nil
+			return nil, nil
 		}
-		return func() {}, err
+		return nil, err
 	}
 	if err := srv.Start(ctx, deps.iface); err != nil {
-		return func() {}, err
+		return nil, err
 	}
 	deps.runtime.setSSHRunning(true, srv.Addr())
 	fmt.Printf("FES_NATIVE_SSH_READY addr=%s writable=%t entropy=%s fp=%s\n",

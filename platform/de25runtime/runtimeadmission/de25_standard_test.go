@@ -593,6 +593,20 @@ func TestDE25MisterShellContract(t *testing.T) {
 		t.Fatalf("extra interface got %s want unsupported_interface", got)
 	}
 
+	// A core that takes a pad with its sticks declares it once, required.
+	sticks := misterShellDescriptor(5, true, true)
+	sticks.Interfaces = append(sticks.Interfaces, corepackage.Interface{ID: GamepadAnalogInterfaceID, Major: 1, Minor: 0, Required: true})
+	if err := CheckDE25MisterShellContract(sticks); err != nil {
+		t.Fatalf("sticks: %v", err)
+	}
+	if err := compat.checkDescriptor(sticks); err != nil {
+		t.Fatalf("compat.checkDescriptor(sticks): %v", err)
+	}
+	sticks.Interfaces[len(sticks.Interfaces)-1].Required = false
+	if got := ErrorCode(CheckDE25MisterShellContract(sticks)); got != "unsupported_interface" {
+		t.Fatalf("optional sticks got %s want unsupported_interface", got)
+	}
+
 	// Format-6 declarative slots are admitted on both MiSTer shell and standard computer contracts.
 	f6Shell := misterShellDescriptor(3, true, true)
 	f6Shell.Format = 6

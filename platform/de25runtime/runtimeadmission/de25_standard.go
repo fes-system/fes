@@ -38,6 +38,7 @@ const (
 	PC386NativeCaptureID             = "fes.capture.pc386-native"
 	DE25NativeCaptureID              = "fes.capture.de25-native"
 	GamepadInterfaceID               = "fes.gamepad"
+	GamepadAnalogInterfaceID         = protocol.GamepadAnalogInterfaceID
 )
 
 // DE25StandardInterface describes one declared interface on a DE25 standard core.
@@ -705,11 +706,12 @@ var de25MisterShellMedia = []DE25StandardInterface{
 // DE25MisterShellInterfaces returns the supported fes.mister-shell 1.3
 // interface set advertised by DE25 /v1/capabilities.
 func DE25MisterShellInterfaces() []DE25StandardInterface {
-	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+1)
+	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+2)
 	out = append(out, de25MisterShellRequired...)
 	out = append(out, de25MisterShellWindow...)
 	out = append(out, de25MisterShellMedia...)
 	out = append(out, DE25StandardInterface{ID: DE25NativeCaptureID, Major: 1, Minor: 0})
+	out = append(out, DE25StandardInterface{ID: GamepadAnalogInterfaceID, Major: 1, Minor: 0, Required: true})
 	return out
 }
 
@@ -751,7 +753,12 @@ func CheckDE25MisterShellContract(d corepackage.Descriptor) error {
 	if d.ABI.Minor >= 3 && declares(DE25NativeCaptureID, 1, 0, false) {
 		capture = 1
 	}
-	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture {
+	// A core that takes a pad with its sticks declares it, required.
+	sticks := 0
+	if declares(GamepadAnalogInterfaceID, 1, 0, true) {
+		sticks = 1
+	}
+	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture+sticks {
 		return incompatible("DE25 MiSTer shell interfaces differ")
 	}
 	for _, want := range de25MisterShellRequired {

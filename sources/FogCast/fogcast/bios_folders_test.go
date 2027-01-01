@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -68,7 +69,7 @@ func TestABIOSFolderPickedAsGamesIsReadAsABIOSFolder(t *testing.T) {
 	if err := places.add(bios); err != nil {
 		t.Fatal(err)
 	}
-	if len(places.state.Places) != 0 || !slices.Equal(places.state.BIOS, []string{bios}) {
+	if len(places.state.Places) != 0 || !slices.Equal(places.bios.Folders, []string{bios}) {
 		t.Fatalf("state = %+v", places.state)
 	}
 	if got := s.psxBIOSFile(); got != filepath.Join(bios, "PSX", "scph5501.bin") {
@@ -103,10 +104,10 @@ func TestABIOSPlaceFromBeforeBecomesABIOSFolder(t *testing.T) {
 	p.moveBIOSPlaces(context.Background())
 	f.want([]string{"Games/NES=nes"}, []string{"nes:Mario"})
 	p.mu.Lock()
-	state := p.state
+	state, picks := p.state, p.bios
 	p.mu.Unlock()
-	if slices.Contains(state.Places, bios) || !slices.Equal(state.BIOS, []string{bios}) {
-		t.Fatalf("state = %+v", state)
+	if slices.Contains(state.Places, bios) || !slices.Equal(picks.Folders, []string{bios}) {
+		t.Fatalf("state = %+v, BIOS = %+v", state, picks)
 	}
 }
 
@@ -137,5 +138,36 @@ func TestTheBIOSListReadsOldShareListingsAgain(t *testing.T) {
 			t.Fatal("the old listing was not read again")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Older software rewrites places.json with only the fields it knows, so the
+// BIOS folders a player chose are kept in a file of their own.
+func TestChosenBIOSFoldersOutliveAnOlderPlacesFile(t *testing.T) {
+	dir, bios := t.TempDir(), t.TempDir()
+	s := &Service{}
+	p, err := readGamesPlaces(s, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.chooseBIOS(bios); err != nil {
+		t.Fatal(err)
+	}
+	// What older software writes after a change of its own.
+	if err := os.WriteFile(filepath.Join(dir, gamesPlacesFile), []byte(`{"places":["/media/fat/games"]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, err := readGamesPlaces(s, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.chosenBIOS(); !slices.Equal(got, []string{bios}) {
+		t.Fatalf("chosen BIOS folders = %v", got)
+	}
+	if err := again.forgetBIOS(bios); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readGamesPlaces(s, dir, ""); len(got.chosenBIOS()) != 0 {
+		t.Fatalf("still chosen after forgetting: %v", got.chosenBIOS())
 	}
 }

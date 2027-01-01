@@ -404,14 +404,6 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 		closeErr := (&coreEntryMedia{ReadCloser: reader}).Close()
 		return nil, errors.Join(canonicalError(protocol.CodeInternal, nil), closeErr)
 	}
-	if capability.Interface == protocol.AtariStFloppyInterface() && media.Size != protocol.AtariStFloppyBytes {
-		data, readErr := io.ReadAll(io.LimitReader(reader, media.Size+1))
-		closeErr := reader.Close()
-		if readErr != nil || closeErr != nil || int64(len(data)) != media.Size || !corepackage.ValidAtariStBase(data, corepackage.DeclaresAtariStGeometry(descriptor)) {
-			return nil, protocol.DiskMediaRequestError()
-		}
-		reader = io.NopCloser(bytes.NewReader(data))
-	}
 	size := media.Size
 	if capability.Interface == protocol.C64TapeInterface() {
 		tap, err := readC64Tape(reader, media.Size)

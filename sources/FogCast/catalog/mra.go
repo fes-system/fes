@@ -191,6 +191,9 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	if !turn {
 		build.turn = 0
 	}
+	if build.jtCore != "" {
+		build.buttonDefaults = jtPadDefaults(build.buttonNames, build.buttonDefaults)
+	}
 	stream, err := build.stream()
 	if err != nil {
 		return nil, err

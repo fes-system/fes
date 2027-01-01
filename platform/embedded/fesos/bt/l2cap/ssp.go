@@ -32,6 +32,10 @@ type Manager struct {
 	connectGeneration    uint64
 	connectKind          controllers.Kind
 	connectName          string
+	connectIsKeyboard    bool
+	activePasskey        uint32
+	activePasskeyAddr    BDAddr
+	activePasskeySet     bool
 	inquiryActive        bool
 	inquiryRetryPending  bool
 	inquiryRetryAt       time.Time
@@ -45,14 +49,16 @@ type Manager struct {
 	pairingAccepted      [maxConnections]BDAddr
 	pairingAcceptedGen   [maxConnections]uint64
 	pairingAcceptedKind  [maxConnections]controllers.Kind
+	pairingAcceptedIsKbd [maxConnections]bool
 	pairingAcceptedUsed  [maxConnections]bool
 
-	OnChannelOpen  func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
-	OnChannelClose func(handle uint16, addr BDAddr, psm uint16)
-	OnDisconnect   func(handle uint16, addr BDAddr)
-	OnNameResolved func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
-	OnHIDControl   func(handle uint16, payload []byte)
-	OnHIDInterrupt func(handle uint16, payload []byte)
+	OnChannelOpen         func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
+	OnChannelClose        func(handle uint16, addr BDAddr, psm uint16)
+	OnDisconnect          func(handle uint16, addr BDAddr)
+	OnNameResolved        func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
+	OnHIDControl          func(handle uint16, payload []byte)
+	OnHIDInterrupt        func(handle uint16, payload []byte)
+	OnPasskeyNotification func(addr BDAddr, passkey uint32)
 	// Optional bounded control-plane trace sink (never called on ACL input path).
 	OnTrace func(string)
 }
@@ -117,6 +123,26 @@ func (m *Manager) PairingRemaining() time.Duration {
 		return 0
 	}
 	return rem
+}
+
+// ActivePasskey returns the current 6-digit SSP passkey to display for a
+// pairing keyboard, if one has been notified.
+func (m *Manager) ActivePasskey() (BDAddr, uint32, bool) {
+	if m == nil || !m.pairingActive || !m.activePasskeySet {
+		return BDAddr{}, 0, false
+	}
+	return m.activePasskeyAddr, m.activePasskey, true
+}
+
+func (m *Manager) clearPasskey(addr BDAddr, all bool) {
+	if !m.activePasskeySet {
+		return
+	}
+	if all || m.activePasskeyAddr == addr {
+		m.activePasskeySet = false
+		m.activePasskey = 0
+		m.activePasskeyAddr = BDAddr{}
+	}
 }
 
 // SetPairingMode opens or closes a bounded SSP pairing window. Outside pairing
@@ -196,7 +222,9 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 			m.pairingAccepted[i] = BDAddr{}
 			m.pairingAcceptedGen[i] = 0
 			m.pairingAcceptedKind[i] = controllers.KindUnknown
+			m.pairingAcceptedIsKbd[i] = false
 		}
+		m.clearPasskey(BDAddr{}, true)
 		m.pairingActive = true
 		m.pairingUntil = m.now().Add(duration)
 		m.inquiryRetryPending = false
@@ -213,6 +241,8 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 	m.connectGeneration = 0
 	m.connectKind = controllers.KindUnknown
 	m.connectName = ""
+	m.connectIsKeyboard = false
+	m.clearPasskey(BDAddr{}, true)
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
 	m.cancelRetries = 0
@@ -263,11 +293,12 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 	return firstErr
 }
 
-func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind) {
+func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind, isKeyboard bool) {
 	for i := range m.pairingAcceptedUsed {
 		if m.pairingAcceptedUsed[i] && m.pairingAccepted[i] == addr {
 			m.pairingAcceptedGen[i] = m.pairingGeneration
 			m.pairingAcceptedKind[i] = kind
+			m.pairingAcceptedIsKbd[i] = isKeyboard
 			return
 		}
 	}
@@ -277,24 +308,27 @@ func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind) {
 			m.pairingAccepted[i] = addr
 			m.pairingAcceptedGen[i] = m.pairingGeneration
 			m.pairingAcceptedKind[i] = kind
+			m.pairingAcceptedIsKbd[i] = isKeyboard
 			return
 		}
 	}
 }
 
-func (m *Manager) consumePairingAccepted(addr BDAddr) (uint64, controllers.Kind, bool) {
+func (m *Manager) consumePairingAccepted(addr BDAddr) (uint64, controllers.Kind, bool, bool) {
 	for i := range m.pairingAcceptedUsed {
 		if m.pairingAcceptedUsed[i] && m.pairingAccepted[i] == addr {
 			generation := m.pairingAcceptedGen[i]
 			kind := m.pairingAcceptedKind[i]
+			isKbd := m.pairingAcceptedIsKbd[i]
 			m.pairingAcceptedUsed[i] = false
 			m.pairingAccepted[i] = BDAddr{}
 			m.pairingAcceptedGen[i] = 0
 			m.pairingAcceptedKind[i] = controllers.KindUnknown
-			return generation, kind, true
+			m.pairingAcceptedIsKbd[i] = false
+			return generation, kind, isKbd, true
 		}
 	}
-	return 0, controllers.KindUnknown, false
+	return 0, controllers.KindUnknown, false, false
 }
 
 const (

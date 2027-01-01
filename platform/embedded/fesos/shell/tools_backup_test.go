@@ -39,10 +39,9 @@ func readMemFileStr(t *testing.T, fsys *memFS, rel string) string {
 	return string(b)
 }
 
-func TestDevModeAndSSHStatus(t *testing.T) {
+func TestDevMode(t *testing.T) {
 	ctx := context.Background()
 	st := DevModeStatus{Enabled: false, Hold: false}
-	sshRunning := false
 
 	sess := NewSession(Config{
 		Tools: Tools{
@@ -58,21 +57,7 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 						hold = false
 					}
 					st = DevModeStatus{Enabled: enabled, Hold: hold}
-					sshRunning = enabled
 					return st, nil
-				},
-			},
-			SSH: &SSHOps{
-				Status: func(context.Context) (SSHConfigSummary, error) {
-					return SSHConfigSummary{
-						Configured:   true,
-						Running:      sshRunning,
-						Port:         22,
-						Username:     "fes",
-						HasPassword:  true,
-						DevMode:      st.Enabled,
-						DevModeKnown: true,
-					}, nil
 				},
 			},
 		},
@@ -84,7 +69,6 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 		t.Fatalf("expected hold on to fail while disabled, stdout=%q stderr=%q", out.String(), errBuf.String())
 	}
 
-	// enable devmode, verify ssh status shows DevMode: true.
 	out.Reset()
 	errBuf.Reset()
 	if rc := sess.Exec(ctx, "devmode on", nil, &out, &errBuf); rc != 0 {
@@ -92,15 +76,6 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Enabled:       true") {
 		t.Fatalf("unexpected devmode on output: %q", out.String())
-	}
-
-	out.Reset()
-	errBuf.Reset()
-	if rc := sess.Exec(ctx, "ssh status", nil, &out, &errBuf); rc != 0 {
-		t.Fatalf("ssh status failed rc=%d stderr=%q", rc, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "DevMode:       true") {
-		t.Fatalf("expected DevMode: true in ssh status, got %q", out.String())
 	}
 
 	// hold on / hold off / off.
