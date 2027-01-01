@@ -105,6 +105,9 @@ type ProgramBackend struct {
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
 	networkShares   NetworkShareProvider
+	gamesPlaces     GamesPlacesProvider
+	smbPlaces       []string
+	smbPlaceStates  []hostclient.GamesPlace
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -539,6 +542,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.networkSharesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.gamesPlacesRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {
