@@ -320,3 +320,31 @@ func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclien
 	}
 	return s.client.AddGamesPlace(ctx, path)
 }
+
+func (s roomServices) SharedBIOSFolders(ctx context.Context, offers bool) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.SharedBIOSFolders(ctx, offers)
+}
+
+func (s roomServices) ChooseBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ChooseBIOSFolder(ctx, path)
+}
+
+func (s roomServices) ForgetBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ForgetBIOSFolder(ctx, path)
+}
+
+func (s roomServices) UseBIOSShare(ctx context.Context, from, share string) (hostclient.NetworkShare, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShare{}, errNoHostClient
+	}
+	return s.client.UseBIOSShare(ctx, from, share)
+}

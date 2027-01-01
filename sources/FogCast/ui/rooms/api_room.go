@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 
 	lua "github.com/yuin/gopher-lua"
@@ -666,6 +666,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"note":       st.Note,
 		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
 		"replace_id": st.ReplaceID, "replace_system": st.ReplaceSystem, "replace_root": st.ReplaceRoot,
+		"pick": st.Pick,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}
