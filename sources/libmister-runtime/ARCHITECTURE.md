@@ -2058,7 +2058,9 @@ rejects unreadable sectors and requests that cross a stride or lead-out.
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
 bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
 track and optional CD audio. The shared raw-disc reader verifies and
-retains the staged file. The Mega-CD worker answers the core's drive
+retains the staged file. It checks an upload against its digest. The agent's
+kept copy, `<digest>.img`, was checked when it was made, so the reader checks
+only its size and structure. The Mega-CD worker answers the core's drive
 commands and sends data and CDDA through its two file slots. It shares the
 cartridge driver's SPI lock with input and backup transfers.
 
@@ -2074,7 +2076,7 @@ A format-6 DE25 shell package with the paired `sega32x` firmware slot
 also accepts a `FESBOOT1` prefix. Its only allowed entries are the
 2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
 The raw disc reader verifies the header and reads both ROMs from the
-same open file as the disc. It checks the digest over the complete
+same open file as the disc. The digest covers the complete
 `FESMCD1` part, so adding the pair leaves disc identity and saves intact.
 The shell driver clears RUN and verifies readback for an expansion launch.
 The adapter checks emu.RESET, which the console's status bit 0 cannot assert.

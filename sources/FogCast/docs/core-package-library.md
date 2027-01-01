@@ -1428,9 +1428,10 @@ of the source key and of the copy, but not of the digest.
 
 The launch then posts `/v1/development/media-stream` without a body:
 `X-FogCast-Staged-Media` carries the size and the base media digest names the
-disc. The runtime still checks the whole disc against its digest at every
-launch. A copy that changed on the card is removed, so the next launch makes a
-new one.
+disc. The copy was checked while it was written and got its name only when it
+was complete, so a launch checks its size and structure and does not read all
+of it again. A copy that a launch refuses because it changed on the card is
+removed, so the next launch makes a new one.
 
 The kit's own menu calls `POST /api/v1/session/disc` first and starts the launch
 when it returns, so it can show the copy's progress before the core takes the

@@ -408,7 +408,7 @@ func (r *Runtime) resolveStagedCD(machine *protocol.LibraryMachineBinding, saveM
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "CD image is not staged on the kit", Phase: "admission"}
 	}
-	if err != nil || !info.Mode().IsRegular() || !protocol.AdmitAtapiCdSize(info.Size()) || !stagedImageMatches(path, machine.CD.SHA256) {
+	if err != nil || !info.Mode().IsRegular() || !protocol.AdmitAtapiCdSize(info.Size()) {
 		_ = os.Remove(path)
 		return nil, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: protocol.StagedCdCorruptMessage, Phase: "admission"}
 	}
