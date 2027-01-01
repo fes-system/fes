@@ -188,9 +188,12 @@ local function apply_found(fresh)
   if touched or phase ~= "pick" then return end
   for _, row in ipairs(ROWS) do
     local free = not row.installed and not row.needs_rom
-    -- While FES still looks and has found nothing, nothing is ticked: the
-    -- systems with games are not known yet.
-    row.ticked = free and (row.seen or not found_any and not scan_running)
+    -- A system whose games were found is ticked even when it needs the
+    -- owner's ROM: the games are there, and so is often the BIOS (FES reads
+    -- a BIOS folder beside the games). With no games found yet, only the
+    -- free systems are, and while FES still looks and has found nothing,
+    -- nothing is: the systems with games are not known yet.
+    row.ticked = not row.installed and (row.seen or free and not found_any and not scan_running)
   end
   -- Keep the focus on the same system when the order changes.
   local focused = not fresh and ROWS[row_focus] or nil
@@ -476,10 +479,12 @@ function load()
 end
 
 function update(dt)
-  -- While the library scan still runs, its counts can still grow.
-  if scan_running and not touched then
+  -- While the library scan still runs, its counts can still grow. A scan
+  -- can also start after a pause (a place listed, then its folders read),
+  -- so the page keeps looking, less often, until the person picks.
+  if phase == "pick" and not touched then
     scan_elapsed = scan_elapsed + (dt or 0)
-    if scan_elapsed >= 2 then scan_elapsed = 0; read_found() end
+    if scan_elapsed >= (scan_running and 2 or 5) then scan_elapsed = 0; read_found() end
   end
   if phase ~= "installing" or polling then return end
   poll_elapsed = poll_elapsed + (dt or 0)
