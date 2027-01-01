@@ -11,6 +11,7 @@
 struct Write {
     uint32_t addr, data;
     uint32_t record = 0;
+    uint32_t halves = 3;
 };
 using Stream = std::vector<Write>;
 
@@ -31,7 +32,7 @@ struct Capture {
 // The DOSBox-X tap has no header, RLE or length. Bound the requested
 // prefix independently of the size of the private file that follows it.
 inline Capture read_bar(std::istream& input, uint32_t limit) {
-    check(limit && limit <= 8*1024*1024, "BAR replay needs 1..8388608 records");
+    check(limit && limit <= 16*1024*1024, "BAR replay needs 1..16777216 records");
     Capture trace;
     std::array<unsigned char,12> buf{};
     while (trace.records < limit) {
@@ -42,8 +43,10 @@ inline Capture read_bar(std::istream& input, uint32_t limit) {
         if (!input.read(reinterpret_cast<char*>(buf.data()),buf.size())) invalid("short BAR capture");
         auto addr = le32(buf.data());
         if (addr & 0xff000003) invalid("invalid BAR offset");
-        if (le32(buf.data()+8) != 0xffffffff) invalid("partial BAR write");
-        trace.writes.push_back({addr,le32(buf.data()+4),i});
+        auto mask = le32(buf.data()+8);
+        if (mask!=0xffffffff && (addr>>22!=1 || (mask!=0xffff && mask!=0xffff0000)))
+            invalid("unsupported BAR mask");
+        trace.writes.push_back({addr,le32(buf.data()+4),i,mask==0xffff ? 1u : mask==0xffff0000 ? 2u : 3u});
         ++trace.records;
     }
     trace.total = trace.records;

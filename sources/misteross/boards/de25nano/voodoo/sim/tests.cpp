@@ -69,9 +69,17 @@ static void bar_test() {
         throw std::runtime_error("accepted invalid BAR stream");
     };
     reject(0);
-    reject(8388609);
+    reject(16777217);
     reject(3);
+    for (unsigned h : {1u,2u}) {
+        word(20,h == 1 ? 0xffff : 0xffff0000);
+        std::istringstream half(bytes);
+        check(read_bar(half,2).writes[1].halves == h, "BAR halfword");
+    }
+    word(20,0xff);
+    reject(2);
     word(20,0xffff);
+    word(12,0x800000);
     reject(2);
     std::istringstream prefix(bytes);
     check(read_bar(prefix,1).total==1 && prefix.tellg()==12, "BAR prefix overread");
@@ -211,6 +219,47 @@ static void blended_test() {
     verify_pixels(s,mixed);
     check(mixed.ram.fb[surface]==0x8210 && mixed.ram.fb[surface+1]==0xf800 &&
           mixed.ram.fb[2*surface]==123 && mixed.ram.fb[2*surface+1]==123, "transparent Z strobes");
+}
+
+// The same physical beat can be cached in different permutations. Walk
+// all eight row widths with signed coordinates, fractional alpha and
+// alternating clamped / wrapped axes. Compare the entire memory image.
+static void word_pipeline_test() {
+    for (unsigned format : {11u,14u}) {
+        Stream s = {{0x110,0x80321}, {0x118,640}, {0x11c,480}, {0x148,0x604080},
+                    {0x124,0}, {0x104,0x0c000035}, {0x10c,0x45110}, {0x108,9},
+                    {0x12c,0x401020}, {0x30,71<<12}, {0x30c,1},
+                    {0xb34,0x80ff0000}, {0xb38,0x8000ff00},
+                    {0xb34,0x810000ff}, {0xb38,0x81ffffff}};
+        for (unsigned level=0;level<8;++level) {
+            unsigned width=256>>level;
+            unsigned mode=0x8c26100f | (format<<8);
+            s.insert(s.end(),{{0x300,mode},{0x304,level*0x104}});
+            for (unsigned y=0;y<std::min(16u,width);++y) {
+                for (unsigned x=0;x<std::min(20u,width);x+=2) {
+                    unsigned bits = (x*29+y*17)&255;
+                    unsigned value = format==11 ? (0x83e0001fu ^ (bits*0x810081u)) :
+                                     ((bits<<24) | ((x+1)&3)<<16 | ((255-bits)<<8) | (y&3));
+                    s.push_back({0x800000+(level<<17)+(y<<9)+2*x,value});
+                }
+            }
+            unsigned scale = 1u<<level;
+            float left = 32.f*level;
+            s.insert(s.end(),{{0x88,ieee(left)},{0x8c,0},{0x90,ieee(left+25)},
+                {0x94,0},{0x98,ieee(left)},{0x9c,ieee(18)},
+                {0xbc,ieee(1)},{0xb4,ieee(-1.25f*scale)},{0xb8,ieee(-.75f*scale)},
+                {0xd4,ieee(.875f*scale)},{0xf8,ieee(.75f*scale)},{0x100,0},
+                {0x300,mode|0xc0},{0x100,0}});
+        }
+        for (bool stalls : {false,true}) {
+            Bench b;
+            b.run(s,stalls);
+            b.require_success(s);
+            verify_pixels(s,b);
+            check(b.dut.fast_pairs > 3000 && !b.dut.pair_count && b.ram.dst_reads,
+                  "16-bit filter bypassed the pipeline or destination blend");
+        }
+    }
 }
 
 static void projected_test() {
@@ -1034,6 +1083,7 @@ void selftest() {
     lfb_test();
     depth_lfb_test();
     blended_test();
+    word_pipeline_test();
     projected_test();
     keyed_palette_test();
     pipelined_palette_test();
@@ -1055,5 +1105,5 @@ void selftest() {
     reset_test();
     swap_test();
     fault_test();
-    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, RGB+Z LFB, A8, P8, RGB565, YIQ, intensity, projection, blends, Z/W tests, AXI, reset, swaps, faults PASS\n";
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, RGB+Z LFB, A8, P8, ARGB1555, AP88, RGB565, YIQ, intensity, projection, blends, Z/W tests, AXI, reset, swaps, faults PASS\n";
 }

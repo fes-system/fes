@@ -296,7 +296,7 @@ twelve mantissa bits. A signed 16-bit zaColor bias saturates after depth
 conversion. Constant comparison sources remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
 The floating vertex decoder accepts Glide's 2^19 snap bias.
 
-TMU0 supports A8, P8, RGB565, intensity and YIQ. The configuration sense
+TMU0 supports A8, P8, RGB565, ARGB1555, AP88, intensity and YIQ. The configuration sense
 mode reports one revision-1 TMU. Packed RGB565 uses two texels per word.
 For square and 2:1 byte textures, levels 7 and 8 mask unused bytes and
 reserve at least one dword per level. YIQ expands via the selected NCC
@@ -309,16 +309,37 @@ supply constant RGB and alpha for source-alpha blending.
 For opaque point and bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
 accepts one scan step per advancing clock. It handles clamped 256×256
 textures with a 32-byte aligned base and fixed level zero. For positive W
-that fits in 44 bits, six radix-4 stages compute both 8.4 coordinates.
+that fits in 44 bits, eight radix-4 stages compute both 8.4 coordinates.
 At the high edge, saturating the divider input to W minus one gives
 4095 for W of at least 4096. Both clamped taps then select texel 255.
 Smaller W with an out-of-range coordinate and any risk of signed
 quotient overflow use full division.
 
+The same projection stages, tile store, palette ports and RGB filters
+serve projected ARGB1555 and AP88. The word path computes signed 12.4
+coordinates using the selected mip level, with independent wrap and
+clamp per axis. The fast path needs positive scaled W fitting 48 bits,
+a quotient magnitude below 65536 and at least two texels per axis.
+The general sampler covers the other coordinates. The word path filters
+alpha in parallel and truncates each horizontal result before vertical
+interpolation. Fog uses the interpolated vertex alpha. Only a fractional
+source alpha needs a destination beat for source-over blending.
+
+The four banks each supply one word. Column parity selects the first
+bank bit. The other bit uses row parity. For row sizes of 8 to 128
+bytes the row bit lies outside the tiled beat, so XOR it with byte bit
+2 to balance the fill. Cache tags distinguish row widths and byte mode.
+This avoids a second texture store when switching formats.
+
+The direct card simulation accepts up to 16,777,216 BAR writes and
+both individual halfword masks on RGB565 LFB writes. The managed DMA
+and guest bridge still issue whole words. Both OS receivers retain
+their existing package and transport limits.
+
 The two-way cache holds 2,048 tiles of 32 bytes. A tile contains
 eight P8 texels on each of four adjacent rows. The low ten tile
 address bits select a set. A miss takes a free slot or replaces
-the older fill. Each of the four banks holds the seven high tag bits
+the older fill. Each of the four banks holds the seven high address bits, four layout bits
 and eight bytes per slot, selected by physical row and column parity.
 A base displacement can carry into the next row at one of two adjacent
 columns. The lookup and palette routing both include that carry.

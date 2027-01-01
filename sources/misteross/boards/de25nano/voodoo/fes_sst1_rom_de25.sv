@@ -40,6 +40,7 @@ module fes_sst1_rom_de25 #(
         .command_reset(reset), .setup_reset(reset), .raster_reset(reset), .sampler_reset(reset),
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid, .host_ready, .host_addr, .host_data,
+        .host_halves(2'b11),
         .card_events(unused_card_events), .port_events(unused_port_events),
         .status, .fault, .mem_fault, .drained, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
         .awvalid, .wvalid, .wlast, .arvalid, .rready, .bready, .wdata, .wstrb,

@@ -8,6 +8,7 @@ module fes_sst1 (
     input  logic host_valid,
     output logic host_ready,
     input  logic [23:0] host_addr,
+    input  logic [1:0] host_halves,
     input  logic [31:0] host_data,
     output logic [31:0] status,
     output wire [15:0] card_events,
@@ -39,9 +40,11 @@ module fes_sst1 (
     wire incoming_swap = to_fbi(host_addr[23:22],host_addr[13:10]) && host_addr[9:0] == SWAP;
     wire allow = !fault && !(incoming_swap && &pending);
     assign host_ready = space && allow;
+    wire [1:0] halves;
     fes_sst1_fifo queue (
         .clk, .reset, .in_valid(host_valid && allow), .in_ready(space),
         .in_addr(host_addr), .in_data(host_data), .out_valid(valid),
+        .in_halves(host_halves), .out_halves(halves),
         .out_ready(take), .out_addr(addr), .out_data(data), .used
     );
 
@@ -145,6 +148,15 @@ module fes_sst1 (
     logic [15:0] depth;
     logic [9:0] left, right, low_y, high_y;
     logic fog, bad_alpha, constant_rgb, use_color1, subpixel, bad_path, bad_test, bad_target;
+    logic alpha_fog;
+    logic [23:0] fog_rgb;
+    assign tex.alpha_fog = alpha_fog;
+    assign tex.fog_rgb = fog_rgb;
+    logic solid_rgb, inverse_alpha, flat_alpha;
+    assign tex.solid_rgb = solid_rgb;
+    assign tex.inverse_alpha = inverse_alpha;
+    assign tex.flat_alpha = flat_alpha;
+    assign tex.alpha0 = alpha0;
     logic clip, dither, rgb, aux, draw_back;
     // Packed RGB565 uses a 1024-pixel PCI stride. Store only visible
     // pairs in the 40-beat rows used by raster and scanout.
@@ -187,9 +199,14 @@ module fes_sst1 (
     logic [11:0] lod;
     logic [1:0] aspect;
     logic s_wider, eight_bit, packed_rgb, sample_format, paletted, sequential, perspective, local_texel, lod_supported;
+    // Isolated card test. Store raw paired words from the aperture.
+    logic pair_upload, indexed_pair;
+    assign tex.argb1555 = pair_upload && !indexed_pair;
+    assign tex.ap88 = pair_upload && indexed_pair;
+    wire paired = packed_rgb || pair_upload;
     wire [3:0] level = upload && !rendering ? addr[20:17] : lod[5:2];
     assign tex.level = level;
-    assign tex.projected = perspective && (yiq || intensity || paletted);
+    assign tex.projected = perspective && (yiq || intensity || paletted || pair_upload);
     assign tex.max_level = lod[11:8];
     assign tex.aspect = aspect;
     assign tex.s_wider = s_wider;
@@ -201,23 +218,55 @@ module fes_sst1 (
     // The final 2x1 level still occupies a full dword.
     wire [16:0] mip = level == 8 && aspect == 1 ? 17'h0aaac :
                       fes_sst1_pkg::mip_offset(level) >> aspect;
-    assign tex.base = {texbase,3'b0} + ({5'd0,mip} << packed_rgb);
+    assign tex.base = {texbase,3'b0} + ({5'd0,mip} << paired);
     wire shape_ok = (level <= 6 && tex.log_width >= 2 && major >= {2'b0,aspect}) ||
                     (!packed_rgb && level <= 8 && aspect <= 1);
-    wire [7:0] load_s = packed_rgb ? addr[8:1] : sequential ? addr[7:0] : {addr[8:3],2'b00};
+    wire [7:0] load_s = paired ? addr[8:1] : sequential ? addr[7:0] : {addr[8:3],2'b00};
     wire [7:0] load_t = addr[16:9];
-    wire [21:0] load_byte = tex.base + ((({14'b0,load_t} << tex.log_width) + {14'b0,load_s}) << packed_rgb);
+    wire [21:0] load_byte = tex.base + ((({14'b0,load_t} << tex.log_width) + {14'b0,load_s}) << paired);
     wire [21:0] destination = fes_sst1_pkg::tile(load_byte);
-    wire [3:0] load_mask = packed_rgb || tex.log_width >= 2 ? 4'hf :
+    wire [3:0] load_mask = paired || tex.log_width >= 2 ? 4'hf :
                            tex.log_width == 1 ? 4'h3 : 4'h1;
-    wire bad_load = !(eight_bit || packed_rgb) || !lod_supported || !shape_ok ||
-                    (!packed_rgb && (sequential ? addr[8] : addr[2])) ||
-                    (load_s >> tex.log_width) != 0 || (load_t >> tex.log_height) != 0;
-    wire bad_sample = !sample_format || !local_texel || !lod_supported || !shape_ok ||
+    // The aperture encodes a linear start texel. Narrow uploads can
+    // continue onto the next row. Both texels must stay in the level.
+    wire [16:0] pair_pos = ({9'b0,load_t} << tex.log_width) + {9'b0,load_s};
+    wire [4:0] level_bits = {1'b0,tex.log_width} + {1'b0,tex.log_height};
+    wire pair_bad = level > 7 || tex.log_width < 1 || major < {2'b0,aspect} ||
+                    (pair_pos >> level_bits) != 0;
+    wire other_bad = !(eight_bit || packed_rgb) || !shape_ok ||
+                     (!packed_rgb && (sequential ? addr[8] : addr[2])) ||
+                     (load_s >> tex.log_width) != 0 || (load_t >> tex.log_height) != 0;
+    wire bad_load = !lod_supported || (pair_upload ? pair_bad : other_bad);
+    // Exercise only the projected pairs and observed colour selector here.
+    // Keep every level in the range representable by the offset table.
+    logic pair_path;
+    wire paired_sample_bad = !perspective || !pair_path || lod[11:8] < level ||
+                             lod[11:8] > 7 || {1'b0,lod[11:8]} + {3'd0,aspect} > 5'd8;
+    wire bad_sample = !sample_format || !local_texel || !lod_supported ||
                       lod[1:0] != 0 || lod[7:6] != 0 ||
-                      (tex.projected ? (aspect > 1 || lod[11:8] < level || lod[11:8] > 8) :
-                       (lod[5:0] != lod[11:6] || (perspective && !(&unit_w))));
-    wire unsupported_triangle = bad_path || fog || bad_alpha || bad_test ||
+                      (pair_upload ? paired_sample_bad : (!shape_ok ||
+                       (tex.projected ? (aspect > 1 || lod[11:8] < level || lod[11:8] > 8) :
+                       (lod[5:0] != lod[11:6] || (perspective && !(&unit_w))))));
+    // Restrict the experimental paths to the operations checked by the
+    // card bench. When the colour combiner discards the texel, bypass
+    // filtering only if the downstream tests cannot observe it either.
+    wire flat_blend = flat_alpha && tex.blend && factors == 8'h51 && !chroma;
+    // Keep an invalid bit for each S, T and W coefficient. When the solid
+    // colour path consumes no texture, it can legally leave these registers
+    // undefined. A later draw must redefine any coefficient it would use.
+    logic [2:0] invalid_s, invalid_t, invalid_texture_w, invalid_depth_w;
+    wire ignore_parameter = solid_rgb && (st || w_channel);
+    wire invalid_texture = |{invalid_s,invalid_t,invalid_texture_w};
+    wire unsupported_triangle = bad_path ||
+                                (tex.enable && !solid_rgb && invalid_texture) ||
+                                (z_test && w_test && |invalid_depth_w) ||
+                                (fog && !(alpha_fog && ((pair_path && pair_upload && tex.enable) || flat_blend))) ||
+                                (solid_rgb && (tex.blend || chroma || !pair_upload)) ||
+                                (pair_path && shade_rgb && !pair_upload) ||
+                                (flat_alpha && !flat_blend) ||
+                                (inverse_alpha && (!tex.blend || factors != 8'h10 || chroma)) ||
+                                (tex.blend && factors == 8'h10 && !inverse_alpha) ||
+                                bad_alpha || bad_test ||
                                 (tex.enable ? bad_sample : (tex.blend && !iter_alpha)) ||
                                 (chroma && !key_source_ok) ||
                                 $signed(vy[0]) > $signed(vy[1]) || $signed(vy[1]) > $signed(vy[2]);
@@ -232,13 +281,16 @@ module fes_sst1 (
                        (reg_addr >= TEXMODE && reg_addr <= 'h380);
     // TMU #3 is absent. Glide uses this aperture for a chip-select fence.
     // Unsupported texture and LFB writes stop at the offending transaction.
-    wire unsupported = addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload && !lfb) ||
+    // Keep both strobes together with their posted address and data.
+    // A masked write is legal only for RGB565, never a register, texture or Z.
+    wire bad_mask = !(&halves) && (!lfb || lfb_depth || !(|halves));
+    wire unsupported = bad_mask || addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload && !lfb) ||
                        (lfb && (!lfb_valid || outside_lfb || (lfb_depth && !wide_z && tiles_x != 10))) ||
                        (tiles_x == 13 && ((fill && aux) || (triangle && z_test))) ||
                        (addr[23:22] == 0 && !register_ok) ||
                        (upload && bad_load) ||
                        (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st) || ((fbi || tmu) && w_channel)) &&
-                        addr[7] && out_of_range) ||
+                        addr[7] && out_of_range && !ignore_parameter) ||
                        ((triangle || fill) && (bad_target || (bottom_origin && !origin_479))) || (triangle && unsupported_triangle);
     // After the final scan the pixel pipeline carries its own operands.
     // Accept only validated vertex and gradient writes while it drains.
@@ -276,6 +328,17 @@ module fes_sst1 (
     logic [37:0] setup_value;
     wire reg_issue = issue && !staged && !unsupported && addr[23:22] == 0 && !swap;
     wire stage = reg_issue && !parameter_write;
+    wire [1:0] coefficient = slot[4:3] - 2'd1;
+    always_ff @(posedge clk) begin
+        if (setup_reset) begin
+            {invalid_s,invalid_t,invalid_texture_w,invalid_depth_w} <= '0;
+        end else if (reg_issue && parameter_write) begin
+            if (tmu && st && slot[0]) invalid_s[coefficient] <= addr[7] && out_of_range;
+            if (tmu && st && !slot[0]) invalid_t[coefficient] <= addr[7] && out_of_range;
+            if (tmu && w_channel) invalid_texture_w[coefficient] <= addr[7] && out_of_range;
+            if (fbi && w_channel) invalid_depth_w[coefficient] <= addr[7] && out_of_range;
+        end
+    end
     always_ff @(posedge clk) begin
         setup_fbi <= !reset && reg_issue && parameter_write && fbi;
         setup_tmu <= !reset && reg_issue && parameter_write && tmu;
@@ -289,6 +352,9 @@ module fes_sst1 (
         launch <= !reset && stage && (fill || triangle);
     end
     assign take = staged || collect || (issue && !stage && (!upload || unsupported));
+    wire [31:0] lfb_rgb = {
+        fes_sst1_pkg::convert_lfb(data[31:16],{addr[2],1'b1},addr[12:11]),
+        fes_sst1_pkg::convert_lfb(data[15:0],{addr[2],1'b0},addr[12:11])};
     always_ff @(posedge clk) begin
         if (reset || (posting && write_ready)) begin
             upload_be <= 0;
@@ -296,8 +362,8 @@ module fes_sst1 (
         end else if (posting) held <= 1;
         else if (issue && lfb && !unsupported) begin
             upload_line <= {1'b0,lfb_line};
-            upload_data <= {8{data}};
-            upload_be <= 32'hf << {addr[4:2],2'b0};
+            upload_data <= {8{dither && !lfb_depth ? lfb_rgb : data}};
+            upload_be <= {28'b0,{2{halves[1]}},{2{halves[0]}}} << {addr[4:2],2'b0};
         end else if (collect) begin
             upload_line <= {1'b1,destination[21:5]};
             for (int j=0; j<4; j++) begin
@@ -347,7 +413,13 @@ module fes_sst1 (
             dc_dy <= '0;
             {clip,dither,rgb,aux,draw_back} <= 0;
             {bad_target,bad_test,bad_path,subpixel,constant_rgb,use_color1} <= 0;
+            pair_upload <= 0;
+            indexed_pair <= 0;
+            pair_path <= 0;
+            {solid_rgb,inverse_alpha,flat_alpha} <= 0;
             fog <= 0;
+            alpha_fog <= 0;
+            fog_rgb <= 0;
             bad_alpha <= 0;
             tex_enable <= 0;
             {config_sense,pass_rgb,packed_rgb,sample_format} <= 0;
@@ -415,7 +487,9 @@ module fes_sst1 (
                     TEXMODE: begin
                         eight_bit <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5};
                         packed_rgb <= data[11:8] == 10;
-                        sample_format <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5,4'd10};
+                        pair_upload <= data[11:8] inside {4'd11,4'd14};
+                        indexed_pair <= data[11:8] == 14;
+                        sample_format <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5,4'd10,4'd11,4'd14};
                         yiq <= data[11:8] == 1;
                         intensity <= data[11:8] == 3;
                         ncc_select <= data[5];
@@ -458,24 +532,36 @@ module fes_sst1 (
             if (write_fbi) begin
                 case (reg_addr)
                     COLORPATH: begin
+                        pair_path <= data inside {32'h0c000035,32'h0c002425,32'h0c004136};
+                        solid_rgb <= data == 32'h0c004136;
+                        inverse_alpha <= data == 32'h0702411a;
+                        flat_alpha <= data == 32'h0502413a;
                         tex_enable <= data[27];
                         pass_rgb <= data[16:0] == 1;
-                        iter_alpha <= data[25:0] inside {26'h142610a,26'h142613a};
+                        iter_alpha <= data[25:0] inside {26'h142610a,26'h142613a} ||
+                                      data inside {32'h0702411a,32'h0502413a};
                         alpha_from_color0 <= data[6:5] == 1;
                         key_source_ok <= data[1:0] == 2 || (data[27] && data[1:0] == 1);
                         modulate <= data[10];
-                        shade_rgb <= shaded_texture && !data[4];
+                        shade_rgb <= (shaded_texture && !data[4]) || data == 32'h0c002425;
                         shade_alpha <= shaded_texture;
-                        bad_path <= data[27] ? !(texture_path || shaded_texture) : !(local_rgb || iterated || direct_color1);
+                        bad_path <= data[27] ? !(texture_path || shaded_texture ||
+                            (data inside {32'h0c002425,32'h0c004136})) :
+                            !(local_rgb || iterated || direct_color1 || (data inside {32'h0702411a,32'h0502413a}));
                         subpixel <= data[26];
-                        constant_rgb <= (local_rgb && data[4]) || direct_color1;
+                        constant_rgb <= (local_rgb && data[4]) || direct_color1 ||
+                                        data inside {32'h0c004136,32'h0702411a,32'h0502413a};
                         use_color1 <= direct_color1 && !data[27];
                     end
-                    FOGMODE: fog <= data[0];
+                    FOGMODE: begin
+                        fog <= data[0];
+                        alpha_fog <= data == 9;
+                    end
+                    'h12c: fog_rgb <= data[23:0];
                     ALPHAMODE: begin
                         blend <= data[4];
                         factors <= data[15:8];
-                        bad_alpha <= data[0] || (data[4] && !(data[15:8] inside {8'h51,8'h44,8'h02}));
+                        bad_alpha <= data[0] || (data[4] && !(data[15:8] inside {8'h51,8'h44,8'h02,8'h10}));
                     end
                     'h214: tiles_x <= data[7:4];
                     'h114: begin
@@ -487,7 +573,7 @@ module fes_sst1 (
                     end
                     FBZMODE: begin
                         {clip,dither,rgb,aux,draw_back} <= {data[0],data[8],data[9],data[10],data[14]};
-                        subtract_dither <= data[19];
+                        subtract_dither <= data[19] && data[8];
                         bottom_origin <= data[17];
                         w_test <= data[3];
                         bias <= data[16];

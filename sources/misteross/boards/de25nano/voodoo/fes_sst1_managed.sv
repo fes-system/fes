@@ -173,7 +173,7 @@ module fes_sst1_managed #(
         .clk, .reset(card_reset), .port_reset(reset), .front_request,
         .front_grant(!published || (paused && scan_idle)), .memory_ready(card_ready), .vblank,
         .host_valid(!halted && (published ? live_valid : host_valid)), .host_ready,
-        .host_addr(published ? live_addr : host_addr), .host_data(published ? live_data : host_data),
+        .host_halves(2'b11), .host_addr(published ? live_addr : host_addr), .host_data(published ? live_data : host_data),
         .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .awlen, .awvalid, .wvalid, .wlast, .bready, .wdata, .wstrb,
         .awready, .wready, .bvalid, .bresp,

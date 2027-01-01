@@ -2,9 +2,11 @@
 // the TMU's 4 MiB window. S and T are signed 16.18 in level-zero texels.
 package fes_sst1_pkg;
     typedef struct packed {
-        logic chroma;
+        logic chroma, alpha_fog, solid_rgb, inverse_alpha, flat_alpha;
+        logic [7:0] alpha0;
+        logic [23:0] fog_rgb;
         logic [23:0] key, other;
-        logic paletted, palette_write, rgb565;
+        logic paletted, palette_write, rgb565, argb1555, ap88;
         logic yiq, intensity, ncc_select, ncc_write, projected, shade_rgb, shade_alpha;
         logic [4:0] ncc_addr;
         logic [31:0] ncc_data;
@@ -47,6 +49,21 @@ package fes_sst1_pkg;
 
     function automatic logic [2:0] threshold(input logic [1:0] px, py);
         return {px[0]^py[0],py[0],px[1]^py[1]};
+    endfunction
+    // Include all four ordered-dither bits before dropping the fraction.
+    function automatic logic [4:0] five(input logic [7:0] c,input logic [3:0] d);
+        return 5'(({c,1'b0} - {5'b0,c[7:4]} + {8'b0,c[7]} + {5'b0,d}) >> 4);
+    endfunction
+    function automatic logic [5:0] six(input logic [7:0] c,input logic [3:0] d);
+        return 6'(({c,2'b0} - {6'b0,c[7:4]} + {8'b0,c[7:6]} + {6'b0,d}) >> 4);
+    endfunction
+    function automatic logic [15:0] quantize(input logic [23:0] c, input logic [1:0] x,y);
+        logic [3:0] d;
+        d = {threshold(x,y),y[1]};
+        return {five(c[23:16],d),six(c[15:8],d),five(c[7:0],d)};
+    endfunction
+    function automatic logic [15:0] convert_lfb(input logic [15:0] p,input logic [1:0] x,y);
+        return quantize({p[15:11],p[15:13],p[10:5],p[10:9],p[4:0],p[4:2]},x,y);
     endfunction
     // Tile the physical TMU window in groups of four 256-byte rows.
     // The logical address is computed first, including mip offset,

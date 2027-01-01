@@ -7,14 +7,16 @@ module fes_sst1_fifo (
     input  logic in_valid,
     output logic in_ready,
     input  logic [23:0] in_addr,
+    input  logic [1:0] in_halves,
     input  logic [31:0] in_data,
     output logic out_valid,
     input  logic out_ready,
     output logic [23:0] out_addr,
+    output logic [1:0] out_halves,
     output logic [31:0] out_data,
     output logic [6:0] used
 );
-    logic [55:0] ram [64];
+    logic [57:0] ram [64];
     logic [5:0] rd, wr;
     logic head;
     assign in_ready = !reset && used < 64;
@@ -24,8 +26,8 @@ module fes_sst1_fifo (
     wire fetch = (!head || pop) && used > {6'b0, head};
 
     always_ff @(posedge clk) begin
-        if (push) ram[wr] <= {in_addr, in_data};
-        if (fetch) {out_addr, out_data} <= ram[rd];
+        if (push) ram[wr] <= {in_halves, in_addr, in_data};
+        if (fetch) {out_halves, out_addr, out_data} <= ram[rd];
         if (reset) begin
             rd <= 0;
             wr <= 0;

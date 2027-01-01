@@ -15,9 +15,10 @@ struct Bench {
     Vfes_sst1_tb dut;
     Axi ram;
     size_t accepted = 0, issued = 0, early_setup = 0;
-    unsigned cycles = 0, triangles = 0, fills = 0, uploads = 0;
+    uint64_t cycles = 0, last_check = 0, window_start = 0;
+    unsigned triangles = 0, fills = 0, uploads = 0;
     std::function<void()> before_swap;
-    unsigned swaps = 0, last_check = 0;
+    unsigned swaps = 0;
     unsigned z_ahead = 0, z_early = 0;
     unsigned high_water = 0, host_stalls = 0;
     uint32_t rng = 0x6353a0c1;
@@ -48,6 +49,7 @@ struct Bench {
               dut.status == 0x0ffff07f, "bad reset state");
         dut.reset = 0;
         cycles = 0;
+        last_check = window_start = 0;
         accepted = issued = early_setup = 0;
         offering = false;
     }
@@ -60,11 +62,16 @@ struct Bench {
     // the dequeue against the source stream, independently of memory data.
     void tick(const Stream& stream, bool blank, bool ready, bool sink, unsigned latency,
               bool offer = true) {
-        if (++cycles - last_check > 100'000'000 || cycles > 1'500'000'000) throw std::runtime_error("replay timeout");
+        // The large BAR recording spans several billion clocks. Keep the
+        // original watchdog on every verified segment, with no reset of
+        // the card state, pointers, memory, or random backpressure.
+        if (++cycles - last_check > 100'000'000 || cycles - window_start > 1'500'000'000 ||
+            cycles > 15'000'000'000ull) throw std::runtime_error("replay timeout");
         dut.clk = 0;
         dut.host_valid = !dut.rom_length && accepted < stream.size() && (offering || offer);
         if (dut.host_valid) {
             dut.host_addr = stream[accepted].addr;
+            dut.host_halves = stream[accepted].halves;
             dut.host_data = stream[accepted].data;
         }
         dut.vblank = blank;
@@ -82,7 +89,7 @@ struct Bench {
             throw std::runtime_error("bad FIFO or vertical retrace status");
         if (dut.issued) {
             if (issued >= accepted || dut.issued_addr != stream[issued].addr ||
-                dut.issued_data != stream[issued].data)
+                dut.issued_halves != stream[issued].halves || dut.issued_data != stream[issued].data)
                 throw std::runtime_error("out of order or corrupt write " + std::to_string(issued));
             if (!dut.fifo_only) {
                 uint32_t a = dut.issued_addr, chips = (a >> 10) & 15;
@@ -95,13 +102,27 @@ struct Bench {
                           "issued before memory drain");
                     ++early_setup;
                 }
+                // Long stretches of CPU video writes precede the first swap.
+                // Check the completed prefix without injecting any commands.
+                if ((a >> 22) == 1 && before_swap && issued && !(issued & ((1u << 20) - 1))) {
+                    check(ram.idle() && !dut.mem_valid, "LFB checkpoint before drain");
+                    before_swap();
+                    last_check = cycles;
+                }
                 if (a < 0x400000 && (!chips || (chips & 1))) {
+                    if (before_swap && cycles-last_check >= 40'000'000 &&
+                        ((a&1023)==0x80 || (a&1023)==0x100)) {
+                        check(ram.idle() && !dut.mem_valid,"mid-frame checkpoint before drain");
+                        before_swap();
+                        last_check = cycles;
+                    }
                     triangles += (a & 1023) == 0x80 || (a & 1023) == 0x100;
                     fills += (a & 1023) == 0x124;
                     if ((a & 1023) == 0x128 && before_swap) {
                         before_swap();
                         last_check = cycles;
                         ++swaps;
+                        if (stream.size() > 12u*1024*1024 && swaps%8 == 0) window_start=cycles;
                     }
                 }
             }

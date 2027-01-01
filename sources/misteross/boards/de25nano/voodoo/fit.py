@@ -17,7 +17,7 @@ from scripts.quartus_tools import held_quartus_lease
 
 TOP = "fes_sst1_de25"
 ROM_TOP = "fes_sst1_rom_de25"
-HOST = ("host_valid", "host_ready", "host_addr[*]", "host_data[*]", "drained")
+HOST = ("host_valid", "host_ready", "host_addr[*]", "host_halves[*]", "host_data[*]", "drained")
 VIRTUAL = ("status[*]", "fault", "mem_fault", "fault_addr[*]", "awaddr[*]",
            "araddr[*]", "awlen[*]", "arlen[*]", "awvalid", "wvalid", "wlast", "arvalid",
            "rready", "bready", "wdata[*]", "wstrb[*]", "awready", "wready", "arready",

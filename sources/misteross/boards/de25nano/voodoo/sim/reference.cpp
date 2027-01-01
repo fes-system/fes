@@ -42,7 +42,10 @@ constexpr int bayer[4][4] = {
 uint16_t pack(uint32_t colour, int x, int y, bool dither) {
     auto channel = [&](int shift, int bits) {
         int component = (colour >> shift) & 255;
-        if (dither) component += (bayer[y%4][x%4] >> (bits-4)) - (component >> bits);
+        if (dither) {
+            unsigned q = component*(1u<<(bits-4)) + bayer[y%4][x%4];
+            return int(q - (component>>4) + (component>>(12-bits))) / 16;
+        }
         return component >> (8-bits);
     };
     return channel(16, 5)*2048 + channel(8, 6)*32 + channel(0, 5);
@@ -60,7 +63,8 @@ struct Reference {
     uint32_t mode_t = 0, lod = 0, base = 0;
 
     bool sense = false;
-    bool packed() const { return ((mode_t >> 8) & 15) == 10; }
+    bool alpha_pair() const { return ((mode_t >> 8) & 15) == 11 || ((mode_t >> 8) & 15) == 14; }
+    bool packed() const { return ((mode_t >> 8) & 15) == 10 || alpha_pair(); }
 
     unsigned address(unsigned level, int x, int y) const {
         int w = 256, h = 256;
@@ -87,6 +91,14 @@ struct Reference {
                 };
                 return std::clamp(y+delta(4+((i>>2)&3))+delta(8+(i&3)),0,255);
             }
+            if (alpha_pair()) {
+                int upper = texture[addr+1];
+                if (((mode_t >> 8)&15) == 14)
+                    return shift == 24 ? upper : (palette[i] >> shift) & 255;
+                if (shift == 24) return upper >= 128 ? 255 : 0;
+                int c = ((i + upper*256) >> (5*(shift/8))) & 31;
+                return c*8+c/4;
+            }
             if (packed()) {
                 unsigned word = i | (texture[addr+1]<<8);
                 unsigned bits = shift==8 ? 6 : 5;
@@ -98,7 +110,7 @@ struct Reference {
         unsigned level = (lod >> 2) & 15;
         double q = 1.;
         unsigned format = (mode_t >> 8) & 15;
-        if ((mode_t&1) && (format==1 || format==3 || format==5)) {
+        if ((mode_t&1) && (format==1 || format==3 || format==5 || alpha_pair())) {
             q = tex_w.start + tex_w.dx*u + tex_w.dy*v;
             double gradient = std::max({std::abs(st[0].dx), std::abs(st[0].dy),
                                          std::abs(st[1].dx), std::abs(st[1].dy)});
@@ -113,11 +125,17 @@ struct Reference {
         t -= .5;
         int x = std::floor(s), y = std::floor(t);
         int a = (s-x) * 16, b = (t-y) * 16;
-        int sum = 0;
-        for (int j = 0; j < 2; ++j)
-            for (int i = 0; i < 2; ++i)
-                sum += lookup(address(level, x+i, y+j)) * (i ? a : 16-a) * (j ? b : 16-b);
-        return sum / 256;
+        if (!alpha_pair()) {
+            int sum = 0;
+            for (int j=0;j<2;j++) for (int i=0;i<2;i++)
+                sum += lookup(address(level,x+i,y+j)) * (i ? a : 16-a) * (j ? b : 16-b);
+            return sum / 256;
+        }
+        auto horizontal = [&](int row) {
+            int l=lookup(address(level,x,row)), r=lookup(address(level,x+1,row));
+            return (l*(16-a)+r*a) / 16;
+        };
+        return (horizontal(y)*(16-b)+horizontal(y+1)*b) / 16;
     }
 
     uint32_t blend_rgb(unsigned colour, int alpha, unsigned old, int x, int y) const {
@@ -125,12 +143,20 @@ struct Reference {
         for (int shift : {0,8,16}) {
             int bits=shift==8 ? 6 : 5;
             int dest=(old >> (shift==16 ? 11 : shift==8 ? 5 : 0)) & ((1<<bits)-1);
-            int bg=(dest << (8-bits)) + (dest >> (2*bits-8));
-            if (regs[0x110/4] & (1<<19)) bg=std::max(0,bg-(bayer[y%4][x%4]>>(bits-4)));
+            int bg=dest << (8-bits);
+            if ((regs[0x110/4] & 0x80100)==0x80100) bg+=((15-bayer[y%4][x%4])>>(bits-4));
             int fg=(colour>>shift)&255;
             int factors = (regs[0x10c/4] >> 8) & 255;
-            int c = factors==0x44 ? std::min(255,fg+bg) : factors==2 ? fg*(bg+1)/256 :
-                    (fg*(alpha+1)+bg*(256-alpha))/256;
+            bool paired = alpha_pair() || regs[0x108/4]==9;
+            if (!paired && factors!=0x10) {
+                bg=(dest << (8-bits)) + (dest >> (2*bits-8));
+                if ((regs[0x110/4]&0x80100)==0x80100) bg-=bayer[y%4][x%4]>>(bits-4);
+                bg=std::max(0,bg);
+            }
+            int c = factors==0x10 ? bg*(alpha+1)/256 :
+                    factors==0x44 ? std::min(255,fg+bg) : factors==2 ? fg*(bg+1)/256 :
+                    !paired ? (fg*(alpha+1)+bg*(256-alpha))/256 :
+                    std::min(255,fg*(alpha+1)/256 + bg*(256-alpha)/256);
             result |= c<<shift;
         }
         return result;
@@ -206,7 +232,26 @@ struct Reference {
                 if (!(mode & 0x200)) continue;
                 bool use_color1 = fill || (path & 0x1ff03) == 2;
                 uint32_t colour = regs[(use_color1 ? 0x148 : 0x144)/4];
-                if (!use_color1 && (path & 0x4010) == 0x4010 && (regs[0x10c/4] & 16)) {
+                if (!fill && (path == 0x0702411a || path == 0x0502413a || path == 0x0c004136)) {
+                    // RGB is the local constant. Resolve interpolated fog
+                    // independently of the blend factor and alpha inverter.
+                    const double u = p.x-a.x, w = p.y-a.y;
+                    int amount = std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.);
+                    int alpha = path & 0x20 ? regs[0x144/4] >> 24 : amount;
+                    if (path & (1<<25)) alpha ^= 255;
+                    if (regs[0x108/4]==9) {
+                        colour = 0;
+                        for (unsigned shift : {0,8,16}) {
+                            int src = (regs[0x144/4]>>shift)&255;
+                            int fog = (regs[0x12c/4]>>shift)&255;
+                            colour |= ((src*(255-amount)+fog*(1+amount))/256)<<shift;
+                        }
+                    }
+                    if (regs[0x10c/4] & 16) {
+                        if (!alpha && ((regs[0x10c/4]>>8)&255)==0x51) continue;
+                        colour = blend_rgb(colour,alpha,image[buffer*surface+i],x,y);
+                    }
+                } else if (!use_color1 && (path & 0x4010) == 0x4010 && (regs[0x10c/4] & 16)) {
                     int alpha = regs[0x144/4] >> 24;
                     if (!alpha && ((regs[0x10c/4]>>8)&255)==0x51) continue;
                     colour = blend_rgb(colour,alpha,image[buffer*surface+i],x,y);
@@ -226,10 +271,16 @@ struct Reference {
                                         int(std::clamp(plane.start+u*plane.dx+w*plane.dy,0.,255.));
                                     c = c*(1+local)/256;
                                 }
+                                if (regs[0x108/4]==9) {
+                                    int weight = 1 + int(std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.));
+                                    int fog = (regs[0x12c/4]>>shift)&255;
+                                    c = (fog*weight + c*(256-weight))/256;
+                                }
                                 colour |= c << shift;
                             }
                             if (regs[0x10c/4] & 16) {
-                                int alpha = path&0x20 ? int(regs[0x144/4] >> 24) : path&0x1000000 ? int(std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.)) : 255;
+                                int alpha = alpha_pair() ? sample(u,w,24) :
+                                    path&0x20 ? int(regs[0x144/4] >> 24) : path&0x1000000 ? int(std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.)) : 255;
                                 if (((regs[0x10c/4]>>8)&255)==0x51 && !alpha) continue;
                                 colour = blend_rgb(colour,alpha,image[buffer*surface+i],x,y);
                             }
@@ -272,6 +323,25 @@ struct Reference {
             unsigned level = (w.addr >> 17) & 15;
             if (packed()) x = (w.addr & 511) >> 1;
             unsigned width = std::max(1,256 >> (level + ((lod & (1<<20)) ? 0 : (lod>>21)&3)));
+            // Independent, byte-addressed walk for raw paired 16-bit uploads.
+            unsigned format = (mode_t >> 8) & 15;
+            if (format == 11 || format == 14) {
+                unsigned top_w=256, top_h=256;
+                if (lod & (1u<<20)) top_h >>= (lod>>21)&3;
+                else top_w >>= (lod>>21)&3;
+                unsigned byte = base*8;
+                for (unsigned j=0;j<level;++j) {
+                    unsigned count=std::max(1u,top_w>>j)*std::max(1u,top_h>>j);
+                    byte+=2*std::max(4u,count);
+                }
+                unsigned index = unsigned(y)*width + ((w.addr & 511)/2);
+                check(level<=7 && width>=2 && index+1<width*std::max(1u,top_h>>level),
+                      "reference pair outside mip level");
+                for(unsigned j=0;j<4;++j)
+                    texture[(byte+2*index+j)%bank]=w.data>>(8*j);
+                ++uploads;
+                return;
+            }
             unsigned dst = address(level,x,y);
             for (unsigned i = 0; i < std::min(4u,width*(packed()?2:1)); ++i)
                 texture[dst+i] = w.data >> (8*i);
@@ -285,9 +355,14 @@ struct Reference {
             unsigned tiles = (regs[0x214/4] >> 4) & 15;
             unsigned pitch = depth && tiles == 13 ? 13*64 : width;
             unsigned i = (depth ? 2 : buffer)*surface + pixel/1024*pitch + pixel%1024;
-            image.at(i) = w.data;
-            image.at(i+1) = w.data >> 16;
-            pixels += 2;
+            auto convert = [&](uint16_t p, unsigned lane) -> uint16_t {
+                if (depth || !(regs[0x110/4]&0x100)) return p;
+                int r=p>>11, g=(p>>5)&63, b=p&31;
+                return pack((((r<<3)|(r>>2))<<16) | (((g<<2)|(g>>4))<<8) | (b<<3) | (b>>2),
+                            pixel%1024+lane,pixel/1024,true);
+            };
+            if (w.halves&1) { image.at(i) = convert(w.data,0); ++pixels; }
+            if (w.halves&2) { image.at(i+1) = convert(w.data>>16,1); ++pixels; }
             return;
         }
         if (w.addr >= 0x400000) return;
@@ -362,7 +437,8 @@ void verify_pixels(const Stream& stream, const Bench& b) {
 void replay_bar(const Stream& stream, Bench& b, bool stress) {
     Reference model;
     size_t cursor = 0;
-    unsigned cycles = 0, textures = 0, destinations = 0, pixels = 0;
+    uint64_t cycles = 0;
+    unsigned textures = 0, destinations = 0, pixels = 0;
     auto checkpoint = [&] {
         while (cursor < b.issued) model.write(stream.at(cursor++));
         try {
@@ -370,11 +446,21 @@ void replay_bar(const Stream& stream, Bench& b, bool stress) {
         } catch (const std::exception& e) {
             throw std::runtime_error("after " + std::to_string(cursor) + " writes: " + e.what());
         }
+        if (cursor < stream.size() && stream[cursor].addr < 0x400000 &&
+            (stream[cursor].addr & 1023)==0x128) {
+            uint64_t signature = 14695981039346656037ull;
+            for (unsigned i=0;i<surface;i++)
+                signature=(signature ^ b.ram.fb[(model.front^1)*surface+i])*1099511628211ull;
+            std::cerr << "FRAME " << (stress ? "stalled " : "baseline ") << (cursor+1)
+                      << " " << signature << std::endl;
+        }
         std::cerr << (stress ? "stalled" : "baseline") << " checked writes=" << cursor
                   << " cycles=" << b.cycles << " interval=" << b.cycles-cycles
                   << " tex_reads=" << b.ram.tex_reads-textures
                   << " dst_reads=" << b.ram.dst_reads-destinations
-                  << " pixel_writes=" << b.ram.pixels-pixels << "\n";
+                  << " pixel_writes=" << b.ram.pixels-pixels
+                  << " fast_pairs=" << b.dut.fast_pairs << " pairs=" << b.dut.pair_count << " reused=" << b.dut.reuse_count
+                  << " empty=" << b.dut.empty_count << "\n";
         cycles = b.cycles;
         textures = b.ram.tex_reads;
         destinations = b.ram.dst_reads;

@@ -217,7 +217,7 @@ module fes_sst1_raster (
     wire local_z = tracked && (fresh || line_hit);
     logic retire, reject, skip_colour;
     logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
-    logic [43:0] denom, s_fixed, t_fixed;
+    logic [47:0] denom, s_fixed, t_fixed;
     logic [16:0] fast_address;
     logic [23:0] fast_rgb, fast_texel;
     fes_sst1_pkg::pixel_t token, delayed;
@@ -229,9 +229,36 @@ module fes_sst1_raster (
     assign gather = state == CLEAR || state == SCAN || state == WAIT_SPAN ||
                     (state == DRAIN && (fast_busy || retire));
     wire read_slot = !held && !wr_valid && read_ready;
-    wire fast_read = fast_request && !held && !wr_valid && texture_ready;
+    logic [3:0] fast_level;
+    logic [1:0] negative_st;
+    logic [7:0] coverage, opacity;
+    logic outstanding, dst_pending, dst_valid;
+    logic [15:0] dst_beat;
+    logic [255:0] dst_line;
+    wire paired_texel = tex.argb1555 || tex.ap88;
+    wire use_background = fast_valid && delayed.emit_pixel && paired_texel &&
+                          tex.blend && opacity != 0 && opacity != 255;
+    wire need_dst = use_background && (!dst_valid || dst_beat != delayed.beat);
+    // Only one non-Z response owner, even on the single-port bench.
+    // Finish a pending refill first, then hold the output token for blend.
+    wire dst_read = need_dst && !dst_pending && !outstanding && read_slot;
+    always_ff @(posedge clk) begin
+        if (sampler_reset || start) begin
+            dst_valid <= 0;
+            dst_pending <= 0;
+        end else if (dst_read) begin
+            dst_pending <= 1;
+            dst_beat <= delayed.beat;
+            dst_valid <= 0;
+        end else if (dst_pending && mem_rvalid && !mem_rdepth) begin
+            dst_line <= mem_rdata;
+            dst_valid <= 1;
+            dst_pending <= 0;
+        end
+    end
+    wire fast_read = !need_dst && !dst_pending && fast_request && !held && !wr_valid && texture_ready;
     wire z_read = lookup_valid && room && !local_z && in_flight < 4 &&
-                  !fast_request && !texture_read && read_slot;
+                  !dst_read && !fast_request && !texture_read && read_slot;
     // A returning DDR beat owns the single write port. Hold a local
     // hit for another cycle if necessary. Misses only reserve a slot.
     wire z_local = lookup_valid && room && local_z && !returned;
@@ -247,9 +274,13 @@ module fes_sst1_raster (
     // setup so upload address selection cannot drive every plane enable.
     logic fast_mode;
     always_ff @(posedge clk) if (state == MULTIPLY)
-        fast_mode <= tex.enable && tex.paletted && tex.projected &&
+        fast_mode <= (tex.enable && paired_texel && tex.projected && !tex.solid_rgb &&
+                !tex.shade_alpha && !tex.flat_alpha && !tex.inverse_alpha &&
+                (!tex.blend || tex.factors == 8'h51) &&
+                {1'b0,tex.max_level}+{3'd0,tex.aspect} < 8) ||
+                (tex.enable && tex.paletted && tex.projected &&
                 tex.clamp_s && tex.clamp_t && !tex.blend && tex.level == 0 &&
-                tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0;
+                tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0);
     wire fast = fast_mode && (!sample_needed || projectable);
     wire pixel_ready = !z_miss && fast_ready &&
                        (fast || (!fast_busy && (!sample_needed || sampled)));
@@ -266,8 +297,8 @@ module fes_sst1_raster (
     end
     // synthesis translate_on
     assign mem_valid = held || wr_valid || mem_read;
-    assign mem_read = z_read || texture_read || fast_read;
-    assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,probe_addr} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
+    assign mem_read = dst_read || z_read || texture_read || fast_read;
+    assign mem_addr = dst_read ? {2'b0,delayed.beat} : fast_read ? {1'b1,fast_address} : z_read ? {2'b0,probe_addr} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
     assign mem_be = mem_read ? '1 : held ? held_be : wr_be;
     assign mem_data = held ? held_data : wr_data;
     wire [9:0] step = state == CLEAR ? 10'd16 : 10'd1;
@@ -397,8 +428,8 @@ module fes_sst1_raster (
         .clk, .reset(sampler_reset), .start, .invalidate, .multiply(prepare), .load(load_span),
         .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
-        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(serial),
-        .projectable, .denom, .s_fixed, .t_fixed,
+        .iter_alpha(alpha_from_color0 && !tex.alpha_fog ? alpha0 : alpha), .sample(serial),
+        .projectable, .fast_level, .negative(negative_st), .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(rd_addr[22] ? texture_ready : read_ready),
         .rd_rvalid(tmu_rvalid || (mem_rvalid && !mem_rdepth)), .rd_data(tmu_rvalid ? tmu_rdata : mem_rdata)
@@ -416,7 +447,10 @@ module fes_sst1_raster (
     assign token = '{emit_pixel: z_pass, flush: &x[3:0] || last_x,
                      beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
     fes_sst1_p8 pipeline (
-        .clk, .reset(sampler_reset), .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
+        .clk, .reset(sampler_reset), .invalidate, .advance(advance && !need_dst), .push(scan && fast), .sample(sample_needed),
+        .argb1555(tex.argb1555), .ap88(tex.ap88), .s_wider(tex.s_wider),
+        .clamp_s(tex.clamp_s), .clamp_t(tex.clamp_t), .aspect(tex.aspect),
+        .min_level(tex.level), .mip_base(tex.base), .coverage, .opacity, .outstanding, .fog(alpha), .level(fast_level), .negative(negative_st),
         .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]), .bilinear(tex.bilinear),
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
@@ -429,15 +463,32 @@ module fes_sst1_raster (
     // 256-bit beats. Hold a flush until the writer can take both beats.
     // The serial sampler waits for this slot to drain before reading
     // destination colour, just as it waits for outstanding writes.
+    wire [15:0] background = dst_line[16*delayed.lane +: 16];
+    wire [2:0] dither_bits = tex.subtract_dither ?
+        ~fes_sst1_pkg::threshold(delayed.lane[1:0],delayed.row) : 0;
+    wire [2:0][7:0] dst_rgb = {background[15:11],dither_bits,
+        background[10:5],dither_bits[2:1],background[4:0],dither_bits};
+    logic [23:0] finished_rgb;
+    for (genvar n=0;n<3;n++) begin : g_finish
+        wire [7:0] fg = fast_rgb[n*8 +: 8];
+        wire [7:0] ambient = tex.fog_rgb[n*8 +: 8];
+        wire [7:0] fog_mix = 8'((fg * (16'd255 - {8'd0,coverage}) + ambient * (16'd1 + {8'd0,coverage})) >> 8);
+        wire [7:0] source = tex.alpha_fog ? fog_mix : fg;
+        wire [7:0] front = 8'((source * (16'd1 + {8'd0,opacity})) >> 8);
+        wire [7:0] behind = 8'((dst_rgb[n] * (16'd256 - {8'd0,opacity})) >> 8);
+        wire [8:0] sum = {1'b0,front} + {1'b0,behind};
+        assign finished_rgb[n*8 +: 8] = use_background ? (sum[8] ? 8'hff : sum[7:0]) : source;
+    end
     logic [23:0] shaded;
     always_ff @(posedge clk) begin
         if (reset) retire <= 0;
         else if (advance) begin
-            retire <= fast_valid || (scan && !fast);
+            retire <= (fast_valid && !need_dst) || (scan && !fast);
             out_pixel <= fast_valid ? delayed : token;
             reject <= fast_valid ? tex.chroma && fast_texel == tex.key : keyed;
-            skip_colour <= combine_pixel && transparent;
-            shaded <= fast_valid ? fast_rgb : combine_pixel ? texture_rgb :
+            skip_colour <= fast_valid ? paired_texel && tex.blend && opacity == 0 :
+                           combine_pixel && transparent;
+            shaded <= fast_valid ? finished_rgb : combine_pixel ? texture_rgb :
                       constant_rgb ? flat_rgb : iter_rgb;
         end
     end
@@ -446,16 +497,7 @@ module fes_sst1_raster (
     // Ordered 4x4 RGB565 quantisation. Keep black and white exact.
     function automatic logic [15:0] rgb565(input logic [23:0] c, input logic enable,
                                             input logic [1:0] px, py);
-        logic [3:1] threshold;
-        logic [7:0] r, g, b;
-        threshold = fes_sst1_pkg::threshold(px,py);
-        {r,g,b} = c;
-        if (enable) begin
-            r = r - (r >> 5) + {5'd0,threshold[3:1]};
-            g = g - (g >> 6) + {6'd0,threshold[3:2]};
-            b = b - (b >> 5) + {5'd0,threshold[3:1]};
-        end
-        return {r[7:3],g[7:2],b[7:3]};
+        return enable ? fes_sst1_pkg::quantize(c,px,py) : {c[23:19],c[15:10],c[7:3]};
     endfunction
 
     // One candidate pixel per cycle. Flush at a beat boundary or a short

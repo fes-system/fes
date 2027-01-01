@@ -18,6 +18,7 @@ module fes_sst1_de25 #(
     input  logic host_valid,
     output logic host_ready,
     input  logic [23:0] host_addr,
+    input  logic [1:0] host_halves,
     input  logic [31:0] host_data,
     output logic [31:0] status,
     output wire [15:0] card_events,
@@ -44,7 +45,7 @@ module fes_sst1_de25 #(
     fes_sst1 card (
         .card_events, .running,
         .clk, .reset(command_reset), .setup_reset, .raster_reset, .sampler_reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
-        .host_addr, .host_data, .status, .fault, .fault_addr, .gather, .mem_valid, .mem_read,
+        .host_addr, .host_data, .host_halves, .status, .fault, .fault_addr, .gather, .mem_valid, .mem_read,
         .texture_ready, .tmu_rvalid, .tmu_rdata, .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdepth, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 

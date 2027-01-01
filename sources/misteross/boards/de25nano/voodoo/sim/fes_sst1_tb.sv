@@ -6,6 +6,7 @@ module fes_sst1_tb (
     input logic host_valid,
     output logic host_ready,
     input logic [23:0] host_addr,
+    input logic [1:0] host_halves,
     input logic [31:0] host_data,
     input logic [13:0] rom_length,
     output logic rom_done, rom_valid,
@@ -13,6 +14,7 @@ module fes_sst1_tb (
     output logic [31:0] rom_data,
     output logic issued, parameters_free,
     output logic [23:0] issued_addr,
+    output logic [1:0] issued_halves,
     output logic [31:0] issued_data,
     output logic [6:0] occupancy,
     output logic [31:0] status,
@@ -30,7 +32,8 @@ module fes_sst1_tb (
     output logic mem_ready, mem_idle,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
-    output logic [31:0] mem_be
+    output logic [31:0] mem_be,
+    output logic [31:0] fast_pairs, pair_count, reuse_count, empty_count
 );
     logic card_ready, in_ready, out_valid;
     logic [23:0] addr;
@@ -58,13 +61,16 @@ module fes_sst1_tb (
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),
+        .host_halves(play ? 2'b11 : host_halves),
         .card_events(unused_card_events), .port_events(unused_port_events),
         .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,
         .rready, .bready, .wdata, .wstrb, .awready, .wready, .arready,
         .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata
     );
+    wire [1:0] fifo_halves;
     fes_sst1_fifo transport (
+        .in_halves(host_halves), .out_halves(fifo_halves),
         .clk, .reset, .in_valid(host_valid && fifo_only),
         .in_ready, .in_addr(host_addr), .in_data(host_data),
         .out_valid, .out_ready(sink_ready), .out_addr(addr), .out_data(data), .used
@@ -95,11 +101,35 @@ module fes_sst1_tb (
     assign host_ready = fifo_only ? in_ready : card_ready;
     assign issued = fifo_only ? (out_valid && sink_ready) : board.card.take;
     assign issued_addr = fifo_only ? addr : board.card.addr;
+    assign issued_halves = fifo_only ? fifo_halves : board.card.halves;
     assign issued_data = fifo_only ? data : board.card.data;
     assign parameters_free = board.card.raster.parameters_free;
     assign occupancy = fifo_only ? used : board.card.used;
     assign z_ahead = board.card.raster.z_read && board.card.raster.put != board.card.raster.cursor;
     assign z_early = board.card.raster.leave_z && board.card.raster.filled[board.card.raster.cursor + 5'd1];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            pair_count <= 0;
+            reuse_count <= 0;
+            empty_count <= 0;
+        end else if (board.card.raster.sampler.paired_start) begin
+            pair_count <= pair_count + 1'd1;
+            if (board.card.raster.sampler.reuse_taps) begin
+                reuse_count <= reuse_count + 1'd1;
+                if (!(|{board.card.raster.sampler.tap_alpha[0],
+                        board.card.raster.sampler.tap_alpha[1],
+                        board.card.raster.sampler.tap_alpha[2],
+                        board.card.raster.sampler.tap_alpha[3]}))
+                    empty_count <= empty_count + 1'd1;
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (reset) fast_pairs <= 0;
+        else if (board.card.raster.pipeline.push && board.card.raster.pipeline.sample &&
+                 board.card.raster.pipeline.wide)
+            fast_pairs <= fast_pairs + 1'd1;
+    end
     assign mem_valid = board.mem_valid;
     assign mem_read = board.mem_read;
     assign mem_ready = board.mem_ready;

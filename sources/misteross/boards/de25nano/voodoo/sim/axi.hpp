@@ -15,7 +15,8 @@ using Textures = std::vector<uint8_t>;
 
 struct Axi {
     struct Beat {
-        unsigned addr = 0, mask = 0, due = 0;
+        unsigned addr = 0, mask = 0;
+        uint64_t due = 0;
         std::array<uint32_t, 8> data{};
         bool read = false;
     };
@@ -31,7 +32,7 @@ struct Axi {
         return block*1024 + row*256 + column*8 + byte%8;
     }
     struct Burst {
-        unsigned due;
+        uint64_t due;
         std::vector<Beat> beats;
     };
     std::deque<Burst> replies;
@@ -59,7 +60,7 @@ struct Axi {
         bad_b = bad_r = missing_last = false;
     }
 
-    void drive(Vfes_sst1_tb& d, unsigned cycle, bool ready, uint32_t gates) const {
+    void drive(Vfes_sst1_tb& d, uint64_t cycle, bool ready, uint32_t gates) const {
         d.awready = ready && (gates & 1);
         d.wready = ready && (gates & 2);
         d.arready = ready && (gates & 4);
@@ -91,7 +92,7 @@ struct Axi {
         }
     }
 
-    void observe(Vfes_sst1_tb& d, unsigned cycle, unsigned latency) {
+    void observe(Vfes_sst1_tb& d, uint64_t cycle, unsigned latency) {
         if (d.drained != idle() || d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
             throw std::runtime_error("incorrect memory drain signal");
         if (!aw && !w && (d.awvalid || d.wvalid)) sending_z = is_z(d.awaddr);

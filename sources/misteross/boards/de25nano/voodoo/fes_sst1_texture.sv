@@ -1,4 +1,4 @@
-// One TMU with byte and RGB565 texels. A sample stalls the FBI at the current
+// One TMU with byte and word texels. A sample stalls the FBI at the current
 // pixel. Tagged 32-byte lines retain neighboring taps. The destination
 // line is separate and valid only within a triangle (each lane visited once).
 module fes_sst1_texture (
@@ -12,7 +12,9 @@ module fes_sst1_texture (
     input  logic [3:0] lane,
     input  logic [1:0] y,
     output logic projectable,
-    output logic [43:0] denom, s_fixed, t_fixed,
+    output logic [47:0] denom, s_fixed, t_fixed,
+    output logic [3:0] fast_level,
+    output logic [1:0] negative,
     output logic done, transparent, keyed,
     output logic [23:0] rgb,
     output logic rd_valid,
@@ -77,12 +79,18 @@ module fes_sst1_texture (
     wire inside_t = {absolute[1],4'b0} < reciprocal;
     wire no_wrap = {18'd0,absolute[0][51:14]} < reciprocal &&
                    {18'd0,absolute[1][51:14]} < reciprocal;
-    assign projectable = reciprocal > 0 && ~|reciprocal[55:44] &&
-                         ((inside_s && inside_t) || (|reciprocal[43:12] && no_wrap));
-    assign denom = reciprocal[43:0];
-    wire [43:0] last_fixed = denom - 44'd1;
-    assign s_fixed = plane[0][51] ? 0 : inside_s ? {plane[0][39:0],4'b0} : last_fixed;
-    assign t_fixed = plane[1][51] ? 0 : inside_t ? {plane[1][39:0],4'b0} : last_fixed;
+    wire pair = tex.argb1555 || tex.ap88;
+    assign fast_level = pair ? selected : 0;
+    assign negative = pair ? {plane[1][51],plane[0][51]} : 0;
+    assign projectable = reciprocal > 0 && (pair ?
+        (short_divide && ~|denominator[63:48]) :
+        (~|reciprocal[55:44] && ((inside_s && inside_t) || (|reciprocal[43:12] && no_wrap))));
+    assign denom = pair ? denominator[47:0] : {reciprocal[43:0],4'd0};
+    wire [43:0] last_fixed = reciprocal[43:0] - 44'd1;
+    assign s_fixed = pair ? absolute[0][47:0] : plane[0][51] ? 0 :
+                     inside_s ? {4'd0,plane[0][39:0],4'b0} : {4'd0,last_fixed};
+    assign t_fixed = pair ? absolute[1][47:0] : plane[1][51] ? 0 :
+                     inside_t ? {4'd0,plane[1][39:0],4'b0} : {4'd0,last_fixed};
     for (genvar n=0; n<2; n++) begin : g_divide
         assign absolute[n] = plane[n][51] ? -plane[n] : plane[n];
         wire [65:0] trial = {remainder[n],dividend[n][67:66]};
@@ -110,8 +118,10 @@ module fes_sst1_texture (
     wire [3:0] minor = major > {2'b0,tex.aspect} ? major - {2'b0,tex.aspect} : 4'd0;
     wire [3:0] log_w = tex.projected ? (tex.s_wider ? major : minor) : tex.log_width;
     wire [3:0] log_h = tex.projected ? (tex.s_wider ? minor : major) : tex.log_height;
+    wire alpha_word = tex.argb1555 || tex.ap88;
+    wire wide = tex.rgb565 || alpha_word;
     wire [21:0] base = tex.base + (tex.projected ?
-        {5'd0,offset(mip_level,tex.aspect)-offset(tex.level,tex.aspect)} : 22'd0);
+        ({5'd0,offset(mip_level,tex.aspect)-offset(tex.level,tex.aspect)} << wide) : 22'd0);
 
     // Signed texel coordinates with four fraction bits. Bilinear taps
     // straddle a texel centre. Clamp or wrap each neighbor independently.
@@ -129,8 +139,56 @@ module fes_sst1_texture (
     endfunction
     wire [7:0] s = index_of(u[31:4],tap[0],tex.clamp_s,log_w);
     wire [7:0] t = index_of(v[31:4],tap[1],tex.clamp_t,log_h);
-    wire [21:0] tap_byte = base + ((({14'b0,t} << log_w) + {14'b0,s}) << tex.rgb565);
+    wire [21:0] tap_byte = base + ((({14'b0,t} << log_w) + {14'b0,s}) << wide);
     wire [21:0] location = fes_sst1_pkg::tile(tap_byte);
+
+    // Keep the four decoded taps already in the bilinear filter. Remember
+    // only their integer origin and mip level. Recompute the weights, fog,
+    // colour and destination blend for each pixel, even on a hit.
+    // The widest texture is 256. Wrapped coordinates only need the low
+    // byte. Outside the clamped range even the neighbour hits the edge.
+    function automatic logic [8:0] footprint(input logic signed [27:0] q,
+                                            input logic clamp_axis);
+        if (clamp_axis && q[27]) return 9'd256;
+        if (clamp_axis && |q[26:8]) return 9'd257;
+        return {1'b0,q[7:0]};
+    endfunction
+    wire [21:0] origin = {mip_level,footprint(u[31:4],tex.clamp_s),
+                         footprint(v[31:4],tex.clamp_t)};
+    logic [21:0] last_origin;
+    logic have_taps;
+    wire paired_start = state == ADDRESS && tap == 0 && tex.bilinear && alpha_word;
+    wire reuse_taps = paired_start && have_taps && origin == last_origin;
+    always_ff @(posedge clk) begin
+        if (reset || start || invalidate || tex.palette_write || tex.ncc_write)
+            have_taps <= 0;
+        else if (state == ADDRESS && tap == 0) begin
+            have_taps <= paired_start;
+            last_origin <= origin;
+        end
+    end
+
+    // In the simulator check each of the four physical sample indices,
+    // independently of the compressed comparison above.
+`ifdef VERILATOR
+    wire [31:0] footprint_indices = {
+        index_of(v[31:4],1'b1,tex.clamp_t,log_h),
+        index_of(v[31:4],1'b0,tex.clamp_t,log_h),
+        index_of(u[31:4],1'b1,tex.clamp_s,log_w),
+        index_of(u[31:4],1'b0,tex.clamp_s,log_w)};
+    logic [31:0] prior_indices;
+    logic [28:0] prior_bank;
+    always @(posedge clk) begin
+        if (paired_start) begin
+            if (reuse_taps) begin
+                assert (prior_indices == footprint_indices);
+                assert (prior_bank == {base,log_w,tex.argb1555,tex.ap88,tex.bilinear});
+            end
+            prior_indices <= footprint_indices;
+            prior_bank <= {base,log_w,tex.argb1555,tex.ap88,tex.bilinear};
+        end
+    end
+`endif
     logic [4:0] byte_index;
     // Agilex 5 MLABs store the shallow, wide array. The entire physical
     // line address is tagged so unaligned texture bases cannot alias.
@@ -174,25 +232,44 @@ module fes_sst1_texture (
         assign decoded[n*8 +: 8] = sum < 0 ? 8'd0 : sum > 255 ? 8'hff : sum[7:0];
     end
     wire [23:0] resolved = tex.yiq ? decoded : tex.rgb565 ? {word_q[15:11],word_q[15:13],
-        word_q[10:5],word_q[10:9],word_q[4:0],word_q[4:2]} : tex.paletted ? (defined_entries[index_q] ? entry : 24'd0) : {3{index_q}};
+        word_q[10:5],word_q[10:9],word_q[4:0],word_q[4:2]} : tex.argb1555 ?
+        {word_q[14:10],word_q[14:12],word_q[9:5],word_q[9:7],word_q[4:0],word_q[4:2]} :
+        (tex.paletted || tex.ap88) ? (defined_entries[index_q] ? entry : 24'd0) : {3{index_q}};
+    wire [7:0] decoded_alpha = tex.argb1555 ? {8{word_q[15]}} : word_q[15:8];
+    logic [7:0] tap_alpha [4], sampled_alpha;
     logic [2:0][7:0] taps [4], texel;
-    wire [7:0] alpha = !tex.enable || tex.shade_alpha ? iter_alpha :
+    wire [7:0] alpha = tex.flat_alpha ? tex.alpha0 : tex.inverse_alpha ? ~iter_alpha :
+                       !tex.enable || tex.shade_alpha ? iter_alpha :
+                       alpha_word ? sampled_alpha :
                        (tex.paletted || tex.rgb565 || tex.yiq || tex.intensity) ? 8'hff : texel[0];
     logic [2:0][11:0] top, bottom;
     logic [2:0][7:0] source;
     wire [15:0] background = dest_data[16*lane +: 16];
-    wire [2:0][7:0] expanded = {background[15:11],background[15:13],
+    wire [2:0] dither = tex.subtract_dither ? ~fes_sst1_pkg::threshold(lane[1:0],y) : 0;
+    wire [2:0][7:0] replicated = {background[15:11],background[15:13],
         background[10:5],background[10:9],background[4:0],background[4:2]};
-    wire [2:0] dither = tex.subtract_dither ? fes_sst1_pkg::threshold(lane[1:0],y) : 0;
+    wire [2:0][7:0] expanded = {background[15:11],dither,
+        background[10:5],dither[2:1],background[4:0],dither};
     // Compare the filtered texel before local colour modulation.
     assign keyed = tex.chroma && (tex.enable ? texel : tex.other) == tex.key;
     assign transparent = tex.blend && tex.factors == 8'h51 && alpha == 0;
 
     function automatic logic [11:0] lerp(input logic [7:0] a,b, input logic [3:0] f);
-        return a * (12'd16 - {8'b0,f}) + b * f;
+        return (a * (12'd16 - {8'b0,f}) + b * f) & (alpha_word ? 12'hff0 : 12'hfff);
     endfunction
     wire [2:0][15:0] filtered;
     for (genvar n=0; n<3; n++) begin : g_filter
+        // While RGB uses the vertical step, the blue horizontal unit is free.
+        // Reuse it for alpha, then use its vertical output in MODULATE.
+        wire use_alpha = n == 0 && state == FILTER_Y && alpha_word;
+        always_ff @(posedge clk) begin
+            if (state == FILTER_X || use_alpha) begin
+                top[n] <= lerp(use_alpha ? tap_alpha[0] : taps[0][n],
+                               use_alpha ? tap_alpha[1] : taps[1][n], u[3:0]);
+                bottom[n] <= lerp(use_alpha ? tap_alpha[2] : taps[2][n],
+                                  use_alpha ? tap_alpha[3] : taps[3][n], u[3:0]);
+            end
+        end
         assign filtered[n] = top[n] * (16'd16 - {12'b0,v[3:0]}) + bottom[n] * v[3:0];
     end
 
@@ -200,23 +277,44 @@ module fes_sst1_texture (
     function automatic logic [7:0] scale(input logic [7:0] c,a);
         return 8'((16'(a) * (16'(c) + 1'b1)) >> 8);
     endfunction
-    function automatic logic [7:0] blend(input logic [7:0] fg,bg,a, input logic [2:0] d);
-        logic [7:0] dst;
-        logic [15:0] value;
-        dst = bg > {5'd0,d} ? bg - {5'd0,d} : 8'd0;
+    // Interpolate RGB with the alpha plane, before blending with the
+    // destination. Texture alpha is independent and survives this step.
+    function automatic logic [7:0] fogged(input logic [7:0] c,target,coverage);
+        logic signed [8:0] change;
+        logic signed [17:0] product;
+        change = $signed({1'b0,target}) - $signed({1'b0,c});
+        product = change * $signed(10'd1 + {2'd0,coverage});
+        return c + 8'(product >>> 8);
+    endfunction
+    function automatic logic [7:0] blend(input logic [7:0] fg,dst,a);
+        logic [8:0] value;
         if (tex.factors == 8'h44)
             return {1'b0,fg}+{1'b0,dst} > 9'd255 ? 8'hff : fg+dst;
         if (tex.factors == 8'h02) return 8'((16'(fg) * (16'(dst)+1'b1)) >> 8);
-        value = fg * (16'd1 + {8'b0,a}) + dst * (16'd256 - {8'b0,a});
-        return 8'(value >> 8);
+        if (tex.factors == 8'h10) return scale(a,dst);
+        if (!(alpha_word || tex.alpha_fog))
+            return 8'((fg * (16'd1 + {8'b0,a}) + dst * (16'd256 - {8'b0,a})) >> 8);
+        value = {1'b0,scale(a,fg)} + {1'b0,scale(~a,dst)};
+        return value[8] ? 8'hff : value[7:0];
     endfunction
 
     // Untextured blends have an interpolated foreground at issue.
     // Reuse the same mixer for a cached destination and a later read.
-    wire [2:0][7:0] foreground = state == IDLE ? iter_rgb : source;
+    wire [2:0][7:0] shaded, local_rgb;
+    for (genvar n=0; n<3; n++) begin : g_shade
+        wire [7:0] light = tex.shade_rgb ? iter_rgb[8*n +: 8] : colour[8*n +: 8];
+        wire [7:0] ambient = tex.fog_rgb[8*n +: 8];
+        wire [7:0] fragment = tex.modulate ? scale(light,texel[n]) : texel[n];
+        assign shaded[n] = tex.alpha_fog ? fogged(fragment,ambient,iter_alpha) : fragment;
+        assign local_rgb[n] = tex.alpha_fog ? fogged(iter_rgb[8*n +: 8],ambient,iter_alpha) : iter_rgb[8*n +: 8];
+    end
+    wire [2:0][7:0] foreground = state == IDLE ? local_rgb : source;
     wire [2:0][7:0] mixed;
     for (genvar n=0; n<3; n++) begin : g_mix
-        assign mixed[n] = blend(foreground[n],expanded[n],alpha,n == 1 ? dither >> 1 : dither);
+        wire [2:0] bias = !tex.subtract_dither ? 3'd0 : n == 1 ? {1'b0,~dither[2:1]} : ~dither;
+        wire [7:0] dest_rgb = alpha_word || tex.alpha_fog || tex.inverse_alpha ? expanded[n] :
+                              replicated[n] > {5'b0,bias} ? replicated[n] - {5'b0,bias} : 8'd0;
+        assign mixed[n] = blend(foreground[n],dest_rgb,alpha);
     end
     wire opaque_or_empty = !tex.blend || (tex.factors == 8'h51 && (alpha == 0 || alpha == 255));
     wire cached = have_dest && last_dest == dest;
@@ -227,12 +325,12 @@ module fes_sst1_texture (
             have_dest <= 0;
         end else case (state)
             IDLE: if (sample) begin
-                if (tex.enable) state <= PREPARE;
+                if (tex.enable && !tex.solid_rgb) state <= PREPARE;
                 else if (opaque_or_empty || cached) begin
-                    rgb <= opaque_or_empty ? iter_rgb : mixed;
+                    rgb <= opaque_or_empty ? local_rgb : mixed;
                     state <= DONE;
                 end else begin
-                    source <= iter_rgb;
+                    source <= local_rgb;
                     rd_addr <= {2'b0,dest};
                     state <= REQUEST;
                 end
@@ -259,7 +357,7 @@ module fes_sst1_texture (
                 rd_addr <= {1'b1,location[21:5]};
                 byte_index <= location[4:0];
                 slot <= location[9:5];
-                state <= LOOKUP;
+                state <= reuse_taps ? FILTER_X : LOOKUP;
             end
             LOOKUP: state <= valid[slot] && cache[slot][272:256] == rd_addr[21:5] ? TAP : REQUEST;
             REQUEST: if (rd_ready) state <= RESPONSE;
@@ -278,26 +376,22 @@ module fes_sst1_texture (
             TAP: state <= RESOLVE;
             RESOLVE: begin
                 taps[tap] <= resolved;
+                tap_alpha[tap] <= decoded_alpha;
                 tap <= tap + 1'b1;
                 if (!tex.bilinear) begin
                     texel <= resolved;
+                    sampled_alpha <= decoded_alpha;
                     state <= MODULATE;
                 end else state <= (&tap) ? FILTER_X : ADDRESS;
             end
-            FILTER_X: begin
-                for (int i=0; i<3; i++) begin
-                    top[i] <= lerp(taps[0][i],taps[1][i],u[3:0]);
-                    bottom[i] <= lerp(taps[2][i],taps[3][i],u[3:0]);
-                end
-                state <= FILTER_Y;
-            end
+            FILTER_X: state <= FILTER_Y;
             FILTER_Y: begin
                 for (int i=0; i<3; i++) texel[i] <= filtered[i][15:8];
                 state <= MODULATE;
             end
             MODULATE: begin
-                for (int i=0; i<3; i++)
-                    source[i] <= tex.modulate ? scale(tex.shade_rgb ? iter_rgb[8*i +: 8] : colour[8*i +: 8],texel[i]) : texel[i];
+                if (tex.bilinear && alpha_word) sampled_alpha <= filtered[0][15:8];
+                source <= shaded;
                 state <= BACKGROUND;
             end
             BACKGROUND: begin
