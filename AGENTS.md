@@ -19,12 +19,13 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 ## Work folders and disk space
 
 1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
-2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged").
-3. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
-4. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
-5. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
-6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it.
-7. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go. It always has an `expires:` date. You may add a `when:` condition such as "PR 948 merged", but the date is still required.
+3. While you still need the folder, move `expires:` forward before it passes. Once the date has passed, a clean-up may delete the folder after the checks in rule 6, whoever made it. For a folder that scripts keep using (caches, vendor files, kit backups), add `renew: 30 days` and list it in the renewal list on that machine (on Powerboat, `~/fes-scratch/.project-sweep/renew`, read daily by `~/bin/fes-owner-renew`). Take it off the list when nothing uses it any more.
+4. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
+5. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
+6. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
+7. Never delete or edit a folder whose `OWNER` names someone else, unless its `expires:` date has passed (rule 3). If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+8. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
 
 Example `OWNER` file:
 
