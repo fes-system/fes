@@ -19,6 +19,12 @@ type kitEntryService struct {
 	fakeService
 	packageID, gameID string
 	anyCopy           bool
+	machine           protocol.System
+}
+
+func (s *kitEntryService) KitHostMachine(_ context.Context, pkg string, system protocol.System) (catalog.CoreEntry, error) {
+	s.machine = system
+	return catalog.CoreEntry{GameID: "fpga-machine", CoreID: "fes.c64", PackageID: pkg}, nil
 }
 
 func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string, anyCopy bool) (catalog.CoreEntry, error) {
@@ -39,6 +45,9 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","any_copy":true}`, http.StatusOK},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"../game"}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `"],"system":"c64"}`, http.StatusOK},
+		{`{"package_ids":["` + pkg + `"],"system":"../c64"}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `"],"game_id":"sms-game","system":"c64"}`, http.StatusBadRequest},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/library/local-core-entry", strings.NewReader(tc.body))
 		r.Host = "127.0.0.1"
@@ -48,8 +57,8 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 			t.Fatalf("%s: status %d body %s", tc.body, w.Code, w.Body.String())
 		}
 	}
-	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy {
-		t.Fatalf("resolved %q %q %v", service.packageID, service.gameID, service.anyCopy)
+	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy || service.machine != "c64" {
+		t.Fatalf("resolved %q %q %v %q", service.packageID, service.gameID, service.anyCopy, service.machine)
 	}
 }
 

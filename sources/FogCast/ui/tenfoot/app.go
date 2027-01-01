@@ -253,6 +253,7 @@ type App struct {
 	// screen is picking a new place for (Change folder), or nil.
 	settingsFolderOpen    int
 	gamesPlacesReplace    *hostclient.LibraryRoot
+	gamesPlacesPick       string // "bios" while that screen is Settings › Firmware's BIOS folder picker
 	settingsRegionIndex   int
 	settingsOSKKind       settingsOSKKind
 	settingsOSKIndex      int
@@ -654,9 +655,8 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
-	// bluetoothPairing is set while a pairing window opened in Settings runs:
-	// the devices known when it opened, by address.
-	bluetoothPairing map[string]bool
+	// bluetoothPairing is set while a pairing window opened in Settings runs.
+	bluetoothPairing *bluetoothPairRun
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
 	// padPortCount is how many players padPorts can assign.

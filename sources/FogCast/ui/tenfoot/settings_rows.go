@@ -834,7 +834,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "confirm pairing", "Up/Down cancel", leave)
 		}
 		if st.DongleConnected {
-			return settingsActionHint(kind, "pair controller", "", leave)
+			return settingsActionHint(kind, "pair device", "", leave)
 		}
 		return backWord(kind) + " " + leave
 	case "setup-again":
@@ -861,6 +861,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "browse systems", "", leave)
 	case settingsAddGamesID:
 		return settingsActionHint(kind, "add games", "", leave)
+	case settingsBIOSFoldersRow:
+		return settingsActionHint(kind, "see and add folders", "", leave)
 	case "rescan-folders":
 		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":

@@ -69,8 +69,24 @@ func (a *App) focusSettingsFolderSystemLocked() {
 // three ways in as setup's Games step (the games page, network shares, USB
 // drives), opened over Home. Done or B comes back here.
 func (a *App) openGamesPlacesLocked() {
-	a.gamesPlacesReplace = nil
+	a.gamesPlacesReplace, a.gamesPlacesPick = nil, ""
 	a.openGamesPlacesRoomLocked()
+}
+
+// openBIOSFoldersLocked is Settings › Firmware › BIOS folders: the games
+// screen as the BIOS folder picker alone. Done or B comes back here.
+func (a *App) openBIOSFoldersLocked() {
+	a.gamesPlacesReplace, a.gamesPlacesPick = nil, "bios"
+	a.openGamesPlacesRoomLocked()
+}
+
+// gamesPlacesSettingsSectionLocked is the Settings page the games screen was
+// opened from.
+func (a *App) gamesPlacesSettingsSectionLocked() string {
+	if a.gamesPlacesPick != "" {
+		return settingsSectionFirmware
+	}
+	return settingsSectionFolders
 }
 
 // changeSettingsFolderLocked is a games folder's Change folder: the games
@@ -80,12 +96,12 @@ func (a *App) changeSettingsFolderLocked(index int) {
 		return
 	}
 	lib := a.settingsDraftLibraries[index]
-	a.gamesPlacesReplace = &lib
+	a.gamesPlacesReplace, a.gamesPlacesPick = &lib, ""
 	a.openGamesPlacesRoomLocked()
 }
 
 func (a *App) openGamesPlacesRoomLocked() {
-	if a.room != nil && a.room.ID() == gamesPlacesRoomID && a.gamesPlacesReplace == nil {
+	if a.room != nil && a.room.ID() == gamesPlacesRoomID && a.gamesPlacesReplace == nil && a.gamesPlacesPick == "" {
 		// Settings over that very screen: going back is the way there.
 		// Changing a folder opens the screen again on top of it (setup's
 		// Found screen opens Settings for that), and leaving that one comes
@@ -105,15 +121,17 @@ func (a *App) openGamesPlacesRoomLocked() {
 	// › Storage may not have fetched yet; the games room's status tick
 	// publishes them once they arrive.
 	a.refreshSettingsStorageLocked()
+	a.publishSetupStatusLocked(time.Now()) // the room reads it as it opens
 	if a.room != nil {
 		a.openNestedRoomLocked(gamesPlacesRoomID, "")
 	} else {
 		a.openRoomLocked(gamesPlacesRoomID)
 	}
 	if a.room == nil || a.room.ID() != gamesPlacesRoomID {
-		a.gamesPlacesFromSettings = false
+		section := a.gamesPlacesSettingsSectionLocked()
+		a.gamesPlacesFromSettings, a.gamesPlacesPick = false, ""
 		a.openSettingsLocked()
-		a.openSettingsSectionLocked(settingsSectionFolders)
+		a.openSettingsSectionLocked(section)
 		a.settingsStatus = "the games screen is unavailable"
 		a.status = a.settingsStatus
 		return
@@ -130,18 +148,24 @@ func (a *App) gamesPlacesDoneLocked() {
 	a.leaveRoomLocked()
 }
 
-// reopenGamesFoldersAfterRoomLocked brings Settings › Games folders back
-// once the games screen opened from it has closed.
+// reopenGamesFoldersAfterRoomLocked brings the Settings page back once the
+// games screen opened from it has closed.
 func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 	if left != gamesPlacesRoomID || !a.gamesPlacesFromSettings {
 		return
 	}
-	a.gamesPlacesFromSettings = false
+	section := a.gamesPlacesSettingsSectionLocked()
 	replaced := a.gamesPlacesReplace
-	a.gamesPlacesReplace = nil
+	a.gamesPlacesFromSettings, a.gamesPlacesReplace, a.gamesPlacesPick = false, nil, ""
 	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
-	a.openSettingsSectionLocked(settingsSectionFolders)
+	a.openSettingsSectionLocked(section)
+	if section == settingsSectionFirmware {
+		// Opening Settings reads the firmware rows again, with the new folder.
+		a.gamesPlacesSystems, a.gamesPlacesFromRoom = nil, false
+		a.focusSettingsRowLocked(settingsBIOSFoldersRow)
+		return
+	}
 	a.settingsFolderSystems, a.settingsFromRoom = a.gamesPlacesSystems, a.gamesPlacesFromRoom
 	a.gamesPlacesSystems, a.gamesPlacesFromRoom = nil, false
 	if replaced != nil {

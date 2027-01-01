@@ -288,7 +288,7 @@ func (a *App) handleSettingsPlaceRowLocked(cmd Command, id, row, arg string) {
 			return a.client.SetGamesFoldersAutomatic(ctx, arg, automatic)
 		})
 	case folderAddRow:
-		a.gamesPlacesReplace = &hostclient.LibraryRoot{System: arg}
+		a.gamesPlacesReplace, a.gamesPlacesPick = &hostclient.LibraryRoot{System: arg}, ""
 		a.openGamesPlacesRoomLocked()
 	case folderFoundRow:
 		if system, found, ok := strings.Cut(arg, ":"); ok {
