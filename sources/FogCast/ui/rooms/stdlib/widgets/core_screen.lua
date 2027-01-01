@@ -1680,13 +1680,13 @@ local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (not menu and (focus == "start" or focus == "stop" or focus == "resume")) and focus or ""
+  local at = (not menu and (focus == "start" or focus == "power" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
     selected_core, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
+    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.bare_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)

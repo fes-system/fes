@@ -1503,7 +1503,10 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 			r.Input("left")
 			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Start this game") })
 			r.Input("up")
-			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
+			f = stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
+			if !slices.ContainsFunc(f.Ops, func(op Op) bool { return op.Text == "▶" && op.X < 200 }) {
+				t.Fatal("no cursor on Turn on")
+			}
 			r.Input("select")
 			if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore {
 				t.Fatalf("Turn on from the pad = %+v", acts)
