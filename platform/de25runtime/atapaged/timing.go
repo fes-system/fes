@@ -11,12 +11,14 @@ import (
 
 // Diagnostic only, never for main. It times each step between two sectors, and
 // every 5 s it switches between the normal polling (A) and watching for the next
-// request without giving up the processor (B).
+// request without giving up the processor, for up to 2 ms (B) or 5 ms (C).
 const (
 	phaseLength = 5 * time.Second
 	spinLimit   = 400 * time.Microsecond // after a sector, in B
-	holdLimit   = 2 * time.Millisecond   // without letting others run, in B
 )
+
+// holdLimit is how long B and C go without letting others run.
+var holdLimit = [3]time.Duration{0, 2 * time.Millisecond, 5 * time.Millisecond}
 
 var (
 	loads             int
@@ -30,7 +32,7 @@ func noteLoad(t time.Duration) {
 }
 
 type timing struct {
-	phase                    bool // B
+	phase                    int // A, B, C
 	phaseStart               time.Time
 	answered, held, lastPoll time.Time
 	count, yields            int
@@ -68,7 +70,7 @@ func (d *timing) polled(handled bool) {
 
 // spin reports whether to look again at once.
 func (d *timing) spin() bool {
-	if !d.phase || d.answered.IsZero() {
+	if d.phase == 0 || d.answered.IsZero() {
 		return false
 	}
 	now := time.Now()
@@ -76,7 +78,7 @@ func (d *timing) spin() bool {
 		d.held = now
 		return false
 	}
-	if now.Sub(d.held) > holdLimit {
+	if now.Sub(d.held) > holdLimit[d.phase] {
 		d.yields++
 		runtime.Gosched()
 		d.held = time.Now()
@@ -90,10 +92,7 @@ func (d *timing) report() {
 	if t < phaseLength {
 		return
 	}
-	name := "A"
-	if d.phase {
-		name = "B"
-	}
+	name := "ABC"[d.phase : d.phase+1]
 	m := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
 	metrics.Read(m)
 	if d.count > 0 {
@@ -103,5 +102,5 @@ func (d *timing) report() {
 	}
 	loads, loadTime, maxLoad = 0, 0, 0
 	now = time.Now()
-	*d = timing{phase: !d.phase, phaseStart: now, held: now, lastPoll: now}
+	*d = timing{phase: (d.phase + 1) % 3, phaseStart: now, held: now, lastPoll: now}
 }
