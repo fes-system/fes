@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -593,6 +594,9 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root.Path, "st-one.st"), make([]byte, protocol.AtariStFloppyBytes), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root.Path, "large.st"), make([]byte, 1440<<10), 0600); err != nil {
+		t.Fatal(err)
+	}
 	store := s.catalog.(*catalog.Store)
 	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
 		t.Fatal(err)
@@ -614,8 +618,11 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk catalog.Game
+	var disk, large catalog.Game
 	for _, g := range games {
+		if g.RelativePath == "large.st" {
+			large = g
+		}
 		if g.RelativePath == "st-one.st" {
 			disk = g
 		}
@@ -629,6 +636,11 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 	}
 	if m := entry.Media[0]; m.Unit != protocol.AtariStFloppyUnit || m.Role != protocol.DiskRole || m.Name != "st-one.st" {
 		t.Fatalf("media=%+v", m)
+	}
+	var refused *protocol.APIError
+	if _, err := s.KitHostEntry(ctx, pkg.PackageID, large.ID); !errors.As(err, &refused) || !refused.ForUser ||
+		!strings.HasPrefix(refused.Message, "This disk image holds 1440 KB.") || !strings.HasSuffix(refused.Message, " reads disks of 720 KB.") {
+		t.Fatalf("a disk of a wrong size: %v", err)
 	}
 }
 

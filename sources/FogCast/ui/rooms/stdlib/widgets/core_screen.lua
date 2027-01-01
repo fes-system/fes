@@ -769,7 +769,7 @@ end
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
   lst.start_pending = nil
-  lst.looking, lst.scan_due = nil, 0
+  lst.looking, lst.unread, lst.scan_due = nil, 0, 0
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -1389,6 +1389,12 @@ lst.search_field = function(x, y, w)
   control("search", x, y, w, 15, true, function() lst.start_typing() end)
 end
 
+-- unread_line says why a model whose folders hold files lists no game.
+lst.unread_line = function()
+  return "FES read " .. families.files_count(lst.unread) .. " in the " .. model_name(spec()) ..
+    " games folders, but none holds a game it can start."
+end
+
 local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
@@ -1420,6 +1426,7 @@ local function games_list()
       (k and k.needs == "unsupported" and "No games to start here.") or
       (library_loaded and lst.looking and "Looking for " .. model_name(spec()) .. " games. They show here as FES finds them.") or
       (library_loaded and family().arcade and lst.arcade_needs()) or
+      (library_loaded and (lst.unread or 0) > 0 and lst.unread_line()) or
       (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
     return
@@ -2032,8 +2039,9 @@ lst.read_scan = function(scan, err)
   if err or not scan then return end
   local core, played = selected_core, lst.cart_systems()
   local looking, files, found = families.scan_of(scan, played)
-  if looking ~= lst.looking or files ~= lst.files then rev = rev + 1 end
-  lst.looking, lst.files = looking, files
+  local unread = (looking or found > 0) and 0 or files
+  if looking ~= lst.looking or files ~= lst.files or unread ~= lst.unread then rev = rev + 1 end
+  lst.looking, lst.files, lst.unread = looking, files, unread
   if not played then return end
   if lst.found_core ~= core then lst.found_core, lst.found = core, looking and 0 or found end
   if found ~= lst.found and library_loaded and (not looking or not lst.has_titles()) then
