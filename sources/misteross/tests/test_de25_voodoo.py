@@ -187,7 +187,7 @@ class ReplayFitTests(unittest.TestCase):
         ]
         self.assertEqual(review([sync] + fitted)[0]["violations"], 1 + len(fitted))
         for node in (fitted[0].replace("[29]", "[32]"), fitted[1].replace("gpr[1]", "gpr[8]"),
-                     fitted[5].replace("dst_mem", "src_mem"), fitted[6].replace("top[1]", "top[0]"),
+                     fitted[5].replace("dst_mem", "src_mem"), fitted[6].replace("top[1]", "top[3]"),
                      fitted[7].replace("slot[2]", "slot[3]"), fitted[8].replace("valid[2]", "valid[1]"),
                      fitted[9].replace("I38", "I-1"), fitted[10].replace("Mux_0", "Mux_3")):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
@@ -535,7 +535,7 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|operation[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X40_Y43_N0_I38_comb",
                      "fpu|operation[2]~DUPLICATE" + placed, "fpu|normal|operation[1]~DUPLICATE" + placed,
                      "gpr[2][6]~RTM_428ENA_comb", "fpu|used[8]~" + placed[1:], "fpu|invalid~6" + placed,
-                     "fpu|normal|i23~1" + placed, "fpu|arithmetic|slow_reserved~_Duplicate",
+                     "fpu|normal|i24~1" + placed, "fpu|arithmetic|slow_reserved~_Duplicate",
                      "fpu|round_mode[2]~" + placed[1:], "fpu|i2272~1" + placed, "fpu|normal|used[0]"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
@@ -736,6 +736,22 @@ class ReplayFitTests(unittest.TestCase):
         for node in ("fpu|operation[2]~R6_X39_Y40_N0_I3_dff", "fpu|Mux_9~5xsyn" + placed,
                      "fpu|control[7]~C4_X44_Y32_N0_I6_dff", "loaded[32]~DUPLICATE_Duplicate_168",
                      "cache|i1703151~xsyn_C4_X69_Y27_N0_I33_comb"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        # 120040eed used different placement primitives for Mux_2~6,
+        # TOP on bit 2 and a numbered retiming of the right operand.
+        copies = ["fpu|Mux_2~6" + placed, "fpu|Mux_2~6_C4_X43_Y39_N0_I15_dff",
+                  "fpu|right[40]~_Duplicate0RTM_1", "fpu|normal|i23~1" + placed,
+                  "fpu|operation[1]~RTM", "fpu|reduce_or_52~0_C4_X44_Y38_N0_I9_dff"]
+        copies += [f"fpu|top[{bit}]~RTM_6DUPLICATE_Duplicate" for bit in range(3)]
+        counts = {g["name"]: g["rows"] for g in review([sync] + ["processor|" + x for x in copies])[0]["groups"]}
+        self.assertEqual(counts["guest-stack-selection"], 3)
+        self.assertEqual(counts["guest-stack-mux"], 2)
+        self.assertEqual(sum(counts.values()), len(copies) + 1)
+        for node in ("fpu|Mux_2~6", "fpu|Mux_2~6_C4_X43_Y39_N0_I15_comb",
+                     "fpu|right[40]~_Duplicate0RTM_x", "fpu|operation[2]~RTM",
+                     "fpu|normal|reduce_or_52~0_C4_X44_Y38_N0_I9_dff", "fpu|control[12]~RTM_1",
+                     "fpu|names[8][0]~RTM", "fpu|pending[8]~RTM", "fpu|used[8]~RTM"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.

@@ -78,10 +78,15 @@ MUX = r'BLOCK_INPUT_MUX_PASSTHROUGH' + LOCATION
 PLACED = r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|[RC]\d+)' + LOCATION
 COPY = r'(?:~(?:DUPLICATE(?:ENA_dff|_' + PLACED + r')?|ENA_dff|' + PLACED + r'))?'
 REPLICA = r'(?:~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate(?:_\d+)?))?'
-RETIMED = r'~RTM(?:_\d+)?(?:DUPLICATE)?(?:_Duplicate(?:_\d+)?)?'
+RETIMING = r'RTM(?:_\d+)?(?:DUPLICATE)?(?:_Duplicate(?:_\d+)?)?'
+RETIMED = r'~' + RETIMING
 RETIMED_CELL = RETIMED + r'(?:(?:ENA|SCLR)_dff|_' + PLACED + r')?'
 RETIMED_MUX = r'~(?:RTM(?:_\d+)?)?RTMUX(?:MERGE)?_' + PLACED
 RETIMED_INPUT = r'(?:' + RETIMED_CELL + r'|' + RETIMED_MUX + r')'
+# TOP, map, issue and return fields can each be replicated
+# before or after retiming. Keep the RTL name and bit width in their own
+# groups. Match the complete register suffix independently of the bit.
+X87_FIELD = r'(?:' + COPY + r'|' + REPLICA + r'|' + RETIMED_INPUT + r'|~(?:DUPLICATE)?SCLR_dff)'
 SYNTH_COPY = r'\d+(?:xsyn(?:_\d+)?)?'
 WORD_BIT = r'\[(?:[0-9]|[12]\d|3[01])\]'
 PACKED_BIT = r'\[(?:[0-9]|1\d|2[0-3])\]'
@@ -275,15 +280,11 @@ PROCESSOR_SPREAD = (
     # centred at (46, 34) with a total distance of 117653.
     ('cache-probe', r'cache\|i(?:1702318|1702320|1702324)~' + MUX,
      'These L1 muxes participate in the speculative operand lookup.'),
-    ('stack-selection', r'fpu\|top(?:\[1\]' + RETIMED_INPUT + r'|'
-     r'\[[0-2]\]~RTM(?:_\d+)?DUPLICATE|'
-     r'\[[0-2]\](?:~RTM(?:_\d+)?(?:_Duplicate(?:_\d+)?)?|~RTMUX_' + MUX +
-     r'|' + REPLICA + r'|~(?:DUPLICATE_)?' + PLACED + r'))',
+    ('stack-selection', r'fpu\|top\[[0-2]\]' + X87_FIELD,
      'The x87 TOP bits index the physical register map.'),
     # TimeQuest places DUPLICATE cells on all three name bits,
     # including names[0][0] in 49d53a97c and c84ca74d4.
-    ('stack-map', r'fpu\|names\[[0-7]\]\[[0-2]\](?:~(?:DUPLICATE_)?' + PLACED +
-     r'|~RTMUX_' + MUX + r'|' + RETIMED + r'|' + REPLICA + r')',
+    ('stack-map', r'fpu\|names\[[0-7]\]\[[0-2]\]' + X87_FIELD,
      'Eight three-bit entries map stack positions to physical x87 registers.'),
     # Only the 53 high significand bits have _Duplicate0 copies. The
     # low eleven bits are still compared by the full precision unit.
@@ -292,29 +293,31 @@ PROCESSOR_SPREAD = (
      'The two x87 operands feed the 53-bit lane, comparison and the full x87 unit.'),
     ('x87-low', r'fpu\|(?:left|right)\[(?:[0-9]|10)\]' + COPY,
      'The low significand bits feed full precision arithmetic, short lane eligibility and comparison.'),
-    ('x87-retimed', r'fpu\|(?:left|right)(?:\[(?:[0-9]|10|6[4-9]|7[0-9])\]' + RETIMED_CELL +
-     r'|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE)?(?:ENA_dff|_' + PLACED + r')?)',
+    ('x87-retimed', r'fpu\|(?:left|right)(?:\[(?:[0-9]|10|6[4-9]|7[0-9])\]' + RETIMED_INPUT +
+     r'|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0' + RETIMING +
+     r'(?:(?:ENA|SCLR)_dff|_' + PLACED + r')?)',
      'The retimed significand and exponent inputs retain the precision split of the operands.'),
     # TOP, names and the two selection muxes in f045bd53e have
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
     ('stack-index', r'fpu\|(?:i3465~5|i3431~2xsyn|i3474~3xsyn)_' + MUX,
      'These stack index muxes select the physical register named by TOP and the instruction.'),
-    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[0128]~\d+xsyn(?:_\d+)?|Mux_2~3)_' + PLACED,
+    ('stack-mux', r'fpu\|(?:short_head~0|Mux_[0128]~' + SYNTH_COPY + r')_' + PLACED,
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
     # In 61c1e18ed used, invalid and Mux_2 at (43, 34) share 7468
     # endpoints. The loaded operands and i2271 have 7469 at (43, 35).
-    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|invalid~5_' + PLACED + r'|i2271~1(?:xsyn)?_' + PLACED + r')',
+    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + X87_FIELD + r'|(?:invalid~5|i2271~1(?:xsyn)?)_' + PLACED + r')',
      'The eight x87 register occupancy bits qualify the operand and stack validity checks.'),
     # The operation[1] replica in 56f1cad2a and the mode bits share
     # the centroid (45, 35). ADD through DIV use only bits 0 and 1.
     # c6a75685b placed operation[0] at the input mux and operation[1]
     # at R6. The 7,242 loads of the latter centre on (44, 36).
-    ('x87-issue', r'fpu\|(?:operation|precision_mode|round_mode)\[[01]\]' + COPY,
+    ('x87-issue', r'fpu\|(?:operation|precision_mode|round_mode)\[[01]\]' + X87_FIELD,
      'The input request carries the operation, precision and rounding modes to both arithmetic lanes.'),
     # In 0d45d4e3e pending, comparing and both reduce_or_52 inputs
     # have 6324 endpoints centred at (44, 36). The slow and divide
     # busy muxes remain internal to the respective arithmetic units.
-    ('x87-dependencies', r'fpu\|(?:(?:pending\[[0-7]\]|comparing)' + REPLICA + r'|reduce_or_52~[01]_' + MUX + r')',
+    ('x87-dependencies', r'fpu\|(?:(?:pending\[[0-7]\]|comparing)' + REPLICA +
+     r'|reduce_or_52~' + SYNTH_COPY + r'_' + PLACED + r')',
      'The eight pending slots and compare strobe interlock dependent instructions and FWAIT.'),
     ('x87-reservation', r'fpu\|(?:arithmetic\|slow_reserved(?:~DUPLICATE)?|arithmetic\|slow\|'
      r'(?:out_valid|busy)~(?:DUPLICATE_)?' + PLACED + r'|normal\|divider\|busy~' + MUX + r')',
@@ -326,11 +329,10 @@ PROCESSOR_SPREAD = (
     # to the 8 ns clock in the TimeQuest register listing.
     # In 36a47996d the input reductions of both operands have
     # 7408 endpoints centred at (45, 35) with the same 8 ns clock.
-    ('x87-eligibility', r'fpu\|(?:(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
-     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED +
-     r'|normal\|i23~1_[RC]\d+' + LOCATION + r')',
+    ('x87-eligibility', r'fpu\|(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
+     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~[01]))_' + PLACED,
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
-    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\](?:~(?:DUPLICATE_)?' + PLACED + r'|' + RETIMED_INPUT + r')',
+    ('x87-control', r'fpu\|control\[(?:[89]|1[01])\]' + X87_FIELD,
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
     # The first and source muxes and i2420 have identical endpoint
     # distributions at (27, 41). Both operation bits in f0f112dd6
@@ -350,8 +352,7 @@ PROCESSOR_SPREAD = (
      'The operand selection muxes feed the x87 arithmetic request.'),
     ('x87-forward', r'fpu\|rounding\|valid\[2\]~(?:DUPLICATE|(?:DUPLICATE)?_Duplicate_\d+)',
      'Copies of the final rounded valid strobe qualify bypass and register write-back.'),
-    ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY +
-     r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)',
+    ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))' + X87_FIELD,
      'The destination index and short-pipeline valid bit select result forwarding and write-back.'),
 )
 BASES = (
