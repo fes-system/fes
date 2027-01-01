@@ -1671,8 +1671,7 @@ func (s *SlotSession) runCpuHdmiBands(k Kernel, op uint64, bandA, bandB unsafe.P
 		if s.stopped {
 			return ErrPoolClosed
 		}
-		s.pool.backend.WaitEvent()
-		runtime.Gosched()
+		runtime.Gosched() // see Pool.Wait
 	}
 	runtime.KeepAlive(bandA)
 	runtime.KeepAlive(bandB)
@@ -1741,8 +1740,7 @@ func (s *SlotSession) CompositeOverlayBand(args *CpuHdmiCompositeBandArgs) error
 		if s.stopped {
 			return ErrPoolClosed
 		}
-		s.pool.backend.WaitEvent()
-		runtime.Gosched()
+		runtime.Gosched() // see Pool.Wait
 	}
 	runtime.KeepAlive(&bandA)
 	runtime.KeepAlive(&bandB)
@@ -1807,8 +1805,7 @@ func (s *SlotSession) ConvertRGBAToPremultARGB(srcBase uintptr, srcStride int, d
 		if s.stopped {
 			return false, false, false, ErrPoolClosed
 		}
-		s.pool.backend.WaitEvent()
-		runtime.Gosched()
+		runtime.Gosched() // see Pool.Wait
 	}
 	runtime.KeepAlive(&convArgs)
 	runtime.KeepAlive(&summary)

@@ -100,7 +100,6 @@ func (b *nativeBackend) AffinityInfo(targetMPIDR uint64) (psci.AffinityState, er
 	return b.client.AffinityInfo(targetMPIDR, 0)
 }
 func (b *nativeBackend) SendEvent()        { sendEvent() }
-func (b *nativeBackend) WaitEvent()        { waitEvent() }
 func (b *nativeBackend) WindowWriteFence() { windowWriteFence() }
 func (b *nativeBackend) ExecLocal(k Kernel, arg0, arg1, arg2, arg3 uint64) uint64 {
 	if k.Entry != 0 {
@@ -124,6 +123,5 @@ func readMIDR() uint64
 func readMPIDR() uint64
 func cleanCacheRange(addr, size uintptr)
 func sendEvent()
-func waitEvent()
 func windowWriteFence()
 func callKernel(fn, arg0, arg1, arg2, arg3 uint64) uint64
