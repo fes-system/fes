@@ -325,3 +325,57 @@ func TestSettingsBluetoothPairsSeveralDevicesInOneWindow(t *testing.T) {
 		t.Fatal("still following a window that ended")
 	}
 }
+
+func TestSettingsBluetoothPasskeyDisplayLifecycle(t *testing.T) {
+	app := pairedKitSettingsApp(t)
+	bt := &keptOpenBluetooth{fakeBluetoothController: fakeBluetoothController{status: BluetoothStatus{DongleConnected: true}}}
+	if err := app.SetBluetooth(bt); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "bt-pair", now)
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdSelect, now)
+	bt.status.PairingRemaining = 30 * time.Second
+	app.Tick(now)
+	if got := app.Snapshot().Settings.Status; got != bluetoothPairPrompt {
+		t.Fatalf("initial pairing status = %q, want %q", got, bluetoothPairPrompt)
+	}
+
+	// Passkey notification updates summary, bt-pair row, and status line.
+	bt.status.PairingPasskey = "042719"
+	app.Tick(now)
+	if got := app.settingsBluetoothSummaryLocked(); got != "Type 042719 + Enter" {
+		t.Fatalf("summary with passkey = %q", got)
+	}
+	if got := settingsRowByID(t, app, "bt-pair").Value; got != "Type 042719 + Enter (30s)  ·  A stop" {
+		t.Fatalf("bt-pair row with passkey = %q", got)
+	}
+	if got := app.Snapshot().Settings.Status; got != "Type 042719 and press Enter on the keyboard" {
+		t.Fatalf("status with passkey = %q", got)
+	}
+
+	// Clearing passkey before any device pairs restores the pairing prompt.
+	bt.status.PairingPasskey = ""
+	app.Tick(now)
+	if got := app.Snapshot().Settings.Status; got != bluetoothPairPrompt {
+		t.Fatalf("status after passkey cleared = %q, want %q", got, bluetoothPairPrompt)
+	}
+
+	// First device pairs in the open window.
+	dev := BluetoothDevice{Address: "AA:BB:CC:DD:EE:01", Name: "Keyboard", Connected: true}
+	bt.status.Devices = append(bt.status.Devices, dev)
+	bt.status.PairedAddress = dev.Address
+	app.Tick(now)
+	if got := app.Snapshot().Settings.Status; got != "Keyboard is paired and connected. You can pair another now." {
+		t.Fatalf("status after first pair = %q", got)
+	}
+
+	// Second keyboard passkey takes precedence over the earlier paired status.
+	bt.status.PairingPasskey = "123456"
+	app.Tick(now)
+	if got := app.Snapshot().Settings.Status; got != "Type 123456 and press Enter on the keyboard" {
+		t.Fatalf("status for second keyboard passkey = %q", got)
+	}
+}
