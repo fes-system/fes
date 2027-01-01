@@ -39,7 +39,7 @@ func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
 		{Machine: "spectrum", Picture: frame},
 	} {
 		s.Active = true
-		drawSurround(dev, Snapshot{Surround: s, Session: SessionSnapshot{HardwareRoom: true}}, nil)
+		drawSurround(dev, Snapshot{Surround: s, Session: SessionSnapshot{PlayMenu: true}}, nil)
 		img := dev.Framebuffer()
 		for y := range frame.Dy() {
 			for x := range frame.Dx() {
@@ -64,7 +64,7 @@ func TestMachineSurroundMenuHintFollowsControls(t *testing.T) {
 	defer dev.Close()
 	s := Snapshot{Surround: SurroundSnapshot{Active: true, Machine: "spectrum", Picture: image.Rect(160, 0, 1120, 720)}}
 	for _, available := range []bool{false, true, false} {
-		s.Session.HardwareRoom = available
+		s.Session.PlayMenu = available
 		drawSurround(dev, s, nil)
 		if key := rgba(dev.Framebuffer(), 25, 678); (key == [4]uint8{229, 227, 213, 255}) != available {
 			t.Fatalf("F12 key %v with controls available=%t", key, available)

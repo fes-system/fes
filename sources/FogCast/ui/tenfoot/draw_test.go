@@ -369,7 +369,7 @@ func TestDrawLabelReusesClippedGlyphs(t *testing.T) {
 }
 
 func TestMediaSelectorLeavesMachinePixelsVisible(t *testing.T) {
-	snap := Snapshot{Screen: testDrawGrid(), Session: SessionSnapshot{State: "active", MediaSelector: true, ControlsOpen: true},
+	snap := Snapshot{Screen: testDrawGrid(), Session: SessionSnapshot{State: "active", OverPlay: true, ControlsOpen: true},
 		TapePicker: TapePickerSnapshot{Open: true, Title: "Change media", Rows: []TapePickerRow{{Name: "Eject media", Kind: tapePickerKindEject, Selectable: true}}}}
 	dev, err := gfx.NewSoftware(1280, 720)
 	if err != nil {

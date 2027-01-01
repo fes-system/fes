@@ -48,7 +48,7 @@ programming, and software with the plane refuses a session display that lacks it
 The surround and the overlay are both content of a single 1280×720 plane.
 FogCast draws them on the HPS and the plane blends that picture over the
 machine pixels. The surround is plane content with alpha 0 over the machine
-picture and opaque art around it. An overlay, such as the hardware room's tape
+picture and opaque art around it. An overlay, such as the play menu or its tape
 or disk picker, is drawn on top of the surround with whatever alpha the UI
 chooses. A second hardware plane would double the DDR read load (one plane
 scans 221 MB/s) for no gain, because the HPS already composes the launcher
@@ -66,7 +66,7 @@ unsigned 9×9 DSP products compute it. Go's `image.RGBA` and the tenfoot
 software renderer produce premultiplied RGBA. Colours are given with straight
 alpha, and clears and replacing fills store them premultiplied. Most launcher
 frames are opaque and replace the machine picture. The surround and the
-in-play hardware room are translucent, as described below.
+play menu leave the machine visible, as described below.
 
 Each shell reports where its machine picture lands in the 1280×720 raster
 (x, y, width and height). FogCast uses that rectangle to cut the surround's
@@ -84,26 +84,16 @@ Other machines use the rounded cabinet with title, system and controls hint.
 
 It opens the plane with machine focus when a plane-capable session becomes
 active. It draws a fully clear frame until the runtime reports the picture
-rectangle. The hardware room takes launcher focus on the same plane and draws
+rectangle. The play menu takes launcher focus on the same plane and draws
 over the surround. Returning gives input back with the surround still shown.
 Neither move rebinds the plane or grants a new display generation.
 
-While the hardware room is open, the plane keeps the machine visible behind
-it. Tenfoot sets `room.overlay` when the room is drawn over a running machine
-on the kit plane with launcher focus. In that mode the hardware room:
-
-- clears to a dark scrim (alpha 200), which leaves the machine at about 21%
-  brightness;
-- draws its controls as solid surfaces in the visual-language dark roles:
-  light text on dark panels, and dark text on the light-green primary actions;
-- drops its machine illustration, so the real machine shows through.
-
-Host windows never set the flag and keep the opaque room. The painter stores
-every colour premultiplied, so a translucent clear never adds light to the
-machine on the plane.
+The play menu and the screens its rows open are opaque windows on a clear
+frame, so the machine stays visible around them. Host windows dim the launcher
+behind the menu instead.
 
 A plane that refuses the surround is closed. The session then keeps machine
-pixels only, and the room opens and closes the plane as before. The **TV
+pixels only, and the menu opens and closes the plane itself. The **TV
 surround · kit HDMI** setting (`surround` in `tenfoot.json`, on by default)
 turns it off. Settings does not open while a machine runs, so the setting is
 changed on the launcher between sessions and applies from the next launch.
@@ -111,9 +101,8 @@ The same setting controls the case art behind the in-game controls.
 
 On C64 and Spectrum sessions with a live media picker and HID keyboard,
 press X in the picker to see the machine's keyboard. X returns to the
-same drive and folder. On DE25 FesOS with local multi-input, press F12
-or hold Select for one second to open the controls. When live swaps are unavailable,
-the keyboard opens first. Move with the D-pad and press A to tap a key.
+same drive and folder. On DE25 FesOS with local multi-input the play menu also
+has a Keyboard row. Move with the D-pad and press A to tap a key.
 LB and RB select Shift and Commodore on the C64 or Caps Shift and Symbol
 Shift on the Spectrum. Press B from the keyboard to resume play.
 Without that local input service the keyboard is marked **Layout only**.

@@ -38,7 +38,6 @@ type SessionSnapshot struct {
 	GameID            string
 	Title             string
 	System            string
-	CartridgeSwap     bool // The linked cartridge can be changed by a new load.
 	Execution         string
 	Media             string
 	InputState        string
@@ -57,14 +56,13 @@ type SessionSnapshot struct {
 	LoadTape          bool // Live removable-media support, separate from ROM-linked cartridge swaps.
 	ControlsNotice    string
 	ControlsOpen      bool
-	MediaSelector     bool // The kit session plane is available for direct media controls.
-	// KeypadSelect keeps Select with a keypad machine; Guide opens controls.
-	KeypadSelect bool
-	// SelectHold gives the machine Select too; held alone it opens controls.
-	SelectHold          bool
+	OverPlay          bool // The launcher draws its controls over the machine's own picture.
+	// MenuGuide: the pad in use has a Guide button, which opens the play menu.
+	// Without one a held Select does.
+	MenuGuide           bool
 	KeyboardHID         bool // The running core receives physical Escape and Backspace.
 	KeyboardUnavailable bool // This kit window cannot safely delegate a physical keyboard.
-	HardwareRoom        bool
+	PlayMenu            bool // Guide, F12 or a held Select opens the play menu.
 }
 
 // KitLeaseSnapshot is status-only kit ownership from GET /v1/kit/lease.
@@ -139,6 +137,7 @@ type Snapshot struct {
 	FirmwarePicker      FirmwarePickerSnapshot
 	FirmwareCard        FirmwareCardSnapshot
 	TapePicker          TapePickerSnapshot
+	PlayMenu            PlayMenuSnapshot
 	ReducedMotion       bool
 	MenuSounds          bool
 	HostPresentsPaused  bool

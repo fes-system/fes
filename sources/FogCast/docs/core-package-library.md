@@ -788,9 +788,8 @@ fogcast eject-cassette
 
 The base `fes.media.atari-st-floppy` 1.0 image remains exactly 737,280 bytes.
 A package additionally requiring `fes.media.atari-st-floppy-geometry` 1.0 admits
-80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Non-720 KiB immutable
-bases require matching boot BPB geometry; raw image length uniquely identifies
-the shape. Compressed MSA streams require offline conversion. Durable records
+80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. The raw image
+length uniquely identifies the shape; the boot sector's BPB need not match. Compressed MSA streams require offline conversion. Durable records
 retain the admitted length even if guest writes change the BPB.
 Its additive `fes.media.atari-st-floppy-write` 1.0 extension permits ordinary
 WD1772 Write Sector operations. Format/write-track and deleted-data writes are

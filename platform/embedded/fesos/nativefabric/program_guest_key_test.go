@@ -183,9 +183,15 @@ func TestGuestKeyboardPadHoldAndNavigation(t *testing.T) {
 	frame := multiNext(t, p, "hold without further reports", tenfoot.CmdHome)
 	multiNext(t, p, "hold fires once")
 	app.HandleCommand(frame.Commands[0], time.Now())
-	waitFor("focused keyboard", func() bool {
-		return f.s.SessionDisplayFocused() && app.Snapshot().GuestKeyboard.Machine == "c64"
-	})
+	waitFor("play menu", func() bool { return f.s.SessionDisplayFocused() && app.Snapshot().PlayMenu.Open })
+	for m := app.Snapshot().PlayMenu; m.Rows[m.Index].Label != "Keyboard"; m = app.Snapshot().PlayMenu {
+		if m.Index == len(m.Rows)-1 {
+			t.Fatalf("no Keyboard row: %+v", m.Rows)
+		}
+		app.HandleCommand(tenfoot.CmdDown, time.Now())
+	}
+	app.HandleCommand(tenfoot.CmdSelect, time.Now())
+	waitFor("focused keyboard", func() bool { return app.Snapshot().GuestKeyboard.Machine == "c64" })
 	multiNext(t, p, "hold through focus transition")
 	buttons(0)
 	buttons(controllers.ButtonSouth)

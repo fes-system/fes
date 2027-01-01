@@ -234,7 +234,7 @@ func TestMediaPickerListsTheRunningSetOnASpectrumDeck(t *testing.T) {
 	t.Cleanup(app.Stop)
 	launchTitle(app, h.zx81())
 	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
-	// The kit's in-play route ends here (openPlayingHardwareRoomLocked).
+	// The play menu's Change tape row ends here.
 	app.mu.Lock()
 	app.openTapePickerLocked()
 	opened := app.tapePickerOpen

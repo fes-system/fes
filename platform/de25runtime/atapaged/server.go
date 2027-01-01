@@ -277,13 +277,18 @@ func (s *Server) Start(ctx context.Context) error {
 	go func() {
 		defer close(done)
 		idlePolls := 0
+		var pace pollPace
 		for {
 			if runCtx.Err() != nil {
 				return
 			}
 			handled, _ := s.ServiceOnce(runCtx)
-			if handled {
+			if again, yield := pace.next(time.Now(), handled); again {
 				idlePolls = 0
+				if yield {
+					runtime.Gosched()
+					pace.held = time.Now()
+				}
 				continue
 			}
 			idlePolls++

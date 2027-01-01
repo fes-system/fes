@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *testing.T) {
@@ -43,11 +42,6 @@ func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *test
 			got = append(got, d)
 			mu.Unlock()
 			writeKitDisplaySession(w, session)
-		case "/api/v1/core-packages/" + session.CorePackage.PackageID:
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"package_id": session.CorePackage.PackageID,
-				"descriptor": map[string]any{"core": map[string]string{"id": "fes.spectrum"}},
-			})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		}
@@ -57,7 +51,6 @@ func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *test
 	app := newTestApp(NewClient(srv.URL, srv.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, overlayRoomScript)}), "")
 	app.SetKitLocal(&fakeLocalCores{}, &transitionPadFeed{})
 	picture := image.Rect(160, 0, 1120, 720)
 	app.SetNativeSessionDisplay(true, func() image.Rectangle { return picture })
@@ -78,8 +71,8 @@ func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *test
 	}
 
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "focused overlay room open", func(s Snapshot) bool {
-		return s.Room.Open
+	waitFor(t, app, "play menu over the machine", func(s Snapshot) bool {
+		return s.PlayMenu.Open
 	})
 	app.mu.Lock()
 	overlayActive := app.roomOverlayLocked()
@@ -96,7 +89,7 @@ func TestNativeSessionDisplaySurroundAndFocusedOverlayWithoutMenuDisplay(t *test
 
 	app.HandleCommand(CmdBack, time.Now())
 	waitFor(t, app, "surround restored after Back", func(s Snapshot) bool {
-		return !s.Room.DuringPlay && s.Surround.Active && s.Surround.Picture == picture
+		return !s.Session.ControlsOpen && s.Surround.Active && s.Surround.Picture == picture
 	})
 
 	app.mu.Lock()
