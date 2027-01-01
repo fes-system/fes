@@ -647,10 +647,10 @@ func AdmitCoreEntryMediaName(name string) bool {
 
 // AdmitSlotMediaName also takes any basename with an extension for a file
 // sent to the core as it is (role blob): a MiSTer core picks the file's type
-// by that extension.
+// by that extension. A hard disk's name is display text (.img, an Amiga's .hdf).
 func AdmitSlotMediaName(role, name string) bool {
 	return AdmitCoreEntryMediaName(name) ||
-		(role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) &&
+		(role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole || role == protocol.HardDiskRole) &&
 			plainMediaName(name) && !strings.ContainsAny(name, `/\`) && protocol.MediaExtension(name) != ""
 }
 
