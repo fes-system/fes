@@ -1875,7 +1875,7 @@ public:
 			(unit == native::generated::FesComputerPcFloppyUnitA || unit == native::generated::FesComputerPcFloppyUnitB ?
 				!native::PcFloppySizeAdmitted(size) :
 				unit != 0 || (size != native::generated::FesComputerC64DiskBytes &&
-					size != native::generated::FesComputerPcxtFloppyBytes && !native::InferAtariStGeometry(size))) ||
+					size != native::generated::FesComputerPcxtFloppyBytes && size != native::kAtariStTrackImageBytes && !native::InferAtariStGeometry(size))) ||
 			!ValidLibraryGameId(binding.game_id))
 			return Invalid("invalid library media request");
 		std::string system, core;

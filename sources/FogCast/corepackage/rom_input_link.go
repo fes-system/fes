@@ -165,7 +165,7 @@ func readPreparedROMInput(ctx context.Context, data []byte) (preparedROMInput, e
 		return preparedROMInput{}, errors.New("ROM input receipt is invalid")
 	}
 	if reader.peek() == "initial-media.st" {
-		disk, err := reader.read("initial-media.st", AtariStGeometryMaxBytes)
+		disk, err := reader.read("initial-media.st", AtariStTrackImageBytes)
 		if err != nil {
 			return preparedROMInput{}, err
 		}

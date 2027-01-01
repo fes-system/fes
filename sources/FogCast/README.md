@@ -135,7 +135,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   can save a disk and play a C64 `.tap` on unit 1.
   Atari ST uses raw `.st` disks (legacy 737,280 bytes;
   packages requiring `fes.media.atari-st-floppy-geometry` also admit
-  80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes), and
+  80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes, and from a games
+  folder the `.ipf` of an original disk, copy-protected where the package has
+  `fes.media.atari-st-floppy-tracks`), and
   the ZX Spectrum models take a `.tzx`, `.tap`, `.pzx` or `.csw` tape of up to
   32 MiB, which the host converts to the unit's PZX stream.
   `POST /api/v1/session/live-media` swaps or ejects that unit while the

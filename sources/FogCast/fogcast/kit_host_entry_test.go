@@ -1,12 +1,14 @@
 package fogcast
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -644,6 +646,29 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 	}
 }
 
+// withManifestText is a package with more at the end of its manifest.
+func withManifestText(t *testing.T, archive []byte, more string) []byte {
+	t.Helper()
+	var members [][2][]byte
+	for reader := tar.NewReader(bytes.NewReader(archive)); ; {
+		header, err := reader.Next()
+		if err == io.EOF {
+			return tarMembers(members...)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == "manifest.toml" {
+			data = append(data, more...)
+		}
+		members = append(members, [2][]byte{[]byte(header.Name), data})
+	}
+}
+
 // An Atari ST disk in an IPF file goes in as the sectors on it, under the name
 // of the .st image that the library keeps, and a zip of several is one game.
 func TestKitHostEntryMakesSectorsOfAnAtariSTDisk(t *testing.T) {
@@ -708,6 +733,31 @@ func TestKitHostEntryMakesSectorsOfAnAtariSTDisk(t *testing.T) {
 	for _, id := range []string{disk.MediaID, disk.More[0].MediaID} {
 		if media, err := s.CoreMedia(ctx, id); err != nil || media.Size != protocol.AtariStFloppyBytes {
 			t.Fatalf("media=%+v err=%v", media, err)
+		}
+	}
+	// The made-up disks have short tracks, which a drive for raw tracks gets.
+	tracked := withManifestText(t, core, `
+[[interfaces]]
+id = "fes.media.atari-st-floppy-geometry"
+major = 1
+minor = 0
+required = true
+
+[[interfaces]]
+id = "fes.media.atari-st-floppy-tracks"
+major = 1
+minor = 0
+required = false
+`)
+	if pkg, _, err = s.corePackages.Import(ctx, int64(len(tracked)), bytes.NewReader(tracked)); err != nil {
+		t.Fatal(err)
+	}
+	if entry, err = s.KitHostEntry(ctx, pkg.PackageID, ids["Game.zip"]); err != nil || len(entry.Media) != 1 || len(entry.Media[0].More) != 1 || entry.Media[0].Name != "Game (Disk 1).st" {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	for _, id := range []string{entry.Media[0].MediaID, entry.Media[0].More[0].MediaID} {
+		if media, err := s.CoreMedia(ctx, id); err != nil || media.Size != protocol.TrackImageBytes {
+			t.Fatalf("raw tracks=%+v err=%v", media, err)
 		}
 	}
 	var refused *protocol.APIError

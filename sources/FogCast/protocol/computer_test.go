@@ -696,6 +696,20 @@ func TestAtariStGeometryRequiresDeclaredAndActiveOptIn(t *testing.T) {
 	if !b.AcceptsSize(s, 409600) || !b.AcceptsSize(s, 839680) || b.AcceptsSize(s, 400000) || b.AcceptsSize(s, 839681) {
 		t.Fatal("discrete live geometry admission")
 	}
+	// Raw tracks need their own interface, on top of the geometry's.
+	if b.AcceptsSize(s, TrackImageBytes) || corepackage.AdmitsAtariStDisk(d, TrackImageBytes) {
+		t.Fatal("raw tracks admitted without their interface")
+	}
+	s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, RuntimeInterface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+	d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+	if !b.AcceptsSize(s, TrackImageBytes) || b.AcceptsSize(s, TrackImageBytes-512) || !b.AcceptsSize(s, 409600) ||
+		!corepackage.AdmitsAtariStDisk(d, TrackImageBytes) || DeclaredCoreMediaCapabilities(d)[0].MaxBytes != AtariStFloppyGeometryMaxBytes {
+		t.Fatal("raw tracks")
+	}
+	d.Interfaces = slices.DeleteFunc(d.Interfaces, func(i corepackage.Interface) bool { return i.ID == extension.ID })
+	if corepackage.AdmitsAtariStDisk(d, TrackImageBytes) {
+		t.Fatal("raw tracks admitted without the geometry extension")
+	}
 }
 
 func TestC64TapeAdmission(t *testing.T) {
