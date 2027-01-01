@@ -188,7 +188,8 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		h.input_mode != FesDe25Model3LoaderInputModeHarley &&
 		h.input_mode != FesDe25Model3LoaderInputModeTwinStick &&
 		h.input_mode != FesDe25Model3LoaderInputModeSki &&
-		h.input_mode != FesDe25Model3LoaderInputModeMagTruck)
+		h.input_mode != FesDe25Model3LoaderInputModeMagTruck &&
+		h.input_mode != FesDe25Model3LoaderInputModeAnalogJoystick)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
 		h.stepping != FesDe25Model3LoaderStepping15 &&
@@ -625,6 +626,30 @@ Model3InputWords EncodeModel3Input(
 
 		out.adc_lo = static_cast<std::uint32_t>(lev1) |
 			(static_cast<std::uint32_t>(lev2) << 8) |
+			(base_adc_lo & 0xFFFF0000u);
+	} else if (input_mode == FesDe25Model3LoaderInputModeAnalogJoystick) {
+		// Star Wars Trilogy Arcade (Supermodel Model3.cpp INPUT_ANALOG_JOYSTICK):
+		//   in_p1:  b0=Event1 (X), b1=Event2 (Y), b4=Trigger2 (B/R), b5=Trigger1 (A)
+		//   adc_lo: ch0=analogJoyY (up=0x00, down=0xFF), ch1=analogJoyX (left=0x00, right=0xFF)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // Start -> Start1
+		if (p1_buttons & kModel3InputX) p1 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & kModel3InputY) p1 &= static_cast<std::uint8_t>(~0x02u);
+		if (p1_buttons & (0x20u | kModel3InputR)) p1 &= static_cast<std::uint8_t>(~0x10u);
+		if (p1_buttons & 0x10u) p1 &= static_cast<std::uint8_t>(~0x20u);
+
+		std::uint8_t joy_y = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_y != 0) joy_y = StickToAdc(stick_y);
+		else if (p1_buttons & 0x01u) joy_y = 0x00u; // Up
+		else if (p1_buttons & 0x02u) joy_y = 0xFFu; // Down
+
+		std::uint8_t joy_x = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (stick_x != 0) joy_x = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) joy_x = 0x00u; // Left
+		else if (p1_buttons & 0x08u) joy_x = 0xFFu; // Right
+
+		out.adc_lo = static_cast<std::uint32_t>(joy_y) |
+			(static_cast<std::uint32_t>(joy_x) << 8) |
 			(base_adc_lo & 0xFFFF0000u);
 	} else {
 		// VF3 active-low 315-5649 mapping:

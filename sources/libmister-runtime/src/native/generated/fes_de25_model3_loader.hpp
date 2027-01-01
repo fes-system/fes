@@ -82,6 +82,7 @@ constexpr std::uint32_t FesDe25Model3LoaderInputModeHarley = 0x8u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeTwinStick = 0x9u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeSki = 0xau;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeMagTruck = 0xbu;
+constexpr std::uint32_t FesDe25Model3LoaderInputModeAnalogJoystick = 0xcu;
 constexpr std::uint32_t FesDe25Model3LoaderStepping10 = 0x0u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping15 = 0x1u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping20 = 0x2u;

@@ -9,7 +9,7 @@ description: >-
   LPDDR4 Bank B. Manifest-only required interface: grants no capability bit and
   requires fes.memory.hps-ddr 1.0 and fes.fabric.de25-hps-window 1.0.
 major: 1
-minor: 7
+minor: 8
 constants:
   - {name: FesDe25Model3LoaderPeripheralOffset, value: 0x10440}
   - {name: FesDe25Model3LoaderSpan, value: 0x40}
@@ -81,6 +81,7 @@ constants:
   - {name: FesDe25Model3LoaderInputModeTwinStick, value: 9}
   - {name: FesDe25Model3LoaderInputModeSki, value: 10}
   - {name: FesDe25Model3LoaderInputModeMagTruck, value: 11}
+  - {name: FesDe25Model3LoaderInputModeAnalogJoystick, value: 12}
   - {name: FesDe25Model3LoaderStepping10, value: 0}
   - {name: FesDe25Model3LoaderStepping15, value: 1}
   - {name: FesDe25Model3LoaderStepping20, value: 2}
