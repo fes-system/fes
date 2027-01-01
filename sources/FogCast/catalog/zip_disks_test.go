@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // A zip with several disks is one game, which starts from its first disk. One
@@ -71,4 +73,39 @@ func TestScanTakesAZipWithSeveralDisks(t *testing.T) {
 		}
 	}
 	scan()
+}
+
+// A zip with nothing its system reads is no title, but its row stays, so that
+// the next scan need not open it.
+func TestAZipTheSystemCannotReadIsNotListed(t *testing.T) {
+	ctx := context.Background()
+	var manual bytes.Buffer
+	w := zip.NewWriter(&manual)
+	if _, err := w.Create("manual.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := Root{ID: "pcxt", System: "pcxt", Path: t.TempDir()}
+	mustWriteScannerFile(t, filepath.Join(root.Path, "manual.zip"), manual.Bytes())
+	mustWriteScannerFile(t, filepath.Join(root.Path, "game.img"), []byte("disk"))
+	store := openScannerStore(t)
+	if _, err := (Scanner{Store: store}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	if game := scannerGameByPath(t, store, "manual.zip"); game.Reason != reasonZIPNoROM {
+		t.Fatalf("manual.zip = %+v", game)
+	}
+	page, err := store.QueryWindow(ctx, WindowQuery{Query: Query{Platforms: []protocol.System{"pcxt"}, Limit: 24}})
+	if err != nil || page.Total != 1 || page.Games[0].RelativePath != "game.img" {
+		t.Fatalf("window = %+v, %v", page, err)
+	}
+	platforms, err := store.Platforms(ctx)
+	if err != nil || len(platforms) != 1 || platforms[0].GameCount != 1 {
+		t.Fatalf("platforms = %+v, %v", platforms, err)
+	}
+	if counts, err := store.ShelfCounts(ctx); err != nil || counts.User != 1 {
+		t.Fatalf("counts = %+v, %v", counts, err)
+	}
 }

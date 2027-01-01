@@ -127,7 +127,48 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: settingsFirmwareNoneRow, Label: "Firmware files", Value: summary,
 			Description: "A system that needs a firmware or BIOS file from you is listed here once it is installed."})
 	}
+	if a.hasBIOSFoldersLocked() {
+		rows = append([]SettingsRow{{ID: settingsBIOSFoldersRow, Label: "BIOS folders", Value: a.biosFoldersValueLocked(),
+			Description: "FES takes the files it needs from your BIOS folders by itself. It finds a folder named BIOS beside your games. If yours is somewhere else, such as on another network share, add it here."}}, rows...)
+	}
 	return rows
+}
+
+// settingsBIOSFoldersRow opens the BIOS folder picker.
+const settingsBIOSFoldersRow = "bios-folders"
+
+func (a *App) hasBIOSFoldersLocked() bool {
+	return a.kitHost && !a.nativeLocalOnly && a.client != nil && a.settingsHostRowsLocked()
+}
+
+// biosFoldersValueLocked names the one BIOS folder, or says how many there
+// are. One that can't be read comes first, as its files look missing.
+func (a *App) biosFoldersValueLocked() string {
+	s := a.biosFiles
+	if !s.Known {
+		return "Checking…"
+	}
+	if s.Folders == nil {
+		return "Add a network share, USB drive or folder"
+	}
+	reading := false
+	for _, folder := range s.Folders {
+		if folder.State == "offline" {
+			return "Can't be read now  ·  " + a.gamesMountPathLocked(folder.Path)
+		}
+		reading = reading || folder.State == "reading"
+	}
+	value := pluralCount(len(s.Folders), "folder", "folders")
+	switch len(s.Folders) {
+	case 0:
+		return "None found  ·  add one"
+	case 1:
+		value = a.gamesMountPathLocked(s.Folders[0].Path)
+	}
+	if reading {
+		return "Reading  ·  " + value
+	}
+	return value
 }
 
 // settingsFirmwareNoneRow is the only row while no installed core needs a file.
@@ -192,7 +233,7 @@ func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
 	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") + ". Add"
 	if a.kitHost {
 		text = "FES finds the " + spec.Name + " BIOS in a BIOS folder beside your Games folder, or in the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") +
-			". Open this row to add a file, or add"
+			". For a BIOS folder somewhere else, use BIOS folders above. Open this row to add a single file, or add"
 	}
 	text += " it from a browser on the games page"
 	if a.storage.page.Port != 0 {

@@ -38,11 +38,22 @@ func startsWHDLoad(descriptor corepackage.Descriptor) bool {
 }
 
 // runsWHDLoad reports whether the package can also run it. The Kickstart 1.3 of
-// the plain Amiga can't. A 68040 needs Commodore's 68040.library for it, which
-// the image doesn't have.
+// the plain Amiga can't.
 func runsWHDLoad(descriptor corepackage.Descriptor) bool {
-	model := strings.TrimSuffix(descriptor.Core.ID, "-ntsc")
-	return startsWHDLoad(descriptor) && model != "fes.amiga" && model != "fes.amiga-4000-fast"
+	return startsWHDLoad(descriptor) && !whdloadFailsOn(descriptor.Core.ID)
+}
+
+// whdloadFailsOn reports whether coreID is an Amiga that no WHDLoad game runs
+// on.
+func whdloadFailsOn(coreID string) bool {
+	return strings.TrimSuffix(coreID, "-ntsc") == "fes.amiga"
+}
+
+// needsGuardRAM reports whether the package's image takes whdload.GuardRAM: an
+// A4000 with a 68040. The others' images stay as they are, and with them the
+// games' saves.
+func needsGuardRAM(descriptor corepackage.Descriptor) bool {
+	return strings.TrimSuffix(descriptor.Core.ID, "-ntsc") == "fes.amiga-4000-fast"
 }
 
 // whdloadModels are the Amigas to suggest for WHDLoad, best first. A package
@@ -78,8 +89,10 @@ func (s *Service) installedWHDLoadModel(ctx context.Context) string {
 // scan lists a zip as a whole only when it holds a WHDLoad game's files; from
 // any other zip it takes the one disk or archive inside.
 func isWHDLoadPackage(extension string) bool {
-	return extension == "zip" || whdload.IsArchive("."+extension)
+	return slices.Contains(whdloadExtensions, extension)
 }
+
+var whdloadExtensions = append([]string{"zip"}, whdload.ArchiveExtensions...)
 
 // importWHDLoadGame makes a hard disk that boots into the game in prepared,
 // with WHDLoad and the Kickstart the game runs on from the BIOS folders of
@@ -107,6 +120,9 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	}
 	if err != nil {
 		return catalog.CoreMedia{}, err
+	}
+	if needsGuardRAM(descriptor) {
+		files = append(files, whdload.GuardRAM)
 	}
 	image, err := game.Image(files)
 	if err != nil {

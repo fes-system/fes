@@ -140,24 +140,12 @@ func GameFiles(root Root, game Game) ([]GameFile, error) {
 		defer zips.Close()
 		mra := []byte(nil)
 		if builtin := builtinArcade(own); builtin != nil {
-			zips.selected, mra = own, builtin.mra
+			zips.selected, zips.exactCRC, mra = own, true, builtin.mra
 		} else if mra, err = directory.ReadFile(own); err != nil {
 			return nil, err
 		}
-		for _, match := range mraZIPs.FindAllSubmatch(mraComment.ReplaceAll(mra, nil), -1) {
-			for _, name := range strings.Split(string(match[1]), "|") {
-				name = strings.TrimSpace(name)
-				if file, info := zips.locate(name); info != nil {
-					add(file)
-				} else if IsArcadeDeviceZIP(name) {
-					for file := range zips.inLibrary(context.Background(), path.Base(name)) {
-						if zips.holdsPartOf(mra, file) {
-							add(file)
-							break
-						}
-					}
-				}
-			}
+		if err := zips.eachFile(decodeMRA(mra), add); err != nil {
+			return nil, err
 		}
 	case protocol.NeoGeoPlatform:
 		if set := neoGeoSetCandidate(game.System, own); set != nil && set.Parent != "" {

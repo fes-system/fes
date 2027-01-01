@@ -1,0 +1,5 @@
+`verilator_config
+// Scoped waiver for pre-existing unused AXI/ACE5-Lite response inputs
+// (m_bid, m_buser, m_rid, m_ruser) in fes_de25_coherent_arena.v.
+// Zero waivers apply to fes_sh4_bridge.sv or fes_sh4_sq_dma.sv.
+lint_off -rule UNUSEDSIGNAL -file "*fes_de25_coherent_arena.v"

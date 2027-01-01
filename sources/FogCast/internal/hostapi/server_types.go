@@ -66,6 +66,9 @@ type gameResult struct {
 	// Place. Empty omits the field. Codes are selected, unresolved,
 	// and fail_closed. They are not sofa copy.
 	Placement string `json:"placement,omitempty"`
+	// HiddenWhy says why the game doesn't work on the core a window asked
+	// about with hidden_on.
+	HiddenWhy string `json:"hidden_why,omitempty"`
 }
 
 type gamesResult struct {
@@ -84,6 +87,9 @@ type gameWindowResult struct {
 	LetterOffsets map[string]int `json:"letter_offsets"`
 	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
 	ArcadeSets []catalog.ArcadeSet `json:"arcade_sets,omitempty"`
+	// Hidden counts the games that don't work on the hidden_on core. It is
+	// absent without hidden_on.
+	Hidden *int `json:"hidden,omitempty"`
 }
 
 type collectionResult struct {

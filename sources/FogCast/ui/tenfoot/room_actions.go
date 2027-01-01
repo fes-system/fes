@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
@@ -41,9 +42,9 @@ func (a *App) applyRoomActionsLocked() {
 		case rooms.ActionLaunch:
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
 		case rooms.ActionLaunchCartridge:
-			a.launchCartridgeFromRoomLocked(act.GameID, act.CoreID)
+			a.launchCartridgeFromRoomLocked(act.GameID, act.CoreID, act.Model)
 		case rooms.ActionLaunchCore:
-			a.launchCoreFromRoomLocked(act.PackageID, act.FamilyLabel)
+			a.launchCoreFromRoomLocked(act.PackageID, act.FamilyLabel, act.Model)
 		case rooms.ActionStop:
 			if a.roomSessionMatchesLocked(act) {
 				a.startStopLocked()
@@ -136,7 +137,7 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 // (session.launch_cartridge) on the installed core the room names, through
 // the kit host's entry preparation, as Play on a kit cartridge destination
 // does with the system's default core.
-func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
+func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string, model protocol.KitHostModel) {
 	if a.leaseReleaseBusy {
 		a.status = "Releasing FES"
 		return
@@ -156,17 +157,17 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 	}
 	coreID = strings.TrimSpace(coreID)
 	if packageID, ok := a.cartridgePackageLocked(coreID, game.System); ok {
-		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false, model)
 		return
 	}
-	a.rereadCoresForCartridgeLocked(game, coreID)
+	a.rereadCoresForCartridgeLocked(game, coreID, model)
 }
 
 // rereadCoresForCartridgeLocked reads the installed cores again and then starts
 // the cartridge. The room lists a core the launcher does not know when the core
 // was installed after the launcher last read its inventory (first-run setup,
 // Get More). Input waits meanwhile, as it does while an entry is prepared.
-func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string) {
+func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string, model protocol.KitHostModel) {
 	if a.localCores == nil || a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" {
 		return
 	}
@@ -199,13 +200,13 @@ func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string)
 			a.answerRoomLocked("No " + systemLabel(game.System) + " core is installed.")
 			return
 		}
-		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false, model)
 	}()
 }
 
 // launchCoreFromRoomLocked starts an installed kit core that no library
 // entry names (an arcade core with its game built in) from its package.
-func (a *App) launchCoreFromRoomLocked(packageID, label string) {
+func (a *App) launchCoreFromRoomLocked(packageID, label string, model protocol.KitHostModel) {
 	if a.leaseReleaseBusy {
 		a.status = "Releasing FES"
 		return
@@ -221,7 +222,7 @@ func (a *App) launchCoreFromRoomLocked(packageID, label string) {
 	if label == "" {
 		label = "the core"
 	}
-	a.startKitHostEntryLocked([]string{packageID}, "", label, false, false)
+	a.startKitHostEntryLocked([]string{packageID}, "", label, false, false, model)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {

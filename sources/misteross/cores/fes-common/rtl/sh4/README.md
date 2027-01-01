@@ -979,12 +979,22 @@ the output directory and replaces `fes_sh4` with `fes_sh4_bridge`.
   `sim/dreamcast-replay.vlt`; zero waivers apply to `fes_sh4_bridge.sv`).
   Outputs land in `out/sh4/hybrid-holly-cosim`. On listed build hosts, run it
   through `scripts/verilator_jobs.py` (or `tests/test_sh4_hybrid_holly.py`).
+- **`hybrid-coh-cosim`**: Combines `fes_de25_coherent_arena` (256-bit
+  ACE5-Lite manager + DMA guard), `fes_sh4_sq_dma` (autonomous coherent-L3 SQ
+  ring drain and IRQ doorbell engine), `fes_sh4_bridge`, and the real Holly
+  PVR/TA RTL in `hybrid_coh_cosim_top.sv` driven by `hybrid_coh_cosim.cpp`
+  (with `FES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait` waking SH-4
+  `SLEEP` directly from the ACE5-Lite doorbell write). Outputs land in
+  `out/sh4/hybrid-coh-cosim` (`tests/test_sh4_hybrid_coh.py`).
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly-hybrid
 python3 sources/misteross/scripts/verilator_jobs.py remote --host auto \
   --label dc-hybrid-holly-cosim --cap-minutes 15 -- \
   make -C cores/fes-common/rtl/sh4 VERILATOR=/data/fes-verilator/bin/verilator hybrid-holly-cosim
+python3 sources/misteross/scripts/verilator_jobs.py remote --host auto \
+  --label dc-hybrid-coh-cosim --cap-minutes 15 -- \
+  make -C cores/fes-common/rtl/sh4 VERILATOR=/data/fes-verilator/bin/verilator hybrid-coh-cosim
 ```
 
 The combined BIOS probe stops after the first full RTL frame by default.

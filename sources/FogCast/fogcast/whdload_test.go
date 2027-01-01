@@ -20,6 +20,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/romsource"
+	"github.com/fes-system/fes/sources/software/whdload"
 )
 
 func zipOf(t *testing.T, files map[string][]byte) []byte {
@@ -164,11 +165,26 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	a1200 := pkg
 	pkg = old
 	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
-	pkg = importAmigaHardDiskPackage(t, s, "fes.amiga-4000-fast")
-	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
-		return []localcores.Core{{CoreID: "fes.amiga-4000-fast", PackageID: pkg}}, nil
+	// Both A4000s start it. The one with a 68040 needs GuardRAM for that.
+	for _, id := range []string{"fes.amiga-4000", "fes.amiga-4000-ntsc", "fes.amiga-4000-fast", "fes.amiga-4000-fast-ntsc"} {
+		a4000 := importAmigaHardDiskPackage(t, s, id)
+		s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+			return []localcores.Core{{CoreID: id, PackageID: a4000}}, nil
+		}
+		entry, err := s.KitHostEntry(ctx, a4000, games["Turrican"].ID)
+		if err != nil || len(entry.Media) != 1 {
+			t.Fatalf("%s: entry=%+v err=%v", id, entry, err)
+		}
+		_, reader, err := store.OpenCoreMedia(ctx, entry.Media[0].MediaID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil || bytes.Contains(image, whdload.GuardRAM.Data) != strings.Contains(id, "-fast") {
+			t.Errorf("%s: wrong image, err=%v", id, err)
+		}
 	}
-	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
 
 	// Chosen alone, as on its own page, it names the installed one that can.
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
@@ -183,7 +199,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}, {CoreID: "fes.amiga-1200", PackageID: a1200}}, nil
 	}
 	for _, offered := range [][]string{{old, a1200}, {a1200, old}, {a1200}} {
-		entry, err := s.KitHostEntryFrom(ctx, offered, games["Turrican"].ID, false)
+		entry, err := s.KitHostEntryFrom(ctx, offered, games["Turrican"].ID, false, protocol.KitHostModel{})
 		if err != nil || entry.PackageID != a1200 {
 			t.Errorf("offered %v: entry=%+v err=%v", offered, entry, err)
 		}
@@ -192,7 +208,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	write(filepath.Join(root.Path, "Floppy.adf"), make([]byte, 901120))
 	floppy := scan()["Floppy"].ID
 	for _, offered := range [][]string{{old, a1200}, {a1200, old}} {
-		entry, err := s.KitHostEntryFrom(ctx, offered, floppy, false)
+		entry, err := s.KitHostEntryFrom(ctx, offered, floppy, false, protocol.KitHostModel{})
 		if err != nil || entry.PackageID != offered[0] {
 			t.Errorf("floppy offered %v: entry=%+v err=%v", offered, entry, err)
 		}
@@ -214,12 +230,12 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		{[]string{old}, disk, true, old, protocol.FloppyRole},
 		{[]string{a1200, old}, games["Turrican"].ID, false, a1200, protocol.HardDiskRole},
 	} {
-		entry, err := s.KitHostEntryFrom(ctx, c.offered, c.game, c.anyCopy)
+		entry, err := s.KitHostEntryFrom(ctx, c.offered, c.game, c.anyCopy, protocol.KitHostModel{})
 		if err != nil || entry.PackageID != c.want || len(entry.Media) != 1 || entry.Media[0].Role != c.role {
 			t.Errorf("%+v: entry=%+v err=%v", c, entry, err)
 		}
 	}
-	if _, err := s.KitHostEntryFrom(ctx, []string{old}, games["Turrican"].ID, false); err == nil {
+	if _, err := s.KitHostEntryFrom(ctx, []string{old}, games["Turrican"].ID, false, protocol.KitHostModel{}); err == nil {
 		t.Error("a chosen WHDLoad file was exchanged for another copy")
 	}
 	// A copy that can't be used gives way to the next one, on the same Amiga
@@ -227,12 +243,12 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	write(filepath.Join(root.Path, "Turrican_.adf"), make([]byte, 1000))
 	disk = scan()["Turrican_"].ID
 	for _, offered := range [][]string{{a1200, old}, {old, a1200}} {
-		entry, err := s.KitHostEntryFrom(ctx, offered, disk, true)
+		entry, err := s.KitHostEntryFrom(ctx, offered, disk, true, protocol.KitHostModel{})
 		if err != nil || entry.PackageID != a1200 || len(entry.Media) != 1 || entry.Media[0].Role != protocol.HardDiskRole {
 			t.Errorf("with a broken floppy, offered %v: entry=%+v err=%v", offered, entry, err)
 		}
 	}
-	if _, err := s.KitHostEntryFrom(ctx, []string{old}, disk, true); err == nil {
+	if _, err := s.KitHostEntryFrom(ctx, []string{old}, disk, true, protocol.KitHostModel{}); err == nil {
 		t.Error("a broken floppy started")
 	}
 }

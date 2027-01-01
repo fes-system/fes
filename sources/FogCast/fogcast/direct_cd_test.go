@@ -472,6 +472,19 @@ func TestAnArcadeGameWithoutItsZipNamesTheZip(t *testing.T) {
 	}
 }
 
+// A zip of another MAME version is named too, not "request is invalid".
+func TestAnArcadeZipOfAnotherMAMEVersionIsNamed(t *testing.T) {
+	err := arcadeZipRefusal(fmt.Errorf("launch: %w", &catalog.ArcadeZipVersionError{Zips: []string{"1941.zip"}, Part: "41em_30.11f"}))
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("no refusal: %v", err)
+	}
+	want := "1941.zip is from a different MAME version: add the one from a current MAME set to Arcade on the games page"
+	if message, phase := SafeTargetDiagnostic(apiErr); message != want || phase != "admission" {
+		t.Fatalf("the player reads %q in %q, want %q", message, phase, want)
+	}
+}
+
 func TestMegaCDOptional32XBoot(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
