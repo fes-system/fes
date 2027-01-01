@@ -1424,11 +1424,9 @@ func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 	}
 }
 
-// A core the kit cannot start from its package alone, but the host can, is
-// set up here like any computer with no library entry. So is one that waits for
-// the user's firmware file, which setup is where to choose.
-func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
-	tape := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery"}
+// A core that waits for the user's firmware file is set up here, as setup is
+// where to choose it. One the host can start from a library entry just turns on.
+func TestCoreScreenSetsUpACoreThatWaitsForFirmware(t *testing.T) {
 	rom := localcores.Core{CoreID: "fes.atari-st", PackageID: coreZXID, Name: "Atari ST", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware"}
 	for _, tc := range []struct {
 		name    string
@@ -1437,8 +1435,6 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 		setUp   bool
 		want    string
 	}{
-		{"writable tape", tape, nil, true, "Set up the "},
-		{"writable tape, host down", tape, errors.New("host unreachable"), false, "Can't check this computer right now."},
 		{"firmware the user adds", rom, nil, true, "Needs its firmware files before it can start."},
 		{"firmware, host down", rom, errors.New("host unreachable"), false, "Can't check this computer right now."},
 	} {
@@ -1456,6 +1452,61 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 			}
 			if !tc.setUp && len(acts) != 0 {
 				t.Fatalf("a blocked core acted: %+v", acts)
+			}
+		})
+	}
+}
+
+// A computer turns on without a game, whether its games folder holds games or
+// not, and a game under the cursor does not start with it. A console has
+// nothing to show without one.
+func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", System: "spectrum", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".tap"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "ZX Spectrum", Model: "48K, 128K, +3 and Pentagon", Media: "Tape, snapshot or disk"}}}
+	}
+	spectrum := localcores.Core{CoreID: "fes.spectrum", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true}
+	writable := localcores.Core{CoreID: "fes.spectrum", PackageID: coreZXID, ABI: "fes.computer", Needs: "unsupported", Block: "Needs host media delivery", Cartridge: true}
+	game := hostclient.Game{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	for _, tc := range []struct {
+		name    string
+		core    localcores.Core
+		games   []hostclient.Game
+		control string
+	}{
+		{"with games", spectrum, []hostclient.Game{game}, "power"},
+		{"without games", spectrum, nil, "start"},
+		{"media the host delivers", writable, nil, "start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{fakeServices: fakeServices{games: tc.games}, builtIn: []string{"fes.spectrum"}}
+			r := loadCoreScreen(t, svc, "", tc.core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{tc.core}}, CorePresentations: presented})
+			f := stepUntil(t, r, func(f Frame) bool {
+				return coreScreenSettled(f) && frameHas(f, "Turn on") && frameHas(f, "Ready") && frameHas(f, "Alpha Rally") == (len(tc.games) > 0)
+			})
+			if !frameHas(f, "GAMES FOR THE ZX SPECTRUM") || frameHas(f, "Set up the") || frameHas(f, "Start this game") != (len(tc.games) > 0) {
+				t.Fatalf("computer page:\n%s", frameText(f))
+			}
+			r.Activate(tc.control)
+			if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore || acts[0].PackageID != coreZXID {
+				t.Fatalf("Turn on = %+v", acts)
+			}
+			if len(tc.games) == 0 {
+				r.Activate("folders")
+				if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionGamesFolders {
+					t.Fatalf("Games folders = %+v", acts)
+				}
+				return
+			}
+			// The pad reaches it from the list: left to Start, then up.
+			r.Input("left")
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Start this game") })
+			r.Input("up")
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
+			r.Input("select")
+			if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCore {
+				t.Fatalf("Turn on from the pad = %+v", acts)
 			}
 		})
 	}
