@@ -14,16 +14,28 @@ import (
 // cartridge for it to a host entry. The host takes the first of packageIDs
 // that can start the game, with anyCopy from any of the game's copies.
 func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (CoreEntry, error) {
+	return c.prepareLocalCoreEntry(ctx, packageIDs, gameID, anyCopy, "")
+}
+
+// PrepareLocalMachine resolves a local package to the host entry that starts
+// it with nothing in its drives. system is the core's, when it is known: the
+// host looks for firmware in that system's BIOS folders.
+func (c *Client) PrepareLocalMachine(ctx context.Context, packageID string, system protocol.System) (CoreEntry, error) {
+	return c.prepareLocalCoreEntry(ctx, []string{packageID}, "", false, system)
+}
+
+func (c *Client) prepareLocalCoreEntry(ctx context.Context, packageIDs []string, gameID string, anyCopy bool, system protocol.System) (CoreEntry, error) {
 	packageIDs = packageIDs[:min(len(packageIDs), protocol.MaxLocalCoreEntryPackages)]
 	if len(packageIDs) == 0 || slices.ContainsFunc(packageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return CoreEntry{}, fmt.Errorf("invalid package or game identity")
 	}
 	var entry CoreEntry
 	request := struct {
-		PackageIDs []string `json:"package_ids"`
-		GameID     string   `json:"game_id"`
-		AnyCopy    bool     `json:"any_copy,omitempty"`
-	}{packageIDs, gameID, anyCopy}
+		PackageIDs []string        `json:"package_ids"`
+		GameID     string          `json:"game_id"`
+		AnyCopy    bool            `json:"any_copy,omitempty"`
+		System     protocol.System `json:"system,omitempty"`
+	}{packageIDs, gameID, anyCopy, system}
 	if err := c.libraryOperation().doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/local-core-entry", request, &entry, http.StatusOK); err != nil {
 		return CoreEntry{}, err
 	}

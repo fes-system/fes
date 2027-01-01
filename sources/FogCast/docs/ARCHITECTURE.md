@@ -2701,11 +2701,14 @@ start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine. A folder game has no entry to
 keep a chosen disk in: the drive names its file, and offers a change only while
 it runs. While a disk set runs,
-Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`, also when its installed core is one the kit cannot start
-from the package alone but the host can (`families.host_starts`, the rule
-Home's readiness uses), or one that waits for the user's firmware file, which
-setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
+Next disk changes to the set's next disk. A computer whose core
+the host can start with nothing in its drive has **Turn on** beside the game's
+own Start, with or without games in the list: the package starts alone, the
+host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
+`session.launch_core`, and the host makes the entry with
+`Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
+An empty model offers `hardware.setup` when its core waits for the user's
+firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
