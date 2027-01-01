@@ -26,7 +26,7 @@ func TestNDSPlayingLayout(t *testing.T) {
 			s.Safe = insetsFromPct(size.X, size.Y, DefaultSafeAreaPct)
 			snap := Snapshot{
 				GPUParked: true, Screen: s,
-				Session: SessionSnapshot{Title: "Beacon", State: "active", InputState: "attached", HardwareRoom: true},
+				Session: SessionSnapshot{Title: "Beacon", State: "active", InputState: "attached", PlayMenu: true},
 				Preview: PreviewSnapshot{nds: &ndsPreview{}, Live: true, Image: img, Label: "Click or drag on the lower screen"},
 			}
 			r := ndsLCDs(s)
@@ -37,7 +37,7 @@ func TestNDSPlayingLayout(t *testing.T) {
 			if size.X == 1280 && (r.Dy() < 600 || r.Min.Y+r.Max.Y != s.Height) {
 				t.Fatalf("expected a full-height centered pair, got %v", r)
 			}
-			b, ok := hardwareRoomButton(snap)
+			b, ok := playMenuButton(snap)
 			if !ok || image.Rect(b.X, b.Y, b.X+b.W, b.Y+b.H).Overlaps(r) {
 				t.Fatalf("room button %v collides with %v", b, r)
 			}
