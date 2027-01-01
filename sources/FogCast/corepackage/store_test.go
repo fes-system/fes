@@ -582,3 +582,81 @@ func TestStoreRemoveAndReimport(t *testing.T) {
 		t.Fatalf("re-Import = %#v, %v, %v", got, created, err)
 	}
 }
+
+func TestStoreListSkipsUnsupportedManifest(t *testing.T) {
+	ctx := context.Background()
+	raw, want := storeArchive(t)
+	root := filepath.Join(t.TempDir(), "store")
+	store, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Import(ctx, int64(len(raw)), bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a canonical archive whose bytes match its filename but whose
+	// manifest uses an unknown/future field this decoder rejects.
+	c := loadCases(t)[0]
+	manifest, payload := fixtureBytes(t, c)
+	futureManifest := append(bytes.Clone(manifest), []byte("\n[future]\nunsupported = true\n")...)
+	futureArchive := canonicalArchive(futureManifest, payload)
+	futureID := packageIdentity(futureManifest, payload, nil)
+	if err := os.WriteFile(filepath.Join(root, futureID+".fcore"), futureArchive, 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List failed on unsupported manifest: %v", err)
+	}
+	if len(listed) != 1 || listed[0].PackageID != want.PackageID {
+		t.Fatalf("List = %+v, want [%s]", listed, want.PackageID)
+	}
+
+	usable, unsupported, err := store.ListWithUnsupported(ctx)
+	if err != nil {
+		t.Fatalf("ListWithUnsupported failed: %v", err)
+	}
+	if len(usable) != 1 || usable[0].PackageID != want.PackageID {
+		t.Fatalf("usable = %+v, want [%s]", usable, want.PackageID)
+	}
+	if len(unsupported) != 1 || unsupported[0].PackageID != futureID || unsupported[0].Reason == "" {
+		t.Fatalf("unsupported = %+v, want package %s with reason", unsupported, futureID)
+	}
+
+	if _, err := store.Inspect(ctx, futureID); !errors.Is(err, ErrUnsupportedManifest) {
+		t.Fatalf("Inspect(unsupported) err = %v, want ErrUnsupportedManifest", err)
+	}
+	if _, _, err := store.Read(ctx, futureID); !errors.Is(err, ErrUnsupportedManifest) {
+		t.Fatalf("Read(unsupported) err = %v, want ErrUnsupportedManifest", err)
+	}
+
+	// Wrong identity with the same unsupported manifest must still fail closed.
+	wrongID := strings.Repeat("0", 64)
+	if wrongID == futureID {
+		wrongID = strings.Repeat("1", 64)
+	}
+	wrongPath := filepath.Join(root, wrongID+".fcore")
+	if err := os.WriteFile(wrongPath, futureArchive, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ListWithUnsupported(ctx); err == nil {
+		t.Fatal("ListWithUnsupported accepted wrong-identity unsupported archive")
+	}
+	if errors.Is(func() error { _, _, e := store.ListWithUnsupported(ctx); return e }(), ErrUnsupportedManifest) {
+		t.Fatal("wrong-identity archive reported as ErrUnsupportedManifest")
+	}
+	if err := os.Remove(wrongPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unsupported archives remain removable.
+	if err := store.Remove(ctx, futureID); err != nil {
+		t.Fatalf("Remove(unsupported) failed: %v", err)
+	}
+	usable, unsupported, err = store.ListWithUnsupported(ctx)
+	if err != nil || len(usable) != 1 || len(unsupported) != 0 {
+		t.Fatalf("after remove: usable=%d unsupported=%d err=%v", len(usable), len(unsupported), err)
+	}
+}
