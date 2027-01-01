@@ -370,7 +370,7 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync] + ["processor|" + leaf] * 2)
         for node in ("state.SERVICE", "cd|state.FINISH~DUPLICATE" + placed, "cache_start~3" + placed,
                      "cache|state.IDLE", "cache_start~2xsyn", "fetch|preview.src_mem~1" + placed,
-                     "cache|store~DUPLICATE", "link|store", "fpu|normal|divider|complete",
+                     "cache|store~DUPLICATE_1", "link|store", "fpu|normal|divider|complete",
                      "fpu|left[80]", "fpu|left[56]~_Duplicate0_C4", "fpu|right[03]", "fpu|wrong[79]",
                      "fpu|left[10]~_Duplicate0", "fpu|left[64]~_Duplicate0", "fpu|right[63]",
                      "fpu|names[8][0]", "fpu|names[6][3]", "fpu|names[0][0]~DUPLICATE"):
@@ -479,8 +479,33 @@ class ReplayFitTests(unittest.TestCase):
                      "Mux_379~1" + placed, "reduce_nor_25~" + placed[1:], "changed[8]~SCLR_dff",
                      "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[3]~RTM_1DUPLICATE",
                      "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
-                     "fpu|arithmetic|slow|out_valid~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE",
+                     "fpu|arithmetic|slow|out_valid~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE_1",
                      "fpu|left[63]~RTM" + placed, "fpu|normal|i4~3" + placed):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        retired = ["gpr[1][%d]~RTM" % bit for bit in range(16, 29)]
+        retired += ["gpr[1][26]~RTMENA_dff", "gpr[1][22]~RTMDUPLICATE",
+                    "gpr[1][25]~RTM_84DUPLICATE" + placed, "fetch|selected.data[9]~20" + placed,
+                    "fpu|top[1]~RTMDUPLICATE_Duplicate", "fpu|rounding|valid[2]~DUPLICATE_Duplicate_10",
+                    "fpu|right[34]~_Duplicate0RTMDUPLICATE", "fpu|normal|i54~0" + placed,
+                    "fpu|normal|i5~0" + placed, "fpu|reduce_or_13~1" + placed,
+                    "fpu|operation[0]~DUPLICATE", "fpu|operation[1]~DUPLICATE",
+                    "reduce_or_11~3" + placed, "reduce_or_11~13xsyn_R6_X66_Y36_N0_I6_dff",
+                    "reduce_or_11~10_R6_X61_Y36_N0_I5_dff", "reduce_or_11~12_R4_X61_Y36_N0_I15_dff"]
+        once = ["cache|store~DUPLICATE", "fpu|normal|divider|busy~DUPLICATE"]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in retired + once])[0]["groups"]}
+        self.assertEqual(counts["guest-retimed-ecx"], 16)
+        self.assertEqual(counts["guest-memory-limit"], 4)
+        self.assertEqual(counts["guest-writeback-copy"], 1)
+        self.assertEqual(counts["guest-divide-busy-copy"], 1)
+        for node in once:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + ["processor|" + node] * 2)
+        for node in ("gpr[1][15]~RTM", "gpr[1][31]~RTM", "gpr[3][16]~RTM", "fetch|selected.data[12]~20" + placed,
+                     "fpu|operation[2]~DUPLICATE", "fpu|rounding|valid[1]~DUPLICATE_Duplicate_10",
+                     "fpu|right[10]~_Duplicate0RTMDUPLICATE", "fpu|normal|i54~2" + placed,
+                     "reduce_or_11~13xsyn_R4_X66_Y36_N0_I6_dff", "reduce_or_11~10" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
@@ -522,7 +547,7 @@ class ReplayFitTests(unittest.TestCase):
                       "link|tag_sync[1]~" + placed[1:], "fifo|wgray[0]~" + placed[1:],
                       "link|active_sync[1]~DUPLICATE", "link|active_sync[1]~R6_X3_Y3_N0_I4_dff",
                       "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
-                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~3" + placed,
+                      "processor|checked_write~_Duplicate", "processor|reduce_or_11~7" + placed,
                       "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
                       "processor|bar_read", "processor|read_status~ENA_dff", "link|read_status", "processor|cache|strobe[24]",
                       "processor|cache|strobe[23]~DUPLICATEENA_dff",
