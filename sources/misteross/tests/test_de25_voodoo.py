@@ -754,6 +754,16 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|names[8][0]~RTM", "fpu|pending[8]~RTM", "fpu|used[8]~RTM"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        mux_path = "processor|i6569~96xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X49_Y33_N0_I60_dffIRTM"
+        paths = [mux_path + "_" + str(replica) for replica in range(321, 327)]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync, "processor|probed[13]~RTM"] + paths)[0]["groups"]}
+        self.assertEqual(counts["guest-datapath"], 6)
+        self.assertEqual(counts["guest-operand-probe"], 1)
+        for node in (mux_path + "_", mux_path + "_3x", mux_path.replace("_dff", "_comb") + "_321",
+                     "processor|probed[32]~RTM", "processor|probed[13]~RTM|other", "probed[13]~RTM"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

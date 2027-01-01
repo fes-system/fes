@@ -142,8 +142,10 @@ PROCESSOR_SPREAD = (
      'The mask and destination index distribute partial GPR writes.'),
     ('execute', r'state\.(?:ISSUE|EXECUTE)' + COPY,
      'The ISSUE and EXECUTE strobes control dispatch and retirement.'),
+    # In ca313f061, i6569~96xsyn has six differently numbered
+    # retimed copies at the same physical mux. All six use cpu_clk.
     ('datapath', r'(?:(?:i\d+|add_\d+|left' + WORD_BIT + r')~\d+(?:xsyn(?:_\d+)?)?|'
-     r'i\d+~xsyn(?:_\d+)?|reg_mask\[(?:7|15|31)\]~1)_' + PLACED + r'(?:IRTM)?',
+     r'i\d+~xsyn(?:_\d+)?|reg_mask\[(?:7|15|31)\]~1)_' + PLACED + r'(?:IRTM(?:_\d+)?)?',
      'Retimed operand, high mask, adder and synthesized input muxes feed the execution units.'),
     ('decode-mux', r'(?:Decoder_\d+|Select_\d+)~\d+_' + PLACED,
      'Decoder and operand selection muxes feed the execution datapath.'),
@@ -153,8 +155,8 @@ PROCESSOR_SPREAD = (
     # muxes and add_5 together, each reaching 6050 endpoints.
     ('retimed-access', r'(?:checked' + WORD_BIT + r'|checked_size\[[01]\]|checking)' + RETIMED,
      'Retimed copies of the address, width and check strobe select and protect the memory access.'),
-    ('operand-probe', r'(?:(?:probed|expected_sp)' + WORD_BIT + REPLICA + r'|changed\[[0-7]\]' + COPY +
-     r'|previewed(?:~_Duplicate)?)',
+    ('operand-probe', r'(?:(?:probed|expected_sp)' + WORD_BIT + r'(?:' + REPLICA + r'|' + RETIMED_INPUT +
+     r')|changed\[[0-7]\]' + COPY + r'|previewed(?:~_Duplicate)?)',
      'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.'),
     # d7da3dbf1 reports 5567 endpoints at mean distance 18. The preview inputs
     # at X72 Y35 select the address. The retire inputs at X58 Y35 and the
