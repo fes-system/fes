@@ -328,6 +328,19 @@ class ReplayFitTests(unittest.TestCase):
                   review([sync, request, request + "~DUPLICATE", byte24])[0]["groups"]}
         for name in ("guest-bar-request", "guest-bar-status", "guest-cache-byte-24"):
             self.assertEqual(counts[name], 1)
+        probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,
+                  "predicted_sp[29]~20" + placed, "changed[5]~DUPLICATESCLR_dff",
+                  "i5701~" + placed[1:], "retire~0xsyn" + placed, "cache|strobe[20]~ENA_dff"]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in probes])[0]["groups"]}
+        self.assertEqual(counts["guest-probe-input"], 3)
+        self.assertEqual(counts["guest-probe-retire"], 3)
+        self.assertEqual(counts["guest-cache-store"], 1)
+        for node in ("preview_stack~0_C1_X72_Y35_N0_I64_dff", "fetch|preview_address[32]~41" + placed,
+                     "predicted_sp[32]~20" + placed, "changed[8]~DUPLICATESCLR_dff",
+                     "i5702~" + placed[1:], "fetch|retire~0xsyn" + placed, "cache|strobe[21]~ENA_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]

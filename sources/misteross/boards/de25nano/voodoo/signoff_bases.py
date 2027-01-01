@@ -129,6 +129,13 @@ PROCESSOR_SPREAD = (
     ('operand-probe', r'(?:(?:probed|expected_sp)' + WORD_BIT + REPLICA + r'|changed\[[0-7]\]' + COPY +
      r'|previewed(?:~_Duplicate)?)',
      'Probe address, stack prediction and changed GPR flags validate a speculative L1 lookup.'),
+    # d7da3dbf1 reports two groups of 18 loads each. The preview inputs
+    # at X72 Y35 select the address. The retire inputs at X58 Y35 and the
+    # clear on changed[5] determine whether the probe remains valid.
+    ('probe-input', r'(?:preview_stack|(?:predicted_sp|fetch\|preview_address)' + WORD_BIT + r')~\d+_' + MUX,
+     'Stack operations select the predicted stack pointer in place of the ordinary preview address.'),
+    ('probe-retire', r'(?:changed\[[0-7]\]~DUPLICATESCLR_dff|(?:i5701~|retire~\d+xsyn_)' + MUX + r')',
+     'Retirement and the synchronous clear on the GPR change flags qualify the next probe.'),
     ('memory-state', r'state\.(?:LOAD|WRITE)(?:~DUPLICATE)?',
      'The LOAD and WRITE control flops qualify memory completion.'),
     ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn)|reduce_nor_17~0|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
@@ -150,7 +157,7 @@ PROCESSOR_SPREAD = (
      'Only the four inferred instruction tag memories supply these index and read muxes.'),
     ('cache-line', r'cache\|current' + LINE_BIT + COPY,
      'The folded set index and current line tag select the 32-byte cache entry.'),
-    ('cache-store', r'cache\|(?:strobe\[(?:16|3[2-9])\]' + COPY + r'|offset\[[0-4]\]' + COPY +
+    ('cache-store', r'cache\|(?:strobe\[(?:16|20|3[2-9])\]' + COPY + r'|offset\[[0-4]\]' + COPY +
      r'|second' + COPY + r'|writing~0_' + PLACED + r')',
      'The byte strobes, offset and second line controls steer split writes and select the word.'),
     ('cache-bypass', r'cache\|(?:state\.LOOK' + COPY + r'|bypass_way\[[01]\]|(?:update~|peek~0_)' + PLACED + r')',
