@@ -42,7 +42,18 @@ def load(path, name):
 
 machine = load("machine/board.py", "voodoo_machine")
 memory = load("mister_shell/fpga_ddr.py", "voodoo_emif")
-board = memory.Board(machine, load("ramtest/build.py", "voodoo_ramtest"))
+
+
+class Board(memory.Board):
+    def compile_board(self, spec, output, scanout, hps, display, tool):
+        with machine.quartus_lease():
+            artifact = super().compile_board(spec, output, scanout, hps, display, tool)
+            clocks = load("voodoo/guest_clocks.py", "voodoo_guest_clocks")
+            clocks.collect(output, Path(tool).with_name("quartus_sta"))
+        return artifact
+
+
+board = Board(machine, load("ramtest/build.py", "voodoo_ramtest"))
 # Keep the FPGA memory controller and its calibration port synchronous
 # with the renderer. The HDMI clock and both SDRAM phases are independent.
 MACHINE_HZ = 62666667
@@ -62,7 +73,8 @@ SDRAM = ("fes_sdram.v", "fes_sdram_de25.v")
 LOCAL = CARD + ("fes_sst1_sdram.sv", COMPONENT + ".sv", COMPONENT + "_hw.tcl")
 SHARED = ("fes_de25_raw_capture_dyn.v", "fes_de25_hps_window_capture.v")
 SOURCES = (
-    {BOARD + "voodoo/" + name for name in LOCAL + ("build.py", "signoff_bases.py")}
+    {BOARD + "voodoo/" + name for name in LOCAL + ("build.py", "signoff_bases.py",
+                                                   "guest_clocks.py", "guest_clocks.tcl")}
     | set(IA32)
     | {COMMON + "rtl/sdram/" + name for name in SDRAM}
     | {BOARD + "shared-rtl/" + name for name in SHARED}

@@ -69,7 +69,8 @@ CPU = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk
 # 816, 712, 854 and 593 rows. As on the P5, group copies by their source
 # function and record their count on each fit. A location in a previous
 # placement cannot identify a register in this one. Only the named internal
-# cpu_clk paths below qualify. The two CDC directions are checked separately.
+# cpu_clk paths below qualify. guest_clocks.py also verifies each fitted
+# name against its TimeQuest clock. The two CDC directions are checked separately.
 GUEST = E + re.escape('guest|')
 PROCESSOR = GUEST + re.escape('processor|')
 LOCATION = r'_X\d+_Y\d+_N\d+_I\d+_dff'
@@ -130,14 +131,14 @@ PROCESSOR_SPREAD = (
      'Retimed register operands feed the index, base, stack pointer and repeat count.'),
     # f045bd53e placed i1636 beside ECX and result muxes. Their
     # endpoints are centred at (47, 35) with mean distance 15.
-    ('integer-return', r'(?:i1636~|result\[0\]~(?:10|16)_)' + MUX,
+    ('integer-return', r'(?:i1636~|result\[0\]~' + SYNTH_COPY + r'_)' + MUX,
      'The integer result and register muxes distribute the value written back to the GPRs.'),
     ('write-port', r'(?:i157[01]~|(?:reg_mask\[31\]~0|reg_number\[2\]~[34])_)' + MUX,
      'The mask and destination index distribute partial GPR writes.'),
     ('execute', r'state\.(?:ISSUE|EXECUTE)' + COPY,
      'The ISSUE and EXECUTE strobes control dispatch and retirement.'),
     ('datapath', r'(?:(?:i\d+|add_\d+|left' + WORD_BIT + r')~\d+(?:xsyn(?:_\d+)?)?|'
-     r'i\d+~xsyn(?:_\d+)?|reg_mask\[31\]~1)_' + PLACED + r'(?:IRTM)?',
+     r'i\d+~xsyn(?:_\d+)?|reg_mask\[(?:7|15|31)\]~1)_' + PLACED + r'(?:IRTM)?',
      'Retimed operand, high mask, adder and synthesized input muxes feed the execution units.'),
     ('decode-mux', r'(?:Decoder_\d+|Select_\d+)~\d+_' + PLACED,
      'Decoder and operand selection muxes feed the execution datapath.'),
@@ -153,7 +154,8 @@ PROCESSOR_SPREAD = (
     # d7da3dbf1 reports 5567 endpoints at mean distance 18. The preview inputs
     # at X72 Y35 select the address. The retire inputs at X58 Y35 and the
     # clear on changed[5] determine whether the probe remains valid.
-    ('probe-input', r'(?:preview_stack|(?:predicted_sp|fetch\|preview_address)' + WORD_BIT + r')~\d+_' + MUX,
+    ('probe-input', r'(?:(?:preview_stack|predicted_sp' + WORD_BIT + r')~\d+_' + MUX +
+     r'|fetch\|preview_address' + WORD_BIT + r'~\d+_' + PLACED + r')',
      'Stack operations select the predicted stack pointer in place of the ordinary preview address.'),
     # In eee753b33 the two synthesised preview muxes at (63, 37)
     # and (63, 38) share 6955 endpoints centred at (44, 35).
@@ -168,7 +170,7 @@ PROCESSOR_SPREAD = (
     # In 49d53a97c the four service inputs at (58, 29) have the same
     # 6057 endpoints at mean distance 19. The IDLE and start pair at
     # (66, 30) have 5932 at mean distance 17. Both feed L1 admission.
-    ('service-request', r'(?:state\.SERVICE~|cd\|state\.(?:FLAGS|COMPLETE)~DUPLICATE_|cache_start~2_)' + MUX,
+    ('service-request', r'(?:(?:state\.SERVICE|cd\|state\.(?:FLAGS|COMPLETE))~(?:DUPLICATE_)?|cache_start~2_)' + MUX,
      'Service requests write completion status and saved flags through the data cache.'),
     ('cache-admission', r'(?:cache\|state\.IDLE~|cache_start~2xsyn(?:_\d+)?_)' + MUX,
      'The idle cache accepts a new processor request on start.'),
@@ -187,7 +189,8 @@ PROCESSOR_SPREAD = (
      'The CPU status request selects the registered result following the write-back drain.'),
     ('return-data', r'(?:loaded' + WORD_BIT + COPY + r'|result\[0\]~16_C4' + LOCATION + r')',
      'The load and result registers return the fetched operand and integer result.'),
-    ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn(?:_\d+)?)|reduce_nor_17~0|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
+    ('address-mux', r'(?:(?:address|proposed)\[0\]~(?:\d+|(?:\d+)?xsyn(?:_\d+)?)|'
+     r'reduce_nor_17~0(?:xsyn(?:_\d+)?)?|reduce_or_10~(?:2xsyn|[4-8]))_' + PLACED,
      'Address, base, displacement and reduction muxes distribute the proposed and issued access.'),
     ('dispatch', r'fetch\|(?:valid|insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string))' + COPY,
      'The decoded opcode and memory and repeat flags control instruction dispatch.'),
@@ -200,17 +203,18 @@ PROCESSOR_SPREAD = (
     # In a5f018ea0 the two input muxes have identical load distributions
     # beside the synchronous clear on valid. Limit the generated name to
     # this cell in fetch, where clocked logic uses the CPU clock exclusively.
-    ('fetch-redirect', r'fetch\|(?:valid~(?:DUPLICATE)?SCLR_dff|(?:redirect~|i3947607~1_)' + MUX + r')',
+    ('fetch-redirect', r'fetch\|(?:valid~(?:DUPLICATE)?SCLR_dff|redirect~C4' + LOCATION +
+     r'|(?:redirect~|i3947607~1_)' + MUX + r')',
      'A redirect clears the current instruction and selects the next instruction bank lookup.'),
     # f0f112dd6 placed the redirect, bank tag and opcode muxes at (58, 30),
     # (53, 36) and (54, 37). Their endpoints have mean distance 16.
-    ('bank-redirect', r'fetch\|(?:redirect~xsyn|i(?:3456037|3456297)~1)_' + MUX,
+    ('bank-redirect', r'fetch\|(?:redirect~xsyn_' + PLACED + r'|i(?:3456037|3456297)~1_' + MUX + r')',
      'A redirect restarts fetch at the jump target or the saved successor.'),
     # In 61c1e18ed pop and i3456037~0 at (62, 37) have 8792
     # endpoints. The adjacent reload and hit pair has 8793.
     # 56f1cad2a places pop~0 alongside i3456037~0 at (59, 38).
     # Both drive 6761 loads and have total distance 112728.
-    ('bank-lookup', r'fetch\|(?:reload~|(?:hit~1(?:xsyn)?|pop~0(?:xsyn)?|i3456037~0)_)' + MUX,
+    ('bank-lookup', r'fetch\|(?:pop~0(?:xsyn)?_' + PLACED + r'|(?:reload~|(?:hit~1(?:xsyn)?|i3456037~0)_)' + MUX + r')',
      'A reload, redirect or successful pop advances the bank lookup.'),
     # b7c537f66 places the tag mux, three hit terms and the two
     # index selection cells together at (51, 45), each with 6224 loads.
@@ -234,7 +238,7 @@ PROCESSOR_SPREAD = (
     # d0ce6f60d adds the index to the speculative address. Both register
     # numbers are three bits. expand_op also restores the full displacement.
     ('address-fields', r'fetch\|insn\.(?:(?:base|index)\[[0-2]\]|width\[[01]\]|use_base|use_index|disp' +
-     WORD_BIT + r')(?:' + COPY + r'|' + RETIMED_INPUT + r')',
+     WORD_BIT + r')(?:' + COPY + r'|' + RETIMED_INPUT + r'|~(?:DUPLICATE)?SCLR_dff)',
      'Base, index, displacement and width fields select and bound operand probes.'),
     ('bank-address', r'fetch\|(?:Mux_31|address\[0\])~' + SYNTH_COPY + r'_' + PLACED,
      'The next fetch address and its fitted mux feed the decoded instruction banks.'),
@@ -250,8 +254,8 @@ PROCESSOR_SPREAD = (
      'Only the four inferred instruction tag memories supply these index and read muxes.'),
     ('cache-line', r'cache\|current' + LINE_BIT + COPY,
      'The folded set index and current line tag select the 32-byte cache entry.'),
-    ('cache-line-retiming', r'cache\|(?:current' + LINE_BIT + r'|strobe\[(?:[0-9]|[1-3]\d)\])' + RETIMED_CELL,
-     'Retimed copies of the 20-bit line address and 40-bit split store mask control the two ways.'),
+    ('cache-line-retiming', r'cache\|(?:current' + LINE_BIT + r'|strobe\[(?:[0-9]|[1-3]\d)\]|offset\[[0-4]\])' + RETIMED_CELL,
+     'Retimed copies of the line address, byte offset and split store mask control the two ways.'),
     ('cache-store', r'cache\|(?:strobe\[(?:16|20|3[2-9])\]' + COPY + r'|offset\[[0-4]\]' + COPY +
      r'|second' + COPY + r'|writing~0_' + PLACED + r')',
      'The byte strobes, offset and second line controls steer split writes and select the word.'),
@@ -268,9 +272,9 @@ PROCESSOR_SPREAD = (
     # In 36a47996d these two input cells at (66, 28), the proposed
     # address and the timer comparator each have 7523 endpoints
     # centred at (46, 34) with a total distance of 117653.
-    ('cache-probe', r'cache\|i(?:1702318|1702324)~' + MUX,
+    ('cache-probe', r'cache\|i(?:1702318|1702320|1702324)~' + MUX,
      'These L1 muxes participate in the speculative operand lookup.'),
-    ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_\d+)?DUPLICATE_Duplicate(?:_\d+)?|'
+    ('stack-selection', r'fpu\|top(?:\[1\]' + RETIMED_INPUT + r'|'
      r'\[[0-2]\]~RTM(?:_\d+)?DUPLICATE|'
      r'\[[0-2]\](?:~RTM(?:_\d+)?(?:_Duplicate(?:_\d+)?)?|~RTMUX_' + MUX +
      r'|' + REPLICA + r'|~(?:DUPLICATE_)?' + PLACED + r'))',
@@ -288,7 +292,7 @@ PROCESSOR_SPREAD = (
     ('x87-low', r'fpu\|(?:left|right)\[(?:[0-9]|10)\]' + COPY,
      'The low significand bits feed full precision arithmetic, short lane eligibility and comparison.'),
     ('x87-retimed', r'fpu\|(?:left|right)(?:\[(?:[0-9]|10|6[4-9]|7[0-9])\]' + RETIMED_CELL +
-     r'|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE|ENA_dff|_' + PLACED + r')?)',
+     r'|\[(?:1[1-9]|[2-5][0-9]|6[0-3])\]~_Duplicate0RTM(?:DUPLICATE)?(?:ENA_dff|_' + PLACED + r')?)',
      'The retimed significand and exponent inputs retain the precision split of the operands.'),
     # TOP, names and the two selection muxes in f045bd53e have
     # 6511 endpoints, centroid (43, 36) and total distance 103559.
@@ -320,8 +324,9 @@ PROCESSOR_SPREAD = (
     # to the 8 ns clock in the TimeQuest register listing.
     # In 36a47996d the input reductions of both operands have
     # 7408 endpoints centred at (45, 35) with the same 8 ns clock.
-    ('x87-eligibility', r'fpu\|(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
-     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED,
+    ('x87-eligibility', r'fpu\|(?:(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
+     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED +
+     r'|normal\|i23~1_[RC]\d+' + LOCATION + r')',
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
     ('x87-control', r'fpu\|control\[(?:[89]|1[01])\](?:~(?:DUPLICATE_)?' + MUX + r'|' + RETIMED + r')',
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
@@ -329,7 +334,7 @@ PROCESSOR_SPREAD = (
     # distributions at (27, 41). Both operation bits in f0f112dd6
     # have 6601 endpoints centred at (46, 37).
     ('x87-input', r'fpu\|(?:(?:(?:first\[10\]~105|reduce_or_1[45]~[01]|'
-     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~[01]_R6' + LOCATION + r')',
+     r'normal\|i54~[01])_|i2420~)' + MUX + r'|normal\|i54~[01]_[RC]\d+' + LOCATION + r')',
      'The first and indexed operands and their reductions select between the normal and full lanes.'),
     # In f045bd53e each first/source pair has the same endpoint count.
     # i2500 and i2582 have 6058 endpoints centred at (43, 37) with
@@ -361,6 +366,8 @@ BASES = (
        'match': {0: GUEST + re.escape(node)}}
       for name, node, reason in (
           ('acknowledged', 'link|done', 'The cache acknowledgement follows the second answer synchronizer.'),
+          ('acknowledged-copy', 'link|done~DUPLICATE',
+           'The CPU-clocked copy distributes the acknowledgement after the second answer synchronizer.'),
           ('writeback', 'processor|cache|store',
            'The pending write-back selects the victim address and orders BAR traffic. '
            'The link registers the payload before crossing to the machine clock.'),

@@ -11,7 +11,7 @@ from unittest import mock
 
 from boards.de25nano.producers import build_machine_package as common, build_voodoo_package as producer
 from boards.de25nano.scanout import audio_reference, machine_findings
-from boards.de25nano.voodoo import build, compare, fit, run, signoff_bases
+from boards.de25nano.voodoo import build, compare, fit, guest_clocks, run, signoff_bases
 
 
 class ReplayFitTests(unittest.TestCase):
@@ -302,7 +302,7 @@ class ReplayFitTests(unittest.TestCase):
                      "cache|state.REFILL~DUPLICATE" + placed, "cache|shift_left_2~4" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
-        for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I"), "link|done~DUPLICATE",
+        for node in (mux.replace("[1]", "[0]"), mux.replace("I12", "I"), "link|done~DUPLICATE_1",
                      muxes[0].replace("[1]", "[0]"), muxes[1].replace("I72", "I73|other"),
                      "header[15][25]~" + placed[1:], "processor|checked[32]", "processor|changed[8]",
                      "processor|cache|current[29]", "processor|cache|bypass_way[2]",
@@ -704,6 +704,24 @@ class ReplayFitTests(unittest.TestCase):
                      "fpu|right[11]~RTM_3", "fpu|first[79]~24xsyn" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
+        # 14d3709c7 fitted the CPU-clocked acknowledgement and clear copies.
+        cells = ["state.SERVICE~DUPLICATE" + placed, "cd|state.FLAGS~" + placed[1:],
+                 "result[0]~13" + placed, "reg_mask[15]~1" + placed, "reduce_nor_17~0xsyn" + placed,
+                 "fpu|right[35]~_Duplicate0RTMDUPLICATEENA_dff", "fpu|normal|i54~0_C4_X39_Y40_N0_I17_dff",
+                 "fpu|normal|i23~1_C4_X37_Y40_N0_I35_dff", "cache|i1702320~" + placed[1:],
+                 "fetch|preview_address[0]~49_C4_X63_Y30_N0_I27_dff", "fetch|insn.disp[0]~DUPLICATESCLR_dff",
+                 "fetch|insn.disp[31]~SCLR_dff", "fpu|top[1]~RTM_8DUPLICATE" + placed, "cache|offset[4]~RTM"]
+        rows = [sync, "link|done", "link|done~DUPLICATE"] + ["processor|" + node for node in cells]
+        counts = {g["name"]: g["rows"] for g in review(rows)[0]["groups"]}
+        self.assertEqual(counts["guest-address-fields"], 2)
+        self.assertEqual(counts["guest-service-request"], 2)
+        self.assertEqual(counts["guest-acknowledged-copy"], 1)
+        self.assertEqual(sum(counts.values()), len(rows))
+        for node in ("link|answer_sync[1]~DUPLICATE", "processor|cd|state.WAIT~" + placed[1:],
+                     "processor|reg_mask[14]~1" + placed, "processor|fetch|insn.disp[32]~SCLR_dff",
+                     "processor|fpu|right[64]~_Duplicate0RTMDUPLICATEENA_dff", "processor|cache|offset[5]~RTM"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
@@ -775,6 +793,30 @@ class ReplayFitTests(unittest.TestCase):
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
 
+    def test_fitted_guest_register_clocks(self):
+        cpu, card = guest_clocks.CPU, guest_clocks.CARD
+        prefix = guest_clocks.GUEST
+        ram = "fifo|ram_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a0|"
+        def line(name, clock=cpu):
+            return prefix + name + "\t1\t" + clock
+
+        target = "processor|fetch|insn.disp[0]~DUPLICATESCLR_dff"
+        inventory = [line("stage.START"), line("processor|checking"), line(ram + "a"), line(ram + "b", card)]
+        inventory.extend(line(node, clock) for clock, nodes in guest_clocks.DOMAINS.items() for node in nodes)
+        rows = [[prefix + target], [prefix + "link|done"], ["other|raster"]]
+        lines = inventory + [line(target)]
+        self.assertEqual(guest_clocks.verify(lines, rows)["guest_placement_rows"], 2)
+        for broken in (inventory, lines + [line(target)], inventory + [line(target + "2")],
+                       inventory + [line(target, card)], inventory + [line(target, cpu + "0")],
+                       inventory + [line(target).replace("\t1\t", "\t2\t")], lines[1:],
+                       lines + [line("link|done~DUPLICATE", card)], lines + [line("fifo|rgray[2]")],
+                       lines + [line("other|valid")], lines + [line("other", card)]):
+            with self.assertRaises(machine_findings.BuildError):
+                guest_clocks.verify(broken, rows)
+        for broken in ([], rows + rows, [[prefix + "link|active"]]):
+            with self.assertRaises(machine_findings.BuildError):
+                guest_clocks.verify(lines, broken)
+
     def test_reviewed_processor_is_on_one_clock(self):
         interface = {"fes_ia32_fifo.sv", "fes_ia32_link.sv", "fes_ia32_host.sv", "fes_ia32_ring.sv"}
         processor = [common.ROOT / p.removeprefix("sources/misteross/") for p in build.IA32
@@ -818,6 +860,10 @@ class ReplayFitTests(unittest.TestCase):
                                               {"toolchain": "quartus", "fixture": True},
                                               build.board.capture(build), model="default")
         params = json.loads(record)["parameters"]
+        for suffix in ("py", "tcl"):
+            source = "boards/de25nano/voodoo/guest_clocks." + suffix
+            self.assertEqual(json.loads(record)["source_inputs"][source],
+                             hashlib.sha256((common.ROOT / source).read_bytes()).hexdigest())
         self.assertEqual(params["render_memory"], "fpga-lpddr4-b")
         self.assertEqual(params["window_purpose"], "raw-video-sst1-dma-and-ia32")
         self.assertEqual(params["application_hz"], 125000000)
