@@ -284,11 +284,14 @@ function M.scan_of(scan, played)
   return looking, checked, found
 end
 
+-- "1,234 files".
+function M.files_count(n)
+  return tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") .. (n == 1 and " file" or " files")
+end
+
 -- "1,234 files so far", or "" before the first one.
 function M.files_line(checked)
-  if checked == 0 then return "" end
-  local digits = tostring(checked):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-  return digits .. (checked == 1 and " file so far" or " files so far")
+  return checked == 0 and "" or M.files_count(checked) .. " so far"
 end
 
 local library_scan = nil -- the scan as Home last read it

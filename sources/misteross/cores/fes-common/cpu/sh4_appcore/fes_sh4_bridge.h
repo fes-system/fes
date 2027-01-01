@@ -27,8 +27,13 @@ extern "C" {
 #define FES_SH4_MMIO_CYCLE_LO  0x14u /* FPGA cycle counter low 32 bits */
 #define FES_SH4_MMIO_CYCLE_HI  0x18u /* FPGA cycle counter high 32 bits */
 #define FES_SH4_MMIO_SQ_FLUSH  0x1Cu /* Launch 32 B Store Queue burst from SQ_BUF[0..7] to ADDR */
-#define FES_SH4_MMIO_SQ_BUF0   0x20u /* 8 x 32-bit SQ payload staging words (0x20..0x3C) */
-#define FES_SH4_MMIO_IRQ_ACK   0x40u /* Write bit 0 to pulse irq_ack for 1 cycle */
+#define FES_SH4_MMIO_SQ_BUF0    0x20u /* 8 x 32-bit SQ payload staging words (0x20..0x3C) */
+#define FES_SH4_MMIO_IRQ_ACK    0x40u /* Write bit 0 to pulse irq_ack for 1 cycle */
+#define FES_SH4_MMIO_COH_KICK   0x44u /* Write sq_head to kick autonomous coherent-L3 SQ DMA */
+#define FES_SH4_MMIO_COH_CTRL   0x48u /* Coherent DMA control (enable/doorbell/clear/reset) */
+#define FES_SH4_MMIO_COH_STATUS 0x4Cu /* Coherent DMA status & drained burst count */
+#define FES_SH4_MMIO_COH_SQ_TAIL 0x50u /* Autonomous consumer tail index (RO) */
+#define FES_SH4_MMIO_COH_SEQ    0x54u /* Autonomous doorbell sequence counter (RO) */
 
 #define FES_SH4_MMIO_CTRL_GO       (1u << 0)
 #define FES_SH4_MMIO_CTRL_WRITE    (1u << 1)
@@ -39,6 +44,16 @@ extern "C" {
 #define FES_SH4_MMIO_STATUS_BUSY        (1u << 0)
 #define FES_SH4_MMIO_STATUS_ERR         (1u << 1)
 #define FES_SH4_MMIO_STATUS_IRQ_PENDING (1u << 2)
+
+#define FES_SH4_COH_CTRL_ENABLE         (1u << 0)
+#define FES_SH4_COH_CTRL_FORCE_DOORBELL (1u << 1)
+#define FES_SH4_COH_CTRL_CLEAR_FAULT    (1u << 2)
+#define FES_SH4_COH_CTRL_RESET_RING     (1u << 3)
+
+#define FES_SH4_COH_STATUS_DMA_BUSY     (1u << 0)
+#define FES_SH4_COH_STATUS_FAULT        (1u << 1)
+#define FES_SH4_COH_STATUS_ENABLED      (1u << 2)
+#define FES_SH4_COH_STATUS_SQ_PENDING   (1u << 3)
 
 /* Tier B coherent arena layout. */
 #define FES_SH4_COHERENT_MAGIC       0x53483443u /* "SH4C" */
