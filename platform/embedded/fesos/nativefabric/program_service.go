@@ -959,9 +959,51 @@ func (s *ProgramService) launchEntry(ctx context.Context, generation uint64, ent
 	reqCopy := request
 	reqCopy.Sources = append([]packagestore.Source(nil), request.Sources...)
 	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
+	preloaded, err := s.prestageSMBMedia(ctx, generation, reqCopy)
+	if err != nil {
+		return ProgramSession{}, err
+	}
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
+		if len(preloaded) > 0 {
+			return s.state.store.RetainWithPreloaded(rctx, reqCopy, preloaded)
+		}
 		return pStoreRetain(s, rctx, reqCopy)
 	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false, nil, entry.ID)
+}
+
+// prestageSMBMedia reads any smb0/-backed tape/disk media into memory while
+// networking is still active, before launchWithRetainer pauses Ethernet DMA.
+func (s *ProgramService) prestageSMBMedia(ctx context.Context, generation uint64, req packagestore.Request) (map[string][]byte, error) {
+	var pending []packagestore.TapeRequest
+	for _, media := range []packagestore.TapeRequest{req.Tape, req.Disk} {
+		if strings.HasPrefix(media.Path, SMBMountPrefix+"/") {
+			pending = append(pending, media)
+		}
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	if s == nil || s.state == nil || s.state.store == nil || ctx == nil {
+		return nil, ErrProgramSession
+	}
+	if st := s.Status(); st.State != ProgramReady || st.Generation != generation {
+		return nil, ErrProgramSession
+	}
+	preloaded := make(map[string][]byte, len(pending))
+	err := s.RunWithStorage(ctx, func(rCtx context.Context) error {
+		for _, media := range pending {
+			data, readErr := s.state.store.ReadDataFile(rCtx, media.Path, int64(media.InputLimit()))
+			if readErr != nil {
+				return readErr
+			}
+			preloaded[media.Path] = data
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return preloaded, nil
 }
 
 func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {

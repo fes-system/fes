@@ -986,9 +986,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			} else {
 				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=true share=%q ro=%t\n", st.Share, st.ReadOnly)
 				if shareProvider != nil && len(initialSMBPlaces) > 0 {
-					if refErr := shareProvider.refreshLibrary(mCtx); refErr != nil {
+					// Give the initial SMB library scan its own lifetime so large
+					// shares are not cancelled by the 20s mount timeout.
+					scanCtx, scanCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					if refErr := shareProvider.refreshLibrary(scanCtx); refErr != nil {
 						fmt.Printf("FES_NATIVE_SMB_REFRESH_WARN op=automount err=%q\n", refErr)
 					}
+					scanCancel()
 				}
 			}
 		}(initialSMBCfg)

@@ -57,13 +57,6 @@ func (b *ProgramBackend) SetSMBPlaces(places []string) {
 	b.viewMu.Unlock()
 }
 
-func (b *ProgramBackend) smbPlacesSnapshot() []string {
-	b.viewMu.RLock()
-	out := append([]string(nil), b.smbPlaces...)
-	b.viewMu.RUnlock()
-	return out
-}
-
 // SMBPlaceStates returns the latest scanned GamesPlace summaries for configured /smb0 places.
 func (b *ProgramBackend) SMBPlaceStates() []hostclient.GamesPlace {
 	if b == nil {

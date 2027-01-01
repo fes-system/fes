@@ -87,9 +87,28 @@ func normalizeSMBPlaces(places []string) ([]string, error) {
 	return out, nil
 }
 
+// smbScanSupported limits /smb0 library scanning to in-RAM media systems
+// whose images can be pre-staged before Ethernet pauses at launch. Dreamcast
+// GDI multi-track staging and random-access PC386/PCP5 ATA disk images are
+// tracked in #2085.
+func smbScanSupported(scan fesData3SystemScan) bool {
+	if scan.system == "dreamcast" {
+		return false
+	}
+	for _, rule := range scan.rules {
+		if rule.slot == fesMediaSlotAtaDisk {
+			return false
+		}
+	}
+	return true
+}
+
 var smbSystemFolderAliases = func() map[string]int {
 	aliases := make(map[string]int, len(fesData3SystemScans)*2)
 	for idx, scan := range fesData3SystemScans {
+		if !smbScanSupported(scan) {
+			continue
+		}
 		aliases[strings.ToLower(scan.system)] = idx
 		for _, dir := range scan.dirs {
 			if strings.HasPrefix(dir, FESData3GamesRoot+"/") {

@@ -63,6 +63,8 @@ func TestReadSMBGamesLibrary(t *testing.T) {
 		f.r.f.files.files[SMBMountPrefix+"/Games/zx81/readme.txt"] = &fstest.MapFile{Data: []byte("ignore")}
 		f.r.f.files.files[SMBMountPrefix+"/Games/neogeo/mslug.zip"] = &fstest.MapFile{Data: []byte("no-core-installed")}
 		f.r.f.files.files[SMBMountPrefix+"/Games/bios/skip.p"] = &fstest.MapFile{Data: []byte("skip")}
+		f.r.f.files.files[SMBMountPrefix+"/Games/dc/game/disc.gdi"] = &fstest.MapFile{Data: []byte("gdi")}
+		f.r.f.files.files[SMBMountPrefix+"/Games/pc386/dos.vhd"] = &fstest.MapFile{Data: make([]byte, packagestore.MinAtaDiskBytes)}
 
 		initial := []ProgramEntry{
 			{ID: "zx81", Title: "ZX81", System: "zx81", Request: zxReq},
@@ -207,4 +209,46 @@ func TestProgramBackendGamesPlacesRoutes(t *testing.T) {
 	if r := doBackendReq(t, b, http.MethodDelete, "/api/v1/library/places?path=/smb0/Games", ""); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("DELETE missing status = %d, want 404", r.StatusCode)
 	}
+}
+
+func TestLaunchSMBEntryPrestagesBeforeNetworkPause(t *testing.T) {
+	ctx := context.Background()
+	newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		loader, err := f.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		zxSpec, _ := runtimeadmission.FindDE25StandardCore("fes.zx81")
+		zxReq, zxFiles, _, _ := standardPackageFixture(t, loader, zxSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		for k, data := range zxFiles {
+			f.r.f.files.files[k] = &fstest.MapFile{Data: data}
+		}
+		tapeBytes := []byte("maze-zx81-rom")
+		tapePath := SMBMountPrefix + "/Games/zx81/maze.p"
+		f.r.f.files.files[tapePath] = &fstest.MapFile{Data: tapeBytes}
+
+		entries, states, err := ReadSMBGamesLibrary(ctx, f.r.f.store, []ProgramEntry{
+			{ID: "zx81", Title: "ZX81", System: "zx81", Request: zxReq},
+		}, []string{"/smb0/Games"})
+		if err != nil || len(entries) != 2 || len(states) != 1 {
+			t.Fatalf("ReadSMBGamesLibrary: entries=%d states=%d err=%v", len(entries), len(states), err)
+		}
+		gameReq := entries[1].Request
+		preloaded, err := f.r.f.store.ReadDataFile(ctx, tapePath, int64(gameReq.Tape.InputLimit()))
+		if err != nil {
+			t.Fatalf("ReadDataFile prestage: %v", err)
+		}
+		// Simulate Ethernet pause making smb0 unreadable during Retain.
+		delete(f.r.f.files.files, tapePath)
+		if _, err := f.r.f.store.Retain(ctx, gameReq); err == nil {
+			t.Fatal("expected plain Retain to fail once smb0 file is unreachable")
+		}
+		sel, err := f.r.f.store.RetainWithPreloaded(ctx, gameReq, map[string][]byte{tapePath: preloaded})
+		if err != nil {
+			t.Fatalf("RetainWithPreloaded: %v", err)
+		}
+		if got := sel.Tape(); string(got) != string(tapeBytes) {
+			t.Fatalf("retained tape = %q, want %q", string(got), string(tapeBytes))
+		}
+	})
 }
