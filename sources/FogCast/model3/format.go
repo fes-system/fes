@@ -26,6 +26,7 @@ const (
 	InputModeTwinStick          uint32 = 9
 	InputModeSki                uint32 = 10
 	InputModeMagTruck           uint32 = 11
+	InputModeAnalogJoystick     uint32 = 12
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
@@ -188,7 +189,7 @@ func validateHeader(h Header) error {
 	if h.Version != Version {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
-	if h.InputMode > InputModeMagTruck {
+	if h.InputMode > InputModeAnalogJoystick {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
 	if h.Stepping != Stepping10 && h.Stepping != Stepping15 && h.Stepping != Stepping20 && h.Stepping != Stepping21 {

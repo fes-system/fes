@@ -74,6 +74,7 @@ const (
 	FesDe25Model3LoaderInputModeTwinStick          uint32 = 0x9
 	FesDe25Model3LoaderInputModeSki                uint32 = 0xa
 	FesDe25Model3LoaderInputModeMagTruck           uint32 = 0xb
+	FesDe25Model3LoaderInputModeAnalogJoystick     uint32 = 0xc
 	FesDe25Model3LoaderStepping10                  uint32 = 0x0
 	FesDe25Model3LoaderStepping15                  uint32 = 0x1
 	FesDe25Model3LoaderStepping20                  uint32 = 0x2

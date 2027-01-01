@@ -466,6 +466,33 @@ var (
 		{"mpr-20637.57", 4 << 20, 0xd66e8a02}, {"mpr-20638.58", 4 << 20, 0xd1513382},
 		{"mpr-20639.59", 4 << 20, 0xf6603b7b}, {"mpr-20640.60", 4 << 20, 0x9eea07b7},
 	}
+	daytona2Dsb2Prg  = ROM{"epr-20886.ic2", 128 << 10, 0x65b05f98}
+	daytona2Dsb2Mpeg = []ROM{
+		{"mpr-20887.ic18", 4 << 20, 0xa0757684}, {"mpr-20888.ic20", 4 << 20, 0xb495fe65},
+		{"mpr-20889.ic22", 4 << 20, 0x18eec79e}, {"mpr-20890.ic24", 4 << 20, 0xaac96fa2},
+	}
+	swtrilgyDsb2Prg  = ROM{"epr-21384.2", 128 << 10, 0x12fa4780}
+	swtrilgyDsb2Mpeg = []ROM{
+		{"mpr-21375.18", 4 << 20, 0x735157a9}, {"mpr-21376.20", 4 << 20, 0xe635f81e},
+		{"mpr-21377.22", 4 << 20, 0x720621f8}, {"mpr-21378.24", 4 << 20, 0x1fcf715e},
+	}
+	swtrilgyBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21342.04", 4 << 20, 0x339525ce}, {"mpr-21341.03", 4 << 20, 0xb2a269e4}, {"mpr-21340.02", 4 << 20, 0xad36040e}, {"mpr-21339.01", 4 << 20, 0xc0ce5037}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-21346.08", 4 << 20, 0xc8733594}, {"mpr-21345.07", 4 << 20, 0x6c183a21}, {"mpr-21344.06", 4 << 20, 0x87453d76}, {"mpr-21343.05", 4 << 20, 0x12552d07}}},
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21350.12", 4 << 20, 0x486195e7}, {"mpr-21349.11", 4 << 20, 0x3d39454b}, {"mpr-21348.10", 4 << 20, 0x1f7cc5f5}, {"mpr-21347.09", 4 << 20, 0xecb6b934}}},
+	}
+	swtrilgyVROM = [16]ROM{
+		{"mpr-21359.26", 4 << 20, 0x34ef4122}, {"mpr-21360.27", 4 << 20, 0x2882b95e},
+		{"mpr-21361.28", 4 << 20, 0x9b61c3c1}, {"mpr-21362.29", 4 << 20, 0x01a92169},
+		{"mpr-21363.30", 4 << 20, 0xe7d18fed}, {"mpr-21364.31", 4 << 20, 0xcb6a5468},
+		{"mpr-21365.32", 4 << 20, 0xad5449d8}, {"mpr-21366.33", 4 << 20, 0xdefb6b95},
+		{"mpr-21367.34", 4 << 20, 0xdfd51029}, {"mpr-21368.35", 4 << 20, 0xae90fd21},
+		{"mpr-21369.36", 4 << 20, 0xbf17eeb4}, {"mpr-21370.37", 4 << 20, 0x2321592a},
+		{"mpr-21371.38", 4 << 20, 0xa68782fd}, {"mpr-21372.39", 4 << 20, 0xfc3f4e8b},
+		{"mpr-21373.40", 4 << 20, 0xb76ad261}, {"mpr-21374.41", 4 << 20, 0xae6c4d28},
+	}
+	swtrilgySoundPrg     = ROM{"epr-21383.21", 512 << 10, 0x544d1e28}
+	swtrilgySoundSamples = [2]ROM{{"mpr-21355.22", 4 << 20, 0xc1b2d326}, {"mpr-21357.24", 4 << 20, 0x02703fab}}
 	srally2dxVROM = [16]ROM{
 		{"mpr-20486.26", 4 << 20, 0xdab1f70f}, {"mpr-20487.27", 4 << 20, 0xffb38774},
 		{"mpr-20488.28", 4 << 20, 0x0c25a1fb}, {"mpr-20489.29", 4 << 20, 0x6e8a911a},
@@ -1026,6 +1053,170 @@ var (
 			SoundSamples: srally2SoundSamples,
 			Dsb2Prg:      ROM{"ic2.2", 128 << 10, 0x61c3f8bc},
 			Dsb2Mpeg:     srally2Dsb2Mpeg,
+		},
+		"daytona2": {
+			Name: "daytona2", Title: "Daytona USA 2 - Battle on the Edge",
+			Stepping: Stepping21, EncryptionKey: 0x29250e16, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00)
+			// so standalone cabinets do not halt on COMMUNICATION BOARD : NO DEVICE / NETWORK BOARD NOT READY.
+			Patches:   []CromPatch{{Offset: 0x6CC4A0, Value: 0x00000000}},
+			FixedCrom: [4]ROM{{"epr-20864a.20", 2 << 20, 0x5250f3a8}, {"epr-20863a.19", 2 << 20, 0x1deb4686}, {"epr-20862a.18", 2 << 20, 0xe1b2ca61}, {"epr-20861a.17", 2 << 20, 0x89ba8e78}},
+			BankedCromAt: []CromBank{
+				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20848.4", 8 << 20, 0x5b6c8b7d}, {"mpr-20847.3", 8 << 20, 0xeda966ee}, {"mpr-20846.2", 8 << 20, 0xf44c5c7a}, {"mpr-20845.1", 8 << 20, 0x6037712c}}},
+				{Offset: 0x2000000, Chips: [4]ROM{{"mpr-20852.8", 8 << 20, 0xd606ad38}, {"mpr-20851.7", 8 << 20, 0x6e7a64b7}, {"mpr-20850.6", 8 << 20, 0xcb73758a}, {"mpr-20849.5", 8 << 20, 0x50dee4af}}},
+				{Offset: 0x4000000, Chips: [4]ROM{{"mpr-20856.12", 4 << 20, 0x0367a242}, {"mpr-20855.11", 4 << 20, 0xf1ff0794}, {"mpr-20854.10", 4 << 20, 0x68d94cdf}, {"mpr-20853.9", 4 << 20, 0x3245ee68}}},
+				{Offset: 0x6000000, Chips: [4]ROM{{"mpr-20860.16", 4 << 20, 0xe5ce2939}, {"mpr-20859.15", 4 << 20, 0xe14f5c46}, {"mpr-20858.14", 4 << 20, 0x407fbad5}, {"mpr-20857.13", 4 << 20, 0x1eab9c62}}},
+			},
+			VROM: [16]ROM{
+				{"mpr-20870.26", 4 << 20, 0x7c9e573d}, {"mpr-20871.27", 4 << 20, 0x47a1b789},
+				{"mpr-20872.28", 4 << 20, 0x2f55b423}, {"mpr-20873.29", 4 << 20, 0xc9000e48},
+				{"mpr-20874.30", 4 << 20, 0x26a9cca2}, {"mpr-20875.31", 4 << 20, 0xbfefd21e},
+				{"mpr-20876.32", 4 << 20, 0xfa701b87}, {"mpr-20877.33", 4 << 20, 0x2cd072f1},
+				{"mpr-20878.34", 4 << 20, 0xe6d5bc01}, {"mpr-20879.35", 4 << 20, 0xf1d727ec},
+				{"mpr-20880.36", 4 << 20, 0x8b370602}, {"mpr-20881.37", 4 << 20, 0x397322e7},
+				{"mpr-20882.38", 4 << 20, 0x9185be51}, {"mpr-20883.39", 4 << 20, 0xd1e39e83},
+				{"mpr-20884.40", 4 << 20, 0x63c4639a}, {"mpr-20885.41", 4 << 20, 0x61c292ca},
+			},
+			SoundPrg:       ROM{"epr-20865.21", 128 << 10, 0xb70c2699},
+			SoundSamples:   [2]ROM{{"mpr-20866.22", 4 << 20, 0x91f40c1c}, {"mpr-20868.24", 4 << 20, 0xfa0c7ec0}},
+			SoundSamplesHi: [2]ROM{{"mpr-20867.23", 4 << 20, 0xa579c884}, {"mpr-20869.25", 4 << 20, 0x1f338832}},
+			Dsb2Prg:        daytona2Dsb2Prg,
+			Dsb2Mpeg:       daytona2Dsb2Mpeg,
+		},
+		"dayto2pe": {
+			Name: "dayto2pe", Title: "Daytona USA 2 - Power Edition", Parent: "daytona2",
+			Stepping: Stepping21, EncryptionKey: 0x29222cc4, InputMode: InputModeVehicleShift4, InitSysP1: VehicleShift4InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// Default "M3SEGA" Backup RAM LINK ID (+0x1E) from MASTER (0x01) to SINGLE (0x00).
+			Patches:   []CromPatch{{Offset: 0x6D9CEC, Value: 0x00000000}},
+			FixedCrom: [4]ROM{{"epr-21181.20", 2 << 20, 0xbf0007ed}, {"epr-21180.19", 2 << 20, 0x6e7b98ed}, {"epr-21179.18", 2 << 20, 0xd5ffb4d6}, {"epr-21178.17", 2 << 20, 0x230bf8ac}},
+			BankedCromAt: []CromBank{
+				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21185.4", 4 << 20, 0xb6d5d2a1}, {"mpr-21184.3", 4 << 20, 0x25616403}, {"mpr-21183.2", 4 << 20, 0xb4b44805}, {"mpr-21182.1", 4 << 20, 0xba8e667f}}},
+				{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21189.8", 4 << 20, 0xcb439c45}, {"mpr-21188.7", 4 << 20, 0x753fc2a5}, {"mpr-21187.6", 4 << 20, 0x3bd14ee6}, {"mpr-21186.5", 4 << 20, 0xa6128662}}},
+				{Offset: 0x4000000, Chips: [4]ROM{{"mpr-21193.12", 4 << 20, 0x4638fef4}, {"mpr-21192.11", 4 << 20, 0x60cbb1fa}, {"mpr-21191.10", 4 << 20, 0xa2bdcfe0}, {"mpr-21190.9", 4 << 20, 0x984d56eb}}},
+				{Offset: 0x6000000, Chips: [4]ROM{{"mpr-21197.16", 4 << 20, 0x04015247}, {"mpr-21196.15", 4 << 20, 0x0ab46db5}, {"mpr-21195.14", 4 << 20, 0x7f39761c}, {"mpr-21194.13", 4 << 20, 0x12c7a414}}},
+			},
+			VROM: [16]ROM{
+				{"mpr-21198.26", 4 << 20, 0x42ec9ed4}, {"mpr-21199.27", 4 << 20, 0xfa28088c},
+				{"mpr-21200.28", 4 << 20, 0xfbb5aa1d}, {"mpr-21201.29", 4 << 20, 0xe6b13469},
+				{"mpr-21202.30", 4 << 20, 0xe6b4c2be}, {"mpr-21203.31", 4 << 20, 0x32d08d33},
+				{"mpr-21204.32", 4 << 20, 0xef18fe0a}, {"mpr-21205.33", 4 << 20, 0x4687bea6},
+				{"mpr-21206.34", 4 << 20, 0xec2d6884}, {"mpr-21207.35", 4 << 20, 0xeeaa510b},
+				{"mpr-21208.36", 4 << 20, 0xb222fef0}, {"mpr-21209.37", 4 << 20, 0x170a28ce},
+				{"mpr-21210.38", 4 << 20, 0x460cefe0}, {"mpr-21211.39", 4 << 20, 0xc84759ce},
+				{"mpr-21212.40", 4 << 20, 0x6f8a75e0}, {"mpr-21213.41", 4 << 20, 0xde75bec6},
+			},
+			SoundPrg:       ROM{"epr-21325.21", 128 << 10, 0x004ad6ad},
+			SoundSamples:   [2]ROM{{"mpr-21285.22", 4 << 20, 0x7cdca6ac}, {"mpr-21287.24", 4 << 20, 0x06b66f17}},
+			SoundSamplesHi: [2]ROM{{"mpr-21286.23", 4 << 20, 0x749dfef0}, {"mpr-21288.25", 4 << 20, 0x14bee38e}},
+			Dsb2Prg:        daytona2Dsb2Prg,
+			Dsb2Mpeg:       daytona2Dsb2Mpeg,
+		},
+		"swtrilgy": {
+			Name: "swtrilgy", Title: "Star Wars Trilogy Arcade",
+			Stepping: Stepping21, EncryptionKey: 0x31272a01, InputMode: InputModeAnalogJoystick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			// Skip WaitFeedbackLeverInit() so standalone cabinets without the Z80 CJoyBoard
+			// do not halt on FAILED FEEDBACK LEVER INITIALIZE.
+			Patches:      []CromPatch{{Offset: 0x0043C0, Value: 0x4E800020}},
+			FixedCrom:    [4]ROM{{"epr-21382a.20", 2 << 20, 0x69baf117}, {"epr-21381a.19", 2 << 20, 0x2dd34e28}, {"epr-21380a.18", 2 << 20, 0x780fb4e7}, {"epr-21379a.17", 2 << 20, 0x24dc1555}},
+			BankedCromAt: swtrilgyBanksAt,
+			VROM:         swtrilgyVROM,
+			SoundPrg:     swtrilgySoundPrg,
+			SoundSamples: swtrilgySoundSamples,
+			Dsb2Prg:      swtrilgyDsb2Prg,
+			Dsb2Mpeg:     swtrilgyDsb2Mpeg,
+		},
+		"swtrilgya": {
+			Name: "swtrilgya", Title: "Star Wars Trilogy Arcade (Revision A)", Parent: "swtrilgy",
+			Stepping: Stepping21, EncryptionKey: 0x31272a01, InputMode: InputModeAnalogJoystick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Patches:      []CromPatch{{Offset: 0x0043C0, Value: 0x4E800020}},
+			FixedCrom:    [4]ROM{{"epr-21382.20", 2 << 20, 0x0b9c44a0}, {"epr-21381.19", 2 << 20, 0xbb5757bf}, {"epr-21380.18", 2 << 20, 0x49b182f2}, {"epr-21379.17", 2 << 20, 0x61ad51d9}},
+			BankedCromAt: swtrilgyBanksAt,
+			VROM:         swtrilgyVROM,
+			SoundPrg:     swtrilgySoundPrg,
+			SoundSamples: swtrilgySoundSamples,
+			Dsb2Prg:      swtrilgyDsb2Prg,
+			Dsb2Mpeg:     swtrilgyDsb2Mpeg,
+		},
+		"swtrilgyp": {
+			Name: "swtrilgyp", Title: "Star Wars Trilogy Arcade (Prototype)", Parent: "swtrilgy",
+			Stepping: Stepping21, EncryptionKey: 0x31272a01, InputMode: InputModeAnalogJoystick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom: [4]ROM{{"epr-crom0.20", 2 << 20, 0xda7d49fa}, {"epr-crom1.19", 2 << 20, 0x322b67a5}, {"epr-crom2.18", 2 << 20, 0xe4147534}, {"epr-crom3.17", 2 << 20, 0x84734e94}},
+			BankedCromAt: []CromBank{
+				{Offset: 0x0000000, Chips: [4]ROM{{"epr-crom00.04", 4 << 20, 0xdc0d974d}, {"epr-crom01.03", 4 << 20, 0x4d13685d}, {"epr-crom02.02", 4 << 20, 0x1d69c716}, {"epr-crom03.01", 4 << 20, 0x0ddf1f80}}},
+				{Offset: 0x1000000, Chips: [4]ROM{{"epr-crom10.08", 4 << 20, 0x7ac2dfe6}, {"epr-crom11.07", 4 << 20, 0xa04f3b5e}, {"epr-crom12.06", 4 << 20, 0xfe2f392e}, {"epr-crom13.05", 4 << 20, 0xead1d983}}},
+			},
+			VROM: [16]ROM{
+				{"epr-vrom01.26", 4 << 20, 0x750287bb}, {"epr-vrom00.27", 4 << 20, 0xac5d8de5},
+				{"epr-vrom03.28", 4 << 20, 0x9fc09636}, {"epr-vrom02.29", 4 << 20, 0x34190386},
+				{"epr-vrom05.30", 4 << 20, 0x2c941427}, {"epr-vrom04.31", 4 << 20, 0xee0733e2},
+				{"epr-vrom07.32", 4 << 20, 0x50b9f673}, {"epr-vrom06.33", 4 << 20, 0xd1c345c6},
+				{"epr-vrom11.34", 4 << 20, 0x39fe8657}, {"epr-vrom10.35", 4 << 20, 0xfd18cb56},
+				{"epr-vrom13.36", 4 << 20, 0xf6efe50d}, {"epr-vrom12.37", 4 << 20, 0x6e4ac064},
+				{"epr-vrom15.38", 4 << 20, 0xced63c05}, {"epr-vrom14.39", 4 << 20, 0x2bd25533},
+				{"epr-vrom17.40", 4 << 20, 0x4f23de3e}, {"epr-vrom16.41", 4 << 20, 0x14f9785e},
+			},
+			SoundPrg:     ROM{"epr-srom0.21", 512 << 10, 0x2bb06489},
+			SoundSamples: [2]ROM{{"epr-srom1.22", 4 << 20, 0x0e52e2ec}, {"epr-srom3.24", 4 << 20, 0x841ed823}},
+			Dsb2Prg:      swtrilgyDsb2Prg,
+			Dsb2Mpeg:     swtrilgyDsb2Mpeg,
+		},
+		"spikeout": {
+			Name: "spikeout", Title: "Spikeout",
+			Stepping: Stepping21, EncryptionKey: 0x292f2b04, InputMode: InputModeVF3, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom: [4]ROM{{"epr-21217c.20", 2 << 20, 0xea8c30ce}, {"epr-21216c.19", 2 << 20, 0x867d3a0f}, {"epr-21215c.18", 2 << 20, 0xe2878221}, {"epr-21214c.17", 2 << 20, 0x8dc0a85c}},
+			BankedCromAt: []CromBank{
+				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21137.4", 8 << 20, 0x3572d417}, {"mpr-21136.3", 8 << 20, 0xb730fe50}, {"mpr-21135.2", 8 << 20, 0xf3fa7c50}, {"mpr-21134.1", 8 << 20, 0x65399935}}},
+				{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21141.8", 8 << 20, 0x1d0763cb}, {"mpr-21140.7", 8 << 20, 0x1390746d}, {"mpr-21139.6", 8 << 20, 0x06d441f5}, {"mpr-21138.5", 8 << 20, 0xa9a2de2c}}},
+				{Offset: 0x4000000, Chips: [4]ROM{{"mpr-21145.12", 4 << 20, 0x0e6a3ae3}, {"mpr-21144.11", 4 << 20, 0xd93d778c}, {"mpr-21143.10", 4 << 20, 0xddcada10}, {"mpr-21142.9", 4 << 20, 0xda35cd51}}},
+				{Offset: 0x6000000, Chips: [4]ROM{{"mpr-21149.16", 4 << 20, 0x9e4ebe58}, {"mpr-21148.15", 4 << 20, 0x56d980ad}, {"mpr-21147.14", 4 << 20, 0xa1f2b73f}, {"mpr-21146.13", 4 << 20, 0x85f55311}}},
+			},
+			VROM: [16]ROM{
+				{"mpr-21154.26", 4 << 20, 0x3b76f8e8}, {"mpr-21155.27", 4 << 20, 0xaca19901},
+				{"mpr-21156.28", 4 << 20, 0x5c9df226}, {"mpr-21157.29", 4 << 20, 0xf6fb1279},
+				{"mpr-21158.30", 4 << 20, 0x61707554}, {"mpr-21159.31", 4 << 20, 0xfcc791f5},
+				{"mpr-21160.32", 4 << 20, 0xb40a38d3}, {"mpr-21161.33", 4 << 20, 0x559063f0},
+				{"mpr-21162.34", 4 << 20, 0xacc4b2e4}, {"mpr-21163.35", 4 << 20, 0x653c54c7},
+				{"mpr-21164.36", 4 << 20, 0x902fd1e0}, {"mpr-21165.37", 4 << 20, 0x50b3be05},
+				{"mpr-21166.38", 4 << 20, 0x8f87a782}, {"mpr-21167.39", 4 << 20, 0x0f3994d0},
+				{"mpr-21168.40", 4 << 20, 0xc58be980}, {"mpr-21169.41", 4 << 20, 0xaa3b2cc0},
+			},
+			SoundPrg:       ROM{"epr-21218.21", 512 << 10, 0x5821001a},
+			SoundSamples:   [2]ROM{{"mpr-21150.22", 4 << 20, 0x125201ce}, {"mpr-21152.24", 4 << 20, 0x0afdee87}},
+			SoundSamplesHi: [2]ROM{{"mpr-21151.23", 4 << 20, 0x599527b9}, {"mpr-21153.25", 4 << 20, 0x4155f307}},
+			Dsb2Prg:        ROM{"epr-21219.ic2", 128 << 10, 0x4e042b21},
+			Dsb2Mpeg: []ROM{
+				{"mpr-21170.ic18", 4 << 20, 0xf51f7ce3}, {"mpr-21171.ic20", 4 << 20, 0x8d3bd5b6},
+				{"mpr-21172.ic22", 4 << 20, 0xbe221e27}, {"mpr-21173.ic24", 4 << 20, 0xca7226d6},
+			},
+		},
+		"spikeofe": {
+			Name: "spikeofe", Title: "Spikeout Final Edition",
+			Stepping: Stepping21, EncryptionKey: 0x29236fc8, InputMode: InputModeVF3, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom: [4]ROM{{"epr-21656.20", 2 << 20, 0xbd2aaf64}, {"epr-21655.19", 2 << 20, 0x68a9e417}, {"epr-21654.18", 2 << 20, 0x5be245a3}, {"epr-21653.17", 2 << 20, 0xf4bd9c3c}},
+			BankedCromAt: []CromBank{
+				{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21616.4", 8 << 20, 0x2900bdd8}, {"mpr-21615.3", 8 << 20, 0x7727a6fc}, {"mpr-21614.2", 8 << 20, 0xe21d619b}, {"mpr-21613.1", 8 << 20, 0xd039e608}}},
+				{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21620.8", 8 << 20, 0x476f027f}, {"mpr-21619.7", 8 << 20, 0xe1076f47}, {"mpr-21618.6", 8 << 20, 0x633530fa}, {"mpr-21617.5", 8 << 20, 0xa08c6790}}},
+				{Offset: 0x4000000, Chips: [4]ROM{{"mpr-21624.12", 8 << 20, 0xa158b7da}, {"mpr-21623.11", 8 << 20, 0xd9301674}, {"mpr-21622.10", 8 << 20, 0x5f5a1563}, {"mpr-21621.9", 8 << 20, 0x551a444d}}},
+				{Offset: 0x6000000, Chips: [4]ROM{{"mpr-21628.16", 4 << 20, 0xde3866ea}, {"mpr-21627.15", 4 << 20, 0xefe94608}, {"mpr-21626.14", 4 << 20, 0x1861652e}, {"mpr-21625.13", 4 << 20, 0x72a34707}}},
+			},
+			VROM: [16]ROM{
+				{"mpr-21633.26", 4 << 20, 0x735fb67d}, {"mpr-21634.27", 4 << 20, 0x876e6788},
+				{"mpr-21635.28", 4 << 20, 0x093534a8}, {"mpr-21636.29", 4 << 20, 0x2433f21c},
+				{"mpr-21637.30", 4 << 20, 0xedb8f2b8}, {"mpr-21638.31", 4 << 20, 0x3773a215},
+				{"mpr-21639.32", 4 << 20, 0x313d1872}, {"mpr-21640.33", 4 << 20, 0x271366be},
+				{"mpr-21641.34", 4 << 20, 0x782147e4}, {"mpr-21642.35", 4 << 20, 0x844732c9},
+				{"mpr-21643.36", 4 << 20, 0x9e922e9d}, {"mpr-21644.37", 4 << 20, 0x617aa65a},
+				{"mpr-21645.38", 4 << 20, 0x71396f52}, {"mpr-21646.39", 4 << 20, 0x90fd9c87},
+				{"mpr-21647.40", 4 << 20, 0xcf87991f}, {"mpr-21648.41", 4 << 20, 0x30f974a1},
+			},
+			SoundPrg:       ROM{"epr-21657.21", 512 << 10, 0x7242e8fd},
+			SoundSamples:   [2]ROM{{"mpr-21629.22", 4 << 20, 0xbc9701c4}, {"mpr-21630.24", 4 << 20, 0x9f2deadd}},
+			SoundSamplesHi: [2]ROM{{"mpr-21631.23", 4 << 20, 0x299036c5}, {"mpr-21632.25", 4 << 20, 0xff162f0d}},
+			Dsb2Prg:        ROM{"epr-21658.ic2", 128 << 10, 0x50bad8cb},
+			Dsb2Mpeg: []ROM{
+				{"mpr-21649.ic18", 4 << 20, 0xdac87f47}, {"mpr-21650.ic20", 4 << 20, 0x86d90123},
+				{"mpr-21651.ic22", 4 << 20, 0x81715565}, {"mpr-21652.ic24", 4 << 20, 0xe7c8c9bf},
+			},
 		},
 	}
 )

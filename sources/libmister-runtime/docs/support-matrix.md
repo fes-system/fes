@@ -465,7 +465,7 @@ inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
 sticky 4-speed shifter, `InputModeVehicleShiftUpDown` with momentary
 sequential shifting, `InputModeAnalogGun` with P1/P2 trigger/reload and
 4-axis ADC aim, `InputModeAnalogGunStd`, `InputModeHarley`,
-`InputModeTwinStick`, `InputModeSki`, and `InputModeMagTruck`) while preserving header DSW bits, and saves the 93C46
+`InputModeTwinStick`, `InputModeSki`, `InputModeMagTruck`, and `InputModeAnalogJoystick`) while preserving header DSW bits, and saves the 93C46
 EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
 entire Backup RAM window before loading the image if the game has no RAM save,
 including when only an EEPROM save exists. A RAM save is restored after the

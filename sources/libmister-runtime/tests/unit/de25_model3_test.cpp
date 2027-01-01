@@ -610,7 +610,7 @@ int main()
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.input_mode == FesDe25Model3LoaderInputModeAnalogGun);
 
-		WriteLE32(hdr.data() + 12, 12u);
+		WriteLE32(hdr.data() + 12, 13u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
@@ -799,6 +799,16 @@ int main()
 		assert(((mt.sys_p1 >> 8) & 0xFFu) == 0xFEu);
 		assert(((mt.sys_p1 >> 16) & 0xFFu) == 0xFEu);
 		assert((mt.adc_lo & 0xFFFFu) == 0x00FFu);
+
+		// AnalogJoystick (swtrilgy): A=trig1(p1~0x20), B/R=trig2(~0x10), X=ev1(~0x01), Y=ev2(~0x02),
+		//   ch0=joyY (up=0x00, down=0xFF), ch1=joyX (left=0x00, right=0xFF)
+		const auto aj = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogJoystick, 0x7FFFFFFFu, 0x80808080u, 0x80808080u,
+			0x10u | kModel3InputR | kModel3InputX | kModel3InputY | 0x01u | 0x08u | 0x40u | 0x80u, 0, 0, 0);
+		assert((aj.sys_p1 & 0xFFu) == 0xEEu);
+		assert(((aj.sys_p1 >> 8) & 0xFFu) == 0xCCu);
+		assert(((aj.sys_p1 >> 24) & 0xFFu) == 0x7Fu);
+		assert((aj.adc_lo & 0xFFFFu) == 0xFF00u);
 
 		// Header + LoadImage for upper VROM (0x2000_0000) and Ski Champ CFG flags
 		const std::string hdir = MakeTempDir();
