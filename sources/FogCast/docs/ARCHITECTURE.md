@@ -2664,8 +2664,9 @@ the games for the selected model. Each model launches
 its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
-(`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
-window, read as the list scrolls; at most six windows are kept, around the
+(`core_entry_kind = "title"`, `editions = true`, title order; a model that
+starts folder games adds `core_systems`, so the entries set up for it and its
+folder games are one list), 50 rows a window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
 titles, from the window's `letter_offsets`. A search (the field over a list

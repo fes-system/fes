@@ -136,9 +136,9 @@ local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = 
 -- games_folders opens Settings › Games folders on this model's systems.
 lst.games_folders = function() library.games_folders(spec().systems or {}) end
 -- cart_systems is the systems whose scanned cartridges the selected model
--- lists: set only for a kit core that boots one cartridge image. Its games
--- are the library's rows of those systems (the folders the kit scans), not
--- core entries, and they start through session.launch_cartridge.
+-- lists: set only for a kit core that boots one cartridge image. Beside the
+-- entries set up for it, its games are the library's rows of those systems
+-- (the folders the kit scans), which start through session.launch_cartridge.
 -- firmware_in_bios is true when a BIOS folder of a system this model plays
 -- holds a file of its package's firmware size: the host starts with it.
 lst.firmware_in_bios = function(k)
@@ -1770,7 +1770,11 @@ read_window = function(p, seek)
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
-  if cart then q = {platforms = cart, core_ids = family().arcade and {core} or nil, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
+  if cart and family().arcade then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
+  -- The games set up for this model, and the folder games of its systems.
+  elseif cart then
+    q.platform, q.platforms, q.core_systems = nil, {"fpga", unpack(cart)}, cart
+  end
   if lst.asked ~= "" then q.q = lst.asked end
   if seek then q.around = seek.id end
   library.window(q, function(page, err)
