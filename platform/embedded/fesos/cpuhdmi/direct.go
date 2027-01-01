@@ -2,6 +2,7 @@
 package cpuhdmi
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -38,15 +39,34 @@ func readDirectFrame(b Backend, mapping *Mapping, slot int, frame *capturedFrame
 }
 
 // copyPicture copies a 1280x720 picture from uncached memory to a buffer that
-// the next call reuses. The workers need about 6 ms; CPU 0 would need more than
-// 100, and nothing else in FesOS would run meanwhile.
+// the next copyPicture or copyWords reuses. The workers need about 6 ms; CPU 0
+// would need more than 100, and nothing else in FesOS would run meanwhile.
 func (s *Scaler) copyPicture(src uintptr, strideWords uint64) ([]uint32, error) {
+	s.allocatePicture()
+	err := s.CopyDirectFrame(src, strideWords, uintptr(unsafe.Pointer(&s.picture[0])), nil)
+	return s.picture, err
+}
+
+// copyWords is copyPicture for other formats and sizes: it copies n words as
+// they are.
+func (s *Scaler) copyWords(src uintptr, n int) ([]uint32, error) {
+	if n > OutWidth*OutHeight {
+		return nil, errors.New("cpuhdmi: picture too large to copy")
+	}
+	s.allocatePicture()
+	if s.pool == nil {
+		copy(s.picture, unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(src))), n))
+		return s.picture[:n], nil
+	}
+	err := s.pool.CopyBytes(uintptr(unsafe.Pointer(&s.picture[0])), src, n*4)
+	return s.picture[:n], err
+}
+
+func (s *Scaler) allocatePicture() {
 	if s.picture == nil {
 		s.picture = make([]uint32, OutWidth*OutHeight)
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]), uintptr(len(s.picture))*4)
 	}
-	err := s.CopyDirectFrame(src, strideWords, uintptr(unsafe.Pointer(&s.picture[0])), nil)
-	return s.picture, err
 }
 
 // CopyDirectFrame copies the picture to a 1280x720 scanout slot, with the
