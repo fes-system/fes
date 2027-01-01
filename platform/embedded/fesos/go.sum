@@ -35,8 +35,8 @@ github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdD
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
-github.com/soypat/lneto v0.3.2 h1:iUFeRSq2czT7Db6MMOsAnMCBlKCqvIr941zsNf9dcu0=
-github.com/soypat/lneto v0.3.2/go.mod h1:Be5PjwoYukvHFiUXxpYi8+ppH2F/gw/vjGBvFdv+Ti8=
+github.com/soypat/lneto v0.3.3-0.20260824224105-c879d0497c05 h1:Tw1cSfOeTgL4DXr5OADuqv7zxb6fEhxckcq/7vEcO0c=
+github.com/soypat/lneto v0.3.3-0.20260824224105-c879d0497c05/go.mod h1:Be5PjwoYukvHFiUXxpYi8+ppH2F/gw/vjGBvFdv+Ti8=
 github.com/usbarmory/go-net v0.0.0-20260924083839-356cbf14db9e h1:GDJdpJWCE2cc2KThdXovuQYYFtvOJm1OgNKwswv8FLA=
 github.com/usbarmory/go-net v0.0.0-20260924083839-356cbf14db9e/go.mod h1:pQjI2iS2n6WFhvdP5UxfBQaaI3MjKSTrMdW6JoegN/Q=
 github.com/usbarmory/tamago v1.26.5 h1:k21IAFiXGmibfPn3SYx0XLNXdqDrAgXiIgKSbI5LZ1k=
