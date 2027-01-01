@@ -72,8 +72,9 @@ validated reply; uncertain or conflicting replies require refresh rather than
 silently replaying a mutation. Saving setup never claims RAM or program progress
 was saved. Restart and Stop consequences stay beside the controls.
 
-During play, the supported media selector opens over the active session and
-returns to that session. Browse and Cancel preserve the running machine. Media
+During play, Guide and F12 open one short menu over the active session on every
+core: back to the game, change the disk, tape or cartridge, core settings and
+stop, listing only what works on the running machine. Browse and Cancel preserve the running machine. Media
 mutations stay bound to captured session, target, package and generation.
 Unsupported or uncertain operations remain unavailable, with a retry or Back
 route. Changing a saved entry's next-start medium does not silently change its

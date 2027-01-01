@@ -81,7 +81,7 @@ func TestDesktopSurroundPickerFollowsFloppiesAndCD(t *testing.T) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sessionDisplay = protocol.SessionDisplayFocused
-	a.roomDuringPlay, a.mediaControlsDirect = true, true
+	a.roomDuringPlay = true
 	a.openTapePickerLocked()
 	for _, d := range want {
 		got := a.tapePickerSnapshotLocked()

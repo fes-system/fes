@@ -468,11 +468,8 @@ func (ins *nativeInputs) syncLearner(app *App, in *nativeInput) {
 }
 
 func sessionGuideCommand(session SessionSnapshot) Command {
-	if !session.HardwareRoom {
+	if !session.PlayMenu {
 		return CmdNone
-	}
-	if session.CartridgeSwap && !session.ControlsOpen {
-		return CmdSearch
 	}
 	return CmdHome
 }

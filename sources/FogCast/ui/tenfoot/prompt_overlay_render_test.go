@@ -126,20 +126,20 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 			set: func(snap *Snapshot) string {
 				snap.Surround.Picture = image.Rect(400, 100, 880, 620)
-				snap.Session.HardwareRoom = true
+				snap.Session.PlayMenu = true
 				snap.Session.Title = "ZX81"
-				return "Menu · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + playMenuWord(snap.Session, snap.Affinity)
 			},
 		},
 		{
 			name: "hardware room button prompt",
 			slot: "np-hardware",
-			draw: drawHardwareRoomButton,
+			draw: drawPlayMenuButton,
 			set: func(snap *Snapshot) string {
 				snap.GPUParked = true
-				snap.Session.HardwareRoom = true
+				snap.Session.PlayMenu = true
 				snap.Session.Title = "ZX81"
-				return "Menu · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + playMenuWord(snap.Session, snap.Affinity)
 			},
 		},
 	}

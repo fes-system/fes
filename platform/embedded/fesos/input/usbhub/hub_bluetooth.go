@@ -5,6 +5,7 @@ package usbhub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -213,6 +214,9 @@ func (h *Hub) BluetoothSnapshot() BluetoothSnapshot {
 		ConnectedCount:   h.bt.ConnectedPlayers(),
 		BondsPending:     h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() && h.cfg.PersistBonds != nil,
 		BondsSaveFailed:  h.bondSaveFailed,
+	}
+	if _, passkey, ok := h.bt.ActivePasskey(); ok {
+		snap.PairingPasskey = fmt.Sprintf("%06d", passkey)
 	}
 	byAddr := make(map[l2cap.BDAddr]BluetoothDevice)
 	if h.cfg.Bonds != nil {
