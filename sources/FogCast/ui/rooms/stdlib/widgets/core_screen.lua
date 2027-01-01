@@ -171,7 +171,7 @@ lst.show_hidden = store.get("show_hidden", false)
 -- has_titles is true when the model has games, also hidden ones and while a
 -- search of them
 -- finds none.
-lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) + (lst.hidden or 0) > 0 end
+lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) > 0 or (lst.hidden or 0) > 0 end
 -- package_core is the selected model's installed kit core when it starts
 -- on its own: no library entry names it, it boots no cartridge, and it is
 -- not one to set up first: a core the host starts from an entry, or one whose
@@ -849,7 +849,7 @@ local function readiness()
     return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
   end
   if (lst.hidden or 0) > 0 then return "No games shown", "Y Menu › Show hidden games lists the ones that don't work here." end
-  if family().arcade then return "No games yet", "Add a game file to play." end
+  if systems.by_core(family()) then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Pick a folder with its games, or see where FES looks." end
   return "Unavailable", "Not set up on this FES yet."
 end
@@ -1080,7 +1080,7 @@ local function menu_items()
       end
     end
   end
-  if (spec().systems or {})[1] and not family().arcade then
+  if (spec().systems or {})[1] and not systems.by_core(family()) then
     out[#out + 1] = {id = "games_folders", label = "Games folders", enabled = play_state() ~= "active", fn = function() menu = nil lst.games_folders() end}
   end
   if lst.hidden and game and game.core_entry_kind == "title" and not this_machine() then
@@ -1562,7 +1562,7 @@ local function games_list()
       (k and k.needs == "unsupported" and "No games to start here.") or
       (library_loaded and lst.looking and "Looking for " .. lst.name() .. " games. They show here as FES finds them.") or
       (library_loaded and (lst.hidden or 0) > 0 and lst.hidden_line()) or
-      (library_loaded and family().arcade and lst.arcade_needs()) or
+      (library_loaded and systems.by_core(family()) and lst.arcade_needs()) or
       (library_loaded and (lst.unread or 0) > 0 and lst.unread_line()) or
       (library_loaded and lst.bare_core() and "No games yet. Choose a games folder, or turn the computer on and use it as it is.") or
       (library_loaded and ("No " .. lst.name() .. " games yet. Set it up to add one.") or "")
@@ -1922,7 +1922,7 @@ read_window = function(p, seek)
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE, hidden_on = core, show_hidden = lst.show_hidden}
-  if cart and family().arcade then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
+  if cart and systems.by_core(family()) then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
   -- The games set up for this model, and the folder games of its systems.
   elseif cart then
     q.platform, q.platforms, q.core_systems = nil, {"fpga", unpack(cart)}, cart
@@ -2392,9 +2392,8 @@ local function menu_input(cmd)
   elseif cmd == "back" then
     if menu == "about" then menu, rev = "items", rev + 1 else close_menu() end
   elseif menu == "items" then
-    local n = #menu_items()
     if cmd == "up" and menu_i > 1 then menu_i, rev = menu_i - 1, rev + 1
-    elseif cmd == "down" and menu_i < n then menu_i, rev = menu_i + 1, rev + 1
+    elseif cmd == "down" and menu_i < #menu_items() then menu_i, rev = menu_i + 1, rev + 1
     elseif cmd == "select" then menu_activate() end
   elseif cmd == "select" then
     menu, rev = "items", rev + 1

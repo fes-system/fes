@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // The MRAs of the FES arcade ports (arcademra/README.md). With them a MAME
@@ -114,6 +116,9 @@ func dropRepeatedArcadeGames(candidates []Candidate) []Candidate {
 	}
 	best := map[string]int{}
 	for i, candidate := range candidates {
+		if candidate.System != protocol.ArcadePlatform {
+			continue
+		}
 		title := strings.ToLower(candidate.Title)
 		if current, ok := best[title]; !ok || rank(candidate) < rank(candidates[current]) {
 			best[title] = i
