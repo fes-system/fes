@@ -197,14 +197,17 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	go func() {
 		defer cancel()
 		games, more, err := r.opts.Services.QueryGames(ctx, q, max)
-		// Family tiles only need the number of top-level titles. Leave the
-		// rows and their editions on this worker, out of Lua and the cache.
+		// Family tiles only need the number of titles, each edition counted.
+		// Leave the rows on this worker, out of Lua and the cache.
 		var titleCount *int
 		if countOnly {
 			count := 0
 			for i := range games {
 				if games[i].CoreEntryKind == "title" && slices.Contains(q.CoreIDs, games[i].CoreID) {
 					count++
+					if editions := games[i].VariantCount; editions > 1 {
+						count += editions - 1
+					}
 				}
 			}
 			titleCount, games = &count, nil

@@ -665,7 +665,8 @@ local function load_hardware()
 end
 
 -- One query per family keeps a large family's titles from consuming another
--- family's row limit. A title counts once; its editions never add a count.
+-- family's row limit. Each edition of a title counts, as the system view lists
+-- it as a row of its own.
 local library_generation = 0
 local retry_enabled = false
 local RETRY_DELAYS = { 1, 2, 4 }
@@ -739,8 +740,8 @@ end
 -- system, so a port's read names the core (systems.lua, by_core).
 local function query_cartridges(req, gen)
   req.due = nil
-  -- Only the total is wanted: a title counts once, as above.
-  req.cancel = library.window({ platforms = req.systems, core_ids = req.ids, limit = 1 }, function(page, err, transient)
+  -- Only the total is wanted, with each edition counted, as above.
+  req.cancel = library.window({ platforms = req.systems, core_ids = req.ids, editions = true, limit = 1 }, function(page, err, transient)
     if gen ~= library_generation then return end
     req.cancel = nil
     scanned[req.family.id] = not err and (page.total or 0)
