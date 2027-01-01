@@ -95,10 +95,21 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     (* keep *) wire lookup_if_hit = ready && use_prep && request &&
         address_cacheable && !array_access && maintenance == 0 &&
         (wstrb == 0 ? allow_early_load : (allow_early_store && address_copyback));
-    assign lookup = lookup_without_hit || (lookup_if_hit && prepared_match);
-    // Only the request following a live preparation may consume the RAM
-    // output. Check physical tag and permissions here, after translation.
-    assign prepared_match = prepared && line_valid_q && tag_q == address[31:10];
+    // Compare the physical tag in two independent halves. Qualify
+    // the two consumers in parallel so the lookup enable need not
+    // pass through the CPU's hit output. A miss still holds its index.
+    (* keep *) wire tag_upper = tag_q[21:11] == address[31:21];
+    (* keep *) wire tag_lower = tag_q[10:0] == address[20:10];
+    (* keep *) wire may_reuse = prepared && line_valid_q;
+    (* keep *) wire may_continue = lookup_if_hit && may_reuse;
+    assign lookup = lookup_without_hit || (may_continue && tag_upper && tag_lower);
+    assign prepared_match = may_reuse && tag_upper && tag_lower;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (prepared_match == (prepared && line_valid_q && tag_q == address[31:10]));
+        assert (lookup == (lookup_without_hit || (lookup_if_hit && prepared_match)));
+    end
+`endif
     wire prepared_hit = prepared_match && address_cacheable && !array_access && maintenance == 0;
     // A prepared clean miss already has the victim metadata. Only
     // normal line fills can bypass CHECK. Cold metadata and tags are

@@ -210,7 +210,7 @@ module fes_sh4 #(
     op_t write_op;
     wire [5:0] unused_retire_opcode = write_op;
     logic use_carry, use_equal, use_greater, use_zero;
-    logic use_left, use_right, use_immediate, use_integer, use_byte;
+    logic use_left, use_right, wb_set_t, use_integer, use_byte;
     logic [31:0] captured_a, captured_b;
     logic prior_a, prior_b;
     // A buffered successor can read operands on the COMMIT edge. Leave
@@ -1303,7 +1303,7 @@ module fes_sh4 #(
         (use_zero && (&wb_test_zero)) ||
         (use_left && wb_shift_left_t) ||
         (use_right && wb_shift_right_t) ||
-        (use_immediate && direct_b[0]) ||
+        wb_set_t ||
         (use_integer && (wb_integer_t || (wb_compare_bytes && (|wb_cmp_equal)) ||
                          (wb_test_immediate && (&wb_test_zero)))) ||
         (use_byte && wb_byte_t);
@@ -1703,9 +1703,17 @@ module fes_sh4 #(
                              {ir[11:10], fp_vector_matrix ? {in_stage(stage, COMMIT), 1'b0} : 2'b11} : n;
     wire matrix_upper_write = matrix_high ||
         (!matrix_pending && (pipe_commit ? pipe_matrix : fp_matrix_op && in_stage(stage, COMMIT)));
+    // Select the matrix data from the registered offers. Keep the
+    // reset-qualified reply on the state and write strobes.
+    wire matrix_low_data = matrix_port && !matrix_upper_due &&
+                           &(fp_matrix_rows_done | (fp_matrix_first_done & fp_dot_presented));
+`ifdef VERILATOR
+    always @(posedge clk) if (!core_reset)
+        assert (matrix_low_data == matrix_low);
+`endif
     assign fp_write_value = matrix_upper_write ? {fp_vector_value[2], fp_vector_value[3]} :
-                            (!matrix_low && (pipe_commit || op != FLOAT_VECTOR)) ? fp_result :
-                            (matrix_low || fp_vector_matrix) ? {fp_vector_value[0], fp_vector_value[1]} :
+                            (!matrix_low_data && (pipe_commit || op != FLOAT_VECTOR)) ? fp_result :
+                            (matrix_low_data || fp_vector_matrix) ? {fp_vector_value[0], fp_vector_value[1]} :
                                                {32'b0, fp_vector_value[0]};
     always_ff @(posedge clk)
         if (decode_edge) fp_system <= dec_fp_system;
@@ -3272,6 +3280,24 @@ gapc_cpu_roles gapc_roles (
     // enable need not wait for reset to qualify the branch direction.
     assign pc_advance = pipe_step || serial_consume;
 
+    // The prepared tag selects a write enable only. Resolve reset, fault,
+    // branch and sequential target in parallel with that RAM read.
+    wire vector_target = in_stage(stage, EXCEPTION) && !(in_stage(stage, COMMIT) && !ubc_trap);
+    (* keep *) wire update_without_tag = core_reset || vector_target || redirect || branch_restart ||
+                                       serial_consume || issue_other || issue_scalar;
+    wire update_fetch = update_without_tag || (issue_resident && prepared_match);
+    wire [31:0] fetch_target = core_reset ? RESET_PC : vector_target ? vector_pc :
+                               redirect ? next_pc :
+                               (branch_restart || (pipe_branch && taken)) ? branch_fetch_pc :
+                               prefetch_slot_target ? delay_target : fetch_pc + 32'd2;
+    always_ff @(posedge clk)
+        if (update_fetch)
+            fetch_pc <= fetch_target;
+`ifdef VERILATOR
+    always @(posedge clk)
+        assert (update_fetch == (core_reset || vector_target || redirect || branch_restart || pc_advance));
+`endif
+
     // A same-page lookup is already in EXECUTE, in an untranslated
     // cacheable region. A delayed branch must actually issue its slot.
     // A plain taken BT/BF only discards a presented successor.
@@ -3492,7 +3518,9 @@ gapc_cpu_roles gapc_roles (
             use_zero <= op == TST;
             use_left <= op == SHLL;
             use_right <= op inside {SHLR, SHAR};
-            use_immediate <= op == SET_T;
+            // SETT and CLRT consume the current operand on execute,
+            // just like the shift and arithmetic flags above.
+            wb_set_t <= op == SET_T && direct_b[0];
             use_integer <= op == INTEGER;
             use_byte <= op inside {TAS, MEMORY_BYTE};
             // Of the operations decoded by integer_extra, only DT selects
@@ -3799,7 +3827,6 @@ gapc_cpu_roles gapc_roles (
             {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {RESET_CCR[8], RESET_CCR[2:0]};
             {ic_index_mode, oc_index_mode, oc_ram_mode} <= {RESET_CCR[15], RESET_CCR[7], RESET_CCR[5]};
             pc <= RESET_PC;
-            fetch_pc <= RESET_PC;
             fetch_region_wrap <= &RESET_PC[25:1];
             {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
              fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(RESET_PC[31:26]);
@@ -3854,19 +3881,15 @@ gapc_cpu_roles gapc_roles (
             end
 
             if (redirect) begin
-                fetch_pc <= next_pc;
                 fetch_region_wrap <= &next_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
             end else if (branch_restart || pc_advance) begin
                 if (branch_restart || (pipe_branch && taken)) begin
-                    fetch_pc <= branch_fetch_pc;
                     fetch_region_wrap <= &branch_fetch_pc[25:1];
                 end else if (prefetch_slot_target) begin
-                    fetch_pc <= delay_target;
                     fetch_region_wrap <= &delay_target[25:1];
                 end else begin
-                    fetch_pc <= fetch_pc + 32'd2;
                     fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
                     {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                      fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(stepped_fetch_region);
@@ -3986,7 +4009,6 @@ gapc_cpu_roles gapc_roles (
                     pr <= pre_slot_pr;
                 in_slot <= 0;
                 pc <= vector_pc;
-                fetch_pc <= vector_pc;
                 fetch_region_wrap <= &vector_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
@@ -4166,11 +4188,16 @@ gapc_cpu_roles gapc_roles (
                 in_stage(stage, SQ_WORD): begin
                     stage <= stage_code(SQ_SEND);
                 end
-                in_stage(stage, SQ_SEND): if (sq_collect) begin
-                    sq_word_index <= sq_word_index + 3'd1;
-                end else if (sq_word_accepted) begin
-                    sq_word_index <= sq_word_index + 3'd1;
-                    stage <= sq_last_grant ? stage_code(COMMIT) : stage_code(SQ_SEND);
+                in_stage(stage, SQ_SEND): begin
+                    if (sq_collect || sq_word_accepted)
+                        sq_word_index <= sq_word_index + 3'd1;
+                    // The independent SQ_SEND and COMMIT bits below own
+                    // the response. Every other phase stays clear even
+                    // when the write waits for a grant.
+                    if (ONE_HOT_STAGE)
+                        stage <= stage_code(SQ_SEND);
+                    else if (!sq_collect && sq_word_accepted)
+                        stage <= sq_last_grant ? stage_code(COMMIT) : stage_code(SQ_SEND);
                 end
                 in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= (early_load || early_store) ?
