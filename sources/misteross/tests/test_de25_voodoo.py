@@ -373,7 +373,7 @@ class ReplayFitTests(unittest.TestCase):
                      "cache|store~DUPLICATE_1", "link|store", "fpu|normal|divider|complete",
                      "fpu|left[80]", "fpu|left[56]~_Duplicate0_C4", "fpu|right[03]", "fpu|wrong[79]",
                      "fpu|left[10]~_Duplicate0", "fpu|left[64]~_Duplicate0", "fpu|right[63]",
-                     "fpu|names[8][0]", "fpu|names[6][3]", "fpu|names[0][0]~DUPLICATE"):
+                     "fpu|names[8][0]", "fpu|names[6][3]", "fpu|names[0][0]~DUPLICATE.comb"):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         for node in ("header[15][25]~_Duplicate_53", "header[16][16]~DUPLICATE_Duplicate_104"):
@@ -580,6 +580,26 @@ class ReplayFitTests(unittest.TestCase):
                      "fetch|insn.literal[12]~SCLR_dff", "fetch|selected.data[11]~21" + placed,
                      "fpu|i2582~79xsyn" + placed, "fpu|i2501~22_R4_X34_Y42_N0_I19_dff",
                      "fpu|left[10]~_Duplicate0RTMENA_dff", "fpu|left[80]~RTM_C4_X30_Y33_N0_I20_dff"):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, "processor|" + node])
+        # 36a47996d reports separate enable and clear replicas on two
+        # retimed literals and two L1 probe muxes at (66, 28).
+        local = ["fetch|insn.op[3]~RTM", "fpu|invalid~5_C4_X43_Y37_N0_I6_dff",
+                 "fpu|names[4][1]~DUPLICATE", "fpu|names[7][0]~DUPLICATE", "fpu|names[0][0]~DUPLICATE",
+                 "fpu|reduce_or_13~5xsyn_8" + placed, "fpu|reduce_or_12~1" + placed,
+                 "cache|i1702318~" + placed[1:], "cache|i1702324~" + placed[1:]]
+        local += [f"fetch|insn.literal[{bit}]~RTM{suffix}{port}_dff"
+                  for bit, suffix in ((8, "_1"), (9, "DUPLICATE")) for port in ("ENA", "SCLR")]
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync] + ["processor|" + n for n in local])[0]["groups"]}
+        self.assertEqual(sum(counts.values()), len(local) + 1)
+        self.assertEqual(counts["guest-retimed-literal"], 4)
+        self.assertEqual(counts["guest-cache-probe"], 2)
+        self.assertEqual(counts["guest-stack-map"], 3)
+        for node in ("fetch|insn.literal[12]~RTMENA_dff", "fetch|insn.literal[8]~RTMACLR_dff",
+                     "fpu|names[4][3]~DUPLICATE", "fpu|names[8][0]~DUPLICATE",
+                     "fpu|reduce_or_13~5xsyn_8", "fpu|invalid~6_C4_X43_Y37_N0_I6_dff",
+                     "cache|i1702319~" + placed[1:], "fetch|i1702318~" + placed[1:]):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
                 review([sync, "processor|" + node])
         probes = ["preview_stack~0" + placed, "fetch|preview_address[0]~41" + placed,

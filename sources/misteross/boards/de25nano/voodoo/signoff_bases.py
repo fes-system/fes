@@ -203,9 +203,10 @@ PROCESSOR_SPREAD = (
     ('bank-literal', r'fetch\|(?:selected\.data\[(?:[0-9]|1[01])\]~(?:[0-9]|1[0-9]|20)_' + MUX +
      r'|insn\.literal\[(?:[4-9]|1[01])\](?:' + COPY + r'|' + REPLICA + r'|~(?:DUPLICATE)?SCLR_dff))',
      'These literal bits come from the low twelve data bits in both compact instruction formats.'),
-    ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED + r'|~RTMUX_' + PLACED + r')',
-     'Retimed low literal bits and their input muxes distribute the decoded immediate.'),
-    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[024]\]' + RETIMED + r'|insn\.op\[3\]~RTMDUPLICATE)',
+    ('retimed-literal', r'fetch\|insn\.literal\[(?:[4-9]|1[01])\](?:' + RETIMED +
+     r'(?:(?:ENA|SCLR)_dff)?|~RTMUX_' + PLACED + r')',
+     'Retimed low literal bits, their enables, synchronous clears and input muxes distribute the immediate.'),
+    ('retimed-dispatch', r'fetch\|(?:valid~RTM|insn\.op\[[024]\]' + RETIMED + r'|insn\.op\[3\]~RTM(?:DUPLICATE)?)',
      'Retimed copies of valid and opcode bits 0, 2, 3 and 4 feed issue control.'),
     ('address-fields', r'fetch\|insn\.(?:base\[[0-2]\]|width\[[01]\]|use_base|use_index)' + COPY,
      'Base, index enable and width fields select and bound simple operand probes.'),
@@ -228,14 +229,20 @@ PROCESSOR_SPREAD = (
      'The L1 state machine admits probes and selects the refill and write-back paths.'),
     ('cache-data', r'cache\|(?:Mux_\d+|i\d+|reduce_nor_3|shift_left_1|add_2)~\d+(?:xsyn)?_' + PLACED,
      'Fitted L1 comparison, alignment, increment and data selection muxes distribute cache line access.'),
+    # In 36a47996d these two input cells at (66, 28), the proposed
+    # address and the timer comparator each have 7523 endpoints
+    # centred at (46, 34) with a total distance of 117653.
+    ('cache-probe', r'cache\|i(?:1702318|1702324)~' + MUX,
+     'These L1 muxes participate in the speculative operand lookup.'),
     ('stack-selection', r'fpu\|top(?:\[1\]~RTM(?:_\d+)?DUPLICATE_Duplicate(?:_\d+)?|'
      r'\[[0-2]\]~RTM(?:_\d+)?DUPLICATE|'
      r'\[[0-2]\](?:~RTM(?:_\d+)?(?:_Duplicate(?:_\d+)?)?|~RTMUX_' + MUX +
      r'|' + REPLICA + r'|~(?:DUPLICATE_)?' + PLACED + r'))',
      'The x87 TOP bits index the physical register map.'),
-    ('stack-map', r'fpu\|names(?:\[[0-7]\]\[[0-2]\](?:~(?:DUPLICATE_)?' + PLACED +
-     r'|~RTMUX_' + MUX + r'|' + RETIMED + r'|~(?:DUPLICATE)?_Duplicate(?:_\d+)?)?|'
-     r'(?:\[[0-7]\]\[2\]|\[3\]\[0\])~DUPLICATE)',
+    # TimeQuest places DUPLICATE cells on all three name bits,
+    # including names[0][0] in 49d53a97c and c84ca74d4.
+    ('stack-map', r'fpu\|names\[[0-7]\]\[[0-2]\](?:~(?:DUPLICATE_)?' + PLACED +
+     r'|~RTMUX_' + MUX + r'|' + RETIMED + r'|' + REPLICA + r')',
      'Eight three-bit entries map stack positions to physical x87 registers.'),
     # Only the 53 high significand bits have _Duplicate0 copies. The
     # low eleven bits are still compared by the full precision unit.
@@ -256,7 +263,7 @@ PROCESSOR_SPREAD = (
      'Fitted x87 input muxes distribute stack and forwarded result selection.'),
     # In 61c1e18ed used, invalid and Mux_2 at (43, 34) share 7468
     # endpoints. The loaded operands and i2271 have 7469 at (43, 35).
-    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|(?:invalid~5|i2271~1)_' + MUX + r')',
+    ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|invalid~5_' + PLACED + r'|i2271~1_' + MUX + r')',
      'The eight x87 register occupancy bits qualify the operand and stack validity checks.'),
     ('x87-issue', r'fpu\|(?:operation\[[01]\](?:~DUPLICATE)?|(?:precision_mode|round_mode)\[[01]\]' + COPY + r')',
      'The input request carries the operation, precision and rounding modes to both arithmetic lanes.'),
@@ -273,7 +280,9 @@ PROCESSOR_SPREAD = (
     # In 666e25c93 the narrow, reduction and i4/i5/i54 muxes have
     # 6513 endpoints centred at (44, 36). All 751 guest rows mapped
     # to the 8 ns clock in the TimeQuest register listing.
-    ('x87-eligibility', r'fpu\|(?:reduce_or_12~(?:[023]|5xsyn)|reduce_or_13~[12]|normal\|(?:'
+    # In 36a47996d the input reductions of both operands have
+    # 7408 endpoints centred at (45, 35) with the same 8 ns clock.
+    ('x87-eligibility', r'fpu\|(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
      r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~0))_' + PLACED,
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
     ('x87-control', r'fpu\|control\[(?:[89]|1[01])\]~(?:DUPLICATE_)?' + MUX,
