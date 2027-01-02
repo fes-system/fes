@@ -9,7 +9,7 @@ module fes_ia32_fetch (
     input logic [23:0] following,
     input logic [24:0] code_limit,
     input logic [5:0] flags,
-    output logic second_add, second_move, second_branch,
+    output logic second_use, second_add, second_move, second_branch,
     output logic [2:0] move_src, move_dst,
     input logic [31:0] target, return_pc,
     output logic valid,
@@ -97,6 +97,19 @@ module fes_ia32_fetch (
                     decoded.disp[31:12] == {20{decoded.disp[11]}} &&
                     (increment || add_byte) && decoded.len <= 4'd12 - step &&
                     pc + {28'd0,decoded.len} + {28'd0,step} <= {7'd0,code_limit};
+    // Forward a MOV load to a two-byte register instruction.
+    // ADD/SUB must replace that load's destination. CMP preserves
+    // the load and may read it on either side. TEST checks it for zero.
+    wire next_math = following[7:0] == 8'h01 || following[7:0] == 8'h03 ||
+                     following[7:0] == 8'h29 || following[7:0] == 8'h2b;
+    wire next_cmp = following[7:0] == 8'h39 || following[7:0] == 8'h3b;
+    wire next_test = following[7:0] == 8'h85;
+    wire first = dst == decoded.rd;
+    wire last = src == decoded.rd;
+    wire fuse_use = room && decoded.op == MOV && decoded.src_mem && decoded.width == DWORD &&
+                    decoded.disp[31:12] == {20{decoded.disp[11]}} && &following[15:14] &&
+                    ((next_math && first && !last) || (next_cmp && (first ^ last)) ||
+                     (next_test && first && last));
     function automatic compact_t pack_op(input decoded_t x, input logic other);
         logic conditional;
         compact_t c;
@@ -132,6 +145,15 @@ module fes_ia32_fetch (
             c.word_dest = 1;
             c.data = {x.disp[11:0],counter,increment,increment ? 8'd1 : following[23:16]};
             if (!sweep) c.len = x.len + step;
+        end
+        // INC encodes literal 1. Its unused negative literals mark
+        // a dependent register operation in the same 12-bit field.
+        if (fuse_use) begin
+            c.format = 2;
+            c.word_dest = 1;
+            c.data = {x.disp[11:0],first ? src : dst,2'b11,first,next_cmp,
+                      next_test,following[5],3'b0};
+            if (!sweep) c.len = x.len + 4'd2;
         end
         return c;
     endfunction
@@ -282,7 +304,10 @@ module fes_ia32_fetch (
         if (pop) begin
             second_branch <= folded;
             second_move <= selected.word_dest && selected.op == MOV && selected.format != 2;
-            second_add <= selected.word_dest && selected.op == MOV && selected.format == 2;
+            second_add <= selected.word_dest && selected.op == MOV &&
+                          selected.format == 2 && !(&selected.data[8:7]);
+            second_use <= selected.word_dest && selected.op == MOV &&
+                          selected.format == 2 && &selected.data[8:7];
             {move_dst,move_src} <= selected.data[23:18];
             pair_taken <= taken;
             pair_cc <= selected.data[11:8];
@@ -348,6 +373,12 @@ module fes_ia32_fetch (
             assert (!fuse_move && !wide && !pair && x.len == decoded.len + step);
             assert (!x.immediate && x.literal[11:8] == {counter,increment});
             assert (x.literal[7:0] == (increment ? 8'd1 : following[23:16]));
+            x.len = decoded.len;
+            x.literal = 0;
+        end
+        if (fuse_use) begin
+            assert (!fuse_move && !fuse_add && !wide && !pair && x.len == decoded.len + 2);
+            assert (!x.immediate && &x.literal[8:7]);
             x.len = decoded.len;
             x.literal = 0;
         end

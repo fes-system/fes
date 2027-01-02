@@ -91,7 +91,7 @@ module fes_ia32 (
     logic [63:0] loaded;
     logic [23:0] following;
     logic [2:0] move_src, move_dst;
-    logic second_add, second_move, second_branch;
+    logic second_use, second_add, second_move, second_branch;
     // Keep MOV's operand/address path unchanged. Reuse the second
     // write port for an immediate add, preserving CF on INC.
     wire [2:0] counter = u.literal[11:9];
@@ -103,9 +103,9 @@ module fes_ia32 (
                             ~^sum[7:0], u.literal[8] ? flags[0] : sum[32]};
     // A final swap ends execution exactly at the posted store.
     wire commit_add = second_add && !(posted && stop_after_post);
-    assign retire_pair = retire && (second_move || second_branch || commit_add);
+    assign retire_pair = retire && (second_move || second_branch || second_use || commit_add);
     fes_ia32_fetch fetch (
-        .following,.code_limit(text_hi),.flags,.second_add,.second_move,.second_branch,.move_src,.move_dst,
+        .following,.code_limit(text_hi),.flags,.second_use,.second_add,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
         .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
@@ -286,6 +286,31 @@ module fes_ia32 (
     wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
     wire operand_hit = previewed && preview_hit && stable_index && u.op != MOVS &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
+    // Bypass the byte rotator for a naturally aligned dword. The
+    // cache line includes the preceding store's merged data. Compute
+    // in parallel with tag and scoreboard checks, qualify with consume.
+    wire [31:0] hit_value = line[32*probed[4:2] +: 32];
+    wire direct = u.width == DWORD && probed[1:0] == 0;
+    wire memory_math = u.src_mem && (u.op == ADD || u.op == SUB);
+    wire memory_compare = u.op == CMP || u.op == TEST;
+    wire [31:0] forwarded = state == EXECUTE ? loaded[31:0] : hit_value;
+    wire [31:0] other_value = second_use ? gpr[u.literal[11:9]] :
+                              u.src_mem ? gpr[u.rd] : u.immediate ? u.literal : gpr[u.rs];
+    wire memory_first = second_use ? u.literal[6] : u.dst_mem;
+    wire keep_load = second_use && (u.literal[5] || u.literal[4]);
+    wire test_zero = second_use && u.literal[4];
+    wire subtract_hit = second_use ? u.literal[3] : u.op == SUB || u.op == CMP;
+    wire logical_hit = test_zero || u.op == TEST;
+    wire [31:0] fast_result;
+    wire [5:0] fast_flags;
+    // Fixed width and three opcodes allow synthesis to drop all
+    // shifters, partial-register and carry-input selection here.
+    fes_ia32_alu hit_alu (
+        .op(logical_hit ? TEST : subtract_hit ? SUB : ADD),.width(DWORD),
+        .lhs(memory_first ? forwarded : other_value),
+        .rhs(test_zero ? forwarded : memory_first ? other_value : forwarded),
+        .count(5'd0),.flags(6'd0),.result(fast_result),.next_flags(fast_flags)
+    );
     // Check the containing dword conservatively for narrow writes.
     // The timer is aligned, but a text boundary need not be.
     // Code, the timer and the BAR still use the checked slow path.
@@ -507,7 +532,9 @@ module fes_ia32 (
                 fp_valid = 1;
                 if (fp_invalid) error = 7;
                 else if (fp_ready) retire = 1;
-            end else if (moving) begin
+            end else if (moving && !second_use) begin
+                // A paired miss or misaligned load retries with the
+                // registered checked word. Never issue the MOV alone.
                 result = move_value(u.op,u.width,fetched_word[31:0]);
                 write_reg = 1;
                 retire = 1;
@@ -517,6 +544,14 @@ module fes_ia32 (
                 write_reg = 1;
                 retire = 1;
             end
+        end
+        if ((consume && direct && (memory_math || memory_compare || second_use)) ||
+            (state == EXECUTE && second_use)) begin
+            result = keep_load ? forwarded : fast_result;
+            write_reg = memory_math || second_use;
+            set_flags = 1;
+            new_flags = fast_flags;
+            retire = 1;
         end
         if (do_store) begin
             cache_start = 1;
@@ -637,6 +672,10 @@ module fes_ia32 (
         if (consume) assert (state == ISSUE && valid && address == probed &&
                             probed[31:25] == 0 && probed[24:0] != clock_addr &&
                             ({27'd0,probed[4:0]} + (32'd1 << size)) <= 32 && !bar_read);
+        if (consume && direct) assert (hit_value == rdata[31:0]);
+        if (retire && second_use)
+            assert (u.op == MOV && u.src_mem && !u.dst_mem && !u.immediate &&
+                    u.width == DWORD && write_reg && set_flags && !second_add && !second_move);
         if (start) assert (state == OFF);
         if (div_start) assert (!div_busy);
         if (retire) assert (valid && executable && |u.len && successor <= {7'd0,text_hi});
