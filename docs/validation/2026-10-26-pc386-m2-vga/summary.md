@@ -48,7 +48,7 @@ meets the exit of phase M2 in the
   [`sim/vga_reference.cpp`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/vga_reference.cpp).
 - Verilator 5.032; model C++ at `-O3`. 100 MHz system clock, 74.25 MHz pixel
   clock; DDR ports 1 and 2 are the seeded
-  [port model](../../../sources/misteross/cores/fes-pc386/sim/pc386_ddr_model.h)
+  [port model](../../../sources/misteross/cores/fes-common/sim/i386/pc386_ddr_model.h)
   with the Kit B latency ([#1076](https://github.com/DeanoC/fes/pull/1076)):
   17-18 clocks to first data, 32-51 for 1.5%, 54-79 for 0.1%.
 
