@@ -68,24 +68,21 @@ def _git(*args, cwd, data=False):
     return result.stdout if data else result.stdout.decode()
 
 
-def _named_for(name, family):
-    """A file name that names the family, e.g. build_spectrum_package.py for spectrum."""
-    stems = {re.escape(family), re.escape(family.replace("-", "_"))}
-    return re.search(r"(^|[_-])(" + "|".join(sorted(stems)) + r")([_.-]|$)", name) is not None
+def owned(path, names):
+    """Whether a family repository may supply this sources/misteross path.
 
-
-def owned(path, family):
-    """Whether a family repository may supply this sources/misteross path."""
+    names is the family's own name and its members' (core_family.member_names).
+    """
     parts = PurePosixPath(path).parts
-    if len(parts) >= 3 and parts[:2] == ("cores", "fes-" + family):
+    if len(parts) >= 3 and parts[0] == "cores" and parts[1] in ["fes-" + name for name in names]:
         # The contract and make files arrive from fes/ only.
         return parts[2:] not in (("fes", "core.toml"), ("core.mk",))
-    if len(parts) >= 4 and parts[0] == "boards" and parts[2] == family:
+    if len(parts) >= 4 and parts[0] == "boards" and parts[2] in names:
         return True
     if len(parts) == 4 and parts[0] == "boards" and parts[2] == "producers":
-        return _named_for(parts[3], family)
+        return core_family.named_for(parts[3], names)
     if len(parts) == 2 and parts[0] in ("scripts", "tests"):
-        return _named_for(parts[1], family)
+        return core_family.named_for(parts[1], names)
     return False
 
 
@@ -204,7 +201,7 @@ def read_family(repo, commit, work):
     for path in sorted(tree):
         if path in (CONTRACT, MAKEFILE) or IGNORED.fullmatch(path):
             continue
-        if not owned(path, family_name):
+        if not owned(path, family["names"]):
             raise AssemblyError(f"{path}: outside the {family_name} family's roots (docs/native-core-repos.md)")
         files[path] = path
     files[CONTRACT] = target

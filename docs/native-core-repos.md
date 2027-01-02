@@ -48,6 +48,11 @@ Only these roots are allowed:
 - `boards/<board>/<family>/`
 - files named for the family under `boards/<board>/producers/`, `scripts/` and `tests/`
 
+A family of several machines lists them as `members` in `fes/core.toml`. Each
+member has the same roots as a family of that name, so the machines of the PC
+family can keep `cores/fes-pcxt/`, `cores/fes-pc386/` and so on in one
+repository. There is still one contract, one `fes/core.mk` and one pin.
+
 Assembly fails on any other path, and on any path that the fes tree at
 `fes_ref` also has. A family can never shadow a fes file.
 
@@ -58,6 +63,8 @@ version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
 cores = ["fes.spectrum"]
+# optional: the machines of a family that holds several (see Layout above)
+# members = ["pcxt", "pc386"]
 # optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
@@ -66,6 +73,8 @@ hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.p
 producer = "boards/de25nano/producers/build_spectrum_package.py"
 input_profile = "computer"                              # or "scanout"
 signoff_bases = "boards/de25nano/spectrum/signoff_bases.py"   # optional
+# When the cores differ, write one such table for each DE25 core instead:
+# [de25."fes.pcxt-dos"]
 
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
@@ -120,7 +129,8 @@ bit, a different combination of bits or a mismatch stops export.
 
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
-reads that file from the family repository at its pin.
+reads that file from the family repository at its pin. A member's cores use
+`cores/fes-<member>/fes/options.json`: `fes.pcxt-dos` belongs to `pcxt`.
 
 ## `fes/firmware.toml`
 
