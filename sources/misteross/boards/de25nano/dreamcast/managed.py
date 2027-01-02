@@ -169,8 +169,9 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     else:
         captured = scanout.capture(revision, minimal_scanout=True)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
-    for key in ("edid", "minimal_scanout", "minimal_scanout_cdc_review_policy", "menu_scanout_reset"):
+    for key in ("edid", "mode_1080p", "minimal_scanout", "minimal_scanout_cdc_review_policy", "menu_scanout_reset"):
         fields["parameters"].pop(key, None)
+    fields["parameters"]["pixel_clock_hz"] = 74250000
     if gdrom:
         fields["parameters"]["fifo_reset_sharing"] = menu.SHARED_FIFO_RESETS
     sh4 = dreamcast.RTL / "sh4"

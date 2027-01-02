@@ -83,15 +83,25 @@ proc _min_scanout_logical_regs {base patterns expected err_msg} {
 }
 
 # Gray-coded FIFO pointers: cut raw launch->stage0 setup/hold while bounding total skew/flight below 9.9 ns.
+set min_gray_14 [get_registers -nowarn "${min_base}|wr_gray_sys\[13\]*"]
 foreach {label src dst} {
     wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}
     rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}
 } {
-    set src_regs [_min_scanout_logical_regs $min_base [list $src] 13 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
-    set dst_regs [get_registers "${min_base}|${dst}"]
-    set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
-    if {[get_collection_size $dst_regs] != 13 || [get_collection_size $dst_pins] != 13} {
-        error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
+    if {[get_collection_size $min_gray_14] > 0} {
+        set src_regs [_min_scanout_logical_regs $min_base [list $src] 14 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
+        set dst_regs [get_registers "${min_base}|${dst}"]
+        set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
+        if {[get_collection_size $dst_regs] != 14 || [get_collection_size $dst_pins] != 14} {
+            error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
+        }
+    } else {
+        set src_regs [_min_scanout_logical_regs $min_base [list $src] 13 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
+        set dst_regs [get_registers "${min_base}|${dst}"]
+        set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
+        if {[get_collection_size $dst_regs] != 13 || [get_collection_size $dst_pins] != 13} {
+            error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
+        }
     }
     set_false_path -from $src_regs -to $dst_pins
     set_net_delay -max 8.000 -from $src_regs -to $dst_regs
@@ -120,6 +130,32 @@ foreach {label src dst_pin dst_next} {
         error "DE25 minimal scanout single-bit CDC sync changed: $label"
     }
     set_false_path -from $sreg -to $dpin
+}
+
+# Optional ENABLE_1080P=1 single-bit mode crossings: absent when ENABLE_1080P=0, exact 1->1 when enabled.
+set mode_1080p_src [get_registers -nowarn [list "${min_base}|g_mode_1080p.mode_1080p_sys*" "${min_base}|g_mode_1080p|mode_1080p_sys*"]]
+set mode_1080p_pix_src [get_registers -nowarn [list "${min_base}|g_mode_1080p.mode_1080p_pix*" "${min_base}|g_mode_1080p|mode_1080p_pix*"]]
+if {[get_collection_size $mode_1080p_src] != 0 || [get_collection_size $mode_1080p_pix_src] != 0} {
+    foreach {label src_pats dst_pins_pats dst_next_pats} {
+        mode_1080p_req {g_mode_1080p.mode_1080p_sys g_mode_1080p|mode_1080p_sys}
+            {g_mode_1080p.mode_1080p_sync[0]|d g_mode_1080p|mode_1080p_sync[0]|d}
+            {g_mode_1080p.mode_1080p_sync[1] g_mode_1080p|mode_1080p_sync[1]}
+        mode_1080p_act {g_mode_1080p.mode_1080p_pix g_mode_1080p|mode_1080p_pix}
+            {g_mode_1080p.mode_1080p_active_sync[0]|d g_mode_1080p|mode_1080p_active_sync[0]|d}
+            {g_mode_1080p.mode_1080p_active_sync[1] g_mode_1080p|mode_1080p_active_sync[1]}
+    } {
+        set sreg [_min_scanout_logical_regs $min_base $src_pats 1 "DE25 minimal scanout single-bit CDC launch changed: $label"]
+        set dpin_list {}
+        set dnext_list {}
+        foreach p $dst_pins_pats { lappend dpin_list "${min_base}|${p}" }
+        foreach p $dst_next_pats { lappend dnext_list "${min_base}|${p}" }
+        set dpin [get_pins -compatibility_mode -nocase -nowarn $dpin_list]
+        set dnext [get_registers -nowarn $dnext_list]
+        if {[get_collection_size $dpin] != 1 || [get_collection_size $dnext] != 1} {
+            error "DE25 minimal scanout single-bit CDC sync changed: $label"
+        }
+        set_false_path -from $sreg -to $dpin
+    }
 }
 
 # Held multi-cycle CDC payloads sampled >= 2 destination clocks after toggle edge
@@ -152,10 +188,16 @@ if {[get_collection_size $complete_ack_src] != 0 || [get_collection_size $comple
 }
 
 # Analog Devices ADV7513 output timing
-set hdmi_pixel_clock_source [get_pins {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[0]}]
-if {[get_collection_size $hdmi_pixel_clock_source] != 1} {error "DE25 HDMI pixel clock source changed"}
-create_generated_clock -name HDMI_TX_CLK -source $hdmi_pixel_clock_source \
-    -master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
+set hdmi_clk_ddio_pin [get_pins -compatibility_mode -nowarn {fes_video_inst|hdmi_clk_ddio|clk}]
+if {[get_collection_size $hdmi_clk_ddio_pin] == 1} {
+    create_generated_clock -name HDMI_TX_CLK -source $hdmi_clk_ddio_pin \
+        -master_clock {fes_video_inst|video_clock|iopll_0_outclk1} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
+} else {
+    set hdmi_pixel_clock_source [get_pins {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[0]}]
+    if {[get_collection_size $hdmi_pixel_clock_source] != 1} {error "DE25 HDMI pixel clock source changed"}
+    create_generated_clock -name HDMI_TX_CLK -source $hdmi_pixel_clock_source \
+        -master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
+}
 set hdmi_video_ports [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 set_output_delay -clock HDMI_TX_CLK -max 1.800 $hdmi_video_ports
 set_output_delay -clock HDMI_TX_CLK -min -1.300 $hdmi_video_ports

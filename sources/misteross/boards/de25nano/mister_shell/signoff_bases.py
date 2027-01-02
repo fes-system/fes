@@ -25,9 +25,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
+        '85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
+        'c2f96fb2cb2de6bf6bbbef9a65cc94fd5b184720fdc2212ebf875b6830ff0c93',
 }
 TOGGLE_ASSIGNMENT = ()
 

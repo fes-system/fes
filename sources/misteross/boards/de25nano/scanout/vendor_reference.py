@@ -65,7 +65,7 @@ def lut(text):
     return [value for _, value in rows]
 
 
-def profile(members, *, stereo=None):
+def profile(members, *, stereo=None, mode_1080p=False):
     require(set(members) == set(MEMBERS) and
             all(sha(members[n]) == digest for n, digest in MEMBERS.items()),
             'selected vendor files differ from the locked resource package')
@@ -82,7 +82,9 @@ def profile(members, *, stereo=None):
             'policy': stereo.POLICY, 'original_config_sha256': original,
             'stereo_config_sha256': sha(config)}
         order = 'interrupt flags cleared first; only Dreamcast stereo rows 6, 16, 17 derived'
-    return {'pins': expected, 'pll_parameters': display.expected_pll(members[PREFIX + 'sys_pll.ip']),
+    pll = (display.expected_pll_1080p(members[PREFIX + 'sys_pll.ip'])
+           if mode_1080p else display.expected_pll(members[PREFIX + 'sys_pll.ip']))
+    return {'pins': expected, 'pll_parameters': pll,
             'transmitter_lut': lut(config.decode()),
             'transmitter_order': order,
             'hdmi_config_sha256': sha(config),
@@ -100,7 +102,7 @@ def native_family_computer(core_id):
     return family is not None and family['input_profile'] == 'computer'
 
 
-def validate_project(project, expected, core_id, *, standard_core=False):
+def validate_project(project, expected, core_id, *, standard_core=False, mode_1080p=False):
     project = Path(project)
     require(pins((project / 'golden_top.qsf').read_text()) == expected['pins'],
             'fitted project changed a vendor pin or I/O standard')
@@ -145,11 +147,23 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'pixel PLL parameters differ from the vendor profile')
     board = project / 'fes_mailbox' / board_name
     text = board.read_text()
-    clock_expr = (r'~\s*' + pixel) if board_name == 'fes_de25_scanout_board.v' else pixel
-    require(len(re.findall(r'assign\s+HDMI_TX_CLK\s*=\s*' + clock_expr + r'\s*;', text)) == 1 and
-            len(re.findall(r'\.refclk\s*\(CLOCK0_50\)', text)) == 1 and
-            len(re.findall(r'\.outclk_0\s*\(' + pixel + r'\)', text)) == 1,
-            'forwarded clock/source differs from the selected vendor profile')
+    qsf_text = (project / 'golden_top.qsf').read_text()
+    has_1080p_macro = bool(re.search(r'^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"FES_DE25_MODE_1080P=1"\s*$',
+                                     qsf_text, re.M))
+    require(has_1080p_macro == bool(mode_1080p), 'project FES_DE25_MODE_1080P macro differs from selected mode_1080p')
+    if mode_1080p:
+        require(board_name == 'fes_de25_scanout_board.v' and
+                len(re.findall(r'tennm_ph2_ddio_out\b[\s\S]*?hdmi_clk_ddio\b[\s\S]*?\.dataout\s*\(HDMI_TX_CLK\)', text)) == 1 and
+                len(re.findall(r'\.refclk\s*\(CLOCK0_50\)', text)) == 1 and
+                len(re.findall(r'\.outclk_0\s*\(' + pixel + r'\)', text)) == 1 and
+                len(re.findall(r'\.outclk_1\s*\(pixel_clk_out\)', text)) == 1,
+                'forwarded 1080p/720p DDR clock/source differs from the selected profile')
+    else:
+        clock_expr = (r'~\s*' + pixel) if board_name == 'fes_de25_scanout_board.v' else pixel
+        require(len(re.findall(r'assign\s+HDMI_TX_CLK\s*=\s*' + clock_expr + r'\s*;', text)) == 1 and
+                len(re.findall(r'\.refclk\s*\(CLOCK0_50\)', text)) == 1 and
+                len(re.findall(r'\.outclk_0\s*\(' + pixel + r'\)', text)) == 1,
+                'forwarded clock/source differs from the selected vendor profile')
     config = project / 'fes_mailbox' / HDMI_CONFIG.name
     require(lut(config.read_text()) == expected['transmitter_lut'],
             'transmitter values or their order differ')
@@ -255,6 +269,13 @@ def project_reference(directory, members):
         require(record.get('source_inputs', {}).get(derivation) == sha(Path(audio.__file__).read_bytes()),
                 'Dreamcast stereo derivation differs from captured source')
         stereo = audio
+    mode_1080p = parameters.get('mode_1080p', False)
+    require(type(mode_1080p) is bool and (not mode_1080p or (parameters['core_id'] == 'fes.menu' and stereo is None)),
+            'unsupported 1080p vendor reference selection')
+    if mode_1080p:
+        return validate_project(directory / 'combined/hps/project', profile(members, stereo=stereo, mode_1080p=True),
+                                parameters['core_id'], standard_core=parameters.get('standard_core', False),
+                                mode_1080p=True)
     return validate_project(directory / 'combined/hps/project', profile(members, stereo=stereo),
                             parameters['core_id'], standard_core=parameters.get('standard_core', False))
 

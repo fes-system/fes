@@ -67,9 +67,9 @@ PINNED = {
     'fes_fpga_ddr/nds_emif_board.v': 'ebf0ca5bc32cb840bb73947a5f266f65fde201eea56f5a593d9d3d24a1da9308',
     'fes_fpga_ddr/fes_mister_lpddr_calibration.v': 'f9cd325706d911a88dab832a6fafd03b4f070a283452a84e8357a60ec0531800',
     'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
-    'fes_mailbox/fes_de25_scanout_board.v': '2e14ffb7a5dc7e38b70a4f1cd3a28c2451b8420eb8c0fec2d174125740d8e74e',
+    'fes_mailbox/fes_de25_scanout_board.v': 'b5d6648b5c80f7cdf8a65d0fde63865d1fd445e93dadd68cc08889084569c935',
     'fes_mailbox/nds-clocks.sdc': '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef',
-    'fes_mailbox/clocks.sdc': '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
+    'fes_mailbox/clocks.sdc': 'c2f96fb2cb2de6bf6bbbef9a65cc94fd5b184720fdc2212ebf875b6830ff0c93',
     IP_PATH: 'd77974aa3f7146c7e07d8d54742ab53aaa447c733792448612d4c3bd0cb0931b',
 }
 

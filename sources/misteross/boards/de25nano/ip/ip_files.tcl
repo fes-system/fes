@@ -6,6 +6,7 @@
 #
 # `folder` is a full path. `files` names what to make, each as folder/NAME.ip:
 #   sys_pll               50 MHz in, 74.25 MHz out: the pixel clock of 720p60
+#   sys_pll_1080p         50 MHz in, 148.5 MHz out (0 ps fabric + 3114 ps DDR pad clock)
 #   av_pll                50 MHz in, 12.288 MHz out: the audio clock
 #   agilex_reset_release  tells the design that configuration has finished
 #   reset_release         the same, from the older IP of the first DE25 builds
@@ -66,9 +67,23 @@ proc board_pll {name mhz} {
         gui_output_clock_frequency_ps0   [format %.3f [expr {1000000.0 / $mhz}]]] {gui_number_of_clocks 1 gui_use_locked true}
 }
 
+proc board_pll_1080p {name phase_ps} {
+    set ps [format %.3f [expr {1000000.0 / 148.5}]]
+    ip_file $name altera_iopll 21.1.0 iopll_0 [list \
+        gui_reference_clock_frequency    50.0 \
+        gui_reference_clock_frequency_ps 20000.0 \
+        gui_number_of_clocks             2 \
+        gui_output_clock_frequency0      148.5 \
+        gui_output_clock_frequency_ps0   $ps \
+        gui_output_clock_frequency1      148.5 \
+        gui_output_clock_frequency_ps1   $ps \
+        gui_phase_shift1                 [format %.1f $phase_ps]] {gui_use_locked true}
+}
+
 foreach name $files {
     switch -exact -- $name {
         sys_pll              { board_pll sys_pll 74.25 }
+        sys_pll_1080p        { board_pll_1080p sys_pll_1080p 3114.0 }
         av_pll               { board_pll av_pll 12.288 }
         agilex_reset_release { ip_file $name intel_user_rst_clkgate 1.0.1 intel_user_rst_clkgate_0 }
         reset_release        { ip_file $name altera_s10_user_rst_clkgate 19.4.9 s10_user_rst_clkgate_0 }

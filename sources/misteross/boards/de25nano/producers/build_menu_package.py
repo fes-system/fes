@@ -298,7 +298,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 MENU requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        captured = scanout(root).capture(revision, minimal_scanout=True, edid=True)
+        captured = scanout(root).capture(revision, minimal_scanout=True, edid=True, mode_1080p=True)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
     roots, closure = captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -315,10 +315,10 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
             'reset_release_timing': TIMED_RESET_RELEASE,
             'fabric_initiator_policy': MANAGED_FABRIC,
-            'minimal_scanout': True, 'edid': True,
+            'minimal_scanout': True, 'edid': True, 'mode_1080p': True,
             'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
             'menu_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
-            'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
+            'pixel_clock_hz': 148500000, 'system_clock_hz': 100000000,
             'execution_sha256': execution_digest(execution)}}
     if execution.get("selection_only"):
         fields["parameters"]["selection_only"] = True
@@ -424,6 +424,10 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
     for clock in ('pll_inst|iopll_0_outclk0', 'fes_video_inst|video_clock|iopll_0_outclk0'):
         if not all(any(row[:2] == (kind, clock) for row in checks) for kind in ('Setup', 'Hold', 'Recovery', 'Removal')):
             raise BuildError('missing required DE25 clock timing: ' + clock)
+    if parameters.get('mode_1080p') is True:
+        outclk1 = 'fes_video_inst|video_clock|iopll_0_outclk1'
+        if not all(any(row[:2] == (kind, outclk1) for row in checks) for kind in ('Setup', 'Hold')):
+            raise BuildError('missing required DE25 1080p DDR pixel clock timing: ' + outclk1)
     try:
         passing = all(Decimal(v).is_finite() and Decimal(v) >= 0 for r in checks for v in r[2:4])
     except InvalidOperation as error:
@@ -585,7 +589,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('package build output must remain inside its declared source module')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     builder = scanout(root)
-    captured = builder.capture(revision, minimal_scanout=True, edid=True)
+    captured = builder.capture(revision, minimal_scanout=True, edid=True, mode_1080p=True)
     paths, identities = authenticate_tools(builder, quartus_root)
     with tempfile.TemporaryDirectory(prefix='fes-de25-menu-home-') as home:
         env = execution_environment(Path(home), paths, license_file=license_file)
@@ -604,7 +608,8 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         print('DE25 MENU build: ' + str(output), flush=True)
         with controlled_environment(env):
             selected, combined, hps, display = builder.prepare(vendor_archive, output / 'signoff', revision,
-                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True, edid=True)
+                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True, edid=True,
+                mode_1080p=True)
             board = selected / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
             board.write_text(async_inputs.output_reset.separate_scanout_reset(board.read_text()))
             receipt_path = selected / 'combined/hps/inputs.json'
@@ -626,7 +631,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                 authenticate_tools(builder, quartus_root) != (paths, identities) or
                 execution_inputs(paths, env) != execution or
                 create_build_record(root, repository, revision, identities, execution,
-                                    builder.capture(revision, minimal_scanout=True, edid=True)) != record):
+                                    builder.capture(revision, minimal_scanout=True, edid=True, mode_1080p=True)) != record):
             raise BuildError('DE25 MENU source/tool/execution inputs changed during build')
         # The generic exporter requires the payload under its declared module.
         payload = output / 'core.rbf'

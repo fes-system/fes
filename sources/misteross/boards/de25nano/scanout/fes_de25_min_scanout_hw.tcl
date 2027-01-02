@@ -24,6 +24,10 @@ add_parameter CROP_RESET_SYNC BOOLEAN true
 set_parameter_property CROP_RESET_SYNC HDL_PARAMETER true
 set_parameter_property CROP_RESET_SYNC VISIBLE false
 
+add_parameter ENABLE_1080P BOOLEAN false
+set_parameter_property ENABLE_1080P HDL_PARAMETER true
+set_parameter_property ENABLE_1080P VISIBLE false
+
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_min_scanout
 add_fileset_file fes_de25_min_scanout.v VERILOG PATH fes_de25_min_scanout.v TOP_LEVEL_FILE
@@ -104,6 +108,10 @@ add_interface_port clock_fault clock_fault export Input 1
 add_interface ready conduit end
 add_interface_port ready display_ready export Input 1
 add_interface_port ready stream_ready stream_ready Input 1
+
+add_interface video_mode conduit end
+add_interface_port video_mode video_mode mode Output 2
+set_port_property video_mode TERMINATION true
 
 add_interface session conduit end
 foreach {port direction width} {

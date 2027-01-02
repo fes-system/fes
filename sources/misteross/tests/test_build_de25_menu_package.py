@@ -177,6 +177,8 @@ class DE25MenuPackageTests(unittest.TestCase):
         # Keep that historical fixture explicit; production records select it.
         fields = json.loads(record)
         fields['parameters'].pop('edid')
+        fields['parameters'].pop('mode_1080p', None)
+        fields['parameters']['pixel_clock_hz'] = 74250000
         fields['parameters'].pop('hdmi_video_timing_policy')
         fields['parameters'].pop('hdmi_output_reset_review_policy')
         fields['parameters'].pop('minimal_scanout_cdc_review_policy')
@@ -578,6 +580,8 @@ class DE25MenuPackageTests(unittest.TestCase):
         params = json.loads(original)['parameters']
         self.assertNotIn('fifo_reset_sharing', params)
         self.assertTrue(params['minimal_scanout'])
+        self.assertTrue(params['mode_1080p'])
+        self.assertEqual(params['pixel_clock_hz'], 148500000)
         self.assertEqual(params['minimal_scanout_cdc_review_policy'],
                          producer.min_scanout_findings.POLICY)
         self.assertEqual(params['menu_scanout_reset'],
@@ -598,8 +602,8 @@ class DE25MenuPackageTests(unittest.TestCase):
             revision, identities, execution, captured)
         capture_calls = []
 
-        def fake_capture(selected, *, minimal_scanout=True, edid=False):
-            capture_calls.append((minimal_scanout, edid))
+        def fake_capture(selected, *, minimal_scanout=True, edid=False, mode_1080p=False):
+            capture_calls.append((minimal_scanout, edid, mode_1080p))
             return captured if selected == revision else None
 
         builder = SimpleNamespace(capture=fake_capture)
@@ -610,7 +614,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             actual = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                 identities, execution=execution, identity_version=2)
             self.assertEqual(actual, expected)
-            self.assertEqual(capture_calls, [(True, True)])
+            self.assertEqual(capture_calls, [(True, True, True)])
             tools = producer._authenticate_tools(self.root, cache_root=self.root / 'unrelated-oss-cache')
             authenticate.assert_called_once_with(builder, '/explicit-pro')
             self.assertEqual({name: tool.path for name, tool in tools.items()}, paths)
@@ -667,6 +671,23 @@ class DE25MenuPackageTests(unittest.TestCase):
             changed.update(format=version, **extra)
             with self.subTest(format=version, rom=extra.get('rom')), self.assertRaisesRegex(PackageError, message):
                 encode_manifest(changed)
+
+    def test_mode_1080p_requires_numerical_ddr_pixel_clock_timing(self):
+        (self.root.parent / 'build-inputs.json').write_text(json.dumps({
+            'recipe': producer.RECIPE,
+            'parameters': {'core_id': 'fes.menu', 'mode_1080p': True},
+        }))
+        self.write_reports(signoff=self.passing_signoff())
+        with self.assertRaisesRegex(producer.BuildError, '1080p DDR pixel clock timing'):
+            producer.timing_evidence(self.root)
+        outclk1 = 'fes_video_inst|video_clock|iopll_0_outclk1'
+        extra = ''.join(
+            f"\nType  : {kind} '{outclk1}'\nSlack : 1.250\nTNS   : 0.000\nCorner: Slow fix4 0C Model\n"
+            for kind in ('Setup', 'Hold')
+        )
+        self.write_reports(signoff=self.passing_signoff(),
+                           summary=self.fixture['golden_top.sta.summary'] + extra)
+        self.assertTrue(producer.timing_evidence(self.root)['package_timing_admission'])
 
     def test_controlled_environment_excludes_ambient_values_and_restores_on_failure(self):
         before = copy.copy(os.environ)

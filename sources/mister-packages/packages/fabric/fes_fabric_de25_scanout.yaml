@@ -57,6 +57,12 @@ constants:
   - {name: FesDe25ScanoutSlotBytes, value: 4194304}
   - {name: FesDe25ScanoutSlotCount, value: 2}
   - {name: FesDe25ScanoutAllocationBytes, value: 8388608}
+  - {name: FesDe25ScanoutFrameWidth1080p, value: 1920}
+  - {name: FesDe25ScanoutFrameHeight1080p, value: 1080}
+  - {name: FesDe25ScanoutFrameStride1080p, value: 7680}
+  - {name: FesDe25ScanoutFrameBytes1080p, value: 8294400}
+  - {name: FesDe25ScanoutSlotBytes1080p, value: 8388608}
+  - {name: FesDe25ScanoutAllocationBytes1080p, value: 16777216}
   - {name: FesDe25ScanoutIdOffset, value: 0x00}
   - {name: FesDe25ScanoutVersionOffset, value: 0x04}
   - {name: FesDe25ScanoutStatusOffset, value: 0x08}
@@ -130,10 +136,16 @@ constants:
   - {name: FesDe25ScanoutCommandSnapshot, value: 8}
   - {name: FesDe25ScanoutCommandMode720p60, value: 16}
   - {name: FesDe25ScanoutCommandMode720p50, value: 32}
+  - {name: FesDe25ScanoutCommandMode1080p60, value: 64}
+  - {name: FesDe25ScanoutCommandMode1080p50, value: 128}
   - {name: FesDe25ScanoutModeSupported, value: 0x80000000}
   - {name: FesDe25ScanoutModeRequested720p50, value: 1}
   - {name: FesDe25ScanoutModeActive720p50, value: 2}
   - {name: FesDe25ScanoutModeMask, value: 0x80000003}
+  - {name: FesDe25ScanoutMode1080pSupported, value: 0x20000000}
+  - {name: FesDe25ScanoutModeRequested1080p, value: 4}
+  - {name: FesDe25ScanoutModeActive1080p, value: 8}
+  - {name: FesDe25ScanoutMode1080pMask, value: 0xa000000f}
   - {name: FesDe25ScanoutEdidSupported, value: 0x40000000}
   - {name: FesDe25ScanoutEdidBytes, value: 256}
   - {name: FesDe25ScanoutEdidValid, value: 0x80000000}

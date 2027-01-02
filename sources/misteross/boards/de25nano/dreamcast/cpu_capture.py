@@ -127,7 +127,7 @@ def _port_tcl(interface, prefix, ports):
                    for name, (direction, width) in ports.items())
 
 
-PLAYABLE_SCANOUT_SHA256 = "536041d53d90eb2a7eae097faac69a9989410afb088c2728c8a7b772fd8c15ae"
+PLAYABLE_SCANOUT_SHA256 = "df81ac9138b074457ba6a80578b749d7001bad374c59ff3bc0b542bae70bc785"
 
 
 def verify_playable_scanout(project):
@@ -138,7 +138,7 @@ def verify_playable_scanout(project):
 
 def compact_scanout(scanout, text):
     """Share submit writes, validate the fixed grant and qualify the snapshot payload."""
-    if hashlib.sha256(text.encode()).hexdigest() != "fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222":
+    if hashlib.sha256(text.encode()).hexdigest() != "85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c":
         raise ValueError("Unexpected shared Dreamcast scanout template")
     text = scanout.replace_once(text,
         """
@@ -153,13 +153,19 @@ def compact_scanout(scanout, text):
     text = scanout.replace_once(text,
         """
     wire [32:0] staged_end = {1'b0, staged[0]} + {1'b0, staged[2]};
+    wire staged_span_8m  = (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES);
+    wire staged_span_16m = ENABLE_1080P && (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES1080P);
+    wire staged_slot1_overflows_8m = ENABLE_1080P && (mode_1080p_req_val || mode_1080p_act_val) &&
+        !(configured ? grant_is_16m : staged_span_16m) && staged[6][0];
 """,
         """
     localparam [32:0] GRANT_END_LIMIT = 33'h100000000 - {1'b0, `FES_DE25_SCANOUT_ALLOCATION_BYTES};
+    wire staged_span_16m = 1'b0;
 """)
     text = scanout.replace_once(text,
         """
-        (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && (staged_end <= 33'h100000000) &&
+        (staged_span_8m || staged_span_16m) && !staged_slot1_overflows_8m &&
+        (staged_end <= 33'h100000000) &&
 """,
         """
         (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && ({1'b0, staged[0]} <= GRANT_END_LIMIT) &&

@@ -116,6 +116,7 @@ module fes_de25_min_session_display #(
         .video_rgb(video_rgb), .video_de(video_de), .video_hs(video_hs), .video_vs(video_vs),
         .hdmi_vsync_toggle(hdmi_vsync_toggle), .hdmi_line16_toggle(hdmi_line16_toggle),
         .scanout_running(running), .scanout_drained(drained), .scanout_pending(pending),
-        .scanout_sequence(frame_sequence), .scanout_underflows(underflows), .scanout_errors(errors)
+        .scanout_sequence(frame_sequence), .scanout_underflows(underflows), .scanout_errors(errors),
+        .video_mode()
     );
 endmodule

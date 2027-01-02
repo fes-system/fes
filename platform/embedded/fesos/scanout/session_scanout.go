@@ -95,7 +95,8 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 	if cfg.IO == nil || cfg.Now == nil || cfg.Yield == nil {
 		return nil, ErrReaderArgument
 	}
-	if cfg.Generation == 0 || cfg.GrantSpan != cg.FesDe25ScanoutAllocationBytes ||
+	if cfg.Generation == 0 ||
+		(cfg.GrantSpan != cg.FesDe25ScanoutAllocationBytes && cfg.GrantSpan != cg.FesDe25ScanoutAllocationBytes1080p) ||
 		cfg.GrantBase == 0 || cfg.GrantBase%uint64(cg.FesDe25ScanoutGrantAlignment) != 0 {
 		return nil, ErrReaderArgument
 	}
@@ -155,6 +156,15 @@ func (s *SessionScanout) BackSlot() uint8 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.displayedSlot ^ 1
+}
+
+// GrantSpan returns the bound scanout DMA grant size in bytes (8 MiB for 720p,
+// 16 MiB for dual-slot 1080p/720p).
+func (s *SessionScanout) GrantSpan() uint32 {
+	if s == nil {
+		return 0
+	}
+	return s.cfg.GrantSpan
 }
 
 // Publish submits slot to fes_de25_scanout and waits until the frame becomes

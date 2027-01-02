@@ -15,9 +15,9 @@ from boards.de25nano.scanout.machine_findings import E, PIXEL, nodes
 TABLE = 'boards/de25nano/ramtest_managed/signoff_bases.py'
 SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
+        '85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
+        'c2f96fb2cb2de6bf6bbbef9a65cc94fd5b184720fdc2212ebf875b6830ff0c93',
     'boards/de25nano/ramtest_managed/build.py': 'cb114fdd553a5fb617b24ca8517d0def02b5f2029fec6fadb2c3a181f1f9b069',
 }
 TOGGLE_ASSIGNMENT = ()

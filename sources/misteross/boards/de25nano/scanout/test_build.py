@@ -72,6 +72,26 @@ class ScanoutBuildTests(unittest.TestCase):
                     self.assertEqual("clocks_edid.sdc" in inputs["scanout"]["source_sha256"], edid)
                     B.verify_hdmi_inputs(project, inputs, hps)
 
+    def test_mode_1080p_is_built_only_where_selected(self):
+        with mock.patch.object(B, "capture", return_value={**B.capture(edid=True, mode_1080p=True), **self.fixture.sources}):
+            for mode_1080p in (False, True):
+                with self.subTest(mode_1080p=mode_1080p):
+                    output, _, hps, _ = B.prepare(self.fixture.archive, self.root / f"m1080-{mode_1080p}",
+                                                  edid=True, mode_1080p=mode_1080p)
+                    project = output / "combined/hps/project"
+                    inputs = json.loads((project.parent / "inputs.json").read_text())
+                    top = (project / "golden_top.v").read_text()
+                    qsf = (project / "golden_top.qsf").read_text()
+                    tcl = (project / "integrate-mailbox.tcl").read_text()
+                    self.assertEqual(inputs["scanout"].get("mode_1080p", False), mode_1080p)
+                    self.assertEqual(inputs["combined_display"]["pixel_clock_hz"],
+                                     148500000 if mode_1080p else 74250000)
+                    self.assertEqual(".MODE_1080P(1'b1)" in top, mode_1080p)
+                    self.assertEqual('VERILOG_MACRO "FES_DE25_MODE_1080P=1"' in qsf, mode_1080p)
+                    self.assertEqual("set_instance_parameter_value fes_scanout ENABLE_1080P true" in tcl, mode_1080p)
+                    self.assertEqual("set_instance_parameter_value fes_scanout FIFO_ADDR_BITS 13" in tcl, mode_1080p)
+                    B.verify_hdmi_inputs(project, inputs, hps)
+
     def test_registered_hdmi_outputs_keep_the_adv7513_contract(self):
         sources = B.capture()
         prefix = "sources/misteross/boards/de25nano/scanout/"
