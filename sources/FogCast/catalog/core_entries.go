@@ -586,7 +586,21 @@ func (s *Store) RemoveCoreEntry(ctx context.Context, gameID string) error {
 		return fmt.Errorf("find core entry removal: %w", err)
 	}
 	if generated != 0 {
-		return ErrCoreEntryNotFound
+		// A generated entry is made again at the next start, under the same ID
+		// when nothing holds its title. Only saved cassettes need its parent.
+		var saves bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM zx81_saves WHERE game_id = ?)`, gameID).Scan(&saves); err != nil {
+			return fmt.Errorf("find generated entry saves: %w", err)
+		}
+		if !saves {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM games WHERE game_id = ?`, gameID); err != nil {
+				return fmt.Errorf("remove generated core entry: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit generated core entry removal: %w", err)
+			}
+			return nil
+		}
 	}
 	if !coreID.Valid {
 		if !strings.HasPrefix(reason, retainedCoreReason) {

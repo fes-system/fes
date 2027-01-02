@@ -307,10 +307,25 @@ func TestRemoveCoreEntryPreservesUserIdentityFromGeneratedHelpers(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemoveCoreEntry(ctx, helper.GameID); !errors.Is(err, ErrCoreEntryNotFound) {
-		t.Fatalf("removed generated helper: %v", err)
+	// The helper can be removed, and the next start makes it again with its ID.
+	if err := s.RemoveCoreEntry(ctx, helper.GameID); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.CoreEntry(ctx, helper.GameID); err != nil {
-		t.Fatalf("generated helper changed: %v", err)
+	if _, ok, err := s.KitHostEntry(ctx, kit.Identity); ok || err != nil {
+		t.Fatalf("helper kept after removal: %v %v", ok, err)
+	}
+	again, err := s.CreateKitHostEntry(ctx, "Generated ZX81", "fes.zx81", pkg, nil, kit)
+	if err != nil || again.GameID != helper.GameID {
+		t.Fatalf("again %+v err=%v", again, err)
+	}
+	// Cassettes saved from it stay.
+	if err := s.InsertZX81Save(ctx, again.GameID, media.MediaID, "Helper save"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveCoreEntry(ctx, again.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := s.ListZX81Saves(ctx, again.GameID); err != nil || len(saved) != 1 {
+		t.Fatalf("helper saves: %+v %v", saved, err)
 	}
 }

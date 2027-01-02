@@ -553,3 +553,28 @@ func TestRemoveCoreEntryTargetStatusIsBounded(t *testing.T) {
 		t.Fatalf("entry changed: %v", err)
 	}
 }
+
+// A title that Turn on made can be deleted by its ID, and frees its files.
+func TestRemoveCoreEntryRemovesAGeneratedTitle(t *testing.T) {
+	ctx := context.Background()
+	s, store, _, _ := removeEntryFixture(t)
+	media, _, err := store.ImportCoreMedia(ctx, []byte{1, 2, 3, 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := store.CreateKitHostEntry(ctx, "Generated ST", "fes.atari-st", strings.Repeat("a", 64), []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}},
+		catalog.KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CoreEntry(ctx, entry.GameID); !errors.Is(err, catalog.ErrCoreEntryNotFound) {
+		t.Fatalf("entry after removal: %v", err)
+	}
+	var api *protocol.APIError
+	if err := s.RemoveCoreEntry(ctx, entry.GameID); !errors.As(err, &api) || api.Code != protocol.CodeROMNotFound {
+		t.Fatalf("removing an unknown title: %v", err)
+	}
+}
