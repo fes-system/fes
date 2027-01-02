@@ -571,6 +571,21 @@ static void early_lookup() {
     test({0xbe,0,0,8,0, 0xbf,4,0,8,0, 0xc7,0x06,7,0,0,0,
           0xa5,0xa5,0xf3,0xa5,0xa5, 0xa1,12,0,8,0,
           0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}});
+    // A repeated copy must read its own preceding write, even
+    // with an overlapping source and destination on the same line.
+    test({0xbe,0,0,8,0, 0xbf,4,0,8,0, 0xc7,0x06,9,0,0,0,
+          0xb9,3,0,0,0, 0xf3,0xa5, 0xa1,12,0,8,0,
+          0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,9}});
+    // Use DL immediately as a word index. Alternate the table
+    // address while leaving the upper 24 bits of EDX clear.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,2,0,0xaa,0x55,
+          0x89,0x03, 0x8a,0x13, 0x0f,0xb7,0x34,0x55,2,0,8,0,
+          0x83,0xf0,2, 0x49,0x75,0xee, 0x89,0x35,4,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,0x55aa}}, 0x202, false, 0, 0, 5);
+    // A low-byte load preserves the upper bytes. The table address
+    // suggested by DL alone is warm but the full index faults.
+    test({0xbb,0,0,8,0, 0xba,0,0,0,1, 0x8a,0x13,
+          0x8b,0x04,0x55,0,0,8,0}, 3, {}, 0x202, false, 0, 0, 0, false, 0, 12);
     // Toggle EBX after storing each Fibonacci number. The preview
     // sees the old base. ADD must use the other lane on the checked
     // read, costing one lookup cycle and no extra execute cycle.

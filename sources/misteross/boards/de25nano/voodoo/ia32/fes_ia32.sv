@@ -298,16 +298,30 @@ module fes_ia32 (
                         (pointer_move || stack_base);
     wire [31:0] guess = stack_base ? predicted_sp :
                         u.src_mem ? hit_value : gpr[u.rs];
+    wire [7:0] hit_byte = line[8*lane_offset +: 8];
+    // A byte load often indexes a table. Predict zero upper bits and
+    // share the pointer displacement adder for index-only addresses.
+    wire table_read = preview.use_index && !preview.use_base &&
+                      u.op == MOV && u.src_mem && u.width == BYTE &&
+                      !u.rd[2] && preview.index == u.rd;
+    wire [31:0] term = table_read ? {24'd0,hit_byte} << preview.scale : guess;
+    logic forwarded_index;
+    logic [7:0] expected_byte;
     logic forwarded_base;
     logic [31:0] expected_base;
     // The string source advances by the preceding transfer width.
     // The preview never authorizes a transfer by itself, including
     // after a zero-count REP or a stack return with extra cleanup.
     wire [31:0] next_source = esi + string_step;
-    assign proposed = preview.op == MOVS ? (u.op == MOVS ? next_source : esi) :
+    // REP holds the decode slot while the current write completes.
+    // Preview the next source even though fetch has no new slot.
+    wire repeat_source = (state == WRITE || state == POST) && u.op == MOVS &&
+                         u.repeat_string && ecx != 1;
+    assign proposed = repeat_source ? next_source :
+                      preview.op == MOVS ? (u.op == MOVS ? next_source : esi) :
                       pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
                       preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
-                      forward_base ? guess + preview.disp : preview_address;
+                      (forward_base || table_read) ? term + preview.disp : preview_address;
     logic previewed;
     logic [31:0] probed;
     logic [7:0] changed;
@@ -318,7 +332,8 @@ module fes_ia32 (
                        forwarded_base ? expected_base == gpr[u.base] :
                        !u.use_base || !changed[u.base];
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
-    wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
+    wire stable_index = forwarded_index ? gpr[u.index] == {24'd0,expected_byte} :
+                        !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
     wire operand_hit = previewed && preview_hit && stable_index &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
     // Bypass the byte rotator for a naturally aligned dword. The
@@ -357,7 +372,6 @@ module fes_ia32 (
     );
     // A byte comparison needs only the selected byte and the flags.
     // Keep the dword carry chain independent of byte and high-register selection.
-    wire [7:0] hit_byte = line[8*lane_offset +: 8];
     wire [7:0] other_byte = u.src_mem ? left[7:0] : right[7:0];
     wire [5:0] byte_flags;
     /* verilator lint_off PINCONNECTEMPTY */
@@ -379,9 +393,11 @@ module fes_ia32 (
     always_ff @(posedge clk) begin
         probed <= proposed;
         expected_sp <= predicted_sp;
+        forwarded_index <= table_read;
+        expected_byte <= hit_byte;
         forwarded_base <= forward_base;
         expected_base <= guess;
-        previewed <= !reset && preview_valid;
+        previewed <= !reset && (preview_valid || repeat_source);
     end
     // Scoreboard every write, including implicit stack, string and
     // partial-register updates. A later write to the same GPR wins.

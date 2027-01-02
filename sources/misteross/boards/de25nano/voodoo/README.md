@@ -677,9 +677,14 @@ dword MOV can supply the base directly from a register or the aligned
 cache lane. Explicit ESP-relative operands can use the predicted stack
 adjustment. Issue compares the proposed base with all 32 bits of the
 committed register before accepting the hit. A mismatch uses the
-checked path. Other explicit addresses still require unchanged source
-registers. Consecutive MOVS instructions preview the next source using
-the previous transfer width and check the address against ESI. Aligned
+checked path.
+
+A low-byte load can preview a scaled table index without a base using
+the same adder. Issue checks the full register against the zero-extended
+byte, so nonzero upper bits force a checked lookup. Other explicit
+addresses still require unchanged source registers. Consecutive MOVS
+instructions and REP iterations preview the next source using the
+previous transfer width and check the address against ESI. Aligned
 byte, word and dword MOV stores, register or immediate pushes and CALL
 return addresses can update a hit at
 issue after checking that the destination is writable. The probe
