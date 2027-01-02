@@ -196,6 +196,13 @@ type Request struct {
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
 	Unit               uint8     `json:"unit,omitempty"`
 	Source             string    `json:"source,omitempty"`
+	RuntimeInstance    string    `json:"runtime_instance,omitempty"`
+	Matrix             *uint64   `json:"matrix,omitempty"`
+	DX                 *int64    `json:"dx,omitempty"`
+	DY                 *int64    `json:"dy,omitempty"`
+	X                  *int64    `json:"x,omitempty"`
+	Y                  *int64    `json:"y,omitempty"`
+	Down               *bool     `json:"down,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -241,6 +248,23 @@ type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
 }
 
+// ComputerInput abstracts FES computer keyboard-matrix and relative-mouse input.
+type ComputerInput interface {
+	SetKeyboardMatrix(ctx context.Context, matrix uint64) error
+	SendMouseRelative(ctx context.Context, dx, dy int16, buttons uint8) error
+}
+
+// NDSTouch abstracts DS stylus input delivery.
+type NDSTouch interface {
+	SetTouch(ctx context.Context, x, y uint16, down bool) error
+}
+
+// ZX81Tape abstracts ZX81 tape capture and acknowledgement.
+type ZX81Tape interface {
+	CaptureZX81Tape(ctx context.Context) ([]byte, error)
+	AcknowledgeZX81Tape(ctx context.Context) error
+}
+
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
 type ShellOpener func(ctx context.Context) (ShellSession, error)
 
@@ -274,6 +298,12 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// ComputerInput handles set_keyboard and send_mouse_relative when an FES computer core is active.
+	ComputerInput ComputerInput
+	// NDSTouch handles set_nds_touch when a DS core is active.
+	NDSTouch NDSTouch
+	// ZX81Tape handles capture_zx81_tape and acknowledge_zx81_tape when ZX81 tape save is active.
+	ZX81Tape ZX81Tape
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
