@@ -248,7 +248,17 @@ module fes_ia32_fetch (
                 (preview.use_index ? gpr[preview.index] << preview.scale : 0) + preview.disp);
     // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
-    wire [31:0] sequential = probing + {28'd0,selected.len};
+    // The decode window is at most 12 bytes. Compute the low
+    // nibble and carry for every way while comparing tags. The
+    // high part can only stay put or advance by one block.
+    wire [4:0] step_pc [4];
+    for (genvar n=0; n<4; n++) begin : g_step
+        assign step_pc[n] = {1'b0,probing[3:0]} + {1'b0,bank[n].len};
+    end
+    wire [4:0] step_selected = (step_pc[0] & {5{select[0]}}) | (step_pc[1] & {5{select[1]}}) |
+                               (step_pc[2] & {5{select[2]}}) | (step_pc[3] & {5{select[3]}});
+    wire [27:0] next_block = probing[31:4] + 1'b1;
+    wire [31:0] sequential = {step_selected[4] ? next_block : probing[31:4],step_selected[3:0]};
     // Decode control flow in parallel with the four tag checks.
     // Wide targets wait for execution. Keep the final way select
     // off the opcode comparison and the direction prediction.
@@ -397,6 +407,7 @@ module fes_ia32_fetch (
         assert ($onehot0(select));
         if (!$onehot0(same)) assert (paired && same == 4'b0011);
         if (hit) begin
+            assert (sequential == probing + {28'd0,selected.len});
             assert (returning == (selected.op == RET));
             assert (predict == (returning || (selected.format == 0 && selected.immediate &&
                 (selected.op == JMP || selected.op == CALL || (selected.op == JCC && taken)))));
