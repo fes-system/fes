@@ -77,7 +77,6 @@ var misterCartridgeCoreSystems = map[string][]string{
 	"mister.lynx":             {string(protocol.SystemAtariLynx)},
 	"mister.wonderswan":       {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
 	"mister.intv":             {string(protocol.SystemIntellivision)},
-	protocol.MisterNeoGeoCore: {string(protocol.NeoGeoPlatform)},
 }
 
 var sharedSystemTargets = map[string][]string{
