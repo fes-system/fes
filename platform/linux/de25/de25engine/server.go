@@ -111,11 +111,22 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
-	if req.Protocol == ProtocolVersion && req.Operation == "capture_audio" {
-		resp, payload := engine.CaptureAudio(ctx, req)
+	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame") {
+		var (
+			resp    Response
+			payload []byte
+			fdName  string
+		)
+		if req.Operation == "capture_audio" {
+			resp, payload = engine.CaptureAudio(ctx, req)
+			fdName = "fes-audio-capture"
+		} else {
+			resp, payload = engine.CaptureFrame(ctx, req)
+			fdName = "fes-frame-capture"
+		}
 		if resp.OK {
 			if uc, ok := conn.(*net.UnixConn); ok {
-				fd, fdErr := createSealedMemfd("fes-audio-capture", payload)
+				fd, fdErr := createSealedMemfd(fdName, payload)
 				if fdErr != nil {
 					writeResponse(conn, engine.errorResponse("io_failed", fmt.Sprintf("memfd: %v", fdErr), "capture"))
 					return
