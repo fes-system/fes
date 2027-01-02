@@ -840,6 +840,9 @@ static int hyb_media_sync(const fes_routine_ctx_t *ctx, uint32_t unit, uint64_t 
         return -19;
     }
     if (len > HYB_MEDIA_BOUNCE_SIZE) len = HYB_MEDIA_BOUNCE_SIZE;
+    /* Drain any stale completed responses left behind by earlier timeouts. */
+    fes_media_resp_t stale;
+    while (ctx->host->media_try_poll(&stale) == 0) { }
     uint64_t tag = next_tag++;
     fes_media_req_t req = {
         .unit = unit,
@@ -853,7 +856,11 @@ static int hyb_media_sync(const fes_routine_ctx_t *ctx, uint32_t unit, uint64_t 
         return -16;
     }
     fes_media_resp_t resp;
-    for (uint32_t i = 0u; i < 2000000u; ++i) {
+    for (uint32_t i = 0u; i < 40000000u; ++i) {
+        if (((i & 0xFFFFu) == 0u) && ctx->stop_req &&
+            __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+            return -4;
+        }
         if (ctx->host->media_try_poll(&resp) == 0 && resp.tag == tag) {
             if (out_bytes) *out_bytes = resp.bytes_transferred;
             return resp.status;
@@ -885,11 +892,18 @@ static uint32_t hyb_media_load_all(const fes_routine_ctx_t *ctx, uint32_t unit, 
     return off;
 }
 
-static uint32_t hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_sig) {
+static int hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_bytes, uint32_t *out_sig) {
     uint32_t sz = 0u;
+    if (out_bytes) *out_bytes = 0u;
     if (out_sig) *out_sig = 0u;
-    if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, 0u, 0u, &sz) != 0 || sz == 0u) {
-        return 0u;
+    int rc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, 0u, 0u, &sz);
+    if (rc == -19 || (rc == 0 && sz == 0u)) {
+        /* Authoritative empty / ejected unit 0 (-ENODEV or 0-byte). */
+        return 0;
+    }
+    if (rc != 0) {
+        /* Transient ring busy/timeout: caller preserves current state. */
+        return rc;
     }
     if (out_sig) {
         const uint8_t *bounce = (const uint8_t *)ctx->shared_mem + HYB_MEDIA_BOUNCE_OFF;
@@ -901,8 +915,9 @@ static uint32_t hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out
                 uint32_t chunk = sz - off;
                 if (chunk > HYB_MEDIA_BOUNCE_SIZE) chunk = HYB_MEDIA_BOUNCE_SIZE;
                 uint32_t got = 0u;
-                if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, off, chunk, &got) != 0 || got == 0u) {
-                    break;
+                int crc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, off, chunk, &got);
+                if (crc != 0 || got == 0u) {
+                    return (crc != 0) ? crc : -5;
                 }
                 for (uint32_t i = 0u; i < got; ++i) {
                     h = (h ^ bounce[i]) * 16777619u;
@@ -921,8 +936,9 @@ static uint32_t hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out
             offs[n++] = sz - HYB_MEDIA_BOUNCE_SIZE;
             for (uint32_t w = 0u; w < n; ++w) {
                 uint32_t got = 0u;
-                if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, offs[w], HYB_MEDIA_BOUNCE_SIZE, &got) != 0) {
-                    break;
+                int crc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, offs[w], HYB_MEDIA_BOUNCE_SIZE, &got);
+                if (crc != 0 || got == 0u) {
+                    return (crc != 0) ? crc : -5;
                 }
                 h = (h ^ offs[w]) * 16777619u;
                 for (uint32_t i = 0u; i < got; ++i) {
@@ -932,7 +948,8 @@ static uint32_t hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out
         }
         *out_sig = h ? h : 1u;
     }
-    return sz;
+    if (out_bytes) *out_bytes = sz;
+    return 0;
 }
 
 static uint32_t hyb_load_live_elf_or_bin(const fes_routine_ctx_t *ctx) {
@@ -1512,8 +1529,8 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
     g_flash_bytes = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_FLASH, g_flash_ptr, HYB_FLASH_SIZE);
     {
         uint32_t init_sig = 0u;
-        uint32_t init_sz = hyb_probe_live_media(ctx, &init_sig);
-        if (init_sz > 0u) {
+        uint32_t init_sz = 0u;
+        if (hyb_probe_live_media(ctx, &init_sz, &init_sig) == 0 && init_sz > 0u) {
             hyb_start_live_media(ctx, st, init_sig);
         } else {
             g_live_bytes = 0u;
@@ -1540,20 +1557,22 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
         /* Periodically check MediaRing unit 0 for hot-loaded or ejected ELF32/.bin media. */
         if ((slice_cnt % 15u) == 0u) {
             uint32_t ps = 0u;
-            uint32_t pz = hyb_probe_live_media(ctx, &ps);
-            if (pz > 0u && (g_live_bytes == 0u || ps != g_live_sig)) {
-                hyb_start_live_media(ctx, st, ps);
-                live_frames = 0u;
-            } else if (pz == 0u && g_live_bytes > 0u) {
-                hyb_scif_flush();
-                g_live_bytes = 0u;
-                g_live_sig = 0u;
-                g_live_active = 0u;
-                live_frames = 0u;
-                sh4_jit_flush(&g_jit);
-                init_breakout_holly(ctx, st);
-                __atomic_store_n(&st->live_frames, 0u, __ATOMIC_RELEASE);
-                hyb_log(ctx, "DC_HYBRID_MEDIA_EJECT\n", 22u);
+            uint32_t pz = 0u;
+            if (hyb_probe_live_media(ctx, &pz, &ps) == 0) {
+                if (pz > 0u && (g_live_bytes == 0u || ps != g_live_sig)) {
+                    hyb_start_live_media(ctx, st, ps);
+                    live_frames = 0u;
+                } else if (pz == 0u && g_live_bytes > 0u) {
+                    hyb_scif_flush();
+                    g_live_bytes = 0u;
+                    g_live_sig = 0u;
+                    g_live_active = 0u;
+                    live_frames = 0u;
+                    sh4_jit_flush(&g_jit);
+                    init_breakout_holly(ctx, st);
+                    __atomic_store_n(&st->live_frames, 0u, __ATOMIC_RELEASE);
+                    hyb_log(ctx, "DC_HYBRID_MEDIA_EJECT\n", 22u);
+                }
             }
         }
         ++slice_cnt;
