@@ -404,7 +404,11 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True, coh
             raise ValueError('managed fabric retains a maintenance initiator/translator/memory: ' + name)
     routes = [c for c in tree.findall('connection') if c.get('kind') == 'avalon']
     masters = {c.get('start') for c in routes}
-    expected_masters = set(MANAGED_MASTERS_MINIMAL) | (set(WINDOW_MASTERS) if window else set())
+    window_on_appcore = bool(window and coherent_arena and 'subsys_periph_fes_appcore_mmio.win' in masters)
+    window_owner = 'subsys_periph_fes_appcore_mmio' if window_on_appcore else 'subsys_periph_fes_scanout'
+    expected_masters = set(MANAGED_MASTERS_MINIMAL)
+    if window:
+        expected_masters |= {f'{window_owner}.win', 'subsys_periph_fes_win_cdc.m0'}
     if coherent_arena:
         expected_masters.add('subsys_periph_fes_coherent_arena.m_ace5lite')
     if gdrom:
@@ -433,8 +437,8 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True, coh
         offsets = re.findall(r"^`define FES_DE25_HPS_WINDOW_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", window_definition, re.M)
         if len(offsets) != 1:
             raise ValueError('missing generated window constant: PERIPHERAL_OFFSET')
-        control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout.window', int(offsets[0], 16)),
-                    ('subsys_periph_fes_scanout.win', 'subsys_periph_fes_win_cdc.s0', 0))
+        control += (('subsys_periph_pb_cpu_0.m0', f'{window_owner}.window', int(offsets[0], 16)),
+                    (f'{window_owner}.win', 'subsys_periph_fes_win_cdc.s0', 0))
     if gdrom:
         control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_gdrom_cdc.s0', 0x10440 if window else 0x10400),
                     ('subsys_periph_fes_gdrom_cdc.m0', 'subsys_periph_fes_gdrom_port.avs', 0))
