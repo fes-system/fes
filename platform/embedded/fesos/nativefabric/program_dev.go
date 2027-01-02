@@ -930,6 +930,9 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
+	if binding.Stream && t.service.showLoadingPicture(ctx) {
+		defer t.service.hideLoadingPicture()
+	}
 
 	coreID := st.CorePackage.CoreID
 	if binding.Stream && coreID == protocol.MisterPsxCore {
