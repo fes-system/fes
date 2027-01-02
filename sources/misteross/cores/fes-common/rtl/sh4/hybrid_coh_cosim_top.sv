@@ -304,7 +304,7 @@ module hybrid_coh_cosim_top (
         .coh_buf_wdata    (coh_buf_wdata)
     );
 
-    wire unused_ok = &{1'b0, coh_aw_handshake_pulse, vram_drained};
+    wire unused_ok = &{1'b0, coh_aw_handshake_pulse, vram_drained, gpio_out[19:2], gpio_oe[19:2]};
 
     fes_holly_vram_window #(
         .VRAM_OFFSET(32'h0000_0000)

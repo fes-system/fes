@@ -354,7 +354,7 @@ module fes_de25_sh4_hybrid_mmio (
 
     wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse,
                        win_fault_clear, win_response,
-                       vram_wr_count};
+                       vram_wr_count, gpio_out[19:2], gpio_oe[19:2]};
 
     fes_sh4_sq_dma u_sq_dma (
         .clk              (clk),
