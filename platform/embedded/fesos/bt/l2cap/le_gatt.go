@@ -72,13 +72,12 @@ const (
 )
 
 type gattState struct {
-	stage      gattStage
-	svcStart   uint16
-	svcEnd     uint16
-	nextHandle uint16
-	cursor     uint8
-	reports    [maxGATTReports]gattReportEntry
-	numReports uint8
+	stage       gattStage
+	svcStart    uint16
+	svcEnd      uint16
+	cursor      uint8
+	reports     [maxGATTReports]gattReportEntry
+	numReports  uint8
 	protoHandle uint16
 }
 
