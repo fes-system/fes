@@ -18,6 +18,7 @@ SRCS = [
     SH4_APPCORE / "sh4_interp.c",
     SH4_APPCORE / "sh4_jit_arm64.c",
     SH4_APPCORE / "sh4_appcore.c",
+    SH4_APPCORE / "dc_bios_periph.c",
 ]
 
 if str(MISTEROSS) not in sys.path:
