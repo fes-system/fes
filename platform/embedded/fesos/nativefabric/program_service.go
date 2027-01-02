@@ -140,6 +140,9 @@ type programService struct {
 	workerPool         *smp.Pool
 	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
+	loadingMu                 sync.Mutex
+	loadingLastFrame          *stdimage.RGBA
+	loadingPicture            *stdimage.RGBA
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
@@ -1199,6 +1202,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.viewMu.Unlock()
 	p.publish(view)
+	if selection != nil {
+		p.keepLoadingPicture(selection.Inspection().Descriptor)
+	} else {
+		p.clearLoadingPicture()
+	}
 	handoff, err := p.store.Contain(selection)
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
@@ -1223,6 +1231,13 @@ func (s *ProgramService) launchWithRetainer(
 	p.closed = false
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
+	}
+	var activeDesc corepackage.Descriptor
+	if selection != nil {
+		activeDesc = selection.Inspection().Descriptor
+	}
+	if c := p.computer.Computer(); c != nil {
+		c.SetAtariStTracks(corepackage.DeclaresAtariStTracks(activeDesc))
 	}
 	standardSharedResumed := false
 	if plan.state.program != nil && plan.state.program.standardCore && p.store.Shared() {
@@ -1272,10 +1287,6 @@ func (s *ProgramService) launchWithRetainer(
 	if program := plan.state.program; program != nil && len(program.disk) != 0 && program.media1Format != packagestore.C64TapeFormat {
 		sum := sha256.Sum256(program.disk)
 		view.DiskSHA256, view.DiskBytes = hex.EncodeToString(sum[:]), len(program.disk)
-	}
-	var activeDesc corepackage.Descriptor
-	if selection != nil {
-		activeDesc = selection.Inspection().Descriptor
 	}
 	var romLink *corepackage.ROMLinkIdentity
 	if selection != nil && selection.Linked() != nil && selection.Linked().Receipt().ROMLink != nil {
@@ -2252,6 +2263,13 @@ func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSe
 		return p.fail(err)
 	}
 	actions := m.PadActions()
+	// An MRA can arrive after the presenter has started. Apply it only to
+	// this generation; the next game may select the opposite orientation.
+	p.cpuHdmi.mu.Lock()
+	if w := p.cpuHdmi.worker; w != nil {
+		w.SetArcadeTurn(m.DisplayTurn())
+	}
+	p.cpuHdmi.mu.Unlock()
 	p.viewMu.Lock()
 	p.misterPadActions = actions
 	p.mediaUnits[0] = programMediaUnitState{

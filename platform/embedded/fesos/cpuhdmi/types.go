@@ -363,7 +363,7 @@ func (v *OverlayView) picture() image.Rectangle {
 			if v.Pixels != 0 {
 				return v.Picture
 			}
-		case ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
+		case portraitPicture, ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
 			return v.Picture
 		}
 	}

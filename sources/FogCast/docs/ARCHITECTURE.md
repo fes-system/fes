@@ -755,7 +755,11 @@ optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
 `8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
-`512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
+`512 KiB` (used by `scuddx`/`scuddxo`). All six *Scud Race* / *Scud Race Plus* sets
+(`scud`, `scudau`, `scuddx`, `scuddxo`, `scudplus`, `scudplusa`) also require the
+DSB1 Z80 program ROM (`epr-19612.2`, 128 KiB, staged raw at `0x06280000`) and four
+MPEG Layer II music ROMs (`mpr-19603.57`–`mpr-19606.60`, 4 × 2 MiB = 8 MiB total,
+staged raw at `0x22000000`), producing 7 regions instead of 5. At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported
@@ -786,7 +790,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, bit 4 for `CSkiBoard`, bit 5 for DSB2 MPEG audio, and bit 6 for 32 MiB DSB2 MPEG ROM, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, bit 4 for `CSkiBoard`, bit 5 for DSB MPEG audio (DSB1 Z80 when combined with Step 1.5 bit 0, DSB2 68000 on Step 2.x), and bit 6 for 32 MiB DSB2 MPEG ROM, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
 readback does not latch), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -798,11 +802,16 @@ active-low Cast/Select from `0x01FFFFFF`, idle ADC `0x00008080`,
 Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick Y/X ch4/ch5,
 and D-pad fallback when the analog stick is centered), and executes
 `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM
-write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
-verified native FogCast launch, `source=raw` video progression, live 48 kHz
-stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
-Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5
-(`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
+write) on stop or replacement. Current OS/hardware status: both Linux
+(`sources/libmister-runtime/src/native/de25_model3_loader.cpp`) and FesOS
+(`platform/de25runtime/model3loader`) accept Step 1.5 DSB1 staging (program at
+`0x06280000` and single-bank ≤ 16 MiB MPEG ROM at `0x22000000`) and assert
+`CFG` bit 0 | bit 5 with readback verification; FesOS continues to reject Step 1.0
+DSB and 32 MiB DSB2 streams. DE25-Nano kit HIL verified native FogCast launch,
+`source=raw` video progression, live 48 kHz stereo PCM2 audio (including *Scud Race*
+DSB1 MPEG music with `fes-model3#103`), live controller input, and
+EEPROM/Backup-RAM persistence for Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`,
+`getbassur`) and Step 1.5 (`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
@@ -7930,22 +7939,28 @@ that game, or the page asked for when the list does not have it. The offsets
 allow jump-bar and shelf navigation beyond 2,000 rows without changing the
 `tamago` build boundary.
 
-The system view asks with `hidden_on=<core id>`, and the host leaves out the
-games that don't work on that core (`fogcast/hidden_games.go`):
+The system view asks with `hidden_on=<core id>`, and both Linux and FesOS
+leave out the games that don't work on that core using the shared pure-Go
+`hiddengames` package (`sources/FogCast/hiddengames`):
 
-- WHDLoad games on an Amiga that can't run them (`whdloadFailsOn`, the rule that
-  also refuses the launch);
-- files that were tested and failed there (`knownFailures`). An entry names one
-  exact copy, never a title, because another copy may work: a file in a ZIP by
-  size and CRC-32, a loose one by size and name;
+- WHDLoad games on an Amiga that can't run them (`hiddengames.WHDLoadFailsOn`,
+  the rule `fogcast/whdload.go` also uses to refuse the launch);
+- files that were tested and failed there (`hiddengames.KnownFailures`). An
+  entry names one exact copy, never a title, because another copy may work: a
+  file in a ZIP by size and CRC-32, a loose one by size and name;
 - games the player hid on that core from the Y menu.
 
 The response's `hidden` counts them, and `show_hidden=1` lists them with
 `hidden_why`. `PUT /api/v1/library/hidden-games/{id}` takes the player's word
-(`{"core_id", "hidden"}`) and keeps it in the user library's `hidden_game`
-table; `hidden: false` lists a game whatever FES knows of it. Other lists (Home,
-search, collections) are not filtered. FesOS's own host does not hide games yet
-(#2004).
+(`{"core_id", "hidden"}`); `hidden: false` lists a game whatever FES knows of
+it. On Linux (`fogcast/hidden_games.go`), choices are stored in the user
+library's `hidden_game` table. On FesOS
+(`platform/embedded/fesos/nativefabric/program_backend_hidden.go`, wired by
+`cmd/fpgaload/tenfoot.go`), choices are stored in `FES/HIDDEN.JSON` on the boot
+FAT volume, serialized across concurrent PUTs, and rolled back on save error;
+`GET /api/v1/games/window` filters individual entries before `grouped=game`
+variant grouping and inspects `.zip` central-directory CRC-32s without
+decompression. Other lists (Home, search, collections) are not filtered.
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same

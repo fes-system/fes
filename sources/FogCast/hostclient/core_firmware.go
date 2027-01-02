@@ -18,6 +18,9 @@ import (
 type CoreMedia struct {
 	MediaID string `json:"media_id"`
 	Size    int64  `json:"size"`
+	// GeometryError is why a hard-disk image can't start before its entry
+	// gets a disk geometry.
+	GeometryError string `json:"geometry_error,omitempty"`
 }
 
 // ImportCoreMedia posts a bounded application/octet-stream body to

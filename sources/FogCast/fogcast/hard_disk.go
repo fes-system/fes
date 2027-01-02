@@ -151,7 +151,8 @@ func (s *Service) readHardDisk(ctx context.Context, slot catalog.SlotMedia, over
 		geometry, err = *override, nil
 	}
 	if err != nil {
-		return nil, errors.Join(&protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: err.Error()}, reader.Close())
+		return nil, errors.Join(&protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+			Message: "the hard disk image can't start as it is: " + err.Error()}, reader.Close())
 	}
 	disk := protocol.StagedDisk{SHA256: media.MediaID, Size: media.Size, Geometry: geometry}
 	if !disk.ValidFor(maxBytes) {

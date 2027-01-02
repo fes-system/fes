@@ -513,8 +513,6 @@ func (d *Driver) SetOsd(ctx context.Context, open bool) error {
 	return err
 }
 
-// LoadMedia sends bytes to the core's first visible file slot using MiSTer File
-// I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 // ArcadeTurn returns the display rotation turn (0..4) from the last loaded
 // FESMRA1 arcade launch stream.
 func (d *Driver) ArcadeTurn() uint8 {
@@ -526,6 +524,21 @@ func (d *Driver) ArcadeTurn() uint8 {
 	return d.arcadeTurn
 }
 
+// DisplayTurn resolves the MRA turn for presentation. Zero delegates to
+// the core, while explicit horizontal (1) overrides even a vertical core.
+func (d *Driver) DisplayTurn() uint8 {
+	if turn := d.ArcadeTurn(); turn != 0 {
+		return turn
+	}
+	_, _, rotation, ok, err := d.PictureShape()
+	if err != nil || !ok {
+		return 0
+	}
+	return rotation + 1
+}
+
+// LoadMedia sends bytes to the core's first visible file slot using MiSTer File
+// I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 // LoadArcade validates a FESMRA1 arcade launch stream, holds the core in
 // reset (status bit 0), sends each download in order (followed by optional
 // NVRAM save bytes capped to NVRAMSize), and releases reset.

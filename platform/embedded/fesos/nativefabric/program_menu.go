@@ -328,6 +328,7 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	if view.State != ProgramReady {
 		return nil
 	}
+	p.recordLoadingMenuFrame(frame)
 	if p.prShellActive {
 		if err := p.presentPRShellMenuFrame(ctx, frame); err != nil {
 			return p.fail(err)

@@ -576,7 +576,7 @@ class Fixtures(unittest.TestCase):
             self.fail("never reached the idle loop")
 
         pad = steps["pad_and_tone"]
-        self.assertEqual(pad["pad"], ["a"])
+        self.assertEqual(pad["pad"], ["b"])  # I, a PC Engine pad's right button
         tiles, (boot, pressed) = conf._nes_text_tiles(
             [steps["rom_runs"]["expect"]["ocr"], pad["expect"]["ocr"]])
         self.assertNotEqual(boot, pressed)

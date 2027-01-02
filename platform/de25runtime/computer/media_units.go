@@ -89,7 +89,11 @@ func SpectrumDiskTransferBudget(size int, step time.Duration) (time.Duration, er
 
 // AtariStFloppyTransferBudget bounds an Atari ST floppy transfer.
 func AtariStFloppyTransferBudget(size int, step time.Duration) (time.Duration, error) {
-	return tapeTransferBudget(size, int(g.FesComputerAtariStFloppyGeometryMinBytes), int(g.FesComputerAtariStFloppyGeometryMaxBytes), step)
+	maxB := int(g.FesComputerAtariStFloppyGeometryMaxBytes)
+	if size == int(AtariStTrackImageBytes) {
+		maxB = int(AtariStTrackImageBytes)
+	}
+	return tapeTransferBudget(size, int(g.FesComputerAtariStFloppyGeometryMinBytes), maxB, step)
 }
 
 // PcxtFloppyTransferBudget bounds a PC/XT 360 KiB floppy transfer.
@@ -138,7 +142,9 @@ func (o *operation) transferMediaUnit(unit uint8, data []byte, expectedMin, expe
 	if requireEmpty && uint32(info.State) != g.FesComputerMediaStateEmpty {
 		return ErrProtocol
 	}
-	if uint32(len(data)) < info.Minimum || uint32(len(data)) > info.Maximum {
+	// Real RTL keeps unit 0's reported maximum at UNIT0_MAX even when raw tracks are enabled.
+	allowRawTracks := unit == uint8(g.FesComputerAtariStFloppyUnit) && o.c.atariStTracks && uint32(len(data)) == AtariStTrackImageBytes
+	if uint32(len(data)) < info.Minimum || (!allowRawTracks && uint32(len(data)) > info.Maximum) {
 		return ErrArgument
 	}
 	image := append([]byte(nil), data...)
@@ -307,10 +313,25 @@ func (c *Computer) LoadSpectrumDisk(ctx context.Context, disk []byte, requireEmp
 	return c.InsertMedia(ctx, uint8(g.FesComputerSpectrumDiskUnit), disk, g.FesComputerSpectrumDiskMinBytes, g.FesComputerSpectrumDiskMaxBytes, requireEmpty, deadline)
 }
 
+// AtariStTrackImageBytes is the raw-track Atari ST image size (84 cylinders,
+// 2 sides, 16 KiB per track), admitted when fes.media.atari-st-floppy-tracks
+// 1.0 is declared.
+const AtariStTrackImageBytes uint32 = 2752512
+
+// SetAtariStTracks records whether the active core declares
+// fes.media.atari-st-floppy-tracks 1.0.
+func (c *Computer) SetAtariStTracks(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.atariStTracks = enabled
+}
+
 // LoadAtariStFloppy uploads an Atari ST floppy image on unit 0.
 func (c *Computer) LoadAtariStFloppy(ctx context.Context, image []byte, requireEmpty bool, deadline time.Time) error {
 	geom := c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppyGeometry != 0
-	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppy == 0 || !AtariStSizeAdmitted(uint32(len(image)), geom) {
+	rawTracks := c.atariStTracks && uint32(len(image)) == AtariStTrackImageBytes
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppy == 0 || (!AtariStSizeAdmitted(uint32(len(image)), geom) && !rawTracks) {
 		return ErrArgument
 	}
 	minB, maxB := g.FesComputerAtariStFloppyBytes, g.FesComputerAtariStFloppyBytes

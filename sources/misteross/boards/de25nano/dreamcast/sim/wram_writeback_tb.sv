@@ -12,7 +12,9 @@ module wram_writeback_tb;
     logic running, memory_reset, cpu_owner, cpu_bundle;
     logic [223:0] cpu_victim;
     logic [6:0] wram_events;
-    logic cpu_store_ready;
+    logic cpu_store_ready, cpu_dcache_ready;
+    always @(posedge clk)
+        assert (cpu_ready == cpu_dcache_ready);
     always @(posedge clk) if (!reset && cpu_valid && |cpu_mask)
         assert (cpu_ready == cpu_store_ready);
 
@@ -20,7 +22,7 @@ module wram_writeback_tb;
         .mem_allow_read(1'b0), .cpu_line_intent(cpu_valid && cpu_line), .mem_held_line(), .mem_early(), .abort(1'b0), .sq_posted(), .sq_tap_index(), .sq_tap_data('0),
         .dma_line(1'b0), .mem_dma_line(),
         .clk, .reset(reset || memory_reset || !running), .cpu_valid, .cpu_nonlocal_valid(cpu_valid), .cpu_lock(1'b0), .cpu_sq(1'b0), .cpu_read_line(cpu_line), .cpu_line_store(&cpu_mask),
-        .cpu_addr, .cpu_wdata(cpu_data), .cpu_rmask(4'hf), .cpu_wstrb(cpu_mask), .cpu_ready, .cpu_store_ready, .cpu_rvalid,
+        .cpu_addr, .cpu_wdata(cpu_data), .cpu_rmask(4'hf), .cpu_wstrb(cpu_mask), .cpu_ready, .cpu_dcache_ready, .cpu_store_ready, .cpu_rvalid,
         .dma_valid, .dma_burst(1'b0), .dma_addr, .dma_wdata(dma_data), .dma_rmask(4'hf),
         .dma_wstrb(dma_mask), .dma_ready, .dma_rvalid, .mem_valid(sys_valid), .mem_lock(), .mem_sq(),
         .mem_read_line(sys_line), .mem_addr(sys_addr), .mem_rmask(), .mem_wstrb(sys_mask),
