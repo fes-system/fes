@@ -209,18 +209,26 @@ module fes_ia32_fetch (
     function automatic decoded_t expand_op(input compact_t c, input extension_t extra);
         decoded_t x;
         logic repeated;
-        if (c.word_dest && comparison(c.op)) c.data[23:8] = {16{c.data[7]}};
-        if (c.word_dest && c.op == MOV && c.format != 2) c.data[23:18] = {6{c.data[17]}};
-        if (c.word_dest && c.width == DWORD && arithmetic(c.op))
-            c.data[23:12] = {12{c.data[11]}};
+        logic [31:0] operand;
+        if (c.word_dest && comparison(c.op)) operand = {{24{c.data[7]}},c.data[7:0]};
+        else if (c.word_dest && c.op == MOV) operand = {{14{c.data[17]}},c.data[17:0]};
+        else operand = {{8{c.data[23]}},c.data};
         repeated = (c.op == MOVS || c.op == STOS) && c.format == 1;
         x = {c.op,c.width,c.len,c.word_dest,c.rs,c.rd,c.rs,
              c.src_mem,c.dst_mem,c.immediate,c.word_dest,repeated,
              c.use_base,c.index != 4,c.base,c.index,c.scale,64'b0};
         case (c.format)
-            0: x.literal = {{8{c.data[23]}},c.data};
-            1: x.disp = {{8{c.data[23]}},c.data};
-            2: begin x.disp = {{20{c.data[23]}},c.data[23:12]}; x.literal = {20'd0,c.data[11:0]}; end
+            // Register arithmetic pairs use format zero exclusively.
+            // Keep the opcode test off the speculative displacement path.
+            0: x.literal = c.word_dest && c.width == DWORD && arithmetic(c.op) ?
+                           {{20{c.data[11]}},c.data[11:0]} : operand;
+            1: x.disp = operand;
+            2: begin
+                // Paired comparisons and register copies never use
+                // this format. Both halves are already independent.
+                x.disp = {{20{c.data[23]}},c.data[23:12]};
+                x.literal = {20'd0,c.data[11:0]};
+            end
             3: begin x.disp = extra.disp; x.literal = {extra.upper,c.data}; end
         endcase
         return x;
@@ -281,7 +289,8 @@ module fes_ia32_fetch (
     wire [31:0] proposed [4];
     for (genvar n=0; n<4; n++) begin : g_address
         decoded_t candidate;
-        assign candidate = expand_op(bank[n],extension(bank[1]));
+        // Only bank zero can start a two-bank instruction.
+        assign candidate = expand_op(bank[n],n == 0 ? extension(bank[1]) : '0);
         wire [31:0] base = candidate.use_base ? gpr[candidate.base] : 0;
         wire [31:0] scaled_offset = gpr[candidate.index] << candidate.scale;
         wire [31:0] a = candidate.use_index ? scaled_offset : base;
