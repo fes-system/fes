@@ -124,6 +124,7 @@ module fes_ia32 (
     fes_ia32_decode decoder (
         .clk,.reset,.start(state == DECODE),.bytes,.following,.done(decoded),.result(entry_op)
     );
+    wire [4:0] lane_offset;
     logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
     logic [63:0] wdata, rdata;
@@ -133,7 +134,7 @@ module fes_ia32 (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
         .preview(proposed[24:0]),.preview_width(preview.width),.consume,.preview_hit,.quick_write,.issue_word,.fp_word,.real_word,
-        .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),.draining,
+        .address(address[24:0]),.wdata,.offset(lane_offset),.done(cache_done),.missed(memory_miss),.draining,
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
 
@@ -302,8 +303,12 @@ module fes_ia32 (
     // Bypass the byte rotator for a naturally aligned dword. The
     // cache line includes the preceding store's merged data. Compute
     // in parallel with tag and scoreboard checks, qualify with consume.
-    wire [31:0] hit_value = line[32*probed[4:2] +: 32];
-    wire direct = u.width == DWORD && probed[1:0] == 0;
+    // A checked RAM read retains its original byte offset through a
+    // refill. Share the issue bypass on completion too. An aligned
+    // dword or a single byte cannot span two lines.
+    wire ram_operand = consume || (state == LOAD && cache_done);
+    wire [31:0] hit_value = line[32*lane_offset[4:2] +: 32];
+    wire direct = u.width == DWORD && lane_offset[1:0] == 0;
     // An aligned adjacent lane never crosses a page or a protection
     // boundary within RAM. Skip the entire timer line conservatively.
     wire [2:0] neighbor = probed[4:2] + (side[6] ? 3'd7 : 3'd1);
@@ -332,7 +337,7 @@ module fes_ia32 (
     );
     // A byte comparison needs only the selected byte and the flags.
     // Keep the dword carry chain independent of byte and high-register selection.
-    wire [7:0] hit_byte = line[8*probed[4:0] +: 8];
+    wire [7:0] hit_byte = line[8*lane_offset +: 8];
     wire [7:0] other_byte = u.src_mem ? left[7:0] : right[7:0];
     wire [5:0] byte_flags;
     /* verilator lint_off PINCONNECTEMPTY */
@@ -503,9 +508,6 @@ module fes_ia32 (
                 IMUL, IMUL3, IMUL_WIDE: next = PRODUCT;
                 DIV, IDIV: begin div_start = 1; next = DIVIDE; end
                 JCC, JMP: begin jump = u.op == JMP || condition; retire = 1; end
-                // Use the registered load to break the cache-to-fetch
-                // path through alignment and the folded decode index.
-                RET: begin jump = 1; target = loaded[31:0]; retire = 1; end
                 CALL, PUSH, PUSH_SEG: begin
                     if (immediate_write) begin
                         quick_write = 1;
@@ -572,6 +574,10 @@ module fes_ia32 (
                 result = move_value(u.op,u.width,fetched_word[31:0]);
                 write_reg = 1;
                 retire = 1;
+            end else if (u.op == RET) begin
+                // Fetch checks the registered target before issue.
+                jump = 1;
+                retire = 1;
             end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
                 result = fetched_word[31:0];
                 dst = u.op == LEAVE ? 3'd5 : u.rd;
@@ -579,12 +585,12 @@ module fes_ia32 (
                 retire = 1;
             end
         end
-        if (consume && u.width == BYTE && memory_compare) begin
+        if (ram_operand && u.width == BYTE && memory_compare) begin
             set_flags = 1;
             new_flags = byte_flags;
             retire = 1;
         end
-        if ((consume && direct && (memory_math || memory_compare || second_use)) ||
+        if ((ram_operand && direct && (memory_math || memory_compare || second_use)) ||
             (state == EXECUTE && second_use)) begin
             result = keep_load ? forwarded : fast_result;
             write_reg = memory_math || second_use;
@@ -720,11 +726,14 @@ module fes_ia32 (
                     !(address[24:0] < text_hi && address + 4 > {7'b0,text_lo}) &&
                     aligned_store && !cache_start && narrow(wdata[31:0],size) == narrow(issue_word,size));
         end
+        if (ram_operand) assert (!timer && !bar_read && (consume || state == LOAD));
         if (consume) assert (state == ISSUE && valid && address == probed &&
                             probed[31:25] == 0 && probed[24:0] != clock_addr &&
                             ({27'd0,probed[4:0]} + (32'd1 << size)) <= 32 && !bar_read);
-        if (consume && u.width == BYTE) assert (hit_byte == rdata[7:0]);
-        if (consume && direct) assert (hit_value == rdata[31:0]);
+        if (ram_operand && u.width == BYTE) assert (hit_byte == rdata[7:0]);
+        if (ram_operand && direct) assert (hit_value == rdata[31:0]);
+        if (retire && u.op == RET)
+            assert (consume || (state == LOAD && load_ready));
         if (retire && load_pair)
             assert (consume && same_line && u.op == MOV && u.src_mem && write_reg &&
                     u.rd != counter && u.rd != u.base && !second_add && !second_use);

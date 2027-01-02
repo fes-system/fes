@@ -15,6 +15,7 @@ module fes_ia32_cache (
     input logic [24:0] address,
     input logic [63:0] wdata,
     output logic done, missed, draining,
+    output logic [4:0] offset,
     output logic [63:0] rdata,
     output logic [255:0] line,
     output logic request, store,
@@ -47,13 +48,12 @@ module fes_ia32_cache (
         endcase
     endfunction
     logic [19:0] current;
-    logic [4:0] offset;
     logic writing, second;
     logic [39:0] strobe;
     logic [63:0] unaligned;
     wire [63:0] rotated = 64'({unaligned,unaligned} >> {~offset[2:0]+3'd1,3'b0});
     logic [63:0] lower;
-    wire [1:0] match_way;
+    wire [1:0] tag_hit, match_way;
     wire match = |match_way;
     wire lookup = start || state == RETRY;
     logic previewed, bypass;
@@ -64,14 +64,16 @@ module fes_ia32_cache (
     wire dirty = tag[victim].valid && tag[victim].dirty;
     assign line = bypass ? bypass_line : lines[match_way[1]];
     wire cross_line = |strobe[39:32] && !second;
-    wire hit = state == LOOK && !cancel && match;
-    assign missed = state == LOOK && !cancel && !match;
+    // Forwarding only applies to an idle preview. Keep its select
+    // out of the checked completion path back to instruction issue.
+    wire hit = state == LOOK && !cancel && |tag_hit;
+    assign missed = state == LOOK && !cancel && !(|tag_hit);
     assign done = hit && !cross_line;
     // A speculative read never starts an external transaction. Use
     // the otherwise idle port. Forward a write to the same line and
     // reject a different tag in the set while either way is written.
     wire peek = !sweep && ((state == IDLE && !start) || done);
-    assign preview_hit = previewed && match;
+    assign preview_hit = previewed && (bypass || |tag_hit);
     // Read the requested line first. Hold a dirty victim in one
     // write-back slot as the refill replaces it. Local hits can
     // continue while that slot owns the bus. A later miss waits for
@@ -128,8 +130,8 @@ module fes_ia32_cache (
     for (genvar way=0; way<2; way++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
-        assign match_way[way] = bypass ? bypass_way[way] :
-                                tag[way].valid && tag[way].tag == current[19:10];
+        assign tag_hit[way] = tag[way].valid && tag[way].tag == current[19:10];
+        assign match_way[way] = bypass ? bypass_way[way] : tag_hit[way];
         wire allocate = fill && victim == way[0];
         wire modify = update && match_way[way];
         always_ff @(posedge clk) begin
@@ -189,7 +191,8 @@ module fes_ia32_cache (
         if (consume || quick_write) assert (state == IDLE && preview_hit && !start && !second && !(&match_way));
         if (bypass) assert (state == IDLE && previewed && $onehot(bypass_way));
         if (start) assert (state == IDLE && !sweep);
-        if (state == LOOK) assert (!(&match_way));
+        if (state == LOOK) assert (!bypass && !(&match_way));
+        assert (preview_hit == (previewed && match));
         if (fill && dirty) assert (evicted != current);
         if (store) assert (state != REFILL);
         if (draining) assert (store);

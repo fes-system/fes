@@ -255,7 +255,11 @@ module fes_ia32_fetch (
     logic [11:0] check_index;
     logic [1:0] check_history;
     wire actual = branch(check_cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
-    wire recover = verifying && expected != actual;
+    // RET retires as the stack word arrives. Compare it one cycle
+    // later, before the predicted instruction can execute or fill.
+    logic verify_return;
+    wire return_miss = verify_return && return_pc != pc;
+    wire recover = return_miss || (verifying && expected != actual);
     assign valid = slot_valid && !recover;
     assign miss = slot_miss && !recover;
     wire available = !valid || accept;
@@ -273,13 +277,11 @@ module fes_ia32_fetch (
             top <= top + 1'b1;
         end else if (accept && insn.op == RET) top <= top - 1'b1;
     end
-    // Check the registered stack result before the generic target mux.
-    wire return_miss = insn.op == RET && return_pc != probing;
     // Only a conditional branch can retire without taking its
     // predicted jump. Jcc has no memory or multi-cycle form. Avoid
     // gating the fetch address with every instruction's retire logic.
     wire fallthrough = issuing && valid && predicted && insn.op == JCC && !jump;
-    wire redirect = recover || fallthrough || (jump && (!predicted || return_miss));
+    wire redirect = recover || fallthrough || (jump && !predicted);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,extension(bank[1]));
@@ -330,7 +332,8 @@ module fes_ia32_fetch (
     wire predict = returning || |(select & is_direct);
     wire folded = |(select & is_folded);
     wire [31:0] folded_target = {probing[31:12],selected.data[23:12]};
-    wire [31:0] address = recover ? recovery : redirect ? (jump ? target : successor) :
+    wire [31:0] address = return_miss ? return_pc : recover ? recovery :
+                           redirect ? (jump ? target : successor) :
                            reload ? pc : returning ? {7'd0,returns[top - 1'b1]} :
                            folded && taken ? folded_target : predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
@@ -369,6 +372,7 @@ module fes_ia32_fetch (
                                                        (|prior ? prior - 1'b1 : prior);
     logic pair_taken;
     always_ff @(posedge clk) begin
+        verify_return <= !reset && accept && insn.op == RET;
         verifying <= !reset && accept && second_branch;
         if (accept && second_branch) begin
             check_cc <= pair_cc;
@@ -488,13 +492,15 @@ module fes_ia32_fetch (
         if (same[3]) assert (bank[3].format != 3);
     end
     always_ff @(posedge clk) if (!reset) begin
+        if (verify_return) assert (!verifying && (slot_valid || slot_miss));
+        if (return_miss) assert (!valid && !miss && !accept && !pop && address == return_pc);
         assert (fallthrough == (accept && predicted && !jump));
     end
     always_ff @(posedge clk) if (!reset && accept) begin
         if (predicted) assert (active && (insn.op == RET || (insn.immediate &&
             (insn.op == JCC || insn.op == JMP || insn.op == CALL))));
-        if (insn.op == RET) assert (jump && target == return_pc);
-        if (predicted && jump && !return_miss) assert (target == probing);
+        if (insn.op == RET) assert (jump && predicted && pop);
+        if (predicted && jump && insn.op != RET) assert (target == probing);
         if (!predicted && !(second_branch && pair_taken)) assert (successor == probing);
         if (second_branch) assert (comparison(insn.op) && !jump);
         if (second_move) assert (insn.op == MOV && insn.rd != move_dst && insn.rd != move_src);
