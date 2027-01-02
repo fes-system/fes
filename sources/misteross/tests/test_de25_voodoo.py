@@ -175,6 +175,16 @@ class ReplayFitTests(unittest.TestCase):
                       "processor|add_6~47hyper_reg", "processor|fetch|pair_taken~ENA_dff"):
             with self.assertRaises(machine_findings.BuildError):
                 review([sync] + overlap + [extra])
+        forwarded = [node for group, _, nodes in signoff_bases.PAIRED_PLACEMENT
+                     if group.startswith("hit-forward-") for node in nodes]
+        self.assertEqual(len(forwarded), 110)
+        self.assertEqual(review([sync] + forwarded)[0]["violations"], 111)
+        wire = "link|active_sync[1]~_wirecell_R6_X52_Y31_N0_I12_dff"
+        self.assertIn(wire, forwarded)
+        for extra in (wire, wire.replace("[1]", "[0]"), wire.replace("I12", "I13"),
+                      "processor|flags[0]~RTM_111"):
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync] + forwarded + [extra])
         checked = ["header[13][0]~RTM_28_Duplicate_237", "header[14][0]~RTM_55",
                    "processor|fetch|insn.src_mem~RTM", "processor|fetch|insn.index[0]~_Duplicate_9",
                    "processor|fpu|i3431~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y43_N0_I7_dff"]
