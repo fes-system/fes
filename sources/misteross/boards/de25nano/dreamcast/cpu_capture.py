@@ -127,7 +127,7 @@ def _port_tcl(interface, prefix, ports):
                    for name, (direction, width) in ports.items())
 
 
-PLAYABLE_SCANOUT_SHA256 = "df81ac9138b074457ba6a80578b749d7001bad374c59ff3bc0b542bae70bc785"
+PLAYABLE_SCANOUT_SHA256 = "db5f69a352d29a344b45b429392f1f089449b327118ad0d065ce2b5279a40679"
 
 
 def verify_playable_scanout(project):
@@ -383,8 +383,8 @@ set_interface_property capture associatedReset machine_reset
     text = rtl.read_text()
     if playable:
         text = compact_scanout(scanout, text)
-    text = scanout.replace_once(text, "output wire [31:0]  scanout_errors\n);",
-                                "output wire [31:0]  scanout_errors" + declarations + "\n);")
+    text = scanout.replace_once(text, "output wire [1:0]   video_mode\n);",
+                                "output wire [1:0]   video_mode" + declarations + "\n);")
     controller_rtl = dc.instance("fes_de25_hps_window_control", "window_control", {
         "clk_sys": "clk_sys", "reset_n": "reset_n", "machine_clk": "machine_clk",
         "machine_reset_n": "machine_reset_n", "machine_drained": "capture_window_idle",

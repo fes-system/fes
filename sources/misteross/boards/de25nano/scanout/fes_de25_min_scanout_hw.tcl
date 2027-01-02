@@ -111,7 +111,12 @@ add_interface_port ready stream_ready stream_ready Input 1
 
 add_interface video_mode conduit end
 add_interface_port video_mode video_mode mode Output 2
-set_port_property video_mode TERMINATION true
+set_module_property ELABORATION_CALLBACK elaborate
+proc elaborate {} {
+    if {![get_parameter_value ENABLE_1080P]} {
+        set_port_property video_mode TERMINATION true
+    }
+}
 
 add_interface session conduit end
 foreach {port direction width} {
