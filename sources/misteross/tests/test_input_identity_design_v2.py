@@ -34,6 +34,7 @@ ADDED_SINCE_RECORD = frozenset({
     'scripts/fes_i486_cases.py',
     'cores/fes-common/sim/i386/i486_tb.cpp',
     'cores/fes-common/sim/i386/i486-expected-stops-486sx.txt',
+    'cores/fes-common/sim/i386/pc386_ddr_model.h',
 })
 ORACLE_SOURCES = 'cores/fes-common/sim/i386/oracle_sources.toml'
 
