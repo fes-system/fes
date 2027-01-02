@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 
@@ -464,6 +465,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		tape = selection.Tape()
 	}
 	var media0BaseSHA string
+	media0Ext := strings.TrimPrefix(strings.ToLower(path.Ext(selection.TapeRequest().Path)), ".")
 	if len(tape) != 0 && isCoreV2 {
 		declaresStorage := false
 		for _, iface := range d.Interfaces {
@@ -500,10 +502,19 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 				break
 			}
 		}
-		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
-			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+		var cartridge mistershell.Cartridge
+		var err error
+		if d.Core.ID == protocol.MisterN64Core {
+			if !declaresBlob || int64(len(tape)) > int64(mistershell.N64MaximumBytes) {
+				return nil, errors.New("native fabric: MiSTer shell N64 initial media requires declared fes.media.blob within 64 MiB")
+			}
+			cartridge, err = mistershell.ParseCartridgeLimit(tape, mistershell.N64MaximumBytes)
+		} else {
+			if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
+				return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+			}
+			cartridge, err = mistershell.ParseCartridge(tape)
 		}
-		cartridge, err := mistershell.ParseCartridge(tape)
 		if err != nil {
 			return nil, err
 		}
@@ -552,6 +563,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		computerRaw:   shell.raw,
 		descriptor:    d,
 		tape:          tape,
+		media0Ext:     media0Ext,
 		media0BaseSHA: media0BaseSHA,
 	}
 	if dreamcast {

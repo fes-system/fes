@@ -1161,6 +1161,9 @@ func (s *ProgramService) launchWithRetainer(
 	if err == nil && plan.state.program != nil && plan.state.program.dreamcast {
 		err = p.prepareDreamcast(ctx, plan.state.program, selection.Tape(), mediaPaths[0])
 	}
+	if err == nil && plan.state.program != nil && plan.state.program.identity.CoreID == protocol.MisterN64Core && len(plan.state.program.tape) > 0 {
+		err = prepareMisterN64(ctx, p.store, plan.state.program)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}

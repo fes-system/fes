@@ -85,6 +85,7 @@ type Selection struct {
 	metadata           []byte
 	tape               []byte
 	tapeFormat         string
+	tapeMeta           TapeRequest
 	disk               []byte
 	diskFormat         string
 	diskMeta           TapeRequest
@@ -525,6 +526,7 @@ func (s *Store) retain(ctx context.Context, request Request, preloaded map[strin
 				metadata:   entry.metadata,
 				tape:       entry.tape,
 				tapeFormat: entry.tapeFormat,
+				tapeMeta:   entry.tapeMeta,
 				disk:       entry.disk,
 				diskFormat: entry.diskFormat,
 				diskMeta:   entry.diskMeta,
@@ -599,6 +601,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	}
 	if request.Tape != (TapeRequest{}) {
 		selection.tapeFormat = request.Tape.Format
+		selection.tapeMeta = request.Tape
 		if request.Tape.Format == AtaDiskFormat || request.Tape.Format == AtapiCdFormat {
 			if err = validateRegularSize(ctx, files, request.Tape.Path, request.Tape.Size); err != nil {
 				return nil, err

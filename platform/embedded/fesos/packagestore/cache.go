@@ -43,6 +43,7 @@ type cacheEntry struct {
 	metadata   []byte
 	tape       []byte
 	tapeFormat string
+	tapeMeta   TapeRequest
 	disk       []byte
 	diskFormat string
 	diskMeta   TapeRequest
@@ -158,6 +159,7 @@ func (c *retainCache) put(key cacheKey, selection *Selection, sizeBytes int64) {
 		metadata:   selection.metadata,
 		tape:       selection.tape,
 		tapeFormat: selection.tapeFormat,
+		tapeMeta:   selection.tapeMeta,
 		disk:       selection.disk,
 		diskFormat: selection.diskFormat,
 		diskMeta:   selection.diskMeta,

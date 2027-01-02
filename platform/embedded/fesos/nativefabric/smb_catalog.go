@@ -274,7 +274,7 @@ func ReadSMBGamesLibrary(
 						continue
 					}
 					var digestHex string
-					if rule.slot == fesMediaSlotAtaDisk {
+					if rule.slot == fesMediaSlotAtaDisk && rule.format == packagestore.AtaDiskFormat {
 						// Fast scan-only fingerprint including fullPath so distinct
 						// same-sized SMB disk images with identical boot sectors get
 						// distinct IDs. SMB ATA disks run with non-persistent RAM
