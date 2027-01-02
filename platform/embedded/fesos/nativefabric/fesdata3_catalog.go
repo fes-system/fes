@@ -58,26 +58,39 @@ var de25CoreTitles = map[string]string{
 	"fes.pc386":            "PC 386",
 	"fes.pcp5":             "PC P5",
 	"fes.neogeo":           "Neo Geo",
-	"fes.megadrive":        "Mega Drive",
-	"fes.snes":             "SNES",
-	"fes.nes":              "NES",
-	"fes.gb":               "Game Boy",
-	"fes.gbc":              "Game Boy Color",
-	"fes.gba":              "Game Boy Advance",
-	"fes.sms":              "Sega Master System",
-	"fes.gg":               "Game Gear",
-	"fes.pce":              "PC Engine",
-	"fes.a2600":            "Atari 2600",
-	"fes.a7800":            "Atari 7800",
-	"fes.coleco":           "ColecoVision",
-	"fes.sg1000":           "SG-1000",
-	"fes.lynx":             "Atari Lynx",
-	"fes.ws":               "WonderSwan",
-	"fes.wsc":              "WonderSwan Color",
-	"fes.intv":             "Intellivision",
+}
+
+// misterCartridgeCoreSystems maps actual MiSTer shell package core IDs to the
+// logical FESDATA3 system IDs each core launches.
+var misterCartridgeCoreSystems = map[string][]string{
+	"mister.megadrive":        {string(protocol.SystemMegaDrive)},
+	"mister.snes":             {string(protocol.SystemSNES)},
+	"mister.nes":              {string(protocol.SystemNES)},
+	"mister.gameboy":          {string(protocol.SystemGameBoy), string(protocol.SystemGameBoyColor)},
+	"mister.gba":              {string(protocol.SystemGBA)},
+	"mister.sms":              {string(protocol.SystemSMS), string(protocol.SystemGameGear)},
+	"mister.pce":              {string(protocol.SystemPCE)},
+	protocol.MisterFesPCECore: {string(protocol.SystemPCE)},
+	"mister.atari2600":        {string(protocol.SystemAtari2600)},
+	"mister.atari7800":        {string(protocol.SystemAtari7800)},
+	"mister.coleco":           {string(protocol.SystemColecoVision), string(protocol.SystemSG1000)},
+	"mister.lynx":             {string(protocol.SystemAtariLynx)},
+	"mister.wonderswan":       {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
+	"mister.intv":             {string(protocol.SystemIntellivision)},
+	protocol.MisterNeoGeoCore: {string(protocol.NeoGeoPlatform)},
+}
+
+var sharedSystemTargets = map[string][]string{
+	string(protocol.SystemGameBoy):      {string(protocol.SystemGameBoy), string(protocol.SystemGameBoyColor)},
+	string(protocol.SystemSMS):          {string(protocol.SystemSMS), string(protocol.SystemGameGear)},
+	string(protocol.SystemColecoVision): {string(protocol.SystemColecoVision), string(protocol.SystemSG1000)},
+	string(protocol.SystemWonderSwan):   {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
 }
 
 func isSelectableDE25StandardCore(coreID string) bool {
+	if _, ok := misterCartridgeCoreSystems[coreID]; ok {
+		return true
+	}
 	if !strings.HasPrefix(coreID, "fes.") || coreID == "fes.menu" {
 		return false
 	}
@@ -92,6 +105,16 @@ func coreDisplayTitle(coreID, id string) string {
 		return title
 	}
 	return id
+}
+
+func systemDisplayTitle(system string) string {
+	if title, ok := de25CoreTitles["fes."+system]; ok {
+		return title
+	}
+	if row, ok := systems.Lookup(protocol.System(system)); ok && row.Label != "" {
+		return row.Label
+	}
+	return system
 }
 
 func cloneProgramEntries(initial []ProgramEntry) ([]ProgramEntry, map[string]bool, error) {
@@ -176,6 +199,11 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 			continue
 		}
 		id := strings.TrimPrefix(sel.CoreID, "fes.")
+		title := coreDisplayTitle(sel.CoreID, id)
+		if sysList, ok := misterCartridgeCoreSystems[sel.CoreID]; ok {
+			id = sysList[0]
+			title = systemDisplayTitle(id)
+		}
 		if protocol.ValidateGameID(id) != nil {
 			continue
 		}
@@ -206,7 +234,7 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 		}
 		entry := ProgramEntry{
 			ID:     id,
-			Title:  coreDisplayTitle(sel.CoreID, id),
+			Title:  title,
 			System: id,
 			Request: packagestore.Request{
 				Path:      archivePath,
@@ -433,17 +461,23 @@ var fesData3SystemScans = []fesData3SystemScan{
 	},
 }
 
-func baseSystemForEntry(e ProgramEntry) string {
+func baseSystemsForEntry(e ProgramEntry) []string {
 	if e.Request.Tape != (packagestore.TapeRequest{}) || e.Request.Disk != (packagestore.TapeRequest{}) {
-		return ""
+		return nil
 	}
-	if e.System != "" {
-		return e.System
+	sys := e.System
+	if sys == "" {
+		if _, ok := de25CoreTitles["fes."+e.ID]; ok {
+			sys = e.ID
+		}
 	}
-	if _, ok := de25CoreTitles["fes."+e.ID]; ok {
-		return e.ID
+	if sys == "" {
+		return nil
 	}
-	return ""
+	if shared, ok := sharedSystemTargets[sys]; ok {
+		return shared
+	}
+	return []string{sys}
 }
 
 func matchMediaRule(name string, rules []fesData3MediaRule) (fesData3MediaRule, string, bool) {
@@ -556,7 +590,7 @@ func FESData3Systems() []FESData3SystemSpec {
 		sort.Strings(exts)
 		out = append(out, FESData3SystemSpec{
 			ID:         scan.system,
-			Label:      coreDisplayTitle("fes."+scan.system, scan.system),
+			Label:      systemDisplayTitle(scan.system),
 			Dir:        scan.dirs[0],
 			Extensions: exts,
 			MaxBytes:   maxBytes,
@@ -584,7 +618,7 @@ func ValidateFESData3Upload(system, name string, size int64) (dir, relPath strin
 	}
 	rule, _, ok := matchMediaRule(name, matched.rules)
 	if !ok {
-		return "", "", fmt.Errorf("unsupported file type for %s", coreDisplayTitle("fes."+system, system))
+		return "", "", fmt.Errorf("unsupported file type for %s", systemDisplayTitle(system))
 	}
 	if size <= 0 {
 		return "", "", errors.New("upload size must be positive")
@@ -772,7 +806,7 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 	}
 	baseBySystem := map[string]ProgramEntry{}
 	for _, e := range entries {
-		if sys := baseSystemForEntry(e); sys != "" {
+		for _, sys := range baseSystemsForEntry(e) {
 			if _, exists := baseBySystem[sys]; !exists {
 				baseBySystem[sys] = e
 			}

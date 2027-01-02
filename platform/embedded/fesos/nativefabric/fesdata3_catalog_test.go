@@ -779,6 +779,54 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 	if idx, ok := smbSystemFolderAliases["genesis"]; !ok || fesData3SystemScans[idx].system != "megadrive" {
 		t.Fatalf("expected SMB alias genesis -> megadrive, got idx=%d ok=%v", idx, ok)
 	}
+	t.Run("mister selection maps shared systems end-to-end", func(t *testing.T) {
+		ctx := context.Background()
+		newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+			mdPkg := "1111111111111111111111111111111111111111111111111111111111111111"
+			gbPkg := "2222222222222222222222222222222222222222222222222222222222222222"
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+mdPkg+".fcore"] = &fstest.MapFile{Data: []byte("md-core")}
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+gbPkg+".fcore"] = &fstest.MapFile{Data: []byte("gb-core")}
+			manifest, _ := json.Marshal(map[string]any{
+				"version": 1,
+				"selections": []map[string]string{
+					{"core_id": "mister.megadrive", "package_id": mdPkg},
+					{"core_id": "mister.gameboy", "package_id": gbPkg},
+				},
+			})
+			f.r.f.files.files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: manifest}
+			f.r.f.files.files[FESData3GamesRoot+"/megadrive/sonic.md"] = &fstest.MapFile{Data: []byte("sonic-rom")}
+			f.r.f.files.files[FESData3GamesRoot+"/gb/tetris.gb"] = &fstest.MapFile{Data: []byte("tetris-rom")}
+			f.r.f.files.files[FESData3GamesRoot+"/gbc/zelda.gbc"] = &fstest.MapFile{Data: []byte("zelda-rom")}
+
+			cores, err := ReadFESData3CoreLibrary(ctx, f.r.f.store, nil)
+			if err != nil {
+				t.Fatalf("ReadFESData3CoreLibrary: %v", err)
+			}
+			if len(cores) != 2 {
+				t.Fatalf("expected 2 admitted MiSTer cores, got %d: %+v", len(cores), cores)
+			}
+			games, err := ReadFESData3GamesLibrary(ctx, f.r.f.store, cores)
+			if err != nil {
+				t.Fatalf("ReadFESData3GamesLibrary: %v", err)
+			}
+			gotPkg := map[string]string{}
+			for _, e := range games {
+				if e.Request.Tape.Path != "" {
+					gotPkg[e.System+":"+e.Request.Tape.Path] = e.Request.PackageID
+				}
+			}
+			want := map[string]string{
+				"megadrive:" + FESData3GamesRoot + "/megadrive/sonic.md": mdPkg,
+				"gb:" + FESData3GamesRoot + "/gb/tetris.gb":              gbPkg,
+				"gbc:" + FESData3GamesRoot + "/gbc/zelda.gbc":            gbPkg,
+			}
+			for k, wantPkg := range want {
+				if gotPkg[k] != wantPkg {
+					t.Fatalf("game %q bound to %q, want %q (all=%+v)", k, gotPkg[k], wantPkg, gotPkg)
+				}
+			}
+		})
+	})
 	for _, bad := range []struct {
 		sys, name string
 		size      int64
