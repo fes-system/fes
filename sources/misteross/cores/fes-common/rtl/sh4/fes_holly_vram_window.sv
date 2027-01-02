@@ -82,6 +82,13 @@ module fes_holly_vram_window #(
     logic [18:0]  rd_buf_line;
     logic [127:0] rd_buf_data;
 
+    // On-chip Holly Palette RAM (0x005F9000..0x005F9FFF, 4 KiB) and
+    // Fog Table (0x005F8200..0x005F83FF, 128 x 16-bit).
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] palette_ram [0:1023];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] fog_ram     [0:127];
+    wire is_palette = !framebuffer_write && (pvr_mem_address[28:12] == 17'h005f9);
+    wire is_fog     = !framebuffer_write && (pvr_mem_address[28:9]  == 20'h02fc1);
+
     // Outstanding Avalon-MM write response counter (P1 drained/retire safety).
     logic [7:0]   wr_pending;
     wire          wr_fire     = win_write && !win_waitrequest;
@@ -173,7 +180,25 @@ module fes_holly_vram_window #(
                     win_write        <= 1'b0;
                     framebuffer_read <= 1'b0;
                     pvr_row_inflight <= 1'b0;
-                    if (grant_valid && !core_hold && pvr_mem_valid) begin
+                    if (!core_hold && pvr_mem_valid && (is_palette || is_fog)) begin
+                        if (is_palette) begin
+                            if (pvr_mem_write) begin
+                                if (pvr_mem_mask[0]) palette_ram[pvr_mem_address[11:2]][7:0]   <= pvr_mem_wdata[7:0];
+                                if (pvr_mem_mask[1]) palette_ram[pvr_mem_address[11:2]][15:8]  <= pvr_mem_wdata[15:8];
+                                if (pvr_mem_mask[2]) palette_ram[pvr_mem_address[11:2]][23:16] <= pvr_mem_wdata[23:16];
+                                if (pvr_mem_mask[3]) palette_ram[pvr_mem_address[11:2]][31:24] <= pvr_mem_wdata[31:24];
+                            end
+                            pvr_mem_rdata <= palette_ram[pvr_mem_address[11:2]];
+                        end else begin
+                            if (pvr_mem_write) begin
+                                if (pvr_mem_mask[0]) fog_ram[pvr_mem_address[8:2]][7:0]  <= pvr_mem_wdata[7:0];
+                                if (pvr_mem_mask[1]) fog_ram[pvr_mem_address[8:2]][15:8] <= pvr_mem_wdata[15:8];
+                            end
+                            pvr_mem_rdata <= {16'd0, fog_ram[pvr_mem_address[8:2]]};
+                        end
+                        pvr_mem_ready <= 1'b1;
+                        state         <= ST_RESP;
+                    end else if (grant_valid && !core_hold && pvr_mem_valid) begin
                         if (framebuffer_write) begin
                             // Capture 4 x 128-bit registered beats from fes_holly_framebuffer.
                             // Never assert pvr_mem_ready for framebuffer_write.

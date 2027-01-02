@@ -245,6 +245,10 @@ static void emit_neon_ftrv(emit_buf_t *b, uint32_t vn) {
 }
 
 /* C helper trampolines called from compiled blocks for cold RAM-miss MMIO. */
+static uint32_t jit_helper_read8s(sh4_state_t *st, uint32_t addr) {
+    return (uint32_t)(int32_t)(int8_t)sh4_read8(st, addr);
+}
+
 static uint32_t jit_helper_read32(sh4_state_t *st, uint32_t addr) {
     return sh4_read32(st, addr);
 }
@@ -253,8 +257,48 @@ static uint32_t jit_helper_read16s(sh4_state_t *st, uint32_t addr) {
     return (uint32_t)(int32_t)(int16_t)sh4_read16(st, addr);
 }
 
+static void jit_helper_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
+    sh4_write8(st, addr, val);
+}
+
+static void jit_helper_write16(sh4_state_t *st, uint32_t addr, uint32_t val) {
+    sh4_write16(st, addr, val);
+}
+
 static void jit_helper_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
     sh4_write32(st, addr, val);
+}
+
+static void jit_helper_pref(sh4_state_t *st, uint32_t addr) {
+    sh4_pref(st, addr);
+}
+
+static inline void emit_call_read(emit_buf_t *b, uint32_t sz, uint32_t addr_reg, uint32_t dst_sh4_reg) {
+    uint64_t fn = (sz == 1u) ? (uint64_t)(uintptr_t)&jit_helper_read8s :
+                  (sz == 2u) ? (uint64_t)(uintptr_t)&jit_helper_read16s :
+                               (uint64_t)(uintptr_t)&jit_helper_read32;
+    emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+    if (addr_reg != 1u) {
+        emit(b, 0x2A0003E0u | (addr_reg << 16) | 1u); /* MOV W1, Waddr */
+    }
+    emit_mov_u64(b, 12u, fn);
+    emit(b, sh4_a64_blr(12u));
+    emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_r(dst_sh4_reg)));
+}
+
+static inline void emit_call_write(emit_buf_t *b, uint32_t sz, uint32_t addr_reg, uint32_t val_reg) {
+    uint64_t fn = (sz == 1u) ? (uint64_t)(uintptr_t)&jit_helper_write8 :
+                  (sz == 2u) ? (uint64_t)(uintptr_t)&jit_helper_write16 :
+                               (uint64_t)(uintptr_t)&jit_helper_write32;
+    emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+    if (addr_reg != 1u) {
+        emit(b, 0x2A0003E0u | (addr_reg << 16) | 1u); /* MOV W1, Waddr */
+    }
+    if (val_reg != 2u) {
+        emit(b, 0x2A0003E0u | (val_reg << 16) | 2u); /* MOV W2, Wval */
+    }
+    emit_mov_u64(b, 12u, fn);
+    emit(b, sh4_a64_blr(12u));
 }
 
 static inline uint32_t sh4_a64_ldr_s_uoff(uint32_t st, uint32_t rn, uint32_t byte_off) {
@@ -458,6 +502,240 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint32_t pc, 
         emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
         emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_write32);
         emit(b, sh4_a64_blr(12u));
+        return 1;
+    }
+    if (hi == 0x2u && (lo == 0x0u || lo == 0x1u || lo == 0x2u)) { /* MOV.B/W/L Rm, @Rn */
+        uint32_t sz = (lo == 0x0u) ? 1u : (lo == 0x1u) ? 2u : 4u;
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
+        emit_call_write(b, sz, 1u, 2u);
+        return 1;
+    }
+    if (hi == 0x2u && (lo == 0x4u || lo == 0x5u || lo == 0x6u)) { /* MOV.B/W/L Rm, @-Rn */
+        uint32_t sz = (lo == 0x4u) ? 1u : (lo == 0x5u) ? 2u : 4u;
+        /* Load Rm BEFORE decrementing Rn so MOV Rm, @-Rm stores original value. */
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_sub_imm(0u, 1u, 1u, sz));
+        emit(b, sh4_a64_str_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit_call_write(b, sz, 1u, 2u);
+        return 1;
+    }
+    if (hi == 0x2u && lo == 0x8u) { /* TST Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_and_reg(0u, 9u, 9u, 10u));
+        emit(b, sh4_a64_subs_imm(0u, A64_ZR, 9u, 0u));
+        emit_set_t(b, A64_COND_EQ);
+        return 1;
+    }
+    if (hi == 0x2u && lo == 0xDu) { /* XTRCT Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_lsr_imm(9u, 9u, 16u));
+        emit(b, sh4_a64_lsl_imm(10u, 10u, 16u));
+        emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x6u && (lo == 0x0u || lo == 0x1u || lo == 0x2u)) { /* MOV.B/W/L @Rm, Rn */
+        uint32_t sz = (lo == 0x0u) ? 1u : (lo == 0x1u) ? 2u : 4u;
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+        emit_call_read(b, sz, 1u, n);
+        return 1;
+    }
+    if (hi == 0x6u && (lo == 0x4u || lo == 0x5u || lo == 0x6u)) { /* MOV.B/W/L @Rm+, Rn */
+        uint32_t sz = (lo == 0x4u) ? 1u : (lo == 0x5u) ? 2u : 4u;
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+        emit_call_read(b, sz, 1u, n);
+        if (m != n) {
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+            emit(b, sh4_a64_add_imm(0u, 9u, 9u, sz));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(m)));
+        }
+        return 1;
+    }
+    if (hi == 0x6u && lo == 0x8u) { /* SWAP.B Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_lsr_imm(10u, 9u, 16u));
+        emit(b, sh4_a64_lsl_imm(10u, 10u, 16u)); /* upper 16 bits */
+        emit(b, 0x12001D2Bu); /* AND W11, W9, #0xFF */
+        emit(b, sh4_a64_lsl_imm(11u, 11u, 8u));
+        emit(b, sh4_a64_orr_reg(0u, 10u, 10u, 11u));
+        emit(b, sh4_a64_lsr_imm(9u, 9u, 8u));
+        emit(b, 0x12001D29u); /* AND W9, W9, #0xFF */
+        emit(b, sh4_a64_orr_reg(0u, 10u, 10u, 9u));
+        emit(b, sh4_a64_str_uoff(2u, 10u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x6u && lo == 0x9u) { /* SWAP.W Rm, Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+        emit(b, 0x13894129u); /* EXTR W9, W9, W9, #16 (ROR #16) */
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x0u && (lo == 0x4u || lo == 0x5u || lo == 0x6u)) { /* MOV.B/W/L Rm, @(R0, Rn) */
+        uint32_t sz = (lo == 0x4u) ? 1u : (lo == 0x5u) ? 2u : 4u;
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_add_reg(0u, 1u, 9u, 10u));
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
+        emit_call_write(b, sz, 1u, 2u);
+        return 1;
+    }
+    if (hi == 0x0u && (lo == 0xCu || lo == 0xDu || lo == 0xEu)) { /* MOV.B/W/L @(R0, Rm), Rn */
+        uint32_t sz = (lo == 0xCu) ? 1u : (lo == 0xDu) ? 2u : 4u;
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+        emit(b, sh4_a64_add_reg(0u, 1u, 9u, 10u));
+        emit_call_read(b, sz, 1u, n);
+        return 1;
+    }
+    if (hi == 0x0u && m == 0x8u && lo == 0x3u) { /* PREF @Rn */
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_pref);
+        emit(b, sh4_a64_blr(12u));
+        return 1;
+    }
+    if (hi == 0x0u && lo == 0xAu && (m == 0x2u || m == 0x5u)) { /* STS PR/FPUL, Rn */
+        uint32_t field = (m == 0x2u) ? (uint32_t)offsetof(sh4_state_t, pr)
+                                     : (uint32_t)offsetof(sh4_state_t, fpul);
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, field));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x4u && ((op & 0xFFu) == 0x2Au || (op & 0xFFu) == 0x5Au)) { /* LDS Rn, PR/FPUL */
+        uint32_t field = ((op & 0xFFu) == 0x2Au) ? (uint32_t)offsetof(sh4_state_t, pr)
+                                                 : (uint32_t)offsetof(sh4_state_t, fpul);
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, field));
+        return 1;
+    }
+    if (hi == 0x4u && (op & 0xFFu) == 0x22u) { /* STS.L PR, @-Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_sub_imm(0u, 1u, 1u, 4u));
+        emit(b, sh4_a64_str_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, (uint32_t)offsetof(sh4_state_t, pr)));
+        emit_call_write(b, 4u, 1u, 2u);
+        return 1;
+    }
+    if (hi == 0x4u && (op & 0xFFu) == 0x26u) { /* LDS.L @Rn+, PR */
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read32);
+        emit(b, sh4_a64_blr(12u));
+        emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, (uint32_t)offsetof(sh4_state_t, pr)));
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_add_imm(0u, 9u, 9u, 4u));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x8u && (n == 0x0u || n == 0x1u)) { /* MOV.B/W R0, @(disp, Rm) */
+        uint32_t sz = (n == 0x0u) ? 1u : 2u;
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+        if (lo != 0u) {
+            emit(b, sh4_a64_add_imm(0u, 1u, 1u, lo * sz));
+        }
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(0u)));
+        emit_call_write(b, sz, 1u, 2u);
+        return 1;
+    }
+    if (hi == 0x8u && (n == 0x4u || n == 0x5u)) { /* MOV.B/W @(disp, Rm), R0 */
+        uint32_t sz = (n == 0x4u) ? 1u : 2u;
+        emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+        if (lo != 0u) {
+            emit(b, sh4_a64_add_imm(0u, 1u, 1u, lo * sz));
+        }
+        emit_call_read(b, sz, 1u, 0u);
+        return 1;
+    }
+    if (hi == 0xCu && n == 0x7u) { /* MOVA @(disp*4, PC), R0 */
+        uint32_t addr = ((pc + 4u) & 0xFFFFFFFCu) + ((uint32_t)(op & 0xFFu) << 2);
+        emit_mov_u32(b, 9u, addr);
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(0u)));
+        return 1;
+    }
+    if (hi == 0xCu && (n == 0x8u || n == 0x9u || n == 0xAu || n == 0xBu)) { /* TST/AND/XOR/OR #imm, R0 */
+        uint32_t imm = op & 0xFFu;
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+        emit_mov_u32(b, 10u, imm);
+        if (n == 0x8u) {
+            emit(b, sh4_a64_and_reg(0u, 9u, 9u, 10u));
+            emit(b, sh4_a64_subs_imm(0u, A64_ZR, 9u, 0u));
+            emit_set_t(b, A64_COND_EQ);
+        } else {
+            if (n == 0x9u)      emit(b, sh4_a64_and_reg(0u, 9u, 9u, 10u));
+            else if (n == 0xAu) emit(b, sh4_a64_eor_reg(0u, 9u, 9u, 10u));
+            else                emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(0u)));
+        }
+        return 1;
+    }
+    if (hi == 0xFu && lo == 0xDu && (m == 0x0u || m == 0x1u || m == 0x8u || m == 0x9u) &&
+        !(st->sr & SH4_SR_FD)) { /* FSTS / FLDS / FLDI0 / FLDI1 */
+        if (m == 0x0u) {
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, fpul)));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_fr(n)));
+        } else if (m == 0x1u) {
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_fr(n)));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, fpul)));
+        } else {
+            emit_mov_u32(b, 9u, (m == 0x8u) ? 0u : 0x3F800000u);
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_fr(n)));
+        }
+        return 1;
+    }
+    if (hi == 0xFu && lo == 0xEu && !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_PR)) { /* FMAC FR0, FRm, FRn */
+        emit(b, sh4_a64_ldr_s_uoff(0u, A64_ST, off_fr(0u)));
+        emit(b, sh4_a64_ldr_s_uoff(1u, A64_ST, off_fr(m)));
+        emit(b, sh4_a64_ldr_s_uoff(2u, A64_ST, off_fr(n)));
+        emit(b, 0x1F010802u); /* FMADD S2, S0, S1, S2 */
+        emit(b, sh4_a64_str_s_uoff(2u, A64_ST, off_fr(n)));
+        return 1;
+    }
+    if (hi == 0xFu && (lo == 0x6u || lo == 0x7u || lo == 0x8u || lo == 0x9u || lo == 0xAu || lo == 0xBu) &&
+        !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_SZ)) {
+        /* Single-precision FMOV.S memory ops */
+        if (lo == 0x8u || lo == 0x9u) {
+            emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+            emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(m)));
+            emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read32);
+            emit(b, sh4_a64_blr(12u));
+            emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_fr(n)));
+            if (lo == 0x9u) {
+                emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+                emit(b, sh4_a64_add_imm(0u, 9u, 9u, 4u));
+                emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(m)));
+            }
+            return 1;
+        }
+        if (lo == 0x6u) {
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+            emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(m)));
+            emit(b, sh4_a64_add_reg(0u, 1u, 9u, 10u));
+            emit(b, 0xAA0003E0u | (A64_ST << 16));
+            emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read32);
+            emit(b, sh4_a64_blr(12u));
+            emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_fr(n)));
+            return 1;
+        }
+        if (lo == 0xAu || lo == 0xBu) {
+            emit(b, sh4_a64_ldr_uoff(2u, 1u, A64_ST, off_r(n)));
+            if (lo == 0xBu) {
+                emit(b, sh4_a64_sub_imm(0u, 1u, 1u, 4u));
+                emit(b, sh4_a64_str_uoff(2u, 1u, A64_ST, off_r(n)));
+            }
+            emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_fr(m)));
+            emit_call_write(b, 4u, 1u, 2u);
+            return 1;
+        }
+        /* lo == 0x7u: FMOV.S FRm, @(R0, Rn) */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(0u)));
+        emit(b, sh4_a64_ldr_uoff(2u, 10u, A64_ST, off_r(n)));
+        emit(b, sh4_a64_add_reg(0u, 1u, 9u, 10u));
+        emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_fr(m)));
+        emit_call_write(b, 4u, 1u, 2u);
         return 1;
     }
     if (hi == 0xFu && lo == 0xCu && !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_SZ)) {

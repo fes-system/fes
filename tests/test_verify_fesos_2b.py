@@ -1558,5 +1558,347 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_dreamcast_hybrid_bios_http_checks(self) -> None:
+        import io
+        import struct
+        import zlib
+        from unittest import mock
+
+        def _chunk(ctype: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+        zx_pkg = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        dh_pkg = "2222222222222222222222222222222222222222222222222222222222222222"
+        dh_bytes = b"dreamcast-hybrid-fcore-bytes"
+        bios_bytes = b"B" * (2 * 1024 * 1024)
+
+        def _make_footer_png(
+            disp_w: int,
+            disp_h: int,
+            live_loads: int,
+            live_frames: int,
+            game_frames: int,
+            marker: int,
+        ) -> bytes:
+            w, h = 1280, 720
+            words = [
+                0x44434859, 2, 1, 1, 1, 0,
+                2500000, 4000, 1500000, 465, 0x02325DA5, 100 + marker,
+                game_frames, 10, 30, 1,
+                disp_w, disp_h, live_loads, live_frames,
+            ]
+            footer = bytearray(w * 3)
+            for k, val in enumerate(words):
+                p0 = (k * 2) * 3
+                p1 = (k * 2 + 1) * 3
+                footer[p0] = (val >> 24) & 0xFF
+                footer[p0 + 1] = (val >> 16) & 0xFF
+                footer[p1] = (val >> 8) & 0xFF
+                footer[p1 + 2] = val & 0xFF
+            top = bytes([marker & 0xFF]) + bytes(w * 3 - 1)
+            raw = bytearray()
+            raw.extend(b"\x00" + top)
+            for _ in range(h - 2):
+                raw.extend(b"\x00" + bytes(w * 3))
+            raw.extend(b"\x00" + bytes(footer))
+            return (
+                v2b.PNG_SIGNATURE
+                + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + _chunk(b"IDAT", zlib.compress(bytes(raw), 1))
+                + _chunk(b"IEND", b"")
+            )
+
+        frame_seq = [
+            _make_footer_png(320, 240, 0, 0, 6, 1),   # Breakout f1
+            _make_footer_png(320, 240, 0, 0, 12, 2),  # Breakout f2
+            _make_footer_png(640, 480, 1, 10, 12, 3), # BIOS swirl
+            _make_footer_png(640, 480, 1, 24, 12, 4), # BIOS menu
+            _make_footer_png(640, 480, 2, 4, 12, 5),  # KOS f1
+            _make_footer_png(640, 480, 2, 9, 12, 6),  # KOS f2
+            _make_footer_png(320, 240, 2, 0, 14, 7),  # Post-eject Breakout
+        ]
+        frame_idx = {"i": 0}
+        inserted = []
+
+        srv, thread, token, state = _mock_fesos_server(boot_next="")
+        orig_get = srv.RequestHandlerClass.do_GET
+        orig_post = srv.RequestHandlerClass.do_POST
+        dh_active = {"on": False}
+
+        def do_get(handler):
+            if handler.path == "/v1/display/frame?source=display&format=png" and dh_active["on"]:
+                if handler.headers.get("Authorization") != f"Bearer {token}":
+                    handler._json(401, {"error": {"code": "unauthorized"}})
+                    return
+                idx = min(frame_idx["i"], len(frame_seq) - 1)
+                frame_idx["i"] += 1
+                data = frame_seq[idx]
+                handler.send_response(200)
+                handler.send_header("Content-Type", "image/png")
+                handler.send_header("Content-Length", str(len(data)))
+                handler.end_headers()
+                handler.wfile.write(data)
+                return
+            orig_get(handler)
+
+        def do_post(handler):
+            if handler.headers.get("Authorization") != f"Bearer {token}":
+                orig_post(handler)
+                return
+            if handler.path == "/v1/development/core/inspect":
+                n = int(handler.headers.get("Content-Length", "0"))
+                body = handler.rfile.read(n) if n > 0 else b""
+                if body == dh_bytes:
+                    handler._json(
+                        200,
+                        {
+                            "compatible": True,
+                            "package_id": dh_pkg,
+                            "descriptor": {
+                                "format": 6,
+                                "abi": {"id": "fes.core", "major": 2, "minor": 0},
+                                "core": {"id": "fes.dreamcast-hybrid"},
+                            },
+                        },
+                    )
+                    return
+                handler.rfile = io.BytesIO(body)
+                handler.headers.replace_header("Content-Length", str(len(body)))
+            elif handler.path == "/v1/development/core":
+                n = int(handler.headers.get("Content-Length", "0"))
+                body = handler.rfile.read(n) if n > 0 else b""
+                if body == dh_bytes:
+                    state["gen"] += 1
+                    dh_active["on"] = True
+                    handler._json(
+                        200,
+                        {
+                            "state": "active",
+                            "development": True,
+                            "media_units": [{"unit": 0, "state": "empty"}],
+                            "core_package": {
+                                "package_id": dh_pkg,
+                                "core_id": "fes.dreamcast-hybrid",
+                                "persistence_mode": "volatile",
+                                "generation": state["gen"],
+                                "media_units": [{"unit": 0, "state": "empty"}],
+                            },
+                        },
+                    )
+                    return
+                handler.rfile = io.BytesIO(body)
+                handler.headers.replace_header("Content-Length", str(len(body)))
+            elif handler.path == "/v1/development/insert-media" and dh_active["on"]:
+                n = int(handler.headers.get("Content-Length", "0"))
+                body = handler.rfile.read(n) if n > 0 else b""
+                inserted.append((handler.headers.get("X-FogCast-Media-Unit"), len(body)))
+                handler._json(200, {"state": "active", "core_package": {"media_units": [{"unit": 0, "state": "ready"}]}})
+                return
+            elif handler.path == "/v1/development/eject-media" and dh_active["on"]:
+                handler._json(200, {"state": "active", "core_package": {"media_units": [{"unit": 0, "state": "empty"}]}})
+                return
+            elif handler.path == "/v1/stop" and dh_active["on"]:
+                dh_active["on"] = False
+            orig_post(handler)
+
+        srv.RequestHandlerClass.do_GET = do_get
+        srv.RequestHandlerClass.do_POST = do_post
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(v2b.time, "sleep", return_value=None):
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{zx_pkg}.fcore"
+                dh_fcore = tmp_path / "fes.dreamcast-hybrid.fcore"
+                bios_file = tmp_path / "dc_boot.bin"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                dh_fcore.write_bytes(dh_bytes)
+                bios_file.write_bytes(bios_bytes)
+                run_dir = tmp_path / "run-dh-bios"
+                runner = v2b.Runner(
+                    run_dir,
+                    art,
+                    fcore,
+                    profile=v2b.select_kit_profile("TRWU8J8G"),
+                    dreamcast_hybrid_fcore=dh_fcore,
+                    dreamcast_bios=bios_file,
+                )
+                try:
+                    res = runner.exercise_fesos_http(
+                        f"http://127.0.0.1:{srv.server_port}",
+                        token,
+                        b"fcore",
+                        zx_pkg,
+                        dreamcast_hybrid_fcore_bytes=dh_bytes,
+                        dreamcast_bios_bytes=bios_bytes,
+                    )
+                    m = res["checks"]["dreamcast_hybrid"]["metrics"]
+                    self.assertEqual(inserted[0], ("0", 2 * 1024 * 1024))
+                    self.assertEqual(inserted[1][0], "0")
+                    self.assertGreater(inserted[1][1], 0)
+                    bb = m["bios_boot"]
+                    self.assertEqual(bb["bios_bytes"], 2 * 1024 * 1024)
+                    self.assertEqual(bb["disp_w"], 640)
+                    self.assertEqual(bb["disp_h"], 480)
+                    self.assertEqual(bb["live_loads"], 1)
+                    self.assertEqual(bb["live_frames_swirl"], 10)
+                    self.assertEqual(bb["live_frames_menu"], 24)
+                    kd = m["kos_demo"]
+                    self.assertEqual(kd["live_loads"], 2)
+                    self.assertEqual(kd["live_frames_f1"], 4)
+                    self.assertEqual(kd["live_frames_f2"], 9)
+                    self.assertEqual(kd["eject_disp_w"], 320)
+                    for fname in (
+                        "dreamcast-hybrid-bios-swirl.png",
+                        "dreamcast-hybrid-bios-menu.png",
+                        "dreamcast-hybrid-kos-640x480.png",
+                        "dreamcast-hybrid-post-eject.png",
+                    ):
+                        self.assertTrue((run_dir / fname).is_file(), f"missing {fname}")
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+    def test_dreamcast_hybrid_bios_bad_size_rejected(self) -> None:
+        import io
+        import struct
+        import zlib
+        from unittest import mock
+
+        def _chunk(ctype: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+        zx_pkg = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        dh_pkg = "2222222222222222222222222222222222222222222222222222222222222222"
+        dh_bytes = b"dreamcast-hybrid-fcore-bytes"
+        w, h = 1280, 720
+
+        def _make_breakout_png(gf: int, marker: int) -> bytes:
+            words = [
+                0x44434859, 2, 1, 1, 1, 0,
+                2500000, 4000, 1500000, 465, 0x02325DA5, 100 + marker,
+                gf, 10, 30, 1,
+                320, 240, 0, 0,
+            ]
+            footer = bytearray(w * 3)
+            for k, val in enumerate(words):
+                p0 = (k * 2) * 3
+                p1 = (k * 2 + 1) * 3
+                footer[p0] = (val >> 24) & 0xFF
+                footer[p0 + 1] = (val >> 16) & 0xFF
+                footer[p1] = (val >> 8) & 0xFF
+                footer[p1 + 2] = val & 0xFF
+            top = bytes([marker & 0xFF]) + bytes(w * 3 - 1)
+            raw = bytearray()
+            raw.extend(b"\x00" + top)
+            for _ in range(h - 2):
+                raw.extend(b"\x00" + bytes(w * 3))
+            raw.extend(b"\x00" + bytes(footer))
+            return (
+                v2b.PNG_SIGNATURE
+                + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + _chunk(b"IDAT", zlib.compress(bytes(raw), 1))
+                + _chunk(b"IEND", b"")
+            )
+
+        frame_seq = [_make_breakout_png(6, 1), _make_breakout_png(12, 2)]
+        frame_idx = {"i": 0}
+        srv, thread, token, state = _mock_fesos_server(boot_next="")
+        orig_get = srv.RequestHandlerClass.do_GET
+        orig_post = srv.RequestHandlerClass.do_POST
+        dh_active = {"on": False}
+
+        def do_get(handler):
+            if handler.path == "/v1/display/frame?source=display&format=png" and dh_active["on"]:
+                data = frame_seq[min(frame_idx["i"], len(frame_seq) - 1)]
+                frame_idx["i"] += 1
+                handler.send_response(200)
+                handler.send_header("Content-Type", "image/png")
+                handler.send_header("Content-Length", str(len(data)))
+                handler.end_headers()
+                handler.wfile.write(data)
+                return
+            orig_get(handler)
+
+        def do_post(handler):
+            if handler.headers.get("Authorization") == f"Bearer {token}":
+                if handler.path == "/v1/development/core/inspect":
+                    n = int(handler.headers.get("Content-Length", "0"))
+                    body = handler.rfile.read(n) if n > 0 else b""
+                    if body == dh_bytes:
+                        handler._json(
+                            200,
+                            {
+                                "compatible": True,
+                                "package_id": dh_pkg,
+                                "descriptor": {
+                                    "format": 6,
+                                    "abi": {"id": "fes.core", "major": 2, "minor": 0},
+                                    "core": {"id": "fes.dreamcast-hybrid"},
+                                },
+                            },
+                        )
+                        return
+                    handler.rfile = io.BytesIO(body)
+                    handler.headers.replace_header("Content-Length", str(len(body)))
+                elif handler.path == "/v1/development/core":
+                    n = int(handler.headers.get("Content-Length", "0"))
+                    body = handler.rfile.read(n) if n > 0 else b""
+                    if body == dh_bytes:
+                        state["gen"] += 1
+                        dh_active["on"] = True
+                        handler._json(
+                            200,
+                            {
+                                "state": "active",
+                                "development": True,
+                                "media_units": [{"unit": 0, "state": "empty"}],
+                                "core_package": {
+                                    "package_id": dh_pkg,
+                                    "core_id": "fes.dreamcast-hybrid",
+                                    "persistence_mode": "volatile",
+                                    "generation": state["gen"],
+                                    "media_units": [{"unit": 0, "state": "empty"}],
+                                },
+                            },
+                        )
+                        return
+                    handler.rfile = io.BytesIO(body)
+                    handler.headers.replace_header("Content-Length", str(len(body)))
+            orig_post(handler)
+
+        srv.RequestHandlerClass.do_GET = do_get
+        srv.RequestHandlerClass.do_POST = do_post
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(v2b.time, "sleep", return_value=None):
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{zx_pkg}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run-bad-bios", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"))
+                try:
+                    with self.assertRaisesRegex(AssertionError, "must be 2 MiB"):
+                        runner.exercise_fesos_http(
+                            f"http://127.0.0.1:{srv.server_port}",
+                            token,
+                            b"fcore",
+                            zx_pkg,
+                            dreamcast_hybrid_fcore_bytes=dh_bytes,
+                            dreamcast_bios_bytes=b"too-short",
+                        )
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+
 if __name__ == "__main__":
     unittest.main()

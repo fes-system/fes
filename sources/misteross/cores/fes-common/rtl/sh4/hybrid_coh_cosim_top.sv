@@ -135,6 +135,7 @@ module hybrid_coh_cosim_top (
     output logic [31:0]  pvr_fb_read_control,
     output logic [31:0]  pvr_fb_read_size,
     input  logic [21:0]  holly_normal_event,
+    input  logic [3:0]   holly_external_level,
     output logic         irq_ack,
     output logic [12:0]  trace_ta
 );
@@ -155,6 +156,10 @@ module hybrid_coh_cosim_top (
     logic         pvr_row_inflight;
     logic         pvr_row_retire;
     logic         vram_drained;
+    logic [19:0]  gpio_out;
+    logic [19:0]  gpio_oe;
+    wire          va0_gpio_pair_low = |(gpio_oe[1:0] & ~gpio_out[1:0]);
+    wire  [19:0]  va0_gpio_in = {18'h3ffff, {2{!va0_gpio_pair_low}}};
     // Conduit between fes_sh4_sq_dma and fes_de25_coherent_arena.
     logic        coh_req_valid;
     logic        coh_req_write;
@@ -389,9 +394,9 @@ module hybrid_coh_cosim_top (
         .scif_txd                  (),
         .scif_txd_enable           (),
         .scif_rts_n                (),
-        .gpio_in                   (20'd0),
-        .gpio_out                  (),
-        .gpio_oe                   (),
+        .gpio_in                   (va0_gpio_in),
+        .gpio_out                  (gpio_out),
+        .gpio_oe                   (gpio_oe),
         .gpio_pullup               (),
         .ddt_valid                 (1'b0),
         .ddt_kind                  (2'd0),
@@ -480,7 +485,7 @@ module hybrid_coh_cosim_top (
         .pvr_fb_read_address       (pvr_fb_read_address),
         .pvr_border_color          (),
         .holly_normal_event        (holly_normal_event),
-        .holly_external_level      (4'd0),
+        .holly_external_level      (holly_external_level),
         .holly_error_event         (32'd0),
         .dbreq_mask                (),
         .root_bus_split            (),
@@ -523,7 +528,7 @@ module hybrid_coh_cosim_top (
         .g2_address                (),
         .g2_mask                   (),
         .g2_wdata                  (),
-        .g2_ready                  (1'b0),
+        .g2_ready                  (1'b1),
         .g2_rdata                  (32'd0),
         .g2_timeout                (5'd0),
         .g2_retire_pending         (1'b0),

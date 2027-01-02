@@ -123,14 +123,20 @@ module fes_de25_sh4_hybrid_mmio (
     //   0x60..0x6C (word 0x18..0x1B) -> Holly/VRAM telemetry (RO)
     //   0x70       (word 0x1C)       -> REG_AUDIO_PUSH (WO, signed 16-bit PCM @ 48 kHz)
     //   0x74       (word 0x1D)       -> REG_AUDIO_STATUS (RO, FIFO fill level [9:0])
-    //   0x78..0x84 (word 0x1E..0x21) -> Holly display registers (RO)
+    //   0x78..0x84 (word 0x1E..0x21) -> Holly display registers (RO, VBlank-latched)
     //   0x88       (word 0x22)       -> REG_HOLLY_EVENT (WO, 1-cycle holly_normal_event[21:0] pulse)
+    //   0x8C       (word 0x23)       -> REG_HOLLY_EXT_LEVEL (RW, 4-bit holly_external_level)
+    //   0x90       (word 0x24)       -> DISP_VBLANK_SEQ (RO, monotonic VBlank counter)
+    //   0x94       (word 0x25)       -> DISP_FB_SOF2 (RO, VBlank-latched odd-field base)
     wire mmio_sel       = (avs_address[15:8] == 8'd0) && (avs_address[7:2] <= 6'h17);
     wire telem_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h18) && (avs_address[7:2] <= 6'h1B);
     wire audio_push_sel = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1C);
     wire audio_stat_sel = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1D);
-    wire disp_sel       = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h1E) && (avs_address[7:2] <= 6'h21);
+    wire disp_sel       = (avs_address[15:8] == 8'd0) &&
+                          ((avs_address[7:2] >= 6'h1E && avs_address[7:2] <= 6'h21) ||
+                           avs_address[7:2] == 6'h23 || avs_address[7:2] == 6'h24 || avs_address[7:2] == 6'h25);
     wire event_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h22);
+    wire ext_lvl_sel    = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h23);
     wire mmio_write     = avs_write && mmio_sel;
     wire mmio_read      = avs_read  && mmio_sel;
 
@@ -165,23 +171,34 @@ module fes_de25_sh4_hybrid_mmio (
     wire [23:0] pvr_border_color;
     wire        pvr_field_number;
     reg  [21:0] appcore_holly_event;
+    reg  [3:0]  appcore_holly_ext_level;
+    reg  [31:0] vblank_seq;
+    reg  [23:0] latch_fb_sof1;
+    reg  [23:0] latch_fb_sof2;
+    reg  [31:0] latch_fb_ctrl;
+    reg  [31:0] latch_fb_size;
+    reg  [23:0] latch_border_color;
+    reg         latch_field_number;
 
     always @(posedge clk) begin
         if (reset) begin
-            telem_rvalid        <= 1'b0;
-            telem_rdata         <= 32'd0;
-            mmio_oob_rvalid     <= 1'b0;
-            frame_done_count    <= 30'd0;
-            appcore_holly_event <= 22'd0;
-            audio_wr_ptr        <= 10'd0;
-            audio_rd_ptr        <= 10'd0;
-            audio_div           <= 12'd0;
-            audio_hold_sample   <= 16'd0;
-            audio_hold_toggle   <= 1'b0;
+            telem_rvalid            <= 1'b0;
+            telem_rdata             <= 32'd0;
+            mmio_oob_rvalid         <= 1'b0;
+            frame_done_count        <= 30'd0;
+            appcore_holly_event     <= 22'd0;
+            appcore_holly_ext_level <= 4'd0;
+            audio_wr_ptr            <= 10'd0;
+            audio_rd_ptr            <= 10'd0;
+            audio_div               <= 12'd0;
+            audio_hold_sample       <= 16'd0;
+            audio_hold_toggle       <= 1'b0;
         end else begin
             telem_rvalid        <= avs_read && (telem_sel || audio_stat_sel || disp_sel);
             mmio_oob_rvalid     <= avs_read && !mmio_sel && !telem_sel && !audio_stat_sel && !disp_sel;
             appcore_holly_event <= (avs_write && event_sel) ? avs_writedata[21:0] : 22'd0;
+            if (avs_write && ext_lvl_sel)
+                appcore_holly_ext_level <= avs_writedata[3:0];
             if (holly_frame_done)
                 frame_done_count <= frame_done_count + 30'd1;
 
@@ -206,10 +223,14 @@ module fes_de25_sh4_hybrid_mmio (
                 telem_rdata <= {22'd0, audio_level};
             end else if (avs_read && disp_sel) begin
                 case (avs_address[7:2])
-                    6'h1E: telem_rdata <= {8'd0, pvr_fb_read_address};
-                    6'h1F: telem_rdata <= pvr_fb_read_control;
-                    6'h20: telem_rdata <= pvr_fb_read_size;
-                    default: telem_rdata <= {7'd0, pvr_field_number, pvr_border_color};
+                    6'h1E: telem_rdata <= {8'd0, (vblank_seq != 32'd0) ? latch_fb_sof1 : pvr_fb_read_address};
+                    6'h1F: telem_rdata <= (vblank_seq != 32'd0) ? latch_fb_ctrl : pvr_fb_read_control;
+                    6'h20: telem_rdata <= (vblank_seq != 32'd0) ? latch_fb_size : pvr_fb_read_size;
+                    6'h21: telem_rdata <= {7'd0, (vblank_seq != 32'd0) ? latch_field_number : pvr_field_number,
+                                                  (vblank_seq != 32'd0) ? latch_border_color : pvr_border_color};
+                    6'h23: telem_rdata <= {28'd0, appcore_holly_ext_level};
+                    6'h24: telem_rdata <= vblank_seq;
+                    default: telem_rdata <= {8'd0, (vblank_seq != 32'd0) ? latch_fb_sof2 : pvr_fb_read_address};
                 endcase
             end else if (avs_read && telem_sel) begin
                 case (avs_address[7:2])
@@ -257,22 +278,79 @@ module fes_de25_sh4_hybrid_mmio (
     wire        ext_mem_valid;
     wire [3:0]  ext_mem_wstrb;
     reg         ext_mem_rvalid;
+    reg  [6:0]  pvr_div;
     reg         pvr_ref_tick;
+    reg  [20:0] rtc_div;
+    reg         rtc_tick;
+    reg         periph_tick;
     wire        pvr_vblank;
     reg         prev_pvr_vblank;
+    wire [19:0] gpio_out;
+    wire [19:0] gpio_oe;
+    wire        va0_gpio_pair_low = |(gpio_oe[1:0] & ~gpio_out[1:0]);
+    wire [19:0] va0_gpio_in = {18'h3ffff, {2{!va0_gpio_pair_low}}};
+
+    wire vblank_rise = pvr_vblank && !prev_pvr_vblank;
+    wire vblank_fall = !pvr_vblank && prev_pvr_vblank;
 
     always @(posedge clk) begin
         if (reset) begin
-            ext_mem_rvalid  <= 1'b0;
-            pvr_ref_tick    <= 1'b0;
-            prev_pvr_vblank <= 1'b0;
+            ext_mem_rvalid     <= 1'b0;
+            pvr_div            <= 7'd0;
+            pvr_ref_tick       <= 1'b0;
+            rtc_div            <= 21'd0;
+            rtc_tick           <= 1'b0;
+            periph_tick        <= 1'b0;
+            prev_pvr_vblank    <= 1'b0;
+            vblank_seq         <= 32'd0;
+            latch_fb_sof1      <= 24'd0;
+            latch_fb_sof2      <= 24'd0;
+            latch_fb_ctrl      <= 32'd0;
+            latch_fb_size      <= 32'd0;
+            latch_border_color <= 24'd0;
+            latch_field_number <= 1'b0;
         end else begin
             ext_mem_rvalid  <= ext_mem_valid && (ext_mem_wstrb == 4'h0);
-            pvr_ref_tick    <= ~pvr_ref_tick;
+            periph_tick     <= ~periph_tick;
             prev_pvr_vblank <= pvr_vblank;
+
+            // Exact 100 MHz -> 27 MHz PVR display reference tick.
+            if (pvr_div + 7'd27 >= 7'd100) begin
+                pvr_div      <= pvr_div + 7'd27 - 7'd100;
+                pvr_ref_tick <= 1'b1;
+            end else begin
+                pvr_div      <= pvr_div + 7'd27;
+                pvr_ref_tick <= 1'b0;
+            end
+
+            // Exact 100 MHz -> 32.768 kHz RTC tick (512 / 1_562_500).
+            if (rtc_div + 21'd512 >= 21'd1562500) begin
+                rtc_div  <= rtc_div + 21'd512 - 21'd1562500;
+                rtc_tick <= 1'b1;
+            end else begin
+                rtc_div  <= rtc_div + 21'd512;
+                rtc_tick <= 1'b0;
+            end
+
+            // Latch Holly display registers on VBlank edges so perf1 stays VSync-locked.
+            if (vblank_rise) begin
+                vblank_seq <= vblank_seq + 32'd1;
+            end
+            if (vblank_rise || vblank_fall) begin
+                latch_fb_ctrl      <= pvr_fb_read_control;
+                latch_fb_size      <= pvr_fb_read_size;
+                latch_border_color <= pvr_border_color;
+                latch_field_number <= pvr_field_number;
+                if (!pvr_field_number) begin
+                    latch_fb_sof1 <= pvr_fb_read_address;
+                    if (pvr_fb_read_size[29:20] <= 10'd1)
+                        latch_fb_sof2 <= pvr_fb_read_address;
+                end else begin
+                    latch_fb_sof2 <= pvr_fb_read_address;
+                end
+            end
         end
     end
-    wire vblank_rise = pvr_vblank && !prev_pvr_vblank;
 
     wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse,
                        win_fault_clear, win_response,
@@ -357,10 +435,10 @@ module fes_de25_sh4_hybrid_mmio (
         .clk                       (clk),
         .cpu_clk                   (clk),
         .reset                     (reset),
-        .rtc_tick                  (1'b0),
+        .rtc_tick                  (rtc_tick),
         .bus_tick                  (1'b1),
-        .watchdog_tick             (1'b1),
-        .peripheral_tick           (1'b1),
+        .watchdog_tick             (periph_tick),
+        .peripheral_tick           (periph_tick),
         .ext_mem_valid             (ext_mem_valid),
         .ext_mem_read_line         (),
         .ext_mem_narrow            (),
@@ -397,9 +475,9 @@ module fes_de25_sh4_hybrid_mmio (
         .scif_txd                  (),
         .scif_txd_enable           (),
         .scif_rts_n                (),
-        .gpio_in                   (20'd0),
-        .gpio_out                  (),
-        .gpio_oe                   (),
+        .gpio_in                   (va0_gpio_in),
+        .gpio_out                  (gpio_out),
+        .gpio_oe                   (gpio_oe),
         .gpio_pullup               (),
         .ddt_valid                 (1'b0),
         .ddt_kind                  (2'd0),
@@ -488,7 +566,7 @@ module fes_de25_sh4_hybrid_mmio (
         .pvr_fb_read_address       (pvr_fb_read_address),
         .pvr_border_color          (pvr_border_color),
         .holly_normal_event        (appcore_holly_event),
-        .holly_external_level      (4'd0),
+        .holly_external_level      (appcore_holly_ext_level),
         .holly_error_event         (32'd0),
         .dbreq_mask                (),
         .root_bus_split            (),
@@ -531,7 +609,7 @@ module fes_de25_sh4_hybrid_mmio (
         .g2_address                (),
         .g2_mask                   (),
         .g2_wdata                  (),
-        .g2_ready                  (1'b0),
+        .g2_ready                  (1'b1),
         .g2_rdata                  (32'd0),
         .g2_timeout                (5'd0),
         .g2_retire_pending         (1'b0),

@@ -169,6 +169,8 @@ struct CohRig {
         for (int w = 0; w < 4; ++w) dut.win_readdata[w] = 0;
         dut.win_readdatavalid = 0;
         dut.pvr_reference_tick = 0;
+        dut.holly_normal_event = 0;
+        dut.holly_external_level = 0;
 
         dut.eval();
         for (int i = 0; i < 8; ++i) tick();
@@ -1201,6 +1203,79 @@ int main(int argc, char **argv) {
     ok = test_real_holly_ta_auto_bin_multitile(rig) && ok;
     ok = test_holly_textured_translucent_and_display_regs(rig) && ok;
 
+    // [8/8] Option 1: Palette RAM, Fog Table, VA0 GPIO tie, and ISTEXT level-6 doorbell assert/deassert.
+    const bool ok8 = [&]() {
+        std::printf("[8/8] Palette/Fog on-chip RAM, VA0 GPIO A0/A1 tie, and ISTEXT doorbell...\n");
+        sh4_state_t st;
+        std::memset(&st, 0, sizeof(st));
+        st.ram = rig.ram.data();
+        st.ram_size = SH4_RAM_SIZE;
+        st.read_cb = [](void *u, uint32_t a, uint32_t s) { return static_cast<CohRig *>(u)->bus_read(a, s); };
+        st.write_cb = [](void *u, uint32_t a, uint32_t v, uint32_t s) { static_cast<CohRig *>(u)->bus_write(a, v, s); };
+        st.bus_user = &rig;
+        sh4_reset(&st);
+
+        // Save VRAM sentinel at offsets 0x005F9000 / 0x005F8200 equivalents (linear 0x000000 / 0x001000).
+        const uint32_t sentinel_vram_addr = 0x05000000u;
+        const uint32_t sentinel_val = 0xCAFE1234u;
+        rig.bus_write(0xA5000000u, sentinel_val, 4u);
+        rig.bus_write(0xA05F9000u, 0x11223344u, 4u);
+        rig.bus_write(0xA05F9FFCu, 0x55667788u, 4u);
+        rig.bus_write(0xA05F8200u, 0x0000ABCDu, 4u);
+        rig.bus_write(0xA05F83FCu, 0x00005678u, 4u);
+        const uint32_t pal0 = rig.bus_read(0xA05F9000u, 4u);
+        const uint32_t palN = rig.bus_read(0xA05F9FFCu, 4u);
+        const uint32_t fog0 = rig.bus_read(0xA05F8200u, 4u);
+        const uint32_t fogN = rig.bus_read(0xA05F83FCu, 4u);
+        const uint32_t vram_check = rig.bus_read(0xA5000000u, 4u);
+        (void)sentinel_vram_addr;
+        if (pal0 != 0x11223344u || palN != 0x55667788u ||
+            (fog0 & 0xFFFFu) != 0xABCDu || (fogN & 0xFFFFu) != 0x5678u ||
+            vram_check != sentinel_val) {
+            std::fprintf(stderr, "FAIL: [8/8] pal=(%x,%x) fog=(%x,%x) vram=%x\n",
+                         pal0, palN, fog0, fogN, vram_check);
+            return false;
+        }
+
+        // VA0 GPIO A0/A1 tie: driving A0 output low pulls A1 low.
+        rig.bus_write(0xFF80002Cu, 0x000A03FBu, 4u); // A0 out, A1 in+pullup
+        rig.bus_write(0xFF800030u, 0x0000FFFEu, 2u); // A0 low
+        for (int i = 0; i < 8; ++i) rig.tick();
+        const uint32_t gpio_low = rig.bus_read(0xFF800030u, 2u);
+        rig.bus_write(0xFF800030u, 0x0000FFFFu, 2u); // release A0
+        for (int i = 0; i < 8; ++i) rig.tick();
+        const uint32_t gpio_high = rig.bus_read(0xFF800030u, 2u);
+        if ((gpio_low & 3u) != 0u || (gpio_high & 3u) != 3u) {
+            std::fprintf(stderr, "FAIL: [8/8] VA0 GPIO low=0x%x high=0x%x\n", gpio_low, gpio_high);
+            return false;
+        }
+
+        // ISTEXT external level-6 doorbell assert and clean deassert.
+        rig.bus_write(0xA05F6930u, 0u, 4u); // clear IML6NRM
+        rig.bus_write(0xA05F6934u, 1u, 4u); // enable IML6EXT bit 0 (GD-ROM)
+        const uint32_t s0 = rig.coh()->seq;
+        rig.dut.holly_external_level = 1u;
+        for (int i = 0; i < 64; ++i) rig.tick();
+        rig.wait_dma_idle();
+        const uint32_t istext = rig.bus_read(0xA05F6904u, 4u);
+        const uint32_t lvl_hi = rig.coh()->holly_irq_level;
+        const uint32_t ev_hi  = rig.coh()->holly_irq_event;
+        const uint32_t s1 = rig.coh()->seq;
+        rig.dut.holly_external_level = 0u;
+        for (int i = 0; i < 64; ++i) rig.tick();
+        rig.wait_dma_idle();
+        const uint32_t lvl_lo = rig.coh()->holly_irq_level;
+        const uint32_t s2 = rig.coh()->seq;
+        if ((istext & 1u) == 0u || lvl_hi != 6u || ev_hi != 0x320u || s1 == s0 || lvl_lo != 0u || s2 == s1) {
+            std::fprintf(stderr, "FAIL: [8/8] ISTEXT=%x lvl=%u->%u ev=0x%x seq=%u->%u->%u\n",
+                         istext, lvl_hi, lvl_lo, ev_hi, s0, s1, s2);
+            return false;
+        }
+        std::printf("  PASS: Palette/Fog on-chip RAM, VA0 GPIO tie, ISTEXT doorbell assert/deassert OK!\n");
+        return true;
+    }();
+    ok = ok8 && ok;
+
     if (rig.ace_attr_error || rig.bus_timeout_errors != 0u || rig.dut.holly_scene_fault) {
         std::fprintf(stderr, "FAIL: ace_attr_error=%d timeouts=%llu holly_fault=%u\n",
                      (int)rig.ace_attr_error, (unsigned long long)rig.bus_timeout_errors,
@@ -1209,7 +1284,7 @@ int main(int argc, char **argv) {
     }
 
     if (ok) {
-        std::printf("ALL 7/7 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY + VRAM WINDOW CO-SIM TESTS PASSED (ticks=%llu)\n",
+        std::printf("ALL 8/8 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY + VRAM WINDOW CO-SIM TESTS PASSED (ticks=%llu)\n",
                     (unsigned long long)rig.ticks);
         return 0;
     }

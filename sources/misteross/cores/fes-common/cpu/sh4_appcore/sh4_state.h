@@ -140,6 +140,20 @@ typedef struct sh4_state {
     uint32_t            tea;
     uint32_t            cache_flush_seq;
     uint8_t             ocram[8192];
+
+    /* Option 1 internal SH-4 P4 registers (appended to preserve JIT offsets). */
+    uint32_t            ptea;
+    uint32_t            basra;
+    uint32_t            basrb;
+    uint32_t            bara;
+    uint32_t            bamra;
+    uint32_t            bbra;
+    uint32_t            barb;
+    uint32_t            bamrb;
+    uint32_t            bbrb;
+    uint32_t            bdrb;
+    uint32_t            bdmrb;
+    uint32_t            brcr;
 } sh4_state_t;
 
 /* Strict-aliasing-safe float<->uint32 helpers (zero libc dependency). */
