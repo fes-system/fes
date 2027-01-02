@@ -95,6 +95,10 @@ foreach {label src dst} {
         if {[get_collection_size $dst_regs] != 14 || [get_collection_size $dst_pins] != 14} {
             error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
         }
+        set_false_path -from $src_regs -to $dst_pins
+        set_net_delay -max 6.000 -from $src_regs -to $dst_regs
+        set_data_delay 6.000 -from $src_regs -to $dst_regs
+        set_max_skew 6.000 -from $src_regs -to $dst_regs
     } else {
         set src_regs [_min_scanout_logical_regs $min_base [list $src] 13 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
         set dst_regs [get_registers "${min_base}|${dst}"]
@@ -102,11 +106,11 @@ foreach {label src dst} {
         if {[get_collection_size $dst_regs] != 13 || [get_collection_size $dst_pins] != 13} {
             error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
         }
+        set_false_path -from $src_regs -to $dst_pins
+        set_net_delay -max 8.000 -from $src_regs -to $dst_regs
+        set_data_delay 8.000 -from $src_regs -to $dst_regs
+        set_max_skew 8.000 -from $src_regs -to $dst_regs
     }
-    set_false_path -from $src_regs -to $dst_pins
-    set_net_delay -max 8.000 -from $src_regs -to $dst_regs
-    set_data_delay 8.000 -from $src_regs -to $dst_regs
-    set_max_skew 8.000 -from $src_regs -to $dst_regs
 }
 
 # Single-bit level & toggle synchronizer stage-0 D inputs
@@ -167,11 +171,19 @@ foreach {label src dst expected} {
 } {
     set launches [_min_scanout_logical_regs $min_base $src $expected "DE25 minimal scanout held $label bundle launch endpoints changed"]
     set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
-    set_net_delay -max 9.500 -from $launches -to $captures
-    set_data_delay 9.500 -from $launches -to $captures
-    set_max_skew 9.500 -from $launches -to $captures
-    set_max_delay 9.500 -from $launches -to $captures
-    set_min_delay 0.000 -from $launches -to $captures
+    if {[get_collection_size $mode_1080p_src] != 0 || [get_collection_size $mode_1080p_pix_src] != 0} {
+        set_net_delay -max 6.500 -from $launches -to $captures
+        set_data_delay 6.500 -from $launches -to $captures
+        set_max_skew 6.500 -from $launches -to $captures
+        set_max_delay 6.500 -from $launches -to $captures
+        set_min_delay 0.000 -from $launches -to $captures
+    } else {
+        set_net_delay -max 9.500 -from $launches -to $captures
+        set_data_delay 9.500 -from $launches -to $captures
+        set_max_skew 9.500 -from $launches -to $captures
+        set_max_delay 9.500 -from $launches -to $captures
+        set_min_delay 0.000 -from $launches -to $captures
+    }
 }
 
 # Optional COMPLETE_FRAME_ACK=1 crossing: absent when COMPLETE_FRAME_ACK=0, exact 1->1 when enabled.
@@ -180,11 +192,19 @@ set complete_ack_dst [get_registers -nowarn "${min_base}|g_complete_frame_ack|fr
 if {[get_collection_size $complete_ack_src] != 0 || [get_collection_size $complete_ack_dst] != 0} {
     set launches [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_pix} 1 "DE25 minimal scanout held frame_complete_ok launch endpoints changed"]
     set captures [_min_scanout_logical_regs $min_base {g_complete_frame_ack|frame_complete_ok_cap} 1 "DE25 minimal scanout held frame_complete_ok capture endpoints changed"]
-    set_net_delay -max 9.500 -from $launches -to $captures
-    set_data_delay 9.500 -from $launches -to $captures
-    set_max_skew 9.500 -from $launches -to $captures
-    set_max_delay 9.500 -from $launches -to $captures
-    set_min_delay 0.000 -from $launches -to $captures
+    if {[get_collection_size $mode_1080p_src] != 0 || [get_collection_size $mode_1080p_pix_src] != 0} {
+        set_net_delay -max 6.500 -from $launches -to $captures
+        set_data_delay 6.500 -from $launches -to $captures
+        set_max_skew 6.500 -from $launches -to $captures
+        set_max_delay 6.500 -from $launches -to $captures
+        set_min_delay 0.000 -from $launches -to $captures
+    } else {
+        set_net_delay -max 9.500 -from $launches -to $captures
+        set_data_delay 9.500 -from $launches -to $captures
+        set_max_skew 9.500 -from $launches -to $captures
+        set_max_delay 9.500 -from $launches -to $captures
+        set_min_delay 0.000 -from $launches -to $captures
+    }
 }
 
 # Analog Devices ADV7513 output timing

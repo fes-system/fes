@@ -69,7 +69,7 @@ PINNED = {
     'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
     'fes_mailbox/fes_de25_scanout_board.v': '05b81891a5fb56166fd76d4a548b416041b32f60c8185fbaa02d66c83310ee0e',
     'fes_mailbox/nds-clocks.sdc': '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef',
-    'fes_mailbox/clocks.sdc': '4f83243907ad59557f12867057da0d3215dd6018b94bdfba536a9494667557bb',
+    'fes_mailbox/clocks.sdc': '99cef3206ff8c1e0a751cc8da08ccbb0ea4d37f36f98162086417c9148a0e235',
     IP_PATH: 'd77974aa3f7146c7e07d8d54742ab53aaa447c733792448612d4c3bd0cb0931b',
 }
 
