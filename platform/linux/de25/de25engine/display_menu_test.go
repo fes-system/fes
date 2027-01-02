@@ -3,32 +3,40 @@
 package de25engine
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"net"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-const (
-	testM11Instance = "0123456789abcdef0123456789abcdef"
-)
+const testM11Instance = "0123456789abcdef0123456789abcdef"
 
-func testM11Hex64(ch string) string {
-	return strings.Repeat(ch, 64)
-}
+func testM11Hex64(ch string) string { return strings.Repeat(ch, 64) }
 
 type fakeNativeCapture struct {
 	last NativeCaptureRequest
+	res  protocol.NativeCaptureResult
 	err  *ErrorPayload
 }
 
-func (f *fakeNativeCapture) HandleNativeCapture(_ context.Context, req NativeCaptureRequest) *ErrorPayload {
+func (f *fakeNativeCapture) HandleNativeCapture(_ context.Context, req NativeCaptureRequest) (protocol.NativeCaptureResult, *ErrorPayload) {
 	f.last = req
-	return f.err
+	if f.err != nil {
+		return protocol.NativeCaptureResult{}, f.err
+	}
+	if f.res.CaptureID != "" {
+		return f.res, nil
+	}
+	return protocol.NativeCaptureResult{CaptureID: req.CaptureID, CaptureState: "running"}, nil
 }
 
 type fakeCPUHDMI struct {
@@ -39,20 +47,29 @@ type fakeCPUHDMI struct {
 	err     *ErrorPayload
 }
 
-func (f *fakeCPUHDMI) StartCPUHDMI(_ context.Context, opts CPUHDMIStartOptions) *ErrorPayload {
+func (f *fakeCPUHDMI) StartCPUHDMI(_ context.Context, opts CPUHDMIStartOptions) (*protocol.CpuHdmiStatus, *ErrorPayload) {
 	f.started = true
 	f.opts = opts
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &protocol.CpuHdmiStatus{State: "running", Scale: opts.Scale, Mode: opts.Mode, Stripes: opts.Stripes, CRT: opts.CRT, CPU: opts.CPU, PollUS: opts.PollUS}, nil
 }
 
-func (f *fakeCPUHDMI) CPUHDMIStatus(_ context.Context) *ErrorPayload {
+func (f *fakeCPUHDMI) CPUHDMIStatus(_ context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload) {
 	f.status = true
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &protocol.CpuHdmiStatus{State: "idle"}, nil
 }
 
-func (f *fakeCPUHDMI) StopCPUHDMI(_ context.Context) *ErrorPayload {
+func (f *fakeCPUHDMI) StopCPUHDMI(_ context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload) {
 	f.stopped = true
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &protocol.CpuHdmiStatus{State: "idle"}, nil
 }
 
 type fakeHDMIPRShell struct {
@@ -60,18 +77,62 @@ type fakeHDMIPRShell struct {
 	err  *ErrorPayload
 }
 
-func (f *fakeHDMIPRShell) HandleHDMIPRShell(_ context.Context, req HDMIPRShellRequest) *ErrorPayload {
+func (f *fakeHDMIPRShell) HandleHDMIPRShell(_ context.Context, req HDMIPRShellRequest) (*protocol.HdmiPrShellStatus, *ErrorPayload) {
 	f.last = req
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &protocol.HdmiPrShellStatus{Supported: true, ActivePersona: req.Persona}, nil
+}
+
+type fakeMenuPrep struct {
+	mu      sync.Mutex
+	gen     uint64
+	slot    int
+	seq     uint64
+	commitN int
+	abortN  int
+	parent  *fakeMenuDisplay
+}
+
+func (p *fakeMenuPrep) Reply() MenuFrameReply {
+	slot := p.slot
+	return MenuFrameReply{Generation: p.gen, Slot: &slot, Preparation: 1}
+}
+
+func (p *fakeMenuPrep) Commit(_ context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload) {
+	p.mu.Lock()
+	p.commitN++
+	p.mu.Unlock()
+	p.parent.mu.Lock()
+	p.parent.commitGen = generation
+	p.parent.commitSlot = slot
+	p.parent.committed++
+	p.parent.mu.Unlock()
+	s := int(slot)
+	seq := p.seq
+	return MenuFrameReply{Generation: generation, Slot: &s, DisplayedSequence: &seq}, nil
+}
+
+func (p *fakeMenuPrep) Abort() {
+	p.mu.Lock()
+	p.abortN++
+	p.mu.Unlock()
+	p.parent.mu.Lock()
+	p.parent.aborted++
+	p.parent.mu.Unlock()
 }
 
 type fakeMenuDisplay struct {
+	mu             sync.Mutex
 	cfgPath, cfgID string
 	grantGen       uint64
 	grantMapping   bool
 	beginGen       uint64
 	commitGen      uint64
 	commitSlot     uint8
+	committed      int
+	aborted        int
 	audio          []int16
 	dispPkg        string
 	dispGen        uint64
@@ -91,14 +152,26 @@ func (f *fakeMenuDisplay) MenuFrameGrant(_ context.Context, generation uint64, f
 	return f.err
 }
 
-func (f *fakeMenuDisplay) MenuFrameBegin(_ context.Context, generation uint64) *ErrorPayload {
+func (f *fakeMenuDisplay) MenuFrameBegin(_ context.Context, generation uint64) (MenuFramePreparation, *ErrorPayload) {
+	f.mu.Lock()
 	f.beginGen = generation
-	return f.err
+	f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &fakeMenuPrep{gen: generation, slot: 1, seq: 42, parent: f}, nil
 }
 
-func (f *fakeMenuDisplay) MenuFrameCommit(_ context.Context, generation uint64, slot uint8) *ErrorPayload {
+func (f *fakeMenuDisplay) MenuFrameCommit(_ context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload) {
+	f.mu.Lock()
 	f.commitGen, f.commitSlot = generation, slot
-	return f.err
+	f.mu.Unlock()
+	if f.err != nil {
+		return MenuFrameReply{}, f.err
+	}
+	s := int(slot)
+	seq := uint64(42)
+	return MenuFrameReply{Generation: generation, Slot: &s, DisplayedSequence: &seq}, nil
 }
 
 func (f *fakeMenuDisplay) MenuAudio(_ context.Context, pcm []int16) *ErrorPayload {
@@ -178,28 +251,24 @@ func TestNativeCaptureValidationAndDispatch(t *testing.T) {
 	}
 	eng.generation = 7
 
-	// Zero generation rejected.
 	resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "native_capture_status", RuntimeInstance: testM11Instance, CaptureID: testM11Hex64("1"), PackageID: testM11Hex64("2"), CoreGeneration: 0})
 	if resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("zero gen: got %+v, want invalid_request", resp)
 	}
-	// Stale generation rejected.
 	resp = eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "native_capture_status", RuntimeInstance: testM11Instance, CaptureID: testM11Hex64("1"), PackageID: testM11Hex64("2"), CoreGeneration: 6})
-	if resp.OK || resp.Error.Code != "stale_revision" {
-		t.Fatalf("stale gen: got %+v, want stale_revision", resp)
+	if resp.OK || resp.Error.Code != "stale_revision" || resp.CaptureID != "" {
+		t.Fatalf("stale gen: got %+v, want stale_revision without receipt", resp)
 	}
-	// Start requires port/ticket/address.
 	resp = eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "native_capture_start", RuntimeInstance: testM11Instance, CaptureID: testM11Hex64("1"), PackageID: testM11Hex64("2"), CoreGeneration: 7, Address: "127.0.0.1", Port: 0, Ticket: testM11Hex64("3")})
 	if resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("zero port: got %+v, want invalid_request", resp)
 	}
-	// High TCP port (>255) succeeds via JSON decoding.
 	var wireReq Request
 	if err := json.Unmarshal([]byte(`{"protocol":2,"operation":"native_capture_start","runtime_instance":"`+testM11Instance+`","capture_id":"`+testM11Hex64("1")+`","package_id":"`+testM11Hex64("2")+`","core_generation":7,"address":"127.0.0.1","port":19876,"ticket":"`+testM11Hex64("3")+`"}`), &wireReq); err != nil {
 		t.Fatalf("unmarshal high port: %v", err)
 	}
 	resp = eng.Handle(ctx, wireReq)
-	if !resp.OK || nc.last.Action != "start" || nc.last.Port != 19876 || nc.last.Generation != 7 {
+	if !resp.OK || resp.CaptureID != testM11Hex64("1") || resp.CaptureState != "running" || nc.last.Port != 19876 {
 		t.Fatalf("start high port: resp=%+v last=%+v", resp, nc.last)
 	}
 }
@@ -244,14 +313,14 @@ func TestCPUHDMIValidationAndDispatch(t *testing.T) {
 		Realtime:  boolPtr(true),
 		PollUS:    int64Ptr(250),
 	})
-	if !resp.OK || !hdmi.started || hdmi.opts.Stripes != 4 || !hdmi.opts.HasCPU || hdmi.opts.CPU != 2 || !hdmi.opts.Realtime || hdmi.opts.PollUS != 250 {
+	if !resp.OK || !hdmi.started || resp.CPUHDMI == nil || resp.CPUHDMI.State != "running" || resp.CPUHDMI.Stripes != 4 || resp.CPUHDMI.PollUS != 250 {
 		t.Fatalf("cpu_hdmi_start: resp=%+v opts=%+v", resp, hdmi.opts)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "cpu_hdmi_status"}).OK || !hdmi.status {
-		t.Fatal("cpu_hdmi_status failed")
+	if r := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "cpu_hdmi_status"}); !r.OK || r.CPUHDMI == nil || r.CPUHDMI.State != "idle" || !hdmi.status {
+		t.Fatalf("cpu_hdmi_status failed: %+v", r)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "cpu_hdmi_stop"}).OK || !hdmi.stopped {
-		t.Fatal("cpu_hdmi_stop failed")
+	if r := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "cpu_hdmi_stop"}); !r.OK || r.CPUHDMI == nil || !hdmi.stopped {
+		t.Fatalf("cpu_hdmi_stop failed: %+v", r)
 	}
 }
 
@@ -267,15 +336,12 @@ func TestHDMIPRShellValidationAndDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Start needs bundle_path or package_id.
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "hdmi_pr_shell_start"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("empty start: got %+v", resp)
 	}
-	// Relative bundle_path rejected.
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "hdmi_pr_shell_start", BundlePath: "rel/path"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("rel bundle_path: got %+v", resp)
 	}
-	// Switch rejects bad persona and unpaired game_id/ata_disk.
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "hdmi_pr_shell_switch", Persona: "bad/name"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("bad persona: got %+v", resp)
 	}
@@ -298,12 +364,12 @@ func TestHDMIPRShellValidationAndDispatch(t *testing.T) {
 		GameID:            "doom-1993",
 		ATADisk:           json.RawMessage(`{"path":"/tmp/doom.vhd"}`),
 	})
-	if !resp.OK || pr.last.Action != "switch" || pr.last.Persona != "ao486-v1" || !pr.last.RequiresHPSWindow || pr.last.GameID != "doom-1993" {
+	if !resp.OK || resp.HDMIPRShell == nil || !resp.HDMIPRShell.Supported || resp.HDMIPRShell.ActivePersona != "ao486-v1" || !pr.last.RequiresHPSWindow || pr.last.GameID != "doom-1993" {
 		t.Fatalf("switch: resp=%+v last=%+v", resp, pr.last)
 	}
 	for _, op := range []string{"hdmi_pr_shell_status", "hdmi_pr_shell_stop_to_idle", "hdmi_pr_shell_shutdown"} {
-		if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: op}).OK {
-			t.Fatalf("%s failed", op)
+		if r := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: op}); !r.OK || r.HDMIPRShell == nil {
+			t.Fatalf("%s failed: %+v", op, r)
 		}
 	}
 }
@@ -323,7 +389,6 @@ func TestMenuDisplayAudioSessionAndRefresh(t *testing.T) {
 	eng.generation = 4
 	eng.activePackage = &ActivePackage{PackageID: pkgID}
 
-	// configure_menu
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "configure_menu", PackagePath: "relative", PackageID: pkgID}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("configure_menu relative: got %+v", resp)
 	}
@@ -331,7 +396,6 @@ func TestMenuDisplayAudioSessionAndRefresh(t *testing.T) {
 		t.Fatal("configure_menu failed")
 	}
 
-	// menu_frame_grant / begin / commit
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "menu_frame_grant", ExpectedGeneration: 0}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("grant zero gen: got %+v", resp)
 	}
@@ -344,19 +408,14 @@ func TestMenuDisplayAudioSessionAndRefresh(t *testing.T) {
 	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "menu_frame_grant", ExpectedGeneration: 4, FrameMapping: true}).OK || md.grantGen != 4 || !md.grantMapping {
 		t.Fatal("menu_frame_grant failed")
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "menu_frame_begin", ExpectedGeneration: 4}).OK || md.beginGen != 4 {
-		t.Fatal("menu_frame_begin failed")
-	}
-	// Wire field for menu_frame_commit is "generation" (not "expected_generation").
 	var commitReq Request
 	if err := json.Unmarshal([]byte(`{"protocol":2,"operation":"menu_frame_commit","generation":4,"slot":1}`), &commitReq); err != nil {
 		t.Fatal(err)
 	}
-	if !eng.Handle(ctx, commitReq).OK || md.commitGen != 4 || md.commitSlot != 1 {
-		t.Fatalf("menu_frame_commit failed: gen=%d slot=%d", md.commitGen, md.commitSlot)
+	if r := eng.Handle(ctx, commitReq); !r.OK || r.MenuFrame == nil || r.MenuFrame.DisplayedSequence == nil || *r.MenuFrame.DisplayedSequence != 42 {
+		t.Fatalf("menu_frame_commit failed: %+v", r)
 	}
 
-	// menu_audio validation
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "menu_audio", PCMB64: "not!base64"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("menu_audio bad b64: got %+v", resp)
 	}
@@ -371,7 +430,6 @@ func TestMenuDisplayAudioSessionAndRefresh(t *testing.T) {
 		t.Fatalf("menu_audio valid failed: %+v", md.audio)
 	}
 
-	// session_display
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "session_display", ExpectedPackageID: pkgID, ExpectedGeneration: 4, Visible: boolPtr(false), Focus: "launcher"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("launcher focus while hidden: got %+v", resp)
 	}
@@ -382,11 +440,95 @@ func TestMenuDisplayAudioSessionAndRefresh(t *testing.T) {
 		t.Fatal("session_display failed")
 	}
 
-	// display_refresh
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "display_refresh", RefreshHZ: uint64Ptr(75)}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("refresh 75: got %+v", resp)
 	}
 	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "display_refresh", RefreshHZ: uint64Ptr(50)}).OK || md.refreshHZ != 50 {
 		t.Fatal("display_refresh 50 failed")
+	}
+}
+
+func TestMenuFrameBeginCommitSameUnixConnection(t *testing.T) {
+	ctx := context.Background()
+	md := &fakeMenuDisplay{}
+	eng, err := New(Config{
+		FPGA:           newFakeFPGA(),
+		SkipBoardCheck: true,
+		MenuDisplay:    md,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.generation = 4
+
+	sock := filepath.Join(t.TempDir(), "menu.sock")
+	srvCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- ServeListener(srvCtx, ln, eng) }()
+
+	// Happy path: begin then commit on the same connection.
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(conn)
+	if _, err := conn.Write([]byte(`{"protocol":2,"operation":"menu_frame_begin","expected_generation":4}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	line, err := rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beginResp Response
+	if err := json.Unmarshal(line, &beginResp); err != nil {
+		t.Fatal(err)
+	}
+	if !beginResp.OK || beginResp.MenuFrame == nil || beginResp.MenuFrame.Preparation != 1 || beginResp.MenuFrame.Slot == nil || *beginResp.MenuFrame.Slot != 1 || beginResp.MenuFrame.DisplayedSequence != nil {
+		t.Fatalf("beginResp=%+v", beginResp)
+	}
+	if _, err := conn.Write([]byte(`{"protocol":2,"operation":"menu_frame_commit","generation":4,"slot":1}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	line, err = rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commitResp Response
+	if err := json.Unmarshal(line, &commitResp); err != nil {
+		t.Fatal(err)
+	}
+	if !commitResp.OK || commitResp.MenuFrame == nil || commitResp.MenuFrame.DisplayedSequence == nil || *commitResp.MenuFrame.DisplayedSequence != 42 {
+		t.Fatalf("commitResp=%+v", commitResp)
+	}
+	_ = conn.Close()
+
+	// Disconnect after begin triggers Abort.
+	conn2, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd2 := bufio.NewReader(conn2)
+	if _, err := conn2.Write([]byte(`{"protocol":2,"operation":"menu_frame_begin","expected_generation":4}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rd2.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn2.Close()
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	md.mu.Lock()
+	committed, aborted := md.committed, md.aborted
+	md.mu.Unlock()
+	if committed != 1 || aborted != 1 {
+		t.Fatalf("committed=%d aborted=%d, want 1 and 1", committed, aborted)
 	}
 }

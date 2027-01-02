@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func isM11LowerHexLen(s string, want int) bool {
@@ -89,7 +90,15 @@ func (e *Engine) HandleNativeCapture(ctx context.Context, req Request) Response 
 	if e.cfg.NativeCapture == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "native capture is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.NativeCapture.HandleNativeCapture(ctx, out))
+	receipt, errPayload := e.cfg.NativeCapture.HandleNativeCapture(ctx, out)
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	resp := e.snapshotLocked(nil)
+	resp.CaptureID = receipt.CaptureID
+	resp.CaptureState = receipt.CaptureState
+	resp.CaptureError = receipt.CaptureError
+	return resp
 }
 
 // HandleCPUHDMI validates and dispatches cpu_hdmi_{start,status,stop} (ADR 0019 Stage 2b M11).
@@ -142,14 +151,24 @@ func (e *Engine) HandleCPUHDMI(ctx context.Context, req Request) Response {
 	if e.cfg.CPUHDMI == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "cpu_hdmi is unavailable", Phase: "compatibility"})
 	}
+	var (
+		st         *protocol.CpuHdmiStatus
+		errPayload *ErrorPayload
+	)
 	switch req.Operation {
 	case "cpu_hdmi_start":
-		return e.snapshotLocked(e.cfg.CPUHDMI.StartCPUHDMI(ctx, opts))
+		st, errPayload = e.cfg.CPUHDMI.StartCPUHDMI(ctx, opts)
 	case "cpu_hdmi_status":
-		return e.snapshotLocked(e.cfg.CPUHDMI.CPUHDMIStatus(ctx))
+		st, errPayload = e.cfg.CPUHDMI.CPUHDMIStatus(ctx)
 	default:
-		return e.snapshotLocked(e.cfg.CPUHDMI.StopCPUHDMI(ctx))
+		st, errPayload = e.cfg.CPUHDMI.StopCPUHDMI(ctx)
 	}
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	resp := e.snapshotLocked(nil)
+	resp.CPUHDMI = st
+	return resp
 }
 
 // HandleHDMIPRShell validates and dispatches hdmi_pr_shell_* RPCs (ADR 0019 Stage 2b M11).
@@ -203,7 +222,13 @@ func (e *Engine) HandleHDMIPRShell(ctx context.Context, req Request) Response {
 	if e.cfg.HDMIPRShell == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "hdmi_pr_shell is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.HDMIPRShell.HandleHDMIPRShell(ctx, out))
+	st, errPayload := e.cfg.HDMIPRShell.HandleHDMIPRShell(ctx, out)
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	resp := e.snapshotLocked(nil)
+	resp.HDMIPRShell = st
+	return resp
 }
 
 // ConfigureMenu validates and dispatches configure_menu (ADR 0019 Stage 2b M11).
@@ -237,18 +262,60 @@ func (e *Engine) MenuFrameGrant(ctx context.Context, req Request) Response {
 
 // MenuFrameBegin validates and dispatches menu_frame_begin (ADR 0019 Stage 2b M11).
 func (e *Engine) MenuFrameBegin(ctx context.Context, req Request) Response {
+	resp, prep := e.BeginMenuFrame(ctx, req)
+	if prep != nil {
+		prep.Abort()
+	}
+	return resp
+}
+
+// BeginMenuFrame opens a connection-scoped frame preparation for menu_frame_begin
+// followed by menu_frame_commit on the same Unix socket connection.
+func (e *Engine) BeginMenuFrame(ctx context.Context, req Request) (Response, MenuFramePreparation) {
 	if req.ExpectedGeneration == 0 {
-		return e.errorResponse("invalid_request", "menu frame needs a nonzero generation", "request")
+		return e.errorResponse("invalid_request", "menu frame needs a nonzero generation", "request"), nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if req.ExpectedGeneration != e.generation {
-		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "menu generation mismatch", Phase: "request"})
+		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "menu generation mismatch", Phase: "request"}), nil
 	}
 	if e.cfg.MenuDisplay == nil {
-		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "menu display is unavailable", Phase: "compatibility"})
+		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "menu display is unavailable", Phase: "compatibility"}), nil
 	}
-	return e.snapshotLocked(e.cfg.MenuDisplay.MenuFrameBegin(ctx, req.ExpectedGeneration))
+	prep, errPayload := e.cfg.MenuDisplay.MenuFrameBegin(ctx, req.ExpectedGeneration)
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload), nil
+	}
+	if prep == nil {
+		return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: "menu frame begin returned no preparation", Phase: "display"}), nil
+	}
+	reply := prep.Reply()
+	resp := e.snapshotLocked(nil)
+	resp.MenuFrame = &reply
+	return resp, prep
+}
+
+// CommitPreparedMenuFrame validates and commits a frame preparation opened by BeginMenuFrame.
+func (e *Engine) CommitPreparedMenuFrame(ctx context.Context, expectedGen uint64, prep MenuFramePreparation, req Request) Response {
+	if req.Generation == 0 || req.Slot == nil || *req.Slot < 0 || *req.Slot >= int64(rag.FesApplicationMenuSlotCount) {
+		return e.errorResponse("invalid_request", "menu commit needs a nonzero generation and a slot", "request")
+	}
+	if req.Generation != expectedGen {
+		return e.errorResponse("stale_revision", "menu commit generation does not match begin", "request")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if req.Generation != e.generation {
+		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "menu generation mismatch", Phase: "request"})
+	}
+	reply, errPayload := prep.Commit(ctx, req.Generation, uint8(*req.Slot))
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	resp := e.snapshotLocked(nil)
+	resp.MenuFrame = &reply
+	return resp
 }
 
 // MenuFrameCommit validates and dispatches menu_frame_commit (ADR 0019 Stage 2b M11).
@@ -264,7 +331,13 @@ func (e *Engine) MenuFrameCommit(ctx context.Context, req Request) Response {
 	if e.cfg.MenuDisplay == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "menu display is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.MenuDisplay.MenuFrameCommit(ctx, req.Generation, uint8(*req.Slot)))
+	reply, errPayload := e.cfg.MenuDisplay.MenuFrameCommit(ctx, req.Generation, uint8(*req.Slot))
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	resp := e.snapshotLocked(nil)
+	resp.MenuFrame = &reply
+	return resp
 }
 
 // MenuAudio decodes base64 s16le stereo PCM (1..2048 frames) and forwards to MenuDisplay (ADR 0019 Stage 2b M11).

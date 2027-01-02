@@ -168,9 +168,25 @@ type Response struct {
 	InspectedPackage *Inspection           `json:"inspected_package"`
 	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
-	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
-	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
-	DisplayEDID      *DisplayEDID           `json:"display_edid,omitempty"`
+	AudioCapture     *AudioCapture              `json:"audio_capture,omitempty"`
+	FrameCapture     *FrameCapture              `json:"frame_capture,omitempty"`
+	DisplayEDID      *DisplayEDID               `json:"display_edid,omitempty"`
+	CaptureID        string                     `json:"capture_id,omitempty"`
+	CaptureState     string                     `json:"capture_state,omitempty"`
+	CaptureError     string                     `json:"capture_error,omitempty"`
+	CPUHDMI          *protocol.CpuHdmiStatus    `json:"cpu_hdmi,omitempty"`
+	HDMIPRShell      *protocol.HdmiPrShellStatus `json:"hdmi_pr_shell,omitempty"`
+	MenuFrame        *MenuFrameReply            `json:"menu_frame,omitempty"`
+}
+
+// MenuFrameReply matches the menu_frame envelope returned by menu_frame_begin
+// and menu_frame_commit (and checked by FogCast ui/menudisplay).
+type MenuFrameReply struct {
+	Generation        uint64 `json:"generation"`
+	Slot              *int   `json:"slot,omitempty"`
+	Preparation       uint64 `json:"preparation,omitempty"`
+	DisplayedSequence *uint64 `json:"displayed_sequence,omitempty"`
+	Underflows        uint64 `json:"underflows,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -305,27 +321,35 @@ type HDMIPRShellRequest struct {
 
 // NativeCaptureControl backs native_capture_{start,status,stop,abort}.
 type NativeCaptureControl interface {
-	HandleNativeCapture(ctx context.Context, req NativeCaptureRequest) *ErrorPayload
+	HandleNativeCapture(ctx context.Context, req NativeCaptureRequest) (protocol.NativeCaptureResult, *ErrorPayload)
 }
 
 // CPUHDMIControl backs cpu_hdmi_{start,status,stop}.
 type CPUHDMIControl interface {
-	StartCPUHDMI(ctx context.Context, opts CPUHDMIStartOptions) *ErrorPayload
-	CPUHDMIStatus(ctx context.Context) *ErrorPayload
-	StopCPUHDMI(ctx context.Context) *ErrorPayload
+	StartCPUHDMI(ctx context.Context, opts CPUHDMIStartOptions) (*protocol.CpuHdmiStatus, *ErrorPayload)
+	CPUHDMIStatus(ctx context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload)
+	StopCPUHDMI(ctx context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload)
 }
 
 // HDMIPRShellControl backs hdmi_pr_shell_{status,start,switch,stop_to_idle,shutdown}.
 type HDMIPRShellControl interface {
-	HandleHDMIPRShell(ctx context.Context, req HDMIPRShellRequest) *ErrorPayload
+	HandleHDMIPRShell(ctx context.Context, req HDMIPRShellRequest) (*protocol.HdmiPrShellStatus, *ErrorPayload)
+}
+
+// MenuFramePreparation holds a prepared frame across menu_frame_begin and
+// menu_frame_commit on one Unix connection. Abort releases it if uncommitted.
+type MenuFramePreparation interface {
+	Reply() MenuFrameReply
+	Commit(ctx context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload)
+	Abort()
 }
 
 // MenuDisplayControl backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
 type MenuDisplayControl interface {
 	ConfigureMenu(ctx context.Context, packagePath, packageID string) *ErrorPayload
 	MenuFrameGrant(ctx context.Context, generation uint64, frameMapping bool) *ErrorPayload
-	MenuFrameBegin(ctx context.Context, generation uint64) *ErrorPayload
-	MenuFrameCommit(ctx context.Context, generation uint64, slot uint8) *ErrorPayload
+	MenuFrameBegin(ctx context.Context, generation uint64) (MenuFramePreparation, *ErrorPayload)
+	MenuFrameCommit(ctx context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload)
 	MenuAudio(ctx context.Context, pcm []int16) *ErrorPayload
 	SessionDisplay(ctx context.Context, packageID string, generation uint64, visible, launcherFocus bool) *ErrorPayload
 	DisplayRefresh(ctx context.Context, refreshHZ uint32) *ErrorPayload
