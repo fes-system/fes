@@ -7,14 +7,19 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/linux/de25/i2cdev"
 	"github.com/fes-system/fes/platform/linux/de25/scanout"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"os"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,10 +29,42 @@ import (
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
 	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/platform/linux/de25/mmio"
+	"github.com/fes-system/fes/sources/software/edid"
 )
 
 // Managed qualification bundles opt in explicitly at build time.
 var managedGoRuntime string
+
+type edidDevice interface {
+	Status(ctx context.Context) (adv7513.LinkStatus, error)
+	ReadEDID(ctx context.Context) (*edid.EDID, []byte, error)
+}
+
+var _ edidDevice = (*adv7513.Device)(nil)
+
+func readDisplayEDID(ctx context.Context, dev edidDevice) (de25engine.DisplayEDID, error) {
+	st, err := dev.Status(ctx)
+	if err != nil {
+		return de25engine.DisplayEDID{}, err
+	}
+	if !st.HPD {
+		return de25engine.DisplayEDID{Result: "none"}, nil
+	}
+	_, raw, err := dev.ReadEDID(ctx)
+	if err != nil {
+		if errors.Is(err, adv7513.ErrTimeout) {
+			return de25engine.DisplayEDID{Result: "no_acknowledge"}, nil
+		}
+		return de25engine.DisplayEDID{}, err
+	}
+	if len(raw) == 0 {
+		return de25engine.DisplayEDID{Result: "no_acknowledge"}, nil
+	}
+	return de25engine.DisplayEDID{
+		Result:  "complete",
+		EDIDHex: hex.EncodeToString(raw),
+	}, nil
+}
 
 func main() {
 	menuPath := flag.String("menu-package", "", "factory MENU directory followed by its package ID")
@@ -55,6 +92,26 @@ func main() {
 	defer func() { _ = mapper.Close() }()
 
 	shellIO := mmio.NewMisterShellIO(mapper)
+	var advMu sync.Mutex
+	// The FPGA drives the transmitter. Only explicit EDID requests
+	// should touch I2C, never status polling or MENU admission.
+	edidReader := func(edidCtx context.Context) (de25engine.DisplayEDID, error) {
+		boundedCtx, cancel := context.WithTimeout(edidCtx, 2*time.Second)
+		defer cancel()
+		advMu.Lock()
+		defer advMu.Unlock()
+		bus, _, _, err := i2cdev.OpenFirst(boundedCtx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
+		if err != nil {
+			return de25engine.DisplayEDID{}, err
+		}
+		defer func() { _ = bus.Close() }()
+		dev, err := adv7513.New(bus, adv7513.Config{})
+		if err != nil {
+			return de25engine.DisplayEDID{}, err
+		}
+		return readDisplayEDID(boundedCtx, dev)
+	}
+
 	eng, err := de25engine.New(de25engine.Config{
 		FPGA:     fpga,
 		MenuPath: *menuPath, MenuID: menuID,
@@ -91,6 +148,7 @@ func main() {
 			}
 			return driver, nil
 		},
+		ReadEDID:       edidReader,
 		SkipBoardCheck: *skipBoard,
 	})
 	if err != nil {
