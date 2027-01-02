@@ -471,7 +471,7 @@ func (s *ProgramService) PresentSessionDisplay(ctx context.Context, frame *stdim
 	if running {
 		defer p.cpuHdmi.mu.Unlock()
 		if !display.Visible {
-			if p.cpuHdmi.hasOverlay {
+			if p.cpuHdmi.hasOverlay && !p.cpuHdmi.loadingOverlayShown {
 				p.cpuHdmi.forgetOverlayLocked()
 				w.SetOverlay(nil)
 			}
@@ -494,6 +494,7 @@ func (s *ProgramService) PresentSessionDisplay(ctx context.Context, frame *stdim
 		if err := p.presentOverlayLocked(frame, picture); err != nil {
 			return err
 		}
+		p.cpuHdmi.loadingOverlayShown = false
 		p.cpuHdmi.lastRevision = revision
 		return nil
 	}
@@ -511,6 +512,7 @@ func (s *ProgramService) PresentSessionDisplay(ctx context.Context, frame *stdim
 }
 
 func (p *programService) resetSessionDisplayState() {
+	p.clearLoadingPicture()
 	p.sessionDisplay.mu.Lock()
 	p.sessionDisplay.state = protocol.SessionDisplayClosed
 	p.sessionDisplay.picture = stdimage.Rectangle{}
