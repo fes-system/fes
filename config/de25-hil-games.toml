@@ -17,6 +17,12 @@ bios = "/mnt/emuhd/BIOS"
 # mister    FogCast [firmware.mister] entries, likewise
 # needs     BIOS files that must be there when a folder is named above
 
+# Pong's discrete board has no ROM set. Its pinned MRA is the complete media.
+[cores."mister.pong"]
+system = "arcade"
+files = []
+mra = { repo = "Arcade-Pong_MiSTer", commit = "9414834ac955f03d59eb35d71857d723b9b7ee66", path = "releases/Pong (Rev E).mra", sha256 = "70c171e590934ac1fe5f216ea01863f77c74f22c86c5dc09ef9056e06ea3dcc3" }
+
 # One cartridge for each of the core's two modes. Both start a moving intro with
 # sound by themselves.
 [cores."mister.gameboy"]

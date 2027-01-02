@@ -4864,6 +4864,60 @@
         }
       ]
     },
+    "mister.pong": {
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Pong%20%28Rev%20E%29",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "game_started",
+          "pad": [
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.0001
+          }
+        },
+        {
+          "name": "game_plays",
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.0001
+          }
+        }
+      ]
+    },
     "mister.arkanoid": {
       "no_media_video": "the Arkanoid board with no game shows a black screen; the launcher offers it only with a game",
       "steps": [

@@ -365,6 +365,14 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             game = select(listed.get("games") or [])
             entry = {"core_id": "mister.rshnatk", "game_id": game}
             check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "mister.pong":
+            cli("scan-pong", "scan", timeout=300)
+            listed = req("/api/v1/games?q=Pong", "games-pong")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_pong"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.pong", "game_id": game}
+            check("pong_fixture", True, f"Pong MRA: {game}")
         elif os.environ.get("C_CORE_ID") == "fes.model3":
             cli("scan-model3", "scan")
             listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
@@ -378,7 +386,7 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
 if old_entry in s:
     s = s.replace(old_entry, new_entry, 1)
-elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
+elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {"mister.rshnatk", "mister.pong"}:
     raise SystemExit('HIL smoke core-entry declaration changed')
 elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
         "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"}:
@@ -573,7 +581,7 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
-    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
+    if (os.environ.get("C_CORE_ID") in ("mister.pong", "mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
             and name in ("10-core", "11-core")):
         url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
@@ -676,7 +684,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.pong", "mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad

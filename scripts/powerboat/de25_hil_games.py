@@ -36,7 +36,10 @@ class GameError(ValueError):
 def load(path: Path = SPEC) -> dict:
     spec = tomllib.loads(path.read_text())
     for core, entry in spec["cores"].items():
-        if not re.fullmatch(r"(?:fes|mister)\.[a-z0-9-]+", core) or set(entry) - KEYS or not entry.get("files"):
+        files = entry.get("files")
+        romless_arcade = files == [] and entry.get("system") == "arcade" and entry.get("mra")
+        if (not re.fullmatch(r"(?:fes|mister)\.[a-z0-9-]+", core) or set(entry) - KEYS
+                or not isinstance(files, list) or not (files or romless_arcade)):
             raise ValueError(f"{core}: unknown setting or no files")
         if any(f.get("unzip", True) is not True and not (isinstance(f["unzip"], str) and f["unzip"])
                for f in entry["files"]):
@@ -126,6 +129,15 @@ def select_rushnattack_diagnostic(games: list[dict]) -> str:
                and game.get("system") == "arcade" and game.get("id")]
     if len(matches) != 1:
         raise GameError(f"expected exactly one Rush'n Attack diagnostic: {matches}")
+    return matches[0]["id"]
+
+
+def select_pong(games: list[dict]) -> str:
+    """Select the staged ROM-free Pong MRA, refusing missing or ambiguous games."""
+    matches = [game for game in games if game.get("title") == "Pong (Rev E)"
+               and game.get("system") == "arcade" and game.get("id")]
+    if len(matches) != 1:
+        raise GameError(f"expected exactly one Pong (Rev E) arcade game: {matches}")
     return matches[0]["id"]
 
 
