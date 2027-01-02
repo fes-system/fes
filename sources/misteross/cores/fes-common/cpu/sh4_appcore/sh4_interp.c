@@ -687,13 +687,14 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         uint32_t addr = st->r[0] + st->r[m];
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = n & 0xEu;
-            /* Little-endian SH-4 DR/XD pair: MSW in even reg (idx), LSW in odd reg (idx+1). */
+            /* On SH-4 hardware (matching fes_sh4.sv:1635), SZ=1 FMOV maps the
+             * lower address (addr+0) to the even register (idx) and addr+4 to idx+1. */
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, addr);
-                st->xf[idx]     = sh4_read32(st, addr + 4u);
+                st->xf[idx]     = sh4_read32(st, addr);
+                st->xf[idx + 1] = sh4_read32(st, addr + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, addr);
-                st->fr[idx]     = sh4_read32(st, addr + 4u);
+                st->fr[idx]     = sh4_read32(st, addr);
+                st->fr[idx + 1] = sh4_read32(st, addr + 4u);
             }
         } else {
             st->fr[n] = sh4_read32(st, addr);
@@ -705,11 +706,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = m & 0xEu;
             if (m & 1u) {
-                sh4_write32(st, addr, st->xf[idx + 1]);
-                sh4_write32(st, addr + 4u, st->xf[idx]);
+                sh4_write32(st, addr, st->xf[idx]);
+                sh4_write32(st, addr + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, addr, st->fr[idx + 1]);
-                sh4_write32(st, addr + 4u, st->fr[idx]);
+                sh4_write32(st, addr, st->fr[idx]);
+                sh4_write32(st, addr + 4u, st->fr[idx + 1]);
             }
         } else {
             sh4_write32(st, addr, st->fr[m]);
@@ -720,11 +721,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = n & 0xEu;
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, st->r[m]);
-                st->xf[idx]     = sh4_read32(st, st->r[m] + 4u);
+                st->xf[idx]     = sh4_read32(st, st->r[m]);
+                st->xf[idx + 1] = sh4_read32(st, st->r[m] + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, st->r[m]);
-                st->fr[idx]     = sh4_read32(st, st->r[m] + 4u);
+                st->fr[idx]     = sh4_read32(st, st->r[m]);
+                st->fr[idx + 1] = sh4_read32(st, st->r[m] + 4u);
             }
         } else {
             st->fr[n] = sh4_read32(st, st->r[m]);
@@ -735,11 +736,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             uint32_t idx = n & 0xEu;
             uint32_t a = st->r[m];
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, a);
-                st->xf[idx]     = sh4_read32(st, a + 4u);
+                st->xf[idx]     = sh4_read32(st, a);
+                st->xf[idx + 1] = sh4_read32(st, a + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, a);
-                st->fr[idx]     = sh4_read32(st, a + 4u);
+                st->fr[idx]     = sh4_read32(st, a);
+                st->fr[idx + 1] = sh4_read32(st, a + 4u);
             }
             st->r[m] = a + 8u;
         } else {
@@ -751,11 +752,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = m & 0xEu;
             if (m & 1u) {
-                sh4_write32(st, st->r[n], st->xf[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->xf[idx]);
+                sh4_write32(st, st->r[n], st->xf[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, st->r[n], st->fr[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->fr[idx]);
+                sh4_write32(st, st->r[n], st->fr[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->fr[idx + 1]);
             }
         } else {
             sh4_write32(st, st->r[n], st->fr[m]);
@@ -766,11 +767,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             uint32_t idx = m & 0xEu;
             st->r[n] -= 8u;
             if (m & 1u) {
-                sh4_write32(st, st->r[n], st->xf[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->xf[idx]);
+                sh4_write32(st, st->r[n], st->xf[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, st->r[n], st->fr[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->fr[idx]);
+                sh4_write32(st, st->r[n], st->fr[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->fr[idx + 1]);
             }
         } else {
             st->r[n] -= 4u;

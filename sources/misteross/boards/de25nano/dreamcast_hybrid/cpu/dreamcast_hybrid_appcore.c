@@ -1525,6 +1525,10 @@ static void init_breakout_holly(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
     bus_write_cb(&g_bus, PVR_FB_Y_CLIP, (239u << 16) | 0u, 4u);
     bus_write_cb(&g_bus, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f), 4u);
     bus_write_cb(&g_bus, PVR_ISP_BACKGND_T, 0x00000000u, 4u);
+    bus_write_cb(&g_bus, 0xA05F8040u, 0x00000000u, 4u); /* VO_BORDER_COL */
+    for (uint32_t off = 0u; off < 0x40u; off += 4u) {
+        bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + GAME_ISP_BASE + off, 0u, 4u);
+    }
 
     /* Load SH-4 game code into 16 MiB Main RAM and prepare CPU state + 3D XMTRX. */
     for (uint32_t i = 0u; i < 0x1000u; ++i) {

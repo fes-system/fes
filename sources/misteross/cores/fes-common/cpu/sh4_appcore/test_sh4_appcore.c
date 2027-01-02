@@ -655,11 +655,12 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     sh4_step_one(&st);
     CHECK_NEAR(sh4_u32_to_f32(st.fpul), 28.0f, 1e-5f);
 
-    /* SZ=1 FMOV little-endian double load/store must agree with PR=1 DR arithmetic & FNEG. */
+    /* SZ=1 FMOV pair order matches SH-4 hardware (fes_sh4.sv:1635):
+     * lower address holds even register (FR[idx], MSW), addr+4 holds odd (FR[idx+1], LSW). */
     union { double d; uint64_t u; } d9;
     d9.d = 9.0;
-    sh4_write32(&st, 0x8C052200u, (uint32_t)d9.u);
-    sh4_write32(&st, 0x8C052204u, (uint32_t)(d9.u >> 32));
+    sh4_write32(&st, 0x8C052200u, (uint32_t)(d9.u >> 32));
+    sh4_write32(&st, 0x8C052204u, (uint32_t)d9.u);
     st.r[1] = 0x8C052200u;
     st.r[2] = 0x8C052210u;
     put_op(ram, st.pc, 0xF3FDu); /* FSCHG -> SZ=1 (PR already 1) */
@@ -673,9 +674,32 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     sh4_step_one(&st);
     put_op(ram, st.pc, 0xF20Au); /* FMOV DR0, @R2 */
     sh4_step_one(&st);
-    uint64_t got_neg9 = (uint64_t)sh4_read32(&st, 0x8C052210u) |
-                        ((uint64_t)sh4_read32(&st, 0x8C052214u) << 32);
+    uint64_t got_neg9 = ((uint64_t)sh4_read32(&st, 0x8C052210u) << 32) |
+                        (uint64_t)sh4_read32(&st, 0x8C052214u);
     CHECK(got_neg9 == (d9.u ^ 0x8000000000000000ULL));
+
+    /* SZ=1 FMOV @R1+, XD0 must load [addr+0] -> XF0 (X scale) and [addr+4] -> XF1 (Y shear=0). */
+    sh4_write32(&st, 0x8C052220u, sh4_f32_to_u32(2.0f)); /* XF0 */
+    sh4_write32(&st, 0x8C052224u, sh4_f32_to_u32(0.0f)); /* XF1 */
+    st.r[1] = 0x8C052220u;
+    put_op(ram, st.pc, 0xF119u); /* FMOV @R1+, XD0 */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.xf[0]), 2.0f, 1e-5f);
+    CHECK_NEAR(sh4_u32_to_f32(st.xf[1]), 0.0f, 1e-5f);
+    put_op(ram, st.pc, 0xF7FDu); /* FPRCHG -> PR=0 so FTRV is valid */
+    sh4_step_one(&st);
+    for (int i = 2; i < 16; ++i) st.xf[i] = 0u;
+    st.xf[5] = sh4_f32_to_u32(3.0f);
+    st.xf[10] = sh4_f32_to_u32(1.0f);
+    st.xf[15] = sh4_f32_to_u32(1.0f);
+    st.fr[0] = sh4_f32_to_u32(5.0f);
+    st.fr[1] = sh4_f32_to_u32(7.0f);
+    st.fr[2] = sh4_f32_to_u32(1.0f);
+    st.fr[3] = sh4_f32_to_u32(1.0f);
+    put_op(ram, st.pc, 0xF1FDu); /* FTRV XMTRX, FV0 */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.fr[0]), 10.0f, 1e-5f);
+    CHECK_NEAR(sh4_u32_to_f32(st.fr[1]), 21.0f, 1e-5f);
 
     /* sh4_pref to non-TA destination (QACR0=0x10, addr=0xE1000000 -> 0x11000000) calls sq_flush_cb without pushing to coh->sq_ring. */
     sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
