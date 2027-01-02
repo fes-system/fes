@@ -153,20 +153,20 @@ type Inspection struct {
 
 // Response matches misterruntime.Protocol2Response on the wire.
 type Response struct {
-	RuntimeInstance  *string               `json:"runtime_instance"`
-	Protocol         int                   `json:"protocol"`
-	OK               bool                  `json:"ok"`
-	State            string                `json:"state"`
-	Execution        string                `json:"execution"`
-	System           *string               `json:"system"`
-	Core             *string               `json:"core"`
-	Error            *ErrorPayload         `json:"error"`
-	Version          string                `json:"version"`
-	Capabilities     Capabilities          `json:"capabilities"`
-	ActivePackage    *ActivePackage        `json:"active_package"`
-	Generation       *uint64               `json:"generation"`
-	InspectedPackage *Inspection           `json:"inspected_package"`
-	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
+	RuntimeInstance  *string                `json:"runtime_instance"`
+	Protocol         int                    `json:"protocol"`
+	OK               bool                   `json:"ok"`
+	State            string                 `json:"state"`
+	Execution        string                 `json:"execution"`
+	System           *string                `json:"system"`
+	Core             *string                `json:"core"`
+	Error            *ErrorPayload          `json:"error"`
+	Version          string                 `json:"version"`
+	Capabilities     Capabilities           `json:"capabilities"`
+	ActivePackage    *ActivePackage         `json:"active_package"`
+	Generation       *uint64                `json:"generation"`
+	InspectedPackage *Inspection            `json:"inspected_package"`
+	MenuDisplay      *MenuDisplay           `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
 	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
 	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
@@ -177,33 +177,40 @@ type Response struct {
 
 // Request is the decoded envelope of a Protocol-2 line request.
 type Request struct {
-	Protocol           int    `json:"protocol"`
-	Operation          string `json:"operation"`
-	RBF                string `json:"rbf,omitempty"`
-	ProgrammingProfile string `json:"programming_profile,omitempty"`
-	PackagePath        string `json:"package_path,omitempty"`
-	PackageID          string `json:"package_id,omitempty"`
-	ExpectedPackageID  string `json:"expected_package_id,omitempty"`
-	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
-	Path               string `json:"path,omitempty"`
-	Size               int64  `json:"size,omitempty"`
-	Extension          string `json:"extension,omitempty"`
-	Port               uint8     `json:"port,omitempty"`
-	Buttons            uint16    `json:"buttons,omitempty"`
-	Axes               *[4]int16 `json:"axes,omitempty"`
-	Rows               [9]uint16 `json:"rows,omitempty"`
-	Open               bool      `json:"open,omitempty"`
-	Keypad             uint16    `json:"keypad,omitempty"`
-	ID                 uint      `json:"id,omitempty"`
-	Value              uint      `json:"value,omitempty"`
-	AfterSeq           uint32    `json:"after_seq,omitempty"`
-	Unit               uint8                 `json:"unit,omitempty"`
-	Source             string                `json:"source,omitempty"`
-	DataRoot           string                `json:"data_root,omitempty"`
-	CoreID             string                `json:"core_id,omitempty"`
-	GameID             string                `json:"game_id,omitempty"`
-	BaseMediaID        string                `json:"base_media_id,omitempty"`
-	ExpectedRevision   string                `json:"expected_revision,omitempty"`
+	Protocol           int             `json:"protocol"`
+	Operation          string          `json:"operation"`
+	RBF                string          `json:"rbf,omitempty"`
+	ProgrammingProfile string          `json:"programming_profile,omitempty"`
+	PackagePath        string          `json:"package_path,omitempty"`
+	PackageID          string          `json:"package_id,omitempty"`
+	ExpectedPackageID  string          `json:"expected_package_id,omitempty"`
+	ExpectedGeneration uint64          `json:"expected_generation,omitempty"`
+	Path               string          `json:"path,omitempty"`
+	Size               int64           `json:"size,omitempty"`
+	Extension          string          `json:"extension,omitempty"`
+	Port               uint8           `json:"port,omitempty"`
+	Buttons            uint16          `json:"buttons,omitempty"`
+	Axes               *[4]int16       `json:"axes,omitempty"`
+	Rows               [9]uint16       `json:"rows,omitempty"`
+	Open               bool            `json:"open,omitempty"`
+	Keypad             uint16          `json:"keypad,omitempty"`
+	ID                 uint            `json:"id,omitempty"`
+	Value              uint            `json:"value,omitempty"`
+	AfterSeq           uint32          `json:"after_seq,omitempty"`
+	Unit               uint8           `json:"unit,omitempty"`
+	Source             string          `json:"source,omitempty"`
+	RuntimeInstance    string          `json:"runtime_instance,omitempty"`
+	Matrix             *uint64         `json:"matrix,omitempty"`
+	DX                 *int64          `json:"dx,omitempty"`
+	DY                 *int64          `json:"dy,omitempty"`
+	X                  *int64          `json:"x,omitempty"`
+	Y                  *int64          `json:"y,omitempty"`
+	Down               *bool           `json:"down,omitempty"`
+	DataRoot           string          `json:"data_root,omitempty"`
+	CoreID             string          `json:"core_id,omitempty"`
+	GameID             string          `json:"game_id,omitempty"`
+	BaseMediaID        string          `json:"base_media_id,omitempty"`
+	ExpectedRevision   string          `json:"expected_revision,omitempty"`
 	PaddleSpeed        *int64          `json:"paddle_speed,omitempty"`
 	Machine            json.RawMessage `json:"machine,omitempty"`
 	PCXTMachine        json.RawMessage `json:"pcxt_machine,omitempty"`
@@ -251,6 +258,23 @@ type AudioCapturer interface {
 // FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
 type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
+}
+
+// ComputerInput abstracts FES computer keyboard-matrix and relative-mouse input.
+type ComputerInput interface {
+	SetKeyboardMatrix(ctx context.Context, matrix uint64) error
+	SendMouseRelative(ctx context.Context, dx, dy int16, buttons uint8) error
+}
+
+// NDSTouch abstracts DS stylus input delivery.
+type NDSTouch interface {
+	SetTouch(ctx context.Context, x, y uint16, down bool) error
+}
+
+// ZX81Tape abstracts ZX81 tape capture and acknowledgement.
+type ZX81Tape interface {
+	CaptureZX81Tape(ctx context.Context) ([]byte, error)
+	AcknowledgeZX81Tape(ctx context.Context) error
 }
 
 // MediaDataInspection matches Protocol-2 media_data on the wire.
@@ -373,6 +397,12 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// ComputerInput handles set_keyboard and send_mouse_relative when an FES computer core is active.
+	ComputerInput ComputerInput
+	// NDSTouch handles set_nds_touch when a DS core is active.
+	NDSTouch NDSTouch
+	// ZX81Tape handles capture_zx81_tape and acknowledge_zx81_tape when ZX81 tape save is active.
+	ZX81Tape ZX81Tape
 	// MediaData backs inspect_media_data, discard_media_data, and export_media_data.
 	MediaData MediaDataStore
 	// CoreData backs inspect_core_data and update_core_settings.

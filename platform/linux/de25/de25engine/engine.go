@@ -216,8 +216,18 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetCoreOption(ctx, req)
 	case "set_controller":
 		return e.SetController(ctx, req)
+	case "set_keyboard":
+		return e.SetKeyboard(ctx, req)
+	case "send_mouse_relative":
+		return e.SendMouseRelative(ctx, req)
+	case "set_nds_touch":
+		return e.SetNDSTouch(ctx, req)
 	case "set_keyboard_hid":
 		return e.SetKeyboardHID(ctx, req)
+	case "capture_zx81_tape":
+		return e.CaptureZX81Tape(ctx, req)
+	case "acknowledge_zx81_tape":
+		return e.AcknowledgeZX81Tape(ctx, req)
 	case "set_osd":
 		return e.SetOSD(ctx, req)
 	case "capture_audio":
