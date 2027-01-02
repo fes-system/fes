@@ -260,6 +260,13 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 	return wovenH, true
 }
 
+// expand565 replicates the high bits of each channel into its low bits.
+func expand565(v uint16) uint32 {
+	x := uint32(v)
+	c := (x&31)<<3 | (x&0x7e0)<<5 | (x&0xf800)<<8
+	return c | ((c >> 5) & 0x070007) | ((c >> 6) & 0x300)
+}
+
 func decodeCaptureFieldBGRX(
 	base uintptr, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32,
 ) bool {
@@ -276,9 +283,7 @@ func decodeCaptureFieldBGRX(
 			copy(packed[:n], unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), n))
 			row := dst[y*width : (y+1)*width]
 			for x := range row {
-				v := (packed[x>>1] >> ((x & 1) * 16)) & 0xffff
-				c := (v&31)<<3 | (v&0x7e0)<<5 | (v&0xf800)<<8
-				row[x] = c | ((c >> 5) & 0x070007) | ((c >> 6) & 0x300)
+				row[x] = expand565(uint16(packed[x>>1] >> ((x & 1) * 16)))
 			}
 		}
 		return true

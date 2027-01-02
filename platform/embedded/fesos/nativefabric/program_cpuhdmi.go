@@ -898,6 +898,15 @@ type scanoutCPUIO struct {
 	base uint64
 }
 
+func (io scanoutCPUIO) WithScanoutBatch(use func(scanout.SessionScanoutIO) error) error {
+ if board, ok := io.cpu.(interface {
+  WithScanoutBatch(uint64, func(scanout.SessionScanoutIO) error) error
+ }); ok {
+  return board.WithScanoutBatch(io.base, use)
+ }
+ return use(io)
+}
+
 func (io scanoutCPUIO) Read32(offset uint32) (uint32, error) {
 	return io.cpu.ReadPhysical32(io.base + uint64(offset))
 }

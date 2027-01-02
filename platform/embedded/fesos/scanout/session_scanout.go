@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	sessionScanoutDefaultTimeout   = time.Second
-	sessionScanoutDefaultMaxPolls  = 512
-	sessionScanoutStatusDMAReject  = uint32(0x00000100)
-	sessionScanoutStatusRetired    = uint32(0x80000000)
+	sessionScanoutDefaultTimeout  = time.Second
+	sessionScanoutDefaultMaxPolls = 512
+	sessionScanoutStatusDMAReject = uint32(0x00000100)
+	sessionScanoutStatusRetired   = uint32(0x80000000)
 )
 
 // SessionScanoutIO accesses the 32-bit CSRs of the DE25 scanout peripheral.
@@ -110,7 +110,7 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 	}
 
 	if err := CheckSessionIdentity(cfg.IO, cfg.BuildID); err != nil {
-			return nil, err
+		return nil, err
 	}
 
 	status, err := cfg.IO.Read32(cg.FesDe25ScanoutStatusOffset)
@@ -230,11 +230,16 @@ func (s *SessionScanout) Publish(ctx context.Context, slot uint8) (SessionScanou
 		{cg.FesDe25ScanoutSlotOffset, uint32(slot)},
 		{cg.FesDe25ScanoutCommandOffset, cg.FesDe25ScanoutCommandSubmit},
 	}
-	for _, w := range writes {
-		if err := s.cfg.IO.Write32(w.offset, w.value); err != nil {
-			s.faulted = true
-			return SessionScanoutInfo{}, err
+	if err := s.batch(func(io SessionScanoutIO) error {
+		for _, w := range writes {
+			if err := io.Write32(w.offset, w.value); err != nil {
+				return err
+			}
 		}
+		return nil
+	}); err != nil {
+		s.faulted = true
+		return SessionScanoutInfo{}, err
 	}
 	afterSubmit := s.cfg.Now()
 	submitUS := durationMicros(afterSubmit.Sub(submitStart))
@@ -342,11 +347,35 @@ func (s *SessionScanout) checkDeadlineLocked(ctx context.Context, start time.Tim
 	return nil
 }
 
+// A batch contains a fixed number of register accesses. Keep all polling,
+// deadline checks and yields outside the mapping guard.
+func (s *SessionScanout) batch(use func(SessionScanoutIO) error) error {
+	if io, ok := s.cfg.IO.(interface {
+		WithScanoutBatch(func(SessionScanoutIO) error) error
+	}); ok {
+		return io.WithScanoutBatch(use)
+	}
+	return use(s.cfg.IO)
+}
+
 func (s *SessionScanout) snapshotLocked() (SessionScanoutInfo, error) {
-	if err := s.cfg.IO.Write32(cg.FesDe25ScanoutCommandOffset, cg.FesDe25ScanoutCommandSnapshot); err != nil {
+	var info SessionScanoutInfo
+	err := s.batch(func(io SessionScanoutIO) error {
+		var err error
+		info, err = s.readSnapshot(io)
+		return err
+	})
+	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	serial, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotSerialOffset)
+	return info, nil
+}
+
+func (s *SessionScanout) readSnapshot(io SessionScanoutIO) (SessionScanoutInfo, error) {
+	if err := io.Write32(cg.FesDe25ScanoutCommandOffset, cg.FesDe25ScanoutCommandSnapshot); err != nil {
+		return SessionScanoutInfo{}, err
+	}
+	serial, err := io.Read32(cg.FesDe25ScanoutSnapshotSerialOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
@@ -355,43 +384,43 @@ func (s *SessionScanout) snapshotLocked() (SessionScanoutInfo, error) {
 	}
 	s.snapshotSeq = serial
 
-	status, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotStatusOffset)
+	status, err := io.Read32(cg.FesDe25ScanoutSnapshotStatusOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	genLo, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGenerationLoOffset)
+	genLo, err := io.Read32(cg.FesDe25ScanoutSnapshotGenerationLoOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	genHi, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGenerationHiOffset)
+	genHi, err := io.Read32(cg.FesDe25ScanoutSnapshotGenerationHiOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	accSeq, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotAcceptedSequenceOffset)
+	accSeq, err := io.Read32(cg.FesDe25ScanoutSnapshotAcceptedSequenceOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	dispSeq, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotDisplayedSequenceOffset)
+	dispSeq, err := io.Read32(cg.FesDe25ScanoutSnapshotDisplayedSequenceOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	slotsWord, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotSlotsOffset)
+	slotsWord, err := io.Read32(cg.FesDe25ScanoutSnapshotSlotsOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	grantLo, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGrantLoOffset)
+	grantLo, err := io.Read32(cg.FesDe25ScanoutSnapshotGrantLoOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	grantSpan, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGrantSpanOffset)
+	grantSpan, err := io.Read32(cg.FesDe25ScanoutSnapshotGrantSpanOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	hwErrs, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotErrorsOffset)
+	hwErrs, err := io.Read32(cg.FesDe25ScanoutSnapshotErrorsOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
-	underflows, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotUnderflowsOffset)
+	underflows, err := io.Read32(cg.FesDe25ScanoutSnapshotUnderflowsOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}

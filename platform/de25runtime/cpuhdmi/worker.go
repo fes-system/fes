@@ -698,6 +698,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 	var rotation uint8
 	var arcade arcadePicture
+	defer arcade.close()
 	for !w.stopReq.Load() {
 		// In beam mode the stripe waits normally let FesOS service input
 		// and network requests. Rotation uses complete frames instead and
@@ -890,6 +891,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		deinterlaced := false
+		privateField := false
 		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
 		scaleStride := capStride
 		scaleW := frame.width
@@ -939,6 +941,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				activeOverlay = scaler.prepareOverlay(&maskView)
 			}
 		} else if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
+			privateField = true
 			if overlayOnlyRefresh && deint.wovenH > 0 && deint.lastSeq == frame.sequence &&
 				deint.wovenW == frame.width {
 				scaleSrc = deint.wovenBase()
@@ -948,19 +951,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				scalePal = nil
 				lastInterlaced = true
 			} else {
-				curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
-				curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-				if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
-					w.mu.Lock()
-					w.status.SlotRaces++
-					w.mu.Unlock()
+				if w.slotReused(frame, overlayOnlyRefresh) {
 					continue
 				}
 				if !decodeCaptureFieldBGRX(scaleSrc, frame.format, frame.width, frame.height, activePalette, deint.scratchField()) {
 					failureMessage = "cpuhdmi: interlaced field decode failed"
 					break
 				}
-				if w.slotReused(frame, false) {
+				if w.slotReused(frame, overlayOnlyRefresh) {
 					continue
 				}
 				wovenH, ok := deint.Process(frame.sequence, frame.width, frame.height, frame.fieldOdd, deint.scratchField())
@@ -987,7 +985,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				failureMessage = "cpuhdmi: invalid arcade capture"
 				break
 			}
-			if !lastInterlaced && w.slotReused(frame, overlayOnlyRefresh) {
+			if !privateField && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 			if !arcade.orient(scaleW, scaleH, rotation, scaleFmt, scalePal) {
@@ -1045,7 +1043,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
 			w.backend.WriteFence()
 
-			if !rotated && !lastInterlaced && w.slotReused(frame, overlayOnlyRefresh) {
+			if !rotated && !privateField && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 

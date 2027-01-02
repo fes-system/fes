@@ -112,3 +112,44 @@ func TestArcadePackedSnapshot(t *testing.T) {
 		t.Fatalf("counterclockwise packed picture after reuse: %v", picture.output)
 	}
 }
+
+func TestPackedArcadeRotation(t *testing.T) {
+	for _, width := range []int{3, 4, 383, 384} {
+		const height = 5
+		stride := (width+1)/2 + 1
+		data := make([]uint32, stride*height)
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
+				data[y*stride+x/2] |= uint32(uint16((y*width+x)*37)) << ((x & 1) * 16)
+			}
+		}
+		ptr := unsafe.Pointer(&data[0])
+		kernels.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(data))*4)
+		ref := make([]uint32, width*height)
+		if !decodeStridedCapture(uintptr(ptr), uint64(stride), FormatRGB565, width, height, nil, ref) {
+			t.Fatal("decode")
+		}
+		var pic arcadePicture
+		for _, turn := range []uint8{2, 3, 4} {
+			if !pic.snapshot(uintptr(ptr), uint64(stride), width, height, FormatRGB565) || !pic.orient(width, height, turn, FormatRGB565, nil) {
+				t.Fatal("orient")
+			}
+			for y := 0; y < height; y++ {
+				for x := 0; x < width; x++ {
+					dst := x*height + height - 1 - y
+					if turn == 3 {
+						dst = (width-1-x)*height + y
+					}
+					if turn == 4 {
+						dst = width*height - 1 - (y*width + x)
+					}
+					if ref[y*width+x] != pic.output[dst] {
+						t.Fatalf("width=%d turn=%d x=%d y=%d", width, turn, x, y)
+					}
+				}
+			}
+		}
+		pic.close()
+		kernels.UnregisterCpuHdmiHostBuffer(ptr)
+	}
+}
