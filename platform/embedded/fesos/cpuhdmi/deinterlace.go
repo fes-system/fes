@@ -266,7 +266,11 @@ func decodeCaptureFieldBGRX(
 	if base == 0 || width <= 0 || height <= 0 || len(dst) < width*height {
 		return false
 	}
-	strideWords := CaptureStrideWords(format)
+	return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+}
+
+// The field weaver returns tightly packed rows, unlike the original slot.
+func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32) bool {
 	for y := 0; y < height; y++ {
 		rowAddr := uint64(base) + uint64(y)*strideWords*4
 		out := dst[y*width : (y+1)*width]

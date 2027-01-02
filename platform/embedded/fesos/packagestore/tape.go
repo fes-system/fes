@@ -33,7 +33,7 @@ const SpectrumDiskFormat = "spectrum-dsk"
 const MaxRetainedSpectrumDiskBytes = 1 << 20
 
 const AtariStFloppyFormat = "atari-st-floppy"
-const MaxRetainedAtariStFloppyBytes = 2 << 20
+const MaxRetainedAtariStFloppyBytes = 3 << 20
 
 const AtariStIpfFormat = "atari-st-ipf"
 const MaxRetainedAtariStIpfBytes = 16 << 20

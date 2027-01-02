@@ -101,13 +101,19 @@ type ProgramBackend struct {
 	catalog         []*ProgramInstall
 	catalogBytes    int
 	stagedError     error
-	c64Disks        *ProgramC64DiskSet
+	c64Disks          *ProgramC64DiskSet
+	amigaDisks        map[uint8]amigaInsertedDisk
+	amigaDiskSHACache map[string]string
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
 	networkShares   NetworkShareProvider
 	gamesPlaces     GamesPlacesProvider
 	smbPlaces       []string
 	smbPlaceStates  []hostclient.GamesPlace
+	hiddenSaveMu    sync.Mutex
+	hiddenGames     map[string]map[string]bool
+	hiddenGamesSave func(context.Context, []byte) error
+	hiddenCRCCache  map[string]uint32
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -447,6 +453,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
+		b.describeAmigaDisk(v, pkg, wire)
 	}
 	if v.State == ProgramReady {
 		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
@@ -535,6 +542,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if response, handled, err := b.c64DiskRequest(r); handled {
 		return response, err
 	}
+	if response, handled, err := b.amigaDiskRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
 		return response, err
 	}
@@ -609,6 +619,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)
 		}
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/library/hidden-games/") {
+		return b.handleHiddenGame(r)
 	}
 	if r.Method == http.MethodPut && path == "/api/v1/kit/dev-mode" {
 		return b.handleDevMode(r)

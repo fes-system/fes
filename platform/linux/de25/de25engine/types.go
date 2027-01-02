@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -51,9 +52,23 @@ type ABI struct {
 
 // Capabilities matches misterruntime.Protocol2Capabilities.
 type Capabilities struct {
-	ProgrammingProfiles []string    `json:"programming_profiles"`
-	ABIs                []ABI       `json:"abis"`
-	ActiveInterfaces    []Interface `json:"active_interfaces"`
+	ProgrammingProfiles []string                   `json:"programming_profiles"`
+	ABIs                []ABI                      `json:"abis"`
+	ActiveInterfaces    []Interface                `json:"active_interfaces"`
+	MediaUnits          []protocol.MediaUnitStatus `json:"media_units,omitempty"`
+}
+
+// AudioCapture matches Protocol-2 audio_capture metadata on the wire.
+type AudioCapture struct {
+	Source        string `json:"source"`
+	SampleRate    uint32 `json:"sample_rate"`
+	Channels      uint16 `json:"channels"`
+	SampleFormat  string `json:"sample_format"`
+	Frames        uint32 `json:"frames"`
+	ByteCount     int    `json:"byte_count"`
+	FirstSequence uint32 `json:"first_sequence"`
+	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
 }
 
 // Transmitter matches misterruntime.Protocol2MenuDisplayTransmitter.
@@ -133,6 +148,7 @@ type Response struct {
 	InspectedPackage *Inspection           `json:"inspected_package"`
 	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
+	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -154,8 +170,10 @@ type Request struct {
 	Rows               [9]uint16 `json:"rows,omitempty"`
 	Open               bool      `json:"open,omitempty"`
 	Keypad             uint16    `json:"keypad,omitempty"`
-	ID                 uint   `json:"id,omitempty"`
-	Value              uint   `json:"value,omitempty"`
+	ID                 uint      `json:"id,omitempty"`
+	Value              uint      `json:"value,omitempty"`
+	AfterSeq           uint32    `json:"after_seq,omitempty"`
+	Unit               uint8     `json:"unit,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -185,7 +203,14 @@ type ShellSession interface {
 	LoadN64(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) (mistershell.N64Game, error)
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
+	ReadBackup(ctx context.Context) ([]byte, error)
+	ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus)
 	ReadUart(maxBytes int) ([]byte, bool, error)
+}
+
+// AudioCapturer captures 48 kHz stereo s16le chunks (satisfied by *audiotap.Tap).
+type AudioCapturer interface {
+	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
 }
 
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
@@ -213,6 +238,10 @@ type Config struct {
 	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
 	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
 	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
+	// AudioTap provides live 48 kHz stereo s16le capture for Protocol-2 capture_audio.
+	AudioTap AudioCapturer
+	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
+	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

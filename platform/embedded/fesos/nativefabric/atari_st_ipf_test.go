@@ -13,7 +13,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
-func makeTestZip(t *testing.T, entries map[string][]byte) []byte {
+func makeAtariStTestZip(t *testing.T, entries map[string][]byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -55,7 +55,7 @@ func TestAtariStIPFAndZipResolution(t *testing.T) {
 	}
 
 	// ZIP picks disk 1 ahead of disk 2, ignoring README and macOS resource files.
-	zipBytes := makeTestZip(t, map[string][]byte{
+	zipBytes := makeAtariStTestZip(t, map[string][]byte{
 		"README.txt":  []byte("notes"),
 		"._disk1.ipf": []byte("macos"),
 		"disk2.ipf":   ipf2,
@@ -73,7 +73,7 @@ func TestAtariStIPFAndZipResolution(t *testing.T) {
 	}
 
 	// ZIP with no ST disk image is skipped during scan and rejected at launch.
-	emptyZip := makeTestZip(t, map[string][]byte{
+	emptyZip := makeAtariStTestZip(t, map[string][]byte{
 		"README.txt":  []byte("no disk here"),
 		"._disk1.st":  []byte("macos"),
 		"picture.png": []byte("png"),

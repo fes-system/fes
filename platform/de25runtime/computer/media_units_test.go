@@ -211,6 +211,24 @@ func TestMultiUnitMediaInsertAndEject(t *testing.T) {
 	if !bytes.Equal(units[0].buf, stDisk) {
 		t.Fatal("unit 0 Atari ST payload mismatch")
 	}
+	// Raw tracks rejected without SetAtariStTracks(true), accepted once enabled
+	// even though unit 0's reported maximum stays at FesComputerAtariStFloppyGeometryMaxBytes.
+	rawTracks := make([]byte, AtariStTrackImageBytes)
+	rawTracks[0] = 0x42
+	rawTracks[len(rawTracks)-1] = 0x99
+	if err := c.LoadAtariStFloppy(context.Background(), rawTracks, false, time.Now().Add(5*time.Second)); !errors.Is(err, ErrArgument) {
+		t.Fatalf("expected ErrArgument for raw tracks without interface, got %v", err)
+	}
+	if _, err := AtariStFloppyTransferBudget(int(AtariStTrackImageBytes), time.Millisecond); err != nil {
+		t.Fatalf("AtariStFloppyTransferBudget raw tracks failed: %v", err)
+	}
+	c.SetAtariStTracks(true)
+	if err := c.LoadAtariStFloppy(context.Background(), rawTracks, false, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("LoadAtariStFloppy raw tracks failed: %v", err)
+	}
+	if !bytes.Equal(units[0].buf, rawTracks) {
+		t.Fatal("unit 0 raw tracks payload mismatch")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	writes := 0

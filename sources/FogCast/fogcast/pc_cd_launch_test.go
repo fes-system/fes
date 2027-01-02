@@ -3,6 +3,7 @@ package fogcast
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -226,4 +227,30 @@ func (c *preparedDiskClient) StageDiskImage(ctx context.Context, sha string, siz
 	}
 	c.during(size)
 	return c.cdMachineClient.StageDiskImage(ctx, sha, size, io.MultiReader(bytes.NewReader(half), r))
+}
+
+// A start and the copy before it both say why a partition table stops them.
+func TestABadPartitionTableIsNamedAtTheStart(t *testing.T) {
+	ctx := context.Background()
+	s, base, entry, _ := newCoreEntryLaunchFixture(t, pc386CdPackage(t), "Linux", time.Minute)
+	client := &cdMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}
+	s.targetClients[s.selectedTarget] = client
+	image := linuxFdiskImage()
+	media, _, err := s.ImportHardDiskMedia(ctx, int64(len(image)), bytes.NewReader(image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtaDiskUnit, "", protocol.HardDiskRole, media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	_, launchErr := s.Launch(ctx, entry.GameID, nil)
+	for _, err := range []error{s.PrepareDisc(ctx, entry.GameID), launchErr} {
+		var apiErr *protocol.APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("error %v", err)
+		}
+		if message, _ := SafeTargetDiagnostic(apiErr); !strings.Contains(message, "255 heads") || client.loads != 0 || len(client.staged) != 0 {
+			t.Fatalf("message %q, %d loads, %d copies", message, client.loads, len(client.staged))
+		}
+	}
 }

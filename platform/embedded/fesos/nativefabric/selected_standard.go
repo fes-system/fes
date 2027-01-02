@@ -642,7 +642,9 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			if convErr != nil {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, convErr
 			}
-			if !computer.AtariStSizeAdmitted(uint32(len(image)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+			geom := capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0
+			rawTracks := len(image) == int(computer.AtariStTrackImageBytes) && corepackage.DeclaresAtariStTracks(d)
+			if !computer.AtariStSizeAdmitted(uint32(len(image)), geom) && !rawTracks {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
 			}
 			tape = image
