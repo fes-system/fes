@@ -92,6 +92,10 @@ func TestHardDiskImportReportsGeometry(t *testing.T) {
 	if source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes); source != nil || !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "255 heads") {
 		t.Fatalf("255-head launch %+v %v", source, err)
 	}
+	// The player reads the reason, not the code's general words.
+	if message, _ := SafeTargetDiagnostic(apiErr); !strings.HasPrefix(message, "the hard disk image can't start as it is: the partition table was written for 255 heads") {
+		t.Fatalf("255-head launch says %q", message)
+	}
 	override := protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}
 	if entry, err = store.SetCoreEntryDiskGeometry(ctx, entry.GameID, pkg, refused.MediaID, &override); err != nil {
 		t.Fatal(err)
