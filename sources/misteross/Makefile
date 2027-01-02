@@ -58,10 +58,8 @@ help:
 		"Public targets:" \
 		"  toolchain  Build or locate the pinned repository-local OSS tools" \
 		"  toolchain-fes  Build the repository-local HIP toolchain from toolchain.lock" \
-		"  toolchain-fes-pcxt  Provision the PC/XT diagnostic toolchain (PCXT_GPU_ROUTER=HIP or CUDA)" \
 		"  toolchain-fes-menu  Provision the FES menu toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-pong  Provision the FES Pong toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
-		"  toolchain-fes-pc386  Provision the pc386 toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-i386  Provision the i386 lock's shared slot, OFF lane, whose Verilator the i386 sims use (needs CACHE_ROOT)" \
 		"  doctor     Report host, toolchain, optional Quartus, and hardware readiness" \
 		"  doctor-strict  Require host and OSS readiness (Quartus/hardware optional)" \
@@ -86,7 +84,6 @@ help:
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-fast68k Test the shared fast 680x0" \
-		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
 		"  sim-fes-de25-combined-full  Run the DE25 client proof on the reference computer with the native and AArch64 clients" \
@@ -95,46 +92,6 @@ help:
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
-		"  sim-fes-pcxt  Test the PC/XT ISA fabric, waits, IRQ and DMA transactions" \
-		"  sim-fes-pcxt-machine  Test the XT machine, including speaker output and recovery" \
-		"  sim-fes-pcxt-fdc  Test the XT floppy adapter over ISA/DMA" \
-		"  sim-fes-pcxt-write  Test floppy sector staging and disk arbitration" \
-		"  sim-fes-pcxt-dos-write  Test guest writes and floppy snapshot restore" \
-		"  sim-fes-pcxt-media  Test runtime XT floppy upload, replacement and diagnostic" \
-		"  sim-fes-pcxt-mailbox  Test the PC/XT media identity and mailbox handshake" \
-		"  sim-fes-pcxt-dos  Test XT BIOS POST and boot the pinned FreeDOS floppy (downloads fixtures)" \
-		"  pcxt-fes-bios       Assemble the original 8 KiB FES XT BIOS" \
-		"  sim-fes-pcxt-fes-bios  Boot FreeDOS with the original FES XT BIOS" \
-		"  sim-fes-pcxt-fes-bios-services  Exercise the original XT BIOS services directly" \
-		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
-		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
-		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
-		"  sim-fes-pc286-protected-dos  Run protected-mode guests and launch PM.COM from FreeDOS" \
-		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
-		"  sim-fes-pc286-at-slow-ata  Check a delayed ATA read on the native 286 AT fabric" \
-		"  sim-fes-pc286-at-timeout  Check the bounded BIOS error for an unresponsive ATA disk" \
-		"  pc286-fes-bios  Assemble the experimental GPLv3 AT/286 system ROM" \
-		"  sim-fes-pc286-fes-bios  Check FES AT/286 POST and boot FreeDOS with native VGA and ATA" \
-		"  pc286-fes-vga   Assemble the original 80286 ISA VGA ROM" \
-		"  sim-fes-pc286-fes-vga  Boot FreeDOS and verify the original VGA/286 services" \
-		"  build-fes-pc286  Quartus DE10 PC/AT 286 package (real mode)" \
-		"  pc286-dos-disk  Create a local bootable FreeDOS ATA disk for PC286" \
-		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
-		"  sim-fes-pc386-boot  Boot the Bochs BIOS and FreeDOS on the pc386 machine with the oracle CPU; replay its VGA trace" \
-		"  sim-fes-pc386-fesenv  Boot the games image and check FESENV sets BLASTER from CMOS" \
-		"  sim-fes-pc386-mem  Boot the games image and check MEM's largest executable program size" \
-		"  sim-fes-pc386-a20  Run A20TEST.COM on the boot and games images: A20 off at boot, the BIOS's A20 calls, HIMEMX's method" \
-		"  sim-fes-pc386-c2xx  Run C2TEST.COM: INT 15h C2xx mouse resets with key and aux bytes at the 8042, and while keys are typed" \
-		"  sim-fes-pc386-wait  Run WAITTEST.COM: INT 15h AH=86h waits return in their time (PIT counter 1 at 15.09 us)" \
-		"  sim-fes-pc386-scroll  Run SCROLLT.COM at the FreeDOS prompt on the oracle and RTL CPUs" \
-		"  sim-fes-pc386-speaker  Run SPKTEST.COM: PIT counter 2 in mode 3 from POST, and a count-only speaker carrier" \
-		"  sim-fes-pc386-cpu-profile  Run CPUPROF.COM on the oracle, then a machine_tb --cpu-profile window on the RTL" \
-		"  sim-fes-pc386-system  Boot FreeDOS on pc386_system, the M5 machine with fes_i386_cpu, to the prompt (about an hour)" \
-		"  sim-fes-pc386-sound  Boot FreeDOS and run the audio start-up exercise; writes sound.wav" \
-		"  sim-fes-pc386-vga  Check the pc386 presenter and plane, run the VGA test disk, replay its VGA trace against Bochs" \
-		"  sim-fes-pc386-vbe  Check pc386 DISPI VBE register limits and display output against Bochs" \
-		"  synth-fes-pc386  Synthesize and pack the pc386 machine without the CPU (needs CACHE_ROOT)" \
-		"  build-fes-pcxt-dos  Quartus PC/XT DOS package (QUARTUS_ROOTDIR and pinned Yosys)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
