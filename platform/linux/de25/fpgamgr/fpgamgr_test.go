@@ -191,6 +191,9 @@ func TestManagerStageApplyRemoveAndBoardModel(t *testing.T) {
 	if err := mgr.ApplyOverlay(DefaultOverlayName, dtbo); err == nil {
 		t.Fatal("expected error when fake configfs does not populate status")
 	}
+	if _, err := os.Stat(filepath.Join(fwDir, DefaultFirmwareName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed overlay left staged firmware: %v", err)
+	}
 	if len(searchWrites) != 2 || string(searchWrites[0]) != fwDir || !bytes.Equal(searchWrites[1], []byte{0}) {
 		t.Fatalf("unexpected firmware search writes: %q", searchWrites)
 	}

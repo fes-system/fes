@@ -78,6 +78,7 @@ type Manager struct {
 	mu          sync.Mutex
 	paths       Paths
 	leaseFD     int
+	stagedPath  string
 	writeSearch func(path string, payload []byte) error
 }
 
@@ -274,6 +275,7 @@ func (m *Manager) StageFirmware(filename string, rbf []byte) error {
 	if err := os.Rename(tmpName, target); err != nil {
 		return fmt.Errorf("fpgamgr: rename firmware: %w", err)
 	}
+	m.stagedPath = target
 	cleanup = false
 	return nil
 }
@@ -326,6 +328,18 @@ func (m *Manager) setSearchPath(value string) error {
 func (m *Manager) ApplyOverlay(overlayName string, dtbo []byte) (retErr error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Configfs consumes the firmware synchronously. Release the staged copy
+	// on every outcome, including an unsuccessful programming attempt.
+	if m.stagedPath != "" {
+		defer func() {
+			err := os.Remove(m.stagedPath)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				retErr = errors.Join(retErr, err)
+				return
+			}
+			m.stagedPath = ""
+		}()
+	}
 	if err := validateBaseName(overlayName); err != nil {
 		return err
 	}

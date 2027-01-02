@@ -16,12 +16,13 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const (
 	defaultOverlayName      = "fes-runtime"
-	defaultFirmwareName     = "fes-runtime-core.rbf"
+	defaultFirmwareName     = fpgamgr.DefaultFirmwareName
 	defaultMaxFirmwareBytes = 32 * 1024 * 1024
 	defaultLeaseTimeout     = 10 * time.Second
 	containedDevProfile     = "development-contained-v1"
