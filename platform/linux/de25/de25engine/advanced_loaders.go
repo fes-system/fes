@@ -128,6 +128,55 @@ func isValidROMLink(raw json.RawMessage) bool {
 	return true
 }
 
+type romSourceWire struct {
+	ID           *string `json:"id"`
+	Role         *string `json:"role"`
+	SourceSHA256 *string `json:"source_sha256"`
+	SourceSize   *int64  `json:"source_size"`
+}
+
+type romLinksWire struct {
+	Sources          []romSourceWire `json:"sources"`
+	MapSHA256        *string         `json:"map_sha256"`
+	ProgrammedSHA256 *string         `json:"programmed_sha256"`
+	ProgrammedSize   *int64          `json:"programmed_size"`
+}
+
+func isValidROMLinks(raw json.RawMessage) bool {
+	var links romLinksWire
+	if !decodeStrictJSONObject(raw, &links) || len(links.Sources) != 2 {
+		return false
+	}
+	wantRoles := [2]string{"firmware", "cartridge"}
+	var totalSize int64
+	for i, src := range links.Sources {
+		if src.ID == nil || *src.ID == "" || len(*src.ID) > 96 || strings.ContainsRune(*src.ID, 0) {
+			return false
+		}
+		if src.Role == nil || *src.Role != wantRoles[i] {
+			return false
+		}
+		if src.SourceSHA256 == nil || !isM13LowerHexLen(*src.SourceSHA256, 64) {
+			return false
+		}
+		if src.SourceSize == nil || *src.SourceSize < 1024 || *src.SourceSize > 262144 || *src.SourceSize%1024 != 0 {
+			return false
+		}
+		totalSize += *src.SourceSize
+	}
+	if *links.Sources[0].ID == *links.Sources[1].ID || totalSize > 262144 {
+		return false
+	}
+	if links.MapSHA256 == nil || !isM13LowerHexLen(*links.MapSHA256, 64) ||
+		links.ProgrammedSHA256 == nil || !isM13LowerHexLen(*links.ProgrammedSHA256, 64) {
+		return false
+	}
+	if links.ProgrammedSize == nil || *links.ProgrammedSize < 1 || *links.ProgrammedSize > 33554432 {
+		return false
+	}
+	return true
+}
+
 func parseCompositionObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	if !isM13Present(raw) {
 		return nil, false
@@ -166,7 +215,36 @@ func (e *Engine) dispatchAdvancedLoad(ctx context.Context, out AdvancedLoaderReq
 	if e.cfg.AdvancedLoaders == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "advanced core loader is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.AdvancedLoaders.HandleAdvancedLoad(ctx, out))
+	sess, errPayload := e.cfg.AdvancedLoaders.HandleAdvancedLoad(ctx, out)
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	if sess == nil || sess.ActivePackage == nil || sess.ActivePackage.PackageID != out.PackageID {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "core_mismatch",
+			Message: "advanced loader did not return matching active package metadata",
+			Phase:   "identity",
+		})
+	}
+	copied := *sess.ActivePackage
+	e.activePackage = &copied
+	if copied.Descriptor.Core.ID != "" {
+		core := copied.Descriptor.Core.ID
+		e.activeCore = &core
+	} else {
+		e.activeCore = nil
+	}
+	e.activeInterfaces = nil
+	e.mediaUnits = nil
+	e.shell = sess.Shell
+	e.activeOverlay = sess.Overlay
+	e.resetInputLocked()
+	e.hasActiveBitmap = true
+	e.generation++
+	e.state = "running_development"
+	e.execution = "development"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
 }
 
 func extractInitialMediaGameID(raw json.RawMessage) (string, bool) {
@@ -255,14 +333,8 @@ func (e *Engine) LoadROMCore(ctx context.Context, req Request) Response {
 		return e.errorResponse("invalid_request", "invalid ROM load paths or identity", "request")
 	}
 	if twoSources {
-		var links []json.RawMessage
-		if err := json.Unmarshal(req.ROMLinks, &links); err != nil || len(links) == 0 {
+		if !isValidROMLinks(req.ROMLinks) {
 			return e.errorResponse("invalid_request", "invalid ROM links", "request")
-		}
-		for _, item := range links {
-			if !isValidROMLink(item) {
-				return e.errorResponse("invalid_request", "invalid ROM link identity", "request")
-			}
 		}
 	} else if !isValidROMLink(req.ROMLink) {
 		return e.errorResponse("invalid_request", "invalid ROM link identity", "request")
@@ -431,7 +503,7 @@ func (e *Engine) InsertLibraryMedia(ctx context.Context, req Request) Response {
 	if e.cfg.AdvancedLoaders == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "library media insertion is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.AdvancedLoaders.HandleAdvancedLoad(ctx, AdvancedLoaderRequest{
+	return e.snapshotLocked(e.cfg.AdvancedLoaders.InsertLibraryMedia(ctx, AdvancedLoaderRequest{
 		Operation:          req.Operation,
 		ExpectedPackageID:  req.ExpectedPackageID,
 		ExpectedGeneration: req.ExpectedGeneration,

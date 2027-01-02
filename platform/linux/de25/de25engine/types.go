@@ -291,10 +291,19 @@ type AdvancedLoaderRequest struct {
 	Net                json.RawMessage
 }
 
+// AdvancedLoadSession carries the active runtime ownership established by a
+// successful M13 core load so Engine publishes state atomically under e.mu.
+type AdvancedLoadSession struct {
+	ActivePackage *ActivePackage
+	Shell         ShellSession
+	Overlay       string
+}
+
 // AdvancedLoaderBackend backs load_composed_core, load_rom_*, load_initialized_*,
 // load_library_core, and insert_library_media (ADR 0019 Stage 2b M13).
 type AdvancedLoaderBackend interface {
-	HandleAdvancedLoad(ctx context.Context, req AdvancedLoaderRequest) *ErrorPayload
+	HandleAdvancedLoad(ctx context.Context, req AdvancedLoaderRequest) (*AdvancedLoadSession, *ErrorPayload)
+	InsertLibraryMedia(ctx context.Context, req AdvancedLoaderRequest) *ErrorPayload
 }
 
 // FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
