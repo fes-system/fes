@@ -129,7 +129,7 @@ func TestInspectLoadMediaAndCoreOptions(t *testing.T) {
 	if !lr.OK || lr.State != "running_development" || lr.ActivePackage == nil || lr.Core == nil || *lr.Core != "mister.nes" || lr.Generation == nil || *lr.Generation != 1 {
 		t.Fatalf("unexpected load_core response: %+v", lr)
 	}
-	if lr.Capabilities.MediaStream == nil || !lr.Capabilities.MediaStream.ValidForProfile(protocol.MisterShellProfile) || lr.Capabilities.PadActions["a"] != "Shoot" {
+	if lr.Capabilities.MediaStream == nil || !lr.Capabilities.MediaStream.ValidForProfile(protocol.MisterShellProfile) || len(lr.Capabilities.PadActions) != 1 || lr.Capabilities.PadActions["a"] != "Shoot" {
 		t.Fatalf("missing active shell capabilities: %+v", lr.Capabilities)
 	}
 	if lr.ActivePackage.Observed.ABI != nil || lr.ActivePackage.Observed.BuildID != nil {

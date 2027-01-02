@@ -93,8 +93,10 @@ type fakeShell struct {
 	options     []protocol.CoreOption
 }
 
-func (s *fakeShell) PadActions() map[string]string { return map[string]string{"a": "Shoot"} }
-func (s *fakeShell) CoreName() string              { return "TEST" }
+func (s *fakeShell) PadActions() map[string]string {
+	return map[string]string{"a": "Shoot", "l2": "PAUSE", "r2": "TEST", "l3": "SERVICE", "b": "bad\nlabel"}
+}
+func (s *fakeShell) CoreName() string { return "TEST" }
 func (s *fakeShell) Start(context.Context) error {
 	s.started = true
 	return s.startErr

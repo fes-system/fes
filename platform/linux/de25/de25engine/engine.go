@@ -145,7 +145,14 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
 	}
 	if e.activePackage != nil && e.shell != nil && e.activePackage.Descriptor.Target.ProgrammingProfile == protocol.MisterShellProfile {
-		caps.PadActions = e.shell.PadActions()
+		// The shell also maps triggers and stick directions. Keep their input
+		// bindings without emitting keys the Protocol 2 guide cannot represent.
+		caps.PadActions = make(map[string]string)
+		for key, label := range e.shell.PadActions() {
+			if protocol.ValidPadAction(key, label) {
+				caps.PadActions[key] = label
+			}
+		}
 		for _, iface := range caps.ActiveInterfaces {
 			if iface.ID == protocol.MediaStreamInterface().ID {
 				caps.MediaStream = shellStream(e.activePackage.Descriptor)

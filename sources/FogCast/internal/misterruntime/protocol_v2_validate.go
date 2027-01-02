@@ -18,18 +18,8 @@ func validProtocol2Response(response Protocol2Response) bool {
 			return false
 		}
 		for key, label := range response.Capabilities.PadActions {
-			switch key {
-			case "a", "b", "x", "y", "l", "r", "start", "select":
-			default:
+			if !protocol.ValidPadAction(key, label) {
 				return false
-			}
-			if len(label) == 0 || len(label) > 32 {
-				return false
-			}
-			for _, c := range label {
-				if c < 32 || c > 126 {
-					return false
-				}
 			}
 		}
 	}
