@@ -69,6 +69,9 @@ module fes_de25_sh4_hybrid_mmio (
     input  wire [31:0]  coh_buf_wdata,
     input  wire         coh_aw_handshake_pulse,
 
+    output wire [15:0]  audio_sample,
+    output wire         audio_toggle,
+
     output wire         irq_out
 );
     wire reset = ~rst_n;
@@ -118,10 +121,26 @@ module fes_de25_sh4_hybrid_mmio (
     // Host MMIO decode:
     //   0x00..0x5F (word 0x00..0x17) -> fes_sh4_sq_dma
     //   0x60..0x6C (word 0x18..0x1B) -> Holly/VRAM telemetry (RO)
+    //   0x70       (word 0x1C)       -> REG_AUDIO_PUSH (WO, signed 16-bit PCM @ 48 kHz)
+    //   0x74       (word 0x1D)       -> REG_AUDIO_STATUS (RO, FIFO fill level [9:0])
     wire mmio_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] <= 6'h17);
     wire telem_sel     = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h18) && (avs_address[7:2] <= 6'h1B);
+    wire audio_push_sel= (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1C);
+    wire audio_stat_sel= (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1D);
     wire mmio_write    = avs_write && mmio_sel;
     wire mmio_read     = avs_read  && mmio_sel;
+
+    // 512-entry 16-bit signed PCM FIFO (100 MHz clk -> 48 kHz held-sample toggle CDC).
+    localparam integer AUDIO_DIV_LIMIT = 2083; // 100_000_000 / 48_000 ~= 2083.33
+    reg signed [15:0] audio_fifo [0:511];
+    reg [8:0]         audio_wr_ptr;
+    reg [8:0]         audio_rd_ptr;
+    wire [9:0]        audio_level = {1'b0, audio_wr_ptr} - {1'b0, audio_rd_ptr};
+    reg [11:0]        audio_div;
+    (* preserve, dont_merge *) reg [15:0] audio_hold_sample;
+    (* preserve, dont_merge *) reg        audio_hold_toggle;
+    assign audio_sample = audio_hold_sample;
+    assign audio_toggle = audio_hold_toggle;
 
     wire [31:0] mmio_rdata;
     wire        mmio_rvalid;
@@ -139,16 +158,41 @@ module fes_de25_sh4_hybrid_mmio (
 
     always @(posedge clk) begin
         if (reset) begin
-            telem_rvalid     <= 1'b0;
-            telem_rdata      <= 32'd0;
-            mmio_oob_rvalid  <= 1'b0;
-            frame_done_count <= 30'd0;
+            telem_rvalid      <= 1'b0;
+            telem_rdata       <= 32'd0;
+            mmio_oob_rvalid   <= 1'b0;
+            frame_done_count  <= 30'd0;
+            audio_wr_ptr      <= 9'd0;
+            audio_rd_ptr      <= 9'd0;
+            audio_div         <= 12'd0;
+            audio_hold_sample <= 16'd0;
+            audio_hold_toggle <= 1'b0;
         end else begin
-            telem_rvalid    <= avs_read && telem_sel;
-            mmio_oob_rvalid <= avs_read && !mmio_sel && !telem_sel;
+            telem_rvalid    <= avs_read && (telem_sel || audio_stat_sel);
+            mmio_oob_rvalid <= avs_read && !mmio_sel && !telem_sel && !audio_stat_sel;
             if (holly_frame_done)
                 frame_done_count <= frame_done_count + 30'd1;
-            if (avs_read && telem_sel) begin
+
+            if (avs_write && audio_push_sel && audio_level < 10'd511) begin
+                audio_fifo[audio_wr_ptr] <= avs_writedata[15:0];
+                audio_wr_ptr <= audio_wr_ptr + 9'd1;
+            end
+            if (audio_div == 12'(AUDIO_DIV_LIMIT - 1)) begin
+                audio_div <= 12'd0;
+                if (audio_level != 10'd0) begin
+                    audio_hold_sample <= audio_fifo[audio_rd_ptr];
+                    audio_rd_ptr <= audio_rd_ptr + 9'd1;
+                end else begin
+                    audio_hold_sample <= 16'd0;
+                end
+                audio_hold_toggle <= ~audio_hold_toggle;
+            end else begin
+                audio_div <= audio_div + 12'd1;
+            end
+
+            if (avs_read && audio_stat_sel) begin
+                telem_rdata <= {22'd0, audio_level};
+            end else if (avs_read && telem_sel) begin
                 case (avs_address[7:2])
                     6'h18: telem_rdata <= vram_row_count;
                     6'h19: telem_rdata <= vram_cache_hits;

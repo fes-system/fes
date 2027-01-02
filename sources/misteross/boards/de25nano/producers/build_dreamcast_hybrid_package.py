@@ -31,9 +31,9 @@ CPU_CONFIG = {
         'file': 'appcore.elf',
         'size': 1,
         'sha256': '0' * 64,
-        'scratch_bytes': 262144,
+        'scratch_bytes': 524288,
         'shared_bytes': 65536,
-        'jit_bytes': 1048576,
+        'jit_bytes': 4194304,
         'jit_exec_slots': ['perf0'],
     },
     'fpga_coupling': {
@@ -41,7 +41,7 @@ CPU_CONFIG = {
         'coherent_bytes': 262144,
         'hps_window_slice': {
             'offset': 0x02000000,
-            'bytes': 8 * 1024 * 1024,
+            'bytes': 32 * 1024 * 1024,
         },
     },
 }

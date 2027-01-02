@@ -116,6 +116,24 @@ set_data_delay 10.000 -from $audio_sample -to $audio_pcm
 set_max_skew 10.000 -from $audio_sample -to $audio_pcm
 set_max_delay 10.000 -from $audio_sample -to $audio_pcm
 set_min_delay 0.000 -from $audio_sample -to $audio_pcm
+set app_audio_tog_launch [get_registers {soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|audio_hold_toggle}]
+set app_audio_tog_d [get_pins -compatibility_mode -nocase "${base}|appcore_audio_toggle_sync[0]|d"]
+set app_audio_tog_s2 [get_registers "${base}|appcore_audio_toggle_sync[1]"]
+if {[get_collection_size $app_audio_tog_launch] != 1 || [get_collection_size $app_audio_tog_d] != 1 ||
+    [get_collection_size $app_audio_tog_s2] != 1} {
+    error "DE25 Dreamcast Hybrid appcore audio toggle synchronizer endpoints changed"
+}
+set_false_path -from $app_audio_tog_launch -to $app_audio_tog_d
+set app_audio_sample [get_registers {soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|audio_hold_sample[*]}]
+set app_audio_latched [get_registers "${base}|appcore_audio_latched[*]"]
+if {[get_collection_size $app_audio_sample] != 16 || [get_collection_size $app_audio_latched] != 16} {
+    error "DE25 Dreamcast Hybrid appcore audio bundle endpoints changed"
+}
+set_net_delay -max 10.000 -from $app_audio_sample -to $app_audio_latched
+set_data_delay 10.000 -from $app_audio_sample -to $app_audio_latched
+set_max_skew 10.000 -from $app_audio_sample -to $app_audio_latched
+set_max_delay 10.000 -from $app_audio_sample -to $app_audio_latched
+set_min_delay 0.000 -from $app_audio_sample -to $app_audio_latched
 foreach {label source head} {
     pcm_request {fes_audio_inst|audio|request} {fes_audio_inst|audio|request_meta}
     pcm_acknowledge {fes_audio_inst|audio|acknowledge} {fes_audio_inst|audio|ack_meta}
