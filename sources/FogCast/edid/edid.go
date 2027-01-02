@@ -102,7 +102,16 @@ func (e *EDID) SupportsVIC(vic uint8) bool {
 // 60 Hz. A display may list it only as a CEA-861 code or only as a detailed
 // timing, so both count.
 func (e *EDID) Supports720p(hz int) bool {
-	vic := map[int]uint8{60: 4, 50: 19}[hz]
+	return e.supportsProgressive(1280, 720, hz, map[int]uint8{60: 4, 50: 19}[hz])
+}
+
+// Supports1080p reports whether the display lists 1920x1080 progressive at 50
+// or 60 Hz (CEA-861 VIC 31 or VIC 16, or a matching detailed timing).
+func (e *EDID) Supports1080p(hz int) bool {
+	return e.supportsProgressive(1920, 1080, hz, map[int]uint8{60: 16, 50: 31}[hz])
+}
+
+func (e *EDID) supportsProgressive(w, h, hz int, vic uint8) bool {
 	if e.SupportsVIC(vic) {
 		return true
 	}
@@ -112,7 +121,7 @@ func (e *EDID) Supports720p(hz int) bool {
 	for _, d := range e.Timings {
 		// 59.94 Hz is 60 Hz here.
 		rate := int(d.RefreshMHz()+500) / 1000
-		if d.HActive == 1280 && d.VActive == 720 && !d.Interlaced && rate == hz {
+		if d.HActive == w && d.VActive == h && !d.Interlaced && rate == hz {
 			return true
 		}
 	}

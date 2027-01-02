@@ -104,6 +104,9 @@ OWN_PLL_SETTINGS = {
     "gui_use_slvs_refclk1": (None, "false"),}
 
 
+PLL_1080P_PHASE_PS = 6019
+
+
 def expected_pll(source):
     """The settings our sys_pll.ip must have: the vendor's with the reviewed differences."""
     parameters = pll_parameters(source)
@@ -114,6 +117,18 @@ def expected_pll(source):
     if any(parameters.get(key) != value for key, value in contract.items()):
         raise ValueError("vendor 720p PLL contract changed")
     return {**parameters, **{key: after for key, (_, after) in OWN_PLL_SETTINGS.items()}}
+
+
+def expected_pll_1080p(source, *, phase_ps=PLL_1080P_PHASE_PS):
+    """The settings our 2-output 148.5 MHz sys_pll.ip must have for 1080p/720p DDR scanout."""
+    base = expected_pll(source)
+    return {**base,
+            "gui_number_of_clocks": "2",
+            "gui_output_clock_frequency0": "148.5",
+            "gui_output_clock_frequency_ps0": "6734.007",
+            "gui_output_clock_frequency1": "148.5",
+            "gui_output_clock_frequency_ps1": "6734.007",
+            "gui_phase_shift1": f"{float(phase_ps):.1f}"}
 
 
 def expected_reset(source):

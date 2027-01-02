@@ -137,10 +137,20 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 		f.staged[6] = value
 	case cg.FesDe25ScanoutCommandOffset:
 		switch value {
-		case cg.FesDe25ScanoutCommandMode720p60, cg.FesDe25ScanoutCommandMode720p50:
+		case cg.FesDe25ScanoutCommandMode720p60,
+			cg.FesDe25ScanoutCommandMode720p50,
+			cg.FesDe25ScanoutMode1080pSupported | cg.FesDe25ScanoutCommandMode720p60,
+			cg.FesDe25ScanoutMode1080pSupported | cg.FesDe25ScanoutCommandMode720p50:
+			f.modeWrites++
+			f.mode &^= cg.FesDe25ScanoutModeRequested720p50 | cg.FesDe25ScanoutModeRequested1080p | cg.FesDe25ScanoutModeActive1080p
+			if value&^cg.FesDe25ScanoutMode1080pSupported == cg.FesDe25ScanoutCommandMode720p50 {
+				f.mode |= cg.FesDe25ScanoutModeRequested720p50
+			}
+		case cg.FesDe25ScanoutCommandMode1080p60, cg.FesDe25ScanoutCommandMode1080p50:
 			f.modeWrites++
 			f.mode &^= cg.FesDe25ScanoutModeRequested720p50
-			if value == cg.FesDe25ScanoutCommandMode720p50 {
+			f.mode |= cg.FesDe25ScanoutModeRequested1080p | cg.FesDe25ScanoutModeActive1080p
+			if value == cg.FesDe25ScanoutCommandMode1080p50 {
 				f.mode |= cg.FesDe25ScanoutModeRequested720p50
 			}
 		case cg.FesDe25ScanoutCommandSubmit:
@@ -225,6 +235,9 @@ func TestSessionScanoutLifecycle(t *testing.T) {
 	}
 	if s.BackSlot() != 1 {
 		t.Fatalf("initial BackSlot() = %d, want 1", s.BackSlot())
+	}
+	if s.GrantSpan() != cg.FesDe25ScanoutAllocationBytes {
+		t.Fatalf("GrantSpan() = %#x, want %#x", s.GrantSpan(), cg.FesDe25ScanoutAllocationBytes)
 	}
 
 	info, err := s.Publish(context.Background(), 1)

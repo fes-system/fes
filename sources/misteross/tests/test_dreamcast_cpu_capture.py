@@ -28,7 +28,7 @@ class CaptureFieldTests(unittest.TestCase):
         for signal in ("mode_50_sys", "mode_50_pix", "mode_active_sync", "line_end_pix"):
             self.assertEqual([line for line in compact.splitlines() if signal in line],
                              [line for line in original.splitlines() if signal in line])
-        latch = "if (frame_end_pix) mode_50_pix <= mode_50_sync[1];"
+        latch = "if (pix_ce && frame_end_pix) begin\n                mode_50_pix <= mode_50_sync[1];"
         self.assertIn(latch, compact)
         self.assertIn("GRANT_END_LIMIT", compact)
         with self.assertRaisesRegex(ValueError, "scanout template"):

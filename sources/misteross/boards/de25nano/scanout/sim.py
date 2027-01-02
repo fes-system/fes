@@ -42,7 +42,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "board", "guard", "hdmi-io", "edid", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "board", "guard", "hdmi-io", "edid", "min-scanout", "min-scanout-1080p", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -73,6 +73,11 @@ if args.case in ("edid", "all"):
 if args.case in ("min-scanout", "all"):
     run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",
         ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",), shared=False)
+
+if args.case in ("min-scanout-1080p", "all"):
+    run("min-scanout-1080p", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_1080p_tb.cpp",
+        ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210", "-GENABLE_1080P=1'b1", "-GFIFO_ADDR_BITS=13"),
+        shared=False, run_timeout=240)
 
 if args.case in ("min-session", "all"):
     common = MISTEROSS / "cores/fes-common"

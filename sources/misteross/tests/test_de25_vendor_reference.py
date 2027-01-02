@@ -366,6 +366,39 @@ class VendorReferenceTests(unittest.TestCase):
         with self.assertRaises(reference.BuildError):
             reference.collect(self.project, self.project / 'review', archive)
 
+    def test_mode_1080p_menu_validates_two_output_148_5_mhz_ddio_profile(self):
+        expected_1080 = json.loads(json.dumps(self.expected))
+        expected_1080['pll_parameters'].update({
+            'gui_number_of_clocks': '2',
+            'gui_output_clock_frequency0': '148.5',
+            'gui_actual_output_clock_frequency0': '148.5',
+            'gui_output_clock_frequency1': '148.5',
+            'gui_actual_output_clock_frequency1': '148.5',
+            'gui_ps_units1': 'ps',
+            'gui_phase_shift1': f'{reference.display.PLL_1080P_PHASE_PS}.0',
+            'gui_actual_phase_shift1': f'{reference.display.PLL_1080P_PHASE_PS}.0',
+            'gui_duty_cycle1': '50.0',
+        })
+        ns = 'http://www.accellera.org/XMLSchema/IPXACT/1685-2014'
+        extension = 'http://www.altera.com/XMLSchema/IPXact2014/extensions'
+        root = ET.Element('component')
+        params = ET.SubElement(ET.SubElement(root, '{' + extension + '}altera_module_parameters'),
+                               '{' + ns + '}parameters')
+        for name, value in expected_1080['pll_parameters'].items():
+            param = ET.SubElement(params, '{' + ns + '}parameter', parameterId=name)
+            ET.SubElement(param, '{' + ns + '}value').text = value
+        (self.project / 'fes_combined/sys_pll.ip').write_bytes(ET.tostring(root))
+        qsf = self.project / 'golden_top.qsf'
+        qsf.write_text(qsf.read_text() + 'set_global_assignment -name VERILOG_MACRO "FES_DE25_MODE_1080P=1"\n')
+        (self.project / 'fes_mailbox/fes_de25_scanout_board.v').write_text(
+            'sys_pll video_clock (.refclk(CLOCK0_50), .outclk_0(pixel_clk), .outclk_1(pixel_clk_out));\n'
+            'tennm_ph2_ddio_out hdmi_clk_ddio (.datainhi(clk_div), .datainlo(~clk_div), '
+            '.dataout(HDMI_TX_CLK), .clk(pixel_clk_out));\n')
+        result = reference.validate_project(self.project, expected_1080, 'fes.menu', mode_1080p=True)
+        self.assertEqual(result['pll_parameters']['gui_output_clock_frequency0'], '148.5')
+        with self.assertRaises(reference.BuildError):
+            reference.validate_project(self.project, expected_1080, 'fes.zx81', mode_1080p=True)
+
 
 if __name__ == '__main__':
     unittest.main()

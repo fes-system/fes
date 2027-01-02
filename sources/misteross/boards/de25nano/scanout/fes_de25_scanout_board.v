@@ -1,11 +1,13 @@
 // Clock/configuration shell only. Actual pixels come from the allocated-buffer
 // endpoint in Qsys, not a local test-pattern or fake DDR responder.
 module fes_de25_scanout_board #(
-    parameter [0:0] EDID = 1'b0               // read the TV's EDID for the scanout guard
+    parameter [0:0] EDID = 1'b0,              // read the TV's EDID for the scanout guard
+    parameter [0:0] MODE_1080P = 1'b0         // 148.5 MHz 2-output PLL + DDR 1080p/720p HDMI_TX_CLK
 ) (
     input wire CLOCK0_50, system_clk, top_reset_n, ninit_done, HDMI_TX_INT,
     input wire [23:0] video_rgb,
     input wire video_de, video_hs, video_vs,
+    input wire [1:0] video_mode,
     output wire pixel_clk, scanout_reset_n, clock_fault, display_ready, stream_ready,
     output wire HDMI_TX_CLK,
     output reg HDMI_TX_DE, HDMI_TX_HS, HDMI_TX_VS,
@@ -18,8 +20,15 @@ module fes_de25_scanout_board #(
     wire pixel_locked, config_reset_n;
     (* preserve, dont_merge *) reg first_lock_seen = 1'b0;
     (* preserve, dont_merge *) reg fault = 1'b0;
+`ifdef FES_DE25_MODE_1080P
+    wire pixel_clk_out;
+`endif
     sys_pll video_clock (.refclk(CLOCK0_50), .rst(ninit_done),
-                         .outclk_0(pixel_clk), .locked(pixel_locked));
+                         .outclk_0(pixel_clk),
+`ifdef FES_DE25_MODE_1080P
+                         .outclk_1(pixel_clk_out),
+`endif
+                         .locked(pixel_locked));
     fes_de25_top_reset config_reset (.clk(CLOCK0_50), .ninit_done(ninit_done || !top_reset_n),
         .pll_locked(pixel_locked), .reset_n(config_reset_n));
     // Reference-owned fault generation. A running epoch
@@ -158,9 +167,33 @@ module fes_de25_scanout_board #(
         pixel_epoch_sync[1] == pixel_ack;
     assign display_ready = hdmi_active;
     wire pin_allow = config_reset_n && visible_allow;
+`ifdef FES_DE25_MODE_1080P
+    reg mode_clk_q = 1'b0;
+    reg clk_div = 1'b0;
+    always @(posedge pixel_clk_out) begin
+        mode_clk_q <= video_mode[1];
+        clk_div <= mode_clk_q ? 1'b0 : ~clk_div;
+    end
+    wire ddio_hi = ~clk_div;
+    wire ddio_lo = mode_clk_q ? 1'b0 : ~clk_div;
+`ifndef VERILATOR
+    tennm_ph2_ddio_out #(.mode("MODE_DDR"), .asclr_ena("ASCLR_ENA_NONE"), .sclr_ena("SCLR_ENA_NONE"))
+        hdmi_clk_ddio (.ena(1'b1), .areset(1'b0), .sreset(1'b0),
+                       .datainhi(ddio_hi), .datainlo(ddio_lo), .dataout(HDMI_TX_CLK), .clk(pixel_clk_out));
+`else
+    reg ddio_hi_q = 1'b0, ddio_lo_q = 1'b0;
+    always @(posedge pixel_clk_out) begin
+        ddio_hi_q <= ddio_hi;
+        ddio_lo_q <= ddio_lo;
+    end
+    assign HDMI_TX_CLK = pixel_clk_out ? ddio_hi_q : ddio_lo_q;
+`endif
+`else
     // Center-align the forwarded pixel clock (180 deg) so ADV7513 latches the
     // pixel bus near the middle of the 74.25 MHz eye instead of on the launch edge.
     assign HDMI_TX_CLK = ~pixel_clk;
+    wire unused_video_mode = &{1'b0, MODE_1080P, video_mode};
+`endif
     // Assert blanking asynchronously, but release output resets only from
     // the pixel domain. Retained visibility/token state is not reset here.
     (* async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)

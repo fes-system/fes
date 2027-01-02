@@ -56,17 +56,26 @@ and Pending is clear. Reading accepted identity alone never releases a slot.
 The single writable 8 MiB client mapping does not enforce per-slot write leases;
 clients must draw only into the reported back slot and stop writing at publish.
 
-MODE720P60 (`16`) and MODE720P50 (`32`) pick the output rate. Both rasters are
+MODE720P60 (`16`) and MODE720P50 (`32`) pick the 720p output rate. Both rasters are
 1280×720 at 74.25 MHz with 750 lines; 50 Hz (VIC 19) only widens the horizontal
-front porch from 110 to 440 pixels, 1650 to 1980 per line. The request is taken
+front porch from 110 to 440 pixels, 1650 to 1980 per line. Where 1080p is
+enabled (`ENABLE_1080P=1`), MODE1080P60 (`64`, VIC 16, 2200×1125 at 148.5 MHz)
+and MODE1080P50 (`128`, VIC 31, 2640×1125 at 148.5 MHz) select 1920×1080
+BGRX8888 scanout (stride 7680, 8,294,400 visible bytes per 8 MiB slot in a
+16 MiB two-slot grant; an 8 MiB grant continues to serve two-slot 720p60/50 and
+slot-0-only 1080p within its 8 MiB bound). The request is taken
 at the next frame boundary whether or not a frame is being fetched, and changes
 no grant, slot, sequence or error. It survives STOP and CLEAR; a new
-configuration of the FPGA starts at 60 Hz.
+configuration of the FPGA starts at 720p60.
 
 Reading `0c` returns the output mode: bit 31 set where the scanout has these
-commands, bit 0 the requested and bit 1 the running rate (set for 50 Hz). An
-older 1.3 scanout reads zero there and latches a command fault on both
-commands, so an owner must see bit 31 before writing one. The version stays 1.3
+commands, bit 0 the requested and bit 1 the running rate (set for 50 Hz). Bit
+29 (`0x20000000`) is set where 1080p60/50 modes are offered, with bit 2 reporting
+requested 1080p and bit 3 reporting active 1080p (writing a bare 720p command
+without bit 29 hides bits 29/3/2 until CLEAR or a 1080p-tagged mode command so
+older 720p-only drivers observe the legacy bitmask). An
+older 1.3 scanout reads zero there and latches a command fault on unknown
+commands, so an owner must see bit 31 (and bit 29 for 1080p) before writing one. The version stays 1.3
 because owners check it exactly and nothing else changed. Bit 30 is set by a
 guard that has the display EDID registers below.
 

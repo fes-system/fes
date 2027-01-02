@@ -127,7 +127,7 @@ def _port_tcl(interface, prefix, ports):
                    for name, (direction, width) in ports.items())
 
 
-PLAYABLE_SCANOUT_SHA256 = "536041d53d90eb2a7eae097faac69a9989410afb088c2728c8a7b772fd8c15ae"
+PLAYABLE_SCANOUT_SHA256 = "2f16305d1c495982eee3f0b0785435ef41c9e66cc0e3494fc12a7d2f34831d2b"
 
 
 def verify_playable_scanout(project):
@@ -138,7 +138,7 @@ def verify_playable_scanout(project):
 
 def compact_scanout(scanout, text):
     """Share submit writes, validate the fixed grant and qualify the snapshot payload."""
-    if hashlib.sha256(text.encode()).hexdigest() != "fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222":
+    if hashlib.sha256(text.encode()).hexdigest() != "41e694d6102aae3e0f0d9c785ea4e97168016d8f8d981ce38598d613760f0f9e":
         raise ValueError("Unexpected shared Dreamcast scanout template")
     text = scanout.replace_once(text,
         """
@@ -153,13 +153,19 @@ def compact_scanout(scanout, text):
     text = scanout.replace_once(text,
         """
     wire [32:0] staged_end = {1'b0, staged[0]} + {1'b0, staged[2]};
+    wire staged_span_8m  = (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES);
+    wire staged_span_16m = ENABLE_1080P && (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES1080P);
+    wire staged_slot1_overflows_8m = ENABLE_1080P && (mode_1080p_req_val || mode_1080p_act_val) &&
+        !(configured ? grant_is_16m : staged_span_16m) && staged[6][0];
 """,
         """
     localparam [32:0] GRANT_END_LIMIT = 33'h100000000 - {1'b0, `FES_DE25_SCANOUT_ALLOCATION_BYTES};
+    wire staged_span_16m = 1'b0;
 """)
     text = scanout.replace_once(text,
         """
-        (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && (staged_end <= 33'h100000000) &&
+        (staged_span_8m || staged_span_16m) && !staged_slot1_overflows_8m &&
+        (staged_end <= 33'h100000000) &&
 """,
         """
         (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && ({1'b0, staged[0]} <= GRANT_END_LIMIT) &&
@@ -377,8 +383,8 @@ set_interface_property capture associatedReset machine_reset
     text = rtl.read_text()
     if playable:
         text = compact_scanout(scanout, text)
-    text = scanout.replace_once(text, "output wire [31:0]  scanout_errors\n);",
-                                "output wire [31:0]  scanout_errors" + declarations + "\n);")
+    text = scanout.replace_once(text, "output wire [1:0]   video_mode\n);",
+                                "output wire [1:0]   video_mode" + declarations + "\n);")
     controller_rtl = dc.instance("fes_de25_hps_window_control", "window_control", {
         "clk_sys": "clk_sys", "reset_n": "reset_n", "machine_clk": "machine_clk",
         "machine_reset_n": "machine_reset_n", "machine_drained": "capture_window_idle",

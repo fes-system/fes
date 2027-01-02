@@ -49,9 +49,11 @@ def load(path, name):
     return module
 
 
-def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False):
+def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False, mode_1080p=False):
     if minimal_scanout is not True:
         raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
+    if type(mode_1080p) is not bool:
+        raise ValueError("1080p mode selection must be boolean")
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
@@ -197,12 +199,14 @@ def verify_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=()
     return record
 
 
-def build_identity(sources, hps_first, linux_dma):
+def build_identity(sources, hps_first, linux_dma, *, mode_1080p=False):
     # Functional source and selected hardware profile, independent of a docs
     # commit or checkout path. Payload bytes retain their separate RBF digest.
-    value = sha(json.dumps({"sources": {n: sha(d) for n, d in sources.items()},
-        "hps_first": hps_first, "linux_dma": linux_dma},
-        sort_keys=True, separators=(",", ":")).encode())[:32]
+    payload = {"sources": {n: sha(d) for n, d in sources.items()},
+        "hps_first": hps_first, "linux_dma": linux_dma}
+    if mode_1080p:
+        payload["mode_1080p"] = True
+    value = sha(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())[:32]
     if value == "0" * 32:
         raise ValueError("zero scanout build identity")
     return value
@@ -216,15 +220,29 @@ def enable_edid_top(top):
                         "wire scanout_edid_serial;\nqsys_top soc_inst (\n.fes_scanout_edid_serial (scanout_edid_serial),\n")
 
 
+def enable_1080p_top(top):
+    """Connect the 2-bit scanout video mode conduit to the 1080p/720p DDR clock board block."""
+    if "fes_de25_scanout_board #(.EDID(1'b1)) fes_video_inst (\n" in top:
+        top = replace_once(top, "fes_de25_scanout_board #(.EDID(1'b1)) fes_video_inst (\n",
+                           "fes_de25_scanout_board #(.EDID(1'b1), .MODE_1080P(1'b1)) fes_video_inst (\n  .video_mode(scanout_video_mode),\n")
+    else:
+        top = replace_once(top, "fes_de25_scanout_board fes_video_inst (\n",
+                           "fes_de25_scanout_board #(.MODE_1080P(1'b1)) fes_video_inst (\n  .video_mode(scanout_video_mode),\n")
+    return replace_once(top, "qsys_top soc_inst (\n",
+                        "wire [1:0] scanout_video_mode;\nqsys_top soc_inst (\n.fes_scanout_video_mode_mode (scanout_video_mode),\n")
+
+
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
             package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False,
-            coherent_arena=False):
+            coherent_arena=False, mode_1080p=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
     if type(dreamcast_minimal_sdc) is not bool:
         raise ValueError("Dreamcast minimal clock selection must be boolean")
     if type(edid) is not bool:
         raise ValueError("EDID selection must be boolean")
+    if type(mode_1080p) is not bool:
+        raise ValueError("1080p mode selection must be boolean")
     if minimal_scanout is not True:
         raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     if type(window) is not bool or (window and not linux_dma):
@@ -236,10 +254,12 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
+    pixel_hz = 148500000 if mode_1080p else 74250000
+    alloc_bytes = 16777216 if mode_1080p else 8388608
     # Named only when selected: standard cores substitute a capture without them.
-    options = {name: True for name, chosen in (("dreamcast_minimal_sdc", dreamcast_minimal_sdc), ("edid", edid)) if chosen}
+    options = {name: True for name, chosen in (("dreamcast_minimal_sdc", dreamcast_minimal_sdc), ("edid", edid), ("mode_1080p", mode_1080p)) if chosen}
     sources = capture(revision, minimal_scanout=True, **options)
-    build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
+    build_id = package_build_id or build_identity(sources, hps_first, linux_dma, mode_1080p=mode_1080p)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
         selected = {"base_revision": selected.get("fes_revision", selected.get("base_revision")),
@@ -291,6 +311,12 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     if edid:
         qsf += ("set_global_assignment -name VERILOG_FILE fes_mailbox/fes_de25_edid_reader.v\n"
                 "set_global_assignment -name SDC_FILE fes_mailbox/clocks_edid.sdc\n")
+    if mode_1080p:
+        qsf += 'set_global_assignment -name VERILOG_MACRO "FES_DE25_MODE_1080P=1"\n'
+        ip_tcl = project / "fes_combined/ip_files.tcl"
+        ip_tcl.write_text(replace_once(ip_tcl.read_text(),
+            "sys_pll              { board_pll sys_pll 74.25 }",
+            f"sys_pll              {{ board_pll_1080p sys_pll {float(display.PLL_1080P_PHASE_PS):.1f} }}"))
     (project / "golden_top.qsf").write_text(qsf)
     top = (project / "golden_top.v").read_text()
     top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b0)) fes_video_inst (",
@@ -309,12 +335,20 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         ".fes_scanout_video_hs (scanout_hs), .fes_scanout_video_vs (scanout_vs),")
     if edid:
         top = enable_edid_top(top)
+    if mode_1080p:
+        top = enable_1080p_top(top)
     (project / "golden_top.v").write_text(top)
     definition = sources[BOARD + "scanout/generated/fes_de25_scanout.vh"].decode()
     offset = re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)
     if not offset: raise ValueError("missing generated scanout register offset")
     addition = sources[BOARD + "scanout/integrate_min.tcl"].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
     addition = addition.replace("@SCANOUT_BUILD_ID@", "0x" + build_id)
+    if mode_1080p:
+        addition = replace_once(addition, "EXPLICIT_CLOCK_RATE 74250000", f"EXPLICIT_CLOCK_RATE {pixel_hz}")
+        addition += ("set_instance_parameter_value fes_scanout FIFO_ADDR_BITS 13\n"
+                     "set_instance_parameter_value fes_scanout ENABLE_1080P true\n"
+                     "add_interface fes_scanout_video_mode conduit end\n"
+                     "set_interface_property fes_scanout_video_mode EXPORT_OF fes_scanout.video_mode\n")
     if edid:
         addition += ("set_instance_parameter_value fes_scanout_guard EDID true\n"
                      "add_interface fes_scanout_edid conduit end\n"
@@ -336,11 +370,13 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     exports += "add_connection fes_scanout_top_reset.out_reset subsys_periph.fes_scanout_system_reset\n"
     exports += "add_interface fes_scanout_reset reset sink\nset_interface_property fes_scanout_reset EXPORT_OF fes_scanout_top_reset.in_reset\n"
     exports += "add_instance fes_scanout_pixel_clock altera_clock_bridge 19.2.0\n"
-    exports += "set_instance_parameter_value fes_scanout_pixel_clock EXPLICIT_CLOCK_RATE 74250000\n"
+    exports += f"set_instance_parameter_value fes_scanout_pixel_clock EXPLICIT_CLOCK_RATE {pixel_hz}\n"
     exports += "add_connection fes_scanout_pixel_clock.out_clk subsys_periph.fes_scanout_pixel_clk\n"
     exports += "add_interface fes_scanout_pixel_clk clock sink\n"
     exports += "set_interface_property fes_scanout_pixel_clk EXPORT_OF fes_scanout_pixel_clock.in_clk\n"
-    for name in ("fes_scanout_video", "fes_scanout_clock_fault", "fes_scanout_ready") + (("fes_scanout_edid",) if edid else ()):
+    for name in (("fes_scanout_video", "fes_scanout_clock_fault", "fes_scanout_ready") +
+                 (("fes_scanout_edid",) if edid else ()) +
+                 (("fes_scanout_video_mode",) if mode_1080p else ())):
         exports += "add_interface " + name + " conduit end\nset_interface_property " + name + " EXPORT_OF subsys_periph." + name + "\n"
     script = replace_once(script, before, exports + before)
     dma_profile, parameter_changes = None, {}
@@ -364,20 +400,30 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         if name in ("vendor_source_sha256",
                     "pixel_pll_parameters", "pixel_clock_hz", "configuration_release",
                     "warm_reset_ack_n", "debug_paths")}
+    if mode_1080p:
+        with zipfile.ZipFile(output / "combined/vendor.zip") as vendor_pkg:
+            vendor_lock = json.loads((output / "upstream-preparation-inputs.json").read_text())
+            # Derive the 2-output 148.5 MHz PLL settings from the locked vendor PLL.
+            import tomllib
+            disp_lock = tomllib.loads((snapshot / BOARD / "display/vendor.lock.toml").read_text())
+            vendor_pll = vendor_pkg.read(disp_lock["archive"]["prefix"] + "sys_pll.ip")
+        inputs["combined_display"]["pixel_pll_parameters"] = display.expected_pll_1080p(vendor_pll)
+        inputs["combined_display"]["pixel_clock_hz"] = pixel_hz
     inputs["combined_display"].update(mode="allocated-buffer-scanout", ddr_scanout=True, runtime_menu=False)
     inputs["scanout"] = {"build_id": build_id,
         "hdmi_inputs": {"config_sha256": sha((local / HDMI_CONFIG).read_bytes())},
         "build_identity_scheme": "canonical-functional-record-v2" if package_build_id else "diagnostic-source-profile",
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
-        "pixel_hz": 74250000, "system_hz": 100000000,
+        "pixel_hz": pixel_hz, "system_hz": 100000000,
         **({"dreamcast_minimal_sdc": True} if dreamcast_minimal_sdc else {}),
         **({"edid": True} if edid else {}),
+        **({"mode_1080p": True} if mode_1080p else {}),
         "minimal_scanout": True,
         "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
         "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter",
-        "allocation_bytes": 8388608,
+        "allocation_bytes": alloc_bytes,
         "reset_release": {"assertion": "asynchronous",
-            "deassertion": {"pixel": "synchronous to 74250000 Hz", "peripheral": "synchronous to 100000000 Hz"}},
+            "deassertion": {"pixel": f"synchronous to {pixel_hz} Hz", "peripheral": "synchronous to 100000000 Hz"}},
         "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in staged_names},
         "compiled_top_sha256": hps.digest(project / "golden_top.v"), "rendered_integration_sha256": hps.digest(project / "integrate-mailbox.tcl"),
         "clock_loss": "sticky fault/blank/drain when pixel resumes; never reset live bridges",
@@ -479,7 +525,10 @@ def verify_handoff(project, hps, *, split_first_lock=False):
     if inputs.get("scanout", {}).get("minimal_scanout") is not True:
         raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     _verify_minimal_clocks_sdc(project)
-    reset_synchronizers = {"pixel_clock": "74250000 Hz", "system_clock": "100000000 Hz",
+    pixel_hz = int(inputs["scanout"].get("pixel_hz", 74250000))
+    if pixel_hz not in (74250000, 148500000) or (pixel_hz == 148500000) != (inputs["scanout"].get("mode_1080p") is True):
+        raise ValueError("generated scanout pixel_hz differs from mode_1080p selection")
+    reset_synchronizers = {"pixel_clock": f"{pixel_hz} Hz", "system_clock": "100000000 Hz",
                            "mode": "minimal-dual-clock-m20k-fifo"}
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = {m.get("path"): m for m in tree.findall("module")}
@@ -518,8 +567,8 @@ def verify_handoff(project, hps, *, split_first_lock=False):
         raise ValueError("generated top-level scanout clock bridge differs")
     clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
               ("subsys_periph_periph_clk.out_clk", "fes_scanout.clk_sys", 100000000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.pixel_clk", 74250000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
+              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.pixel_clk", pixel_hz),
+              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", pixel_hz),
               ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
     for start, end, rate in clocks:
         item = connections.get(("clock", start, "subsys_periph_" + end))
@@ -558,6 +607,11 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             "writeresponsevalid": (reverse, 1), "response": (reverse, 2)}
         if actual_ports != expected_ports:
             raise ValueError("generated scanout guard ports differ: " + interface)
+    if inputs["scanout"].get("mode_1080p") is True:
+        if hps.component_ports(endpoint, "video_mode") != {"mode": ("Output", 2)}:
+            raise ValueError("generated scanout lacks the 1080p video_mode conduit")
+        ep_params, _ = referenced_parameters(project, endpoint, hps)
+        require_parameters(ep_params, {"FIFO_ADDR_BITS": 13, "ENABLE_1080P": 1}, "subsys_periph.fes_scanout")
     if inputs["scanout"].get("edid") is True:
         if hps.component_ports(guard, "edid") != {"serial": ("Input", 1)}:
             raise ValueError("generated scanout guard lacks the EDID link")
@@ -569,14 +623,16 @@ def verify_handoff(project, hps, *, split_first_lock=False):
     regions = [r for r in probe["peripheral_slave_map"] if r["name"] == "subsys_periph.fes_scanout_guard.avs"]
     if len(regions) != 1 or regions[0]["base"] != offset or regions[0]["span"] != 256:
         raise ValueError("generated scanout LW leaf region differs")
+    top_clock_desc = ("148.5 MHz clock bridge drives the nested pixel-clock sink"
+                      if pixel_hz == 148500000 else "74.25 MHz clock bridge drives the nested pixel-clock sink")
     return {"instance": "subsys_periph.fes_scanout", "build_identity": build_identity, "peripheral_offset": offset,
-        "pixel_hz": 74250000, "memory_hz": 100000000, "bridge_parameters": bridge_parameters,
+        "pixel_hz": pixel_hz, "memory_hz": 100000000, "bridge_parameters": bridge_parameters,
         "read_only_master_ports": expected_master, "csr_write_completion": True, "control_guard": "100 MHz bounded, sticky poison, no cancellation or drain inference",
         "peripheral_slave_map": probe["peripheral_slave_map"], "ddr_scanout": True,
         "top_reset_source": "fes_scanout_top_reset.out_reset -> pixel and 100 MHz reset bridge inputs",
         "reset_bridges": reset_bridges,
         "reset_synchronizers": reset_synchronizers,
-        "top_pixel_clock_bridge": "74.25 MHz clock bridge drives the nested pixel-clock sink",
+        "top_pixel_clock_bridge": top_clock_desc,
         "runtime_admission": "not-qualified", "global_reset_ownership": "not-qualified"}
 
 

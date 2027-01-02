@@ -69,6 +69,46 @@ func TestSupports720pReadsCodesAndDetailedTimings(t *testing.T) {
 	}
 }
 
+func TestSupports1080pReadsCodesAndDetailedTimings(t *testing.T) {
+	// Capture device EDID lists VIC 16 (1080p60) and VIC 31 (1080p50) in the CEA block.
+	raw := captured(t)
+	e, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !e.Supports1080p(60) || !e.Supports1080p(50) || e.Supports1080p(75) {
+		t.Fatalf("unexpected 1080p support: 60=%v 50=%v 75=%v", e.Supports1080p(60), e.Supports1080p(50), e.Supports1080p(75))
+	}
+	// Strip VIC 16 (0x10) and VIC 31 (0x1f), leaving only DTD check (no 1080p DTD in fixture).
+	for i := 133; i < 146; i++ {
+		if raw[i] == 16 || raw[i] == 31 {
+			raw[i] = 4
+		}
+	}
+	fixChecksums(raw)
+	e2, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("parse stripped: %v", err)
+	}
+	if !e2.Supports1080p(60) || e2.Supports1080p(50) {
+		t.Fatalf("expected stripped EDID to keep 1080p60 DTD and drop VIC 31: 60=%v 50=%v", e2.Supports1080p(60), e2.Supports1080p(50))
+	}
+	// Mark the 1080p60 DTD interlaced too -> both 60 and 50 must be false.
+	raw[54+17] |= 0x80
+	fixChecksums(raw)
+	e3, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("parse interlaced: %v", err)
+	}
+	if e3.Supports1080p(60) || e3.Supports1080p(50) {
+		t.Fatalf("expected interlaced DTD + no VIC to drop both: 60=%v 50=%v", e3.Supports1080p(60), e3.Supports1080p(50))
+	}
+	var none *EDID
+	if none.Supports1080p(60) || none.Supports1080p(50) {
+		t.Fatal("nil EDID must report false for 1080p")
+	}
+}
+
 func TestParseRejectsMalformedInputs(t *testing.T) {
 	change := func(at int, fix bool) []byte {
 		raw := captured(t)
