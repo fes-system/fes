@@ -41,7 +41,7 @@ def use_private_host(env):
 
 def build_floppy(output):
     subprocess.run([sys.executable, "scripts/pcxt_acceptance_media.py", "com", "--output", output],
-                   cwd=ROOT / "sources/misteross", check=True, timeout=60, stdout=subprocess.DEVNULL)
+                   cwd=visual.CORE_TREE / "sources/misteross", check=True, timeout=60, stdout=subprocess.DEVNULL)
     return output
 
 
