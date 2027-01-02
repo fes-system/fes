@@ -2,7 +2,7 @@
 
 This page is the public overview of FPGA Emulation System (FES) as it
 actually stands. Use it for the website, videos and social posts. It was
-checked on 26 December 2026 against `main`, the pins and catalog spec in
+checked on 2 January 2027 against `main`, the pins and catalog spec in
 [fes-distribution](https://github.com/fes-system/fes-distribution), and the
 live catalogs.
 
@@ -10,10 +10,11 @@ This is the only overview page that lists cores and ports. The
 [README](../README.md), the [documentation index](README.md) and the
 [project map](project-map.md) link here instead of keeping their own lists.
 CI (`scripts/check_doc_links.py`) fails when a core in
-[config/core-recipes.toml](../config/core-recipes.toml) or a port in
-[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) is missing from this page, or a
-port's release scope here is wrong. The rest is prose: a change that makes a
-sentence wrong updates it in the same PR.
+[config/core-recipes.toml](../config/core-recipes.toml) is missing from this
+page. It can't see the ports, which are pinned in
+[fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).
+So the rest is kept by hand: a change that makes a sentence wrong updates it in
+the same PR, and a PR that pins a new port there adds its row here.
 
 FES is unfinished in public. A core that builds, a core that passes a kit
 test and a core in a catalog are three different results. Copy that treats
@@ -49,14 +50,14 @@ The move out of fes is under way, not finished:
 
 - [fes-spectrum](https://github.com/fes-system/fes-spectrum),
   [fes-atari-st](https://github.com/fes-system/fes-atari-st),
-  [fes-zx81](https://github.com/fes-system/fes-zx81) and
-  [fes-c64](https://github.com/fes-system/fes-c64) have moved. fes no longer
-  has a copy of any of them. fes-distribution pins the first two; the ZX81's
-  and the C64's pins wait for the fes pin there to pass their removals.
+  [fes-zx81](https://github.com/fes-system/fes-zx81),
+  [fes-c64](https://github.com/fes-system/fes-c64) and
+  [fes-cdi](https://github.com/fes-system/fes-cdi) have moved. fes no longer
+  has a copy of any of them, and fes-distribution pins all five.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
-  repositories.
+  repositories, and fes-distribution pins them too.
 - The other families are still under `sources/misteross/cores/`.
 - The pins, catalog spec and nightly qualification live only in
   fes-distribution ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
@@ -107,14 +108,18 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
-| `fes.pc286` | 286 PC | DE10 | Held back, experimental |
-| `fes.pong` | Pong | DE10 | Held back; demo |
-| `fes.ramtest` | RAM tester | both | Held back; tool |
+| `fes.pc286` | 286 PC | DE10 | Nightly catalog |
+| `fes.pong` | Pong | DE10 | Catalog; demo |
+| `fes.ramtest` | RAM tester | both | Catalog; tool |
 | `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
+| `fes.amiga` | Amiga 500, 500+, 600, 1200, 4000 and CD32, PAL and NTSC | DE25 | Nightly catalog, one package per model; built from fes-amiga |
+| `fes.model3` | Sega Model 3 arcade | DE25 | Nightly catalog; built from fes-model3. You supply the game ROMs |
+| `fes.nds` | Nintendo DS | DE25 | Experimental cores feed; built from fes-nds |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
-Boards are the ones with a registered recipe. "Held back" means the kit lists
-the core only under Show all cores.
+"Catalog" means Stable and Nightly. Some packages are marked held back: the kit
+lists those only under Show all cores. On Nightly that is the fast Amiga 4000
+pair and the Dreamcast.
 
 The RISC-V demo core (`fes.riscv`) and our own Apple II (`fes.apple2`), Master
 System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
@@ -131,20 +136,20 @@ left both catalogs the same day.
 each, with the model as a setting. Nightly has them. Stable still has the older
 packages, one per model.
 
-In development, with no registered recipe and in no published catalog:
+Notes on the newer machines:
 
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
-  development package that plays GDI discs; compatibility testing is under way
+  package that plays GDI discs. It is on Nightly, held back: it can freeze, and
+  compatibility testing is under way
   ([tested software](../sources/misteross/boards/de25nano/dreamcast/tested-software.md)).
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
-  A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
-  have run games on kits, and those with disks have started Workbench from floppy
-  and hard disk. The
+  A600, A1200 (also with a 68030, with or without its maths chip), A4000 and
+  CD32, PAL and NTSC. The fast A4000 pair is held back. The
   [test record](https://github.com/fes-system/fes-amiga/blob/main/cores/fes-amiga/docs/tested-software.md)
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*, encrypted *Fighting Vipers 2*, *Harley-Davidson and L.A. Riders*, encrypted *Cyber Troopers Virtual-On Oratorio Tangram*, *Ski Champ*, and *Sega Rally 2* with optional DSB2 MPEG audio), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*, encrypted *The Ocean Hunter*, encrypted *L.A. Machineguns*, encrypted *Emergency Call Ambulance*, encrypted *Magical Truck Adventure*, encrypted *Dirt Devils*, and DSB2 MPEG titles *Daytona USA 2*, *Daytona USA 2 - Power Edition*, *Star Wars Trilogy Arcade*, *Spikeout*, and *Spikeout Final Edition*) with live audio, 64 MiB VROM, and persistence. It is pinned in the official catalog as `v2` / `supported` (DE25-only, via [fes-distribution#103](https://github.com/fes-system/fes-distribution/pull/103)); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*, encrypted *Fighting Vipers 2*, *Harley-Davidson and L.A. Riders*, encrypted *Cyber Troopers Virtual-On Oratorio Tangram*, *Ski Champ*, and *Sega Rally 2* with optional DSB2 MPEG audio), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*, encrypted *The Ocean Hunter*, encrypted *L.A. Machineguns*, encrypted *Emergency Call Ambulance*, encrypted *Magical Truck Adventure*, encrypted *Dirt Devils*, and DSB2 MPEG titles *Daytona USA 2*, *Daytona USA 2 - Power Edition*, *Star Wars Trilogy Arcade*, *Spikeout*, and *Spikeout Final Edition*) with live audio, 64 MiB VROM, and persistence. It is on Nightly, for the DE25 only; DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
@@ -153,7 +158,8 @@ In development, with no registered recipe and in no published catalog:
   The EEPROM test reloaded a 64 KiB save after Stop. All six raw
   captures matched simulation. The [paired SDL launcher](../sources/FogCast/docs/launcher-host.md#ds-play-in-the-paired-sdl-launcher)
   can select an installed core and a raw card, display both screens
-  and send stylus input. The DS core remains outside the catalog.
+  and send stylus input. The DS core is on the Experimental cores feed, not on
+  Stable or Nightly.
   Commercial game compatibility is unqualified.
 
 The [support matrix](support-matrix.md) has each core's toolchain, tier and
@@ -166,7 +172,7 @@ three family cores, starts again there.
 All ports run on the DE25-Nano MiSTer shell. The [porter guide](mister-ports.md)
 says how one is made.
 
-The experimental `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
+The `mister.fes-pce` port runs headerless PC Engine and TurboGrafx-16
 HuCards (`.pce`) and SuperGrafx cartridges (`.sgx`). PC Engine CD uses a
 [separate disc library](../sources/FogCast/docs/core-package-library.md#pc-engine-cd)
 and your own 256 KiB System Card. With matching DE25 kit software, the
@@ -174,8 +180,7 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-DE25 Linux has six experimental JTFRAME packages in the v2 nightly
-catalog. Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
+DE25 Linux has six JTFRAME packages in the nightly catalog. Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
 **Sega System 16B** for Golden Axe or **Sega System 18** for Shadow
 Dancer (World). The Capcom packages cover CPS-1, CPS-1.5 and CPS-2.
 See the [gameplay checks and package IDs](https://github.com/fes-system/fes-distribution/pull/105#issuecomment-8269148158).
@@ -183,46 +188,54 @@ See the [gameplay checks and package IDs](https://github.com/fes-system/fes-dist
 Use your own arcade ROM sets. FogCast can launch the built-in sets by
 zip alone. For other sets supply the matching JTCPS1, JTCPS15, JTCPS2,
 JTS16, JTS16B or JTS18 MRA. FogCast also recognises JTOUTRUN for OutRun
-and JTHARIER for Space Harrier ahead of their nightly qualification. JTS16 names System 16A. CPS-1.5 and CPS-2
+and JTHARIER for Space Harrier. JTS16 names System 16A. CPS-1.5 and CPS-2
 also need the QSound data named by the MRA. On System 16A and 16B
 the optional **Board status** setting shows startup progress and memory
 checks on the native video output.
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
-| Core id | Machine | Release scope |
-| --- | --- | --- |
-| `mister.nes` | NES | v2 |
-| `mister.snes` | SNES | v2 |
-| `mister.gba` | Game Boy Advance | v2 |
-| `mister.megadrive` | Mega Drive | v2 |
-| `mister.neogeo` | Neo Geo | v2 |
-| `mister.pengo` | Pengo | v2 |
-| `mister.taitosj` | Taito SJ arcade | v2 |
-| `mister.timepilot` | Time Pilot | v2 |
-| `mister.ladybug` | Lady Bug | v2 |
-| `mister.arkanoid` | Arkanoid | v2 |
-| `mister.gameboy` | Game Boy and Game Boy Color | v2 |
-| `mister.psx` | PlayStation | v2 |
-| `mister.svi328` | Spectravideo SVI-328 | v2 |
-| `mister.pacman` | Pac-Man arcade | v2 |
-| `mister.n64` | Nintendo 64 | v2 |
-| `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.colecovision` | ColecoVision and SG-1000 | v2 |
-| `mister.jtcps1` | Capcom CPS-1 | v2 |
-| `mister.jtcps15` | Capcom CPS-1.5 | v2 |
-| `mister.jtcps2` | Capcom CPS-2 | v2 |
-| `mister.jts16` | Sega System 16A | v2 |
-| `mister.jts16b` | Sega System 16B | v2 |
-| `mister.jts18` | Sega System 18 | v2 |
-| `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
-| `mister.template` | MiSTer's template core | held-back |
+| Core id | Machine |
+| --- | --- |
+| `mister.nes` | NES |
+| `mister.snes` | SNES |
+| `mister.gba` | Game Boy Advance |
+| `mister.megadrive` | Mega Drive |
+| `mister.neogeo` | Neo Geo |
+| `mister.pengo` | Pengo |
+| `mister.taitosj` | Taito SJ arcade |
+| `mister.timepilot` | Time Pilot |
+| `mister.ladybug` | Lady Bug |
+| `mister.arkanoid` | Arkanoid |
+| `mister.gameboy` | Game Boy and Game Boy Color |
+| `mister.psx` | PlayStation |
+| `mister.svi328` | Spectravideo SVI-328 |
+| `mister.pacman` | Pac-Man arcade |
+| `mister.n64` | Nintendo 64 |
+| `mister.megacd` | Mega-CD / Sega CD |
+| `mister.colecovision` | ColecoVision and SG-1000 |
+| `mister.jtcps1` | Capcom CPS-1 |
+| `mister.jtcps15` | Capcom CPS-1.5 |
+| `mister.jtcps2` | Capcom CPS-2 |
+| `mister.jts16` | Sega System 16A |
+| `mister.jts16b` | Sega System 16B |
+| `mister.jts18` | Sega System 18 |
+| `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD |
+| `mister.jtoutrun` | Sega OutRun arcade |
+| `mister.jtharier` | Sega Space Harrier arcade |
+| `mister.ninjakun` | Ninja-Kun arcade |
+| `mister.sprint1` | Sprint 1 arcade |
+| `mister.sprint2` | Sprint 2 arcade |
+| `mister.superbreakout` | Super Breakout arcade |
+| `mister.ultratank` | Ultra Tank arcade |
+| `mister.rshnatk` | Rush'n Attack arcade |
+| `mister.solomonskey` | Solomon's Key arcade |
+| `mister.template` | MiSTer's template core |
 
-The scope is what the pin asks for, not proof of a release. On the morning of
-26 December the nightly catalog had nine ports: every v2 port above except the
-Game Boy Advance, the four that became v2 later that day (Game Boy,
-PlayStation, SVI-328 and Pac-Man), the Nintendo 64 and both Capcom ports.
-The stable catalog had only the NES.
+Listed here means pinned, not released. On 2 January 2027 the nightly catalog
+had every port above except the Game Boy Advance, Mega-CD, OutRun, Space
+Harrier, Sprint 2, Ultra Tank and the template core. The stable catalog had
+only the NES.
 
 Which games were tested on each core, with the result, is on the
 systems pages of [fes-system.org](https://fes-system.org/cores/). The records
@@ -235,14 +248,16 @@ The official catalog is signed and served at
 `https://catalog.fes-system.org/v2/{channel}`
 ([ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md)). For a live
 list per board, read the
-[systems page](https://fes-system.org/cores/). On 26 December 2026:
+[systems page](https://fes-system.org/cores/). On 2 January 2027:
 
 | | Stable | Nightly |
 | --- | --- | --- |
-| Native cores | One package per model for the ZX81, Spectrum and C64 families | One core per family, plus the Pentium-class PC and the 286 |
-| MiSTer ports | NES | Nine ports |
-| Kit software and OS images | None | DE10 and DE25 kit software, DE10 and DE25 Linux images |
-| Firmware and starter games | None | None |
+| Native cores | The ZX81, Spectrum, C64, Atari ST, PC/XT, 386, Pong and RAM tester, with older one-per-model packages for the ZX81, Spectrum and C64 families | The same machines with one core per family, plus the 286, the Pentium-class PC, the Amigas, Model 3 and the Dreamcast (held back) |
+| MiSTer ports | NES | 27 ports |
+| Kit software | DE10 and DE25 | DE10 and DE25 |
+| OS images | None | DE10 and DE25 Linux |
+| Firmware | EmuTOS and the FreeDOS disk | The same |
+| Starter games | Two NES games | The same |
 
 A merge to fes or fes-distribution never changes stable. Moving something
 there is a separate step.
@@ -253,7 +268,8 @@ at a time ([ADR 0017](adr/0017-experimental-cores-feed.md)).
 
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
-catalog. Kits can already read such entries, and none are published.
+catalog. Both catalogs now list EmuTOS and the FreeDOS disk; the Spectrum ROMs
+are not there yet.
 [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
@@ -309,10 +325,11 @@ Do not say that:
 - FesOS has replaced Linux.
 - An SD card image can be downloaded.
 - Every HDMI+PR persona is a released product.
-- The held-back ports, CD-i, Dreamcast, Amiga, Model 3 or Nintendo DS are in
-  the catalog.
+- CD-i or the Nintendo DS is on Stable or Nightly, or that the Dreamcast is
+  finished.
+- The Amiga, Model 3 or any port except the NES is on Stable.
 - A nightly core is a stable release.
-- Firmware comes from the published catalog.
+- All firmware comes from the catalog.
 
 ## Where to read more
 

@@ -23,7 +23,10 @@ type CatalogCoreItem struct {
 	SourceID string
 	CoreID   string
 	System   string
-	FamilyID string
+	// Extensions are the file types the entry lists. With System they say
+	// which systems' games the core plays (systems.Played).
+	Extensions []string
+	FamilyID   string
 	// FamilyLabel names the family of models the core belongs to ("Sinclair
 	// ZX81" for the TS1000 too); empty when the catalog names none.
 	FamilyLabel string
@@ -390,6 +393,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("source_id", lua.LString(c.SourceID))
 		row.RawSetString("core_id", lua.LString(c.CoreID))
 		row.RawSetString("system", lua.LString(c.System))
+		row.RawSetString("systems", playedTable(L, c.System, c.Extensions))
 		row.RawSetString("family_id", lua.LString(c.FamilyID))
 		if c.FamilyLabel != "" {
 			row.RawSetString("family_label", lua.LString(c.FamilyLabel))

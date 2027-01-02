@@ -136,6 +136,23 @@ def has_coherent_arena(spec):
     return bool(getattr(spec, "COHERENT_ARENA", False))
 
 
+def appcore_mmio_component(spec):
+    return getattr(spec, "APPCORE_MMIO_COMPONENT", "fes_appcore_mmio_page")
+
+
+def coherent_arena_files(spec):
+    if appcore_mmio_component(spec) != "fes_appcore_mmio_page":
+        return tuple(
+            name for name in COHERENT_ARENA_FILES
+            if name not in (
+                "fes_appcore_mmio_page.v",
+                "fes_appcore_mmio_avalon.v",
+                "fes_appcore_mmio_page_hw.tcl",
+            )
+        )
+    return COHERENT_ARENA_FILES
+
+
 COHERENT_ARENA_FILES = (
     "fes_de25_coherent_arena_control.v",
     "fes_de25_coherent_arena.v",
@@ -193,7 +210,7 @@ def capture(spec, revision=None, *, model=None):
                   BOARD + "shared-rtl/fes_de25_hps_window_control.v",
                   COMMON + "rtl/fes_hps_ddr_guard.v"}
     if has_coherent_arena(spec):
-        paths |= {BOARD + "shared-rtl/" + name for name in COHERENT_ARENA_FILES}
+        paths |= {BOARD + "shared-rtl/" + name for name in coherent_arena_files(spec)}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
@@ -221,7 +238,7 @@ def component_files(spec, sources, *, model=None):
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     if has_coherent_arena(spec):
-        for name in COHERENT_ARENA_FILES:
+        for name in coherent_arena_files(spec):
             files[name] = sources[BOARD + "shared-rtl/" + name]
     return files, derived, display
 
@@ -541,7 +558,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_connection periph_rst_in.out_reset fes_coherent_arena.core_reset_n\n"
             "add_connection pb_cpu_0.m0 fes_coherent_arena.avs\n"
             f"set_connection_parameter_value pb_cpu_0.m0/fes_coherent_arena.avs baseAddress {COHERENT_ARENA_CONTROL_OFFSET:#x}\n"
-            "add_instance fes_appcore_mmio fes_appcore_mmio_page 1.0\n"
+            f"add_instance fes_appcore_mmio {appcore_mmio_component(spec)} 1.0\n"
             "add_connection periph_clk.out_clk fes_appcore_mmio.clk\n"
             "add_connection periph_rst_in.out_reset fes_appcore_mmio.reset_n\n"
             "add_interface fes_appcore_mmio_avs avalon end\n"

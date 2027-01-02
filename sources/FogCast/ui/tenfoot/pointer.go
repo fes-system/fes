@@ -109,7 +109,7 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{}
 	}
 	// Settings › Controllers is driven from a pad or the keyboard.
-	if snap.Controllers.Open {
+	if snap.PadGuide.Pad.Open || snap.Controllers.Open {
 		return PointerHit{}
 	}
 	if snap.FirmwareCard.Open && !snap.CoreLibrary.Open {
@@ -404,6 +404,7 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		Screen:         a.screen,
 		Theme:          a.theme.Complete(),
 		Controllers:    ControllersSnapshot{Open: a.controllers.open},
+		PadGuide:       PadGuideSnapshot{Pad: ControllersSnapshot{Open: a.padGuideOpen}},
 		GPUParked:      a.gpuParked,
 		Session:        session,
 		Launch:         a.launch,

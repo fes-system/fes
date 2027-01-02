@@ -129,6 +129,11 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+The shell publishes the effective digital button names in the optional
+protocol 2 status capability `pad_actions`. Keys name logical FES buttons
+before conversion to joystick bits. Loading arcade media replaces the
+names with those from the resulting game map. Drivers without labels omit
+the field. Deploy the runtime and strict protocol reader together.
 A port that also declares `fes.gamepad.analog` 1.0 (required) takes the
 pad's sticks, triggers and stick clicks (`SetAnalogController`): the left
 stick reaches `joystick_l_analog_0/1` (user I/O 0x1a) and the right

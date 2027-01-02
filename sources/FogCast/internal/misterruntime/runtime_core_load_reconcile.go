@@ -2,6 +2,7 @@ package misterruntime
 
 import (
 	"context"
+	"maps"
 	"reflect"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
@@ -18,6 +19,7 @@ func activationFromProtocol2(packageID string, descriptor corepackage.Descriptor
 	activation := CoreActivation{PackageID: packageID, Descriptor: descriptor, PersistenceMode: "volatile",
 		MediaStream:      response.Capabilities.MediaStream,
 		MediaUnits:       cloneMediaUnits(response.Capabilities.MediaUnits),
+		PadActions:       maps.Clone(response.Capabilities.PadActions),
 		ActiveInterfaces: append([]Protocol2Interface(nil), response.Capabilities.ActiveInterfaces...)}
 	if response.ActivePackage != nil {
 		activation.StaticComposition = cloneStaticComposition(response.ActivePackage.StaticComposition)

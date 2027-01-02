@@ -155,6 +155,12 @@ active, keeps the worker running and submits the completed overlay through
 Unimplemented Unix-socket and host-managed operations remain explicitly
 rejected without substituting weaker artifact checks.
 
+The in-game controller guide uses launcher input focus. Tenfoot combines
+the local controller profile with optional `CorePackage.PadActions` from the
+current session. Linux obtains these labels from protocol 2 capabilities
+and refreshes them on arcade media changes. FesOS publishes the same logical
+keys from its shell binding table. Physical button highlights stay local.
+
 On DE25, `SetRunningMachineModel` supplies the model used by the running
 package and generation after launch overrides. Tenfoot draws the ZX80,
 ZX81, Timex Sinclair 1000 or 1500 case, the Spectrum +3 with its built-in
@@ -168,8 +174,8 @@ The play menu (`play_menu.go`) is the one short list over a running machine,
 the same on every core. Guide (PS, Home) and F12 open it and close it again
 from any of its screens; a pad without a Guide button holds the button mapped
 to Select alone for one second. Its rows are Back to game, Change disk, tape,
-CD or cartridge, Put in the next disk of the set, Keyboard, Core settings and
-Stop game, and a row is listed only when it works on the running machine. The
+CD or cartridge, Put in the next disk of the set, Keyboard, Controls (the
+controller guide), Core settings and Stop game, and a row is listed only when it works on the running machine. The
 cursor starts on the media row when there is one. Back leaves a row's own
 screen for the menu and the menu for the game; a completed media change also
 returns to the game. The Amiga surround
@@ -2754,7 +2760,8 @@ chosen in the Y menu, through `hardware.open_media` with the entry's package
 and media identity. A folder game has no entry to keep a chosen disk in, so its
 menu offers none. While a disk set runs,
 Next disk changes to the set's next disk. A computer whose core
-the host can start with nothing in its drive has **Turn on**, with or without games in the list: the package starts alone, the
+the host can start with nothing in its drive has **Turn on** (**Turn on with no disk** for a machine with a hard disk, which shows
+**Choose a hard disk** until one is set up), with or without games in the list: the package starts alone, the
 host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
 `session.launch_core`, and the host makes the entry with
 `Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
@@ -4544,8 +4551,11 @@ as the Atari ST's `.st` or the C64's `.d64`, or a disc: `protocol.StartsFromCD`
 and `protocol.DeclaresDreamcast`) and which plays the game's system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
-core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
-same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
+core that takes `.gbc` files plays the Game Boy Color folder too. A disc that
+the host streams (`protocol.IsDirectCDPlatform`) needs no file type there: a
+`pce` core plays the PC Engine CD folder. Rooms read the same list as `systems`
+in `room.core_presentations()` and in the core rows of `catalog.snapshot`, by
+which the setup steps match the games found to a core. When no installed core matches, tenfoot refreshes its inventory at most
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
@@ -4713,7 +4723,10 @@ provenance, except objects imported in the last 15 minutes. It holds the
 service's lifecycle admission, so it does not interleave with launch
 preparation or title edits in the same host. Removing a title keeps its bytes;
 this is what then frees them. Like remote-cache cleanup, freed pages are reused
-by later imports and the file does not shrink. Tenfoot's Settings → Storage
+by later imports. When the removal leaves 32 MiB or more of free pages and at
+most 64 MiB in use, the file is then shrunk, because each change of kit software
+copies the whole file within a fixed time; if that fails, the removal stands and
+the next cleanup tries again. Tenfoot's Settings → Storage
 calls these routes. `DELETE /api/v1/library/storage/unused-media/{id}` removes
 one object by its media ID (the SHA-256 of its bytes) under the same rule: an
 object in use or imported in the last 15 minutes is refused as `BUSY` (409),
@@ -4976,7 +4989,7 @@ launcher and group restarts do not restore snapshots.
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
 configuration, package files, media-cache or `library.sqlite3.media` (hard-disk
-images over 2 GiB; a restored catalog reports one that is gone, and importing
+images over 32 MiB; a restored catalog reports one that is gone, and importing
 the image again brings it back). The supervisor keeps at least the
 three newest catalog transitions by journal sequence, the pending operation and
 unreleased completion, and bounded rollback/readability records for the current
@@ -5998,7 +6011,8 @@ cursor. A snapshot of up to 64 MiB is a file in the temporary directory, which
 is in RAM on a kit. A larger one (a hard disk or CD image) is a file in
 `<catalog>.media`, beside the database, so importing or launching such an image
 needs that directory to be writable and the image's size free on its disk for
-as long as the snapshot is open. Making the image of a WHDLoad game takes the
+as long as the snapshot is open. A hard disk image over 32 MiB stays there as
+a file (`catalog/media_files.go`) and is opened in place, without a snapshot. Making the image of a WHDLoad game takes the
 same again beside the database. Failed imports and closed snapshots remove
 temporary files. Those outside the temporary directory lose their name as soon
 as they are open, where the system allows it, so a crash leaves none. Backups
@@ -6284,7 +6298,7 @@ stays volatile, so the agent inspects it without a game ID. A diskless
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
 several minors (unique by id and version). A pc386 library entry binds a raw
-hard-disk image (`hard-disk` role, its own import route; images over 2 GiB
+hard-disk image (`hard-disk` role, its own import route; images over 32 MiB
 are files beside the catalog) and an
 optional CHS override; otherwise the host infers geometry from the image's MBR.
 Operators import the image with `fogcast core-hard-disk-install` or the web

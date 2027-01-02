@@ -519,9 +519,14 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 		if DeclaresDe25AtaPaged(descriptor) {
 			transport = AtaDiskPagedTransport
 		}
+		extensions := []string{".img"}
+		if DeclaredFloppyDisks(descriptor).Amiga() {
+			// Amiga tools and emulators name the same raw image .hdf.
+			extensions = append(extensions, ".hdf")
+		}
 		result = append(result, CoreMediaCapability{Role: HardDiskRole, Format: "ata-disk-raw",
 			MinBytes: AtaDiskMinBytes, MaxBytes: AtaDiskMaxBytesFor(descriptor), Interface: AtaDiskInterface(),
-			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
+			Transport: transport, Unit: &unit, Extensions: extensions})
 	}
 	if DeclaresPcFloppy(descriptor) {
 		format, disks := "pc-floppy-raw", DeclaredFloppyDisks(descriptor)

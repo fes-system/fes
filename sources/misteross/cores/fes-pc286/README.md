@@ -1,6 +1,6 @@
-# FES PC/AT 286 development core
+# FES PC/AT 286 core
 
-PC286 is a standalone 80286 development core, not a 386 speed preset.
+PC286 is a standalone 80286 core, not a 386 speed preset.
 There are two independent simulation paths. The first-party `fes_286` RTL is
 the timing implementation under development. The pinned MIT-licensed
 [SPK286 import](vendor/spk286/README.md) remains a functional speaker control

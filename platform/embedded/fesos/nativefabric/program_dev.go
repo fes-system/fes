@@ -37,6 +37,10 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	desc := p.activeDesc
 	romLink := p.activeROMLink
 	mediaUnits := p.mediaUnits
+	var actions map[string]string
+	if p.misterShellActive && p.view.Generation == v.Generation {
+		actions = p.misterPadActions
+	}
 	if p.atapiCdServer != nil {
 		mediaUnits[protocol.AtapiCdUnit].mounted = p.atapiCdServer.HasDisc()
 	}
@@ -130,6 +134,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		BuildID:            id.BuildID,
 		ActiveInterfaces:   ifaces,
 		Gamepad:            gamepad,
+		PadActions:         actions,
 	}
 	if id.ABI == runtimeadmission.DE25MisterShellABIID && hasProtocolInterface(ifaces, protocol.MediaStreamInterface().ID) {
 		maxBytes := uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes)

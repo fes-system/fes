@@ -93,7 +93,8 @@ func (c *Client) CreateCoreSetupEntry(ctx context.Context, req CoreSetupRequest)
 		return CoreSetupResult{}, err
 	}
 	var v CoreSetupResult
-	err := c.doJSON(ctx, http.MethodPost, "/api/v1/core-catalog/entries", req, &v)
+	// The host reads the chosen media through, which takes long for a CD image.
+	err := c.libraryOperation().doJSON(ctx, http.MethodPost, "/api/v1/core-catalog/entries", req, &v)
 	if err == nil && (v.SourceID != req.LibrarySourceID || v.PublicationSourceID != req.SourceID || v.Entry.CoreID != req.CoreID || v.Entry.PackageID != req.PackageID || protocol.ValidateGameID(v.Entry.GameID) != nil) {
 		err = fmt.Errorf("core setup entry identity mismatch")
 	}

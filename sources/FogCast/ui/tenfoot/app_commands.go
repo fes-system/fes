@@ -49,6 +49,27 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 		return
 	}
+	if a.padGuideOpen {
+		if !a.padGuideAvailableLocked() {
+			a.padGuideOpen = false
+		} else {
+			switch cmd {
+			case CmdBack, CmdFilterNext:
+				a.padGuideOpen = false
+			case CmdStop:
+				a.padGuideOpen = false
+				a.startStopLocked()
+			case CmdLayoutCycle, CmdHome:
+				a.padGuideOpen = false
+				a.resumeRoomSessionLocked()
+			}
+			return
+		}
+	}
+	if cmd == CmdFilterNext && a.padGuideAvailableLocked() {
+		a.openPadGuideLocked()
+		return
+	}
 	if cmd == CmdNextDisk {
 		if a.nextSessionDiskLocked(true) {
 			return

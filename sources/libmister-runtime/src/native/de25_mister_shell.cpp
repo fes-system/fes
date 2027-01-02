@@ -1041,7 +1041,7 @@ std::vector<std::string> MisterButtonNames(const std::string& config, const std:
 	return SplitButtons(named);
 }
 
-const struct { const char* name; std::uint32_t bit; } kPauseButtons[] = {{"a", kMisterShellPadA},
+const struct { const char* name; std::uint32_t bit; } kDigitalPadButtons[] = {{"a", kMisterShellPadA},
 	{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
 	{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
 
@@ -1056,7 +1056,7 @@ std::pair<std::uint32_t, std::uint32_t> MisterPauseButton(const std::string& con
 	if (at == names.end() || button >= 28) return {};
 	for (const auto& entry : joystick)
 		if (entry.second == 1u << (4 + button))
-			for (const auto& known : kPauseButtons)
+			for (const auto& known : kDigitalPadButtons)
 				if (known.bit == entry.first) return entry;
 	return {};
 }
@@ -1194,6 +1194,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	chosen_.fill(0);
 	config_.clear();
 	joystick_.clear();
+	std::atomic_store(&pad_actions_, std::shared_ptr<const PadActions>{});
 	pause_ = {};
 	pause_held_.fill(false);
 	paused_ = 0;
@@ -1341,7 +1342,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
-	joystick_ = MisterJoystickMap(config_);
+	SetJoystickMap();
 	analog_ = std::any_of(context.descriptor->interfaces.begin(), context.descriptor->interfaces.end(),
 		[](const auto& interface) { return interface.id == kGamepadAnalogInterfaceID && interface.major == 1; });
 	if (MisterCoreName(config_).empty())
@@ -1446,10 +1447,36 @@ Error De25MisterShellCoreDriver::SendPad(std::uint8_t port, std::uint32_t button
 	return error;
 }
 
+void De25MisterShellCoreDriver::SetJoystickMap(const std::string& names, const std::string& defaults)
+{
+	joystick_ = MisterJoystickMap(config_, names, defaults);
+	const auto labels = MisterButtonNames(config_, names);
+	PadActions actions;
+	for (const auto& entry : joystick_) {
+		for (const auto& button : kDigitalPadButtons) {
+			if (button.bit != entry.first) continue;
+			for (std::size_t i = 0; i < labels.size() && i < 28; ++i) {
+				if (entry.second != (1u << (4 + i))) continue;
+				auto label = labels[i].substr(0, 32);
+				if (label.empty() || !std::all_of(label.begin(), label.end(),
+							[](unsigned char ch){ return ch >= 32 && ch < 127; })) continue;
+				actions.emplace_back(button.name, label);
+			}
+		}
+	}
+	std::atomic_store(&pad_actions_, std::make_shared<const PadActions>(std::move(actions)));
+}
+
+PadActions De25MisterShellCoreDriver::GamepadActions() const
+{
+	const auto actions = std::atomic_load(&pad_actions_);
+	return actions ? *actions : PadActions{};
+}
+
 std::string De25MisterShellCoreDriver::PausedButton() const
 {
 	const std::uint32_t paused = paused_;
-	for (const auto& button : kPauseButtons)
+	for (const auto& button : kDigitalPadButtons)
 		if (button.bit == paused) return button.name;
 	return {};
 }
@@ -1848,7 +1875,7 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	Error error = MisterArcadePlan(stream, &load);
 	if (!error.ok()) return error;
 	turn_ = load.turn;
-	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
+	SetJoystickMap(load.button_names, load.button_defaults);
 	pause_ = MisterPauseButton(config_, load.button_names, joystick_);
 	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
 	// these cores do not reset on a download themselves.

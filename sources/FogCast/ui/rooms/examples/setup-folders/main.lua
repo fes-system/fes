@@ -50,8 +50,9 @@ local places, offers = {}, {} -- the folders FES looks through, and ones it coul
 local reading = {}       -- which polls are in flight
 local poll_wait = 0
 
--- Catalog facts for the Found screen: system -> {label, installable}.
-local catalog_systems, catalog_read = {}, false
+-- Catalog facts for the Found screen: the name of each core's own system, and
+-- the systems whose games a core there plays.
+local catalog_labels, catalog_plays, catalog_read = {}, {}, false
 
 -- Focus on the cards: col 1 is the computer-or-phone card, 2 the network
 -- share card, 3 the USB card, 4 the button row; at is the item or button.
@@ -138,8 +139,7 @@ local function system_label(sys)
   for _, row in ipairs(systems.rows) do
     if row.system == sys then return row.family_label or row.label or sys end
   end
-  local c = catalog_systems[sys]
-  if c and c.label ~= "" then return c.label end
+  if (catalog_labels[sys] or "") ~= "" then return catalog_labels[sys] end
   local known = room.system_label(sys)
   if known ~= "" then return known end
   return string.upper(sys)
@@ -147,7 +147,9 @@ end
 
 local function system_installed(sys)
   for _, row in ipairs(systems.rows) do
-    if row.system == sys then return true end
+    for _, played in ipairs(row.systems or {}) do
+      if played == sys then return true end
+    end
   end
   return false
 end
@@ -560,9 +562,10 @@ local function read_catalog()
     if err or not snap then return end
     for _, c in ipairs(snap.cores or {}) do
       local sys = c.system or ""
-      if sys ~= "" and not catalog_systems[sys] then
-        catalog_systems[sys] = { label = (c.family_label ~= "" and c.family_label) or c.label or sys }
+      if sys ~= "" and not catalog_labels[sys] then
+        catalog_labels[sys] = (c.family_label ~= "" and c.family_label) or c.label or sys
       end
+      for _, played in ipairs(c.systems) do catalog_plays[played] = true end
     end
     changed(); publish()
   end)
@@ -1814,7 +1817,7 @@ function draw()
         end
         local chip = "Ready"
         if not system_installed(row.system) then
-          chip = catalog_systems[row.system] and "Needs the core" or "No core yet"
+          chip = catalog_plays[row.system] and "Needs the core" or "No core yet"
         end
         rows[#rows + 1] = {
           name = system_label(row.system),

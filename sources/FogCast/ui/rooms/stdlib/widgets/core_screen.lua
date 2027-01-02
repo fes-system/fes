@@ -223,9 +223,34 @@ lst.short_name = function(name, row)
   end
   return string.match(name, "^%((.+)%)$") or name
 end
--- turn_on_label names the chosen model where its short name is a machine's
+-- holds_disk is true for an entry with an image for its hard disk.
+lst.holds_disk = function(g)
+  for _, slot in ipairs(g.media or {}) do
+    if slot.role == "hard-disk" and (slot.media_id or "") ~= "" then return true end
+  end
+  return false
+end
+-- empty_disk is true for a model with a hard disk while no entry read so far
+-- holds an image for it (titles: lst.disk_title); the second value is the
+-- entry to choose one for. Games from folders have floppies.
+lst.has_disk = function()
+  local k = lst.kit_cores and lst.kit_cores[selected_core]
+  return k and k.hard_disk == true
+end
+lst.empty_disk = function()
+  if not lst.has_disk() or lst.disk_title then return false end
+  local row
+  for _, g in ipairs(lst.machine_rows[selected_core] or {}) do
+    if lst.holds_disk(g) then return false end
+    row = row or g
+  end
+  return true, row
+end
+-- turn_on_label says that a machine with a hard disk starts without one, as
+-- what is on its disk is set up in the list. Else it names the chosen model where its short name is a machine's
 -- ("128K/+2", not the "PAL" of a Commodore 64) and fits the button.
 lst.turn_on_label = function()
+  if lst.has_disk() then return "Turn on with no disk" end
   local m = lst.model()
   local name = m and lst.short_name(m.label, spec()) or ""
   if name == "" or string.sub(m.label, -#name) ~= name then return "Turn on" end
@@ -533,7 +558,7 @@ end
 -- The plain word for the medium the catalog row names: "disc" for a "GD-ROM".
 lst.row_noun = function()
   local media = string.lower(spec().media or "")
-  return media:match("^[cg]d%-rom") and "disc" or media:match("^%a+") or "media"
+  return media:match("^[cg]d%-rom") and "disc" or media:match("^hard disk") or media:match("^%a+") or "media"
 end
 lst.slot_noun = function(slot)
   local w = lst.slot_word(slot)
@@ -640,7 +665,7 @@ end
 local function game_sub(g)
   if g.core_entry_kind == "machine" then
     if spec().core_class == "console" then return "Start console" end
-    return lst.drive_name(g) or "The computer on its own"
+    return lst.drive_name(g) or lst.has_disk() and "No hard disk" or "The computer on its own"
   end
   local slots = g.media
   if slots and #slots > 1 then
@@ -991,7 +1016,7 @@ local function drive_role(game)
 end
 local function media_noun(game)
   local word = media_word(game or {})
-  return word ~= "" and string.lower(word) or lst.row_noun()
+  return word ~= "" and string.lower(word) or lst.has_disk() and "hard disk" or lst.row_noun()
 end
 -- Choosing a medium for the next start needs a library entry to keep it in,
 -- which a game from a folder does not have: its file is the disk.
@@ -1213,6 +1238,12 @@ local function left_buttons()
     return {id = id, label = lst.turn_on_label(), enabled = idle and library_loaded, primary = primary, fn = function()
       session.launch_core(bare.package_id, spec().label or name, lst.model())
       rev = rev + 1
+    end}
+  end
+  local empty, row = lst.empty_disk()
+  if bare and empty and library_loaded and lst.asked == "" and not running_game() then
+    out[#out + 1] = {id = "hard_disk", label = "Choose a hard disk", enabled = idle, fn = function()
+      if row then lst.choose_media(row) else hardware.setup({core_id = selected_core}) end
     end}
   end
   if running_game() then
@@ -1604,6 +1635,7 @@ local function confirm_word()
   end
   if focus == "model" then return "" end
   if focus == "power" then return "Turn on" end
+  if focus == "hard_disk" then return "Choose a hard disk" end
   if focus == "folders" then return "Games folders" end
   if focus == "game" then
     local game = focused()
@@ -1786,7 +1818,7 @@ local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (not menu and (focus == "start" or focus == "power" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
+  local at = (not menu and (focus == "start" or focus == "power" or focus == "hard_disk" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
     selected_core, lst.model_choice[selected_core] or 0, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
@@ -1955,12 +1987,18 @@ read_window = function(p, seek)
       p = math.floor((page.offset or 0) / lst.PAGE)
     end
     lst.pages[p] = room.time
-    local base = machine_count() + p * lst.PAGE
+    local base, row_at = machine_count() + p * lst.PAGE, lst.row_at
     for k, g in ipairs(page.games or {}) do
       g.core_entry_kind = "title"
       -- A scanned cartridge starts on this model through the kit host.
       if cart and not g.launchable and g.kit_cartridge then g.launchable, g.cartridge_core = true, core end
-      games[base + k], lst.row_at[g.id] = g, base + k
+      games[base + k], row_at[g.id] = g, base + k
+    end
+    local kit_core = lst.kit_cores and lst.kit_cores[core]
+    if kit_core and kit_core.hard_disk then
+      for _, g in ipairs(page.games or {}) do
+        if g.media and lst.holds_disk(g) then lst.disk_title = true break end
+      end
     end
     -- A move meanwhile took the cursor: seek is no longer the list's.
     if seek and lst.seek == seek then
@@ -2003,7 +2041,7 @@ open_list = function(choice, find)
   -- The rows before the reread name the game a start pressed meanwhile is for.
   lst.prev_games = games
   games, lst.row_at, lst.pages, lst.letters, lst.title_total = {}, {}, {}, {}, nil
-  library_loaded = false
+  library_loaded, lst.disk_title = false, nil
   local m = machine_count()
   local at = choice and tonumber(choice.at)
   lst.seek = find
@@ -2373,7 +2411,7 @@ end
 -- The left column, top to bottom.
 local function left_ids()
   local out = {}
-  for _, id in ipairs({"stop", "resume", "folders", "power", "start"}) do
+  for _, id in ipairs({"stop", "resume", "hard_disk", "folders", "power", "start"}) do
     if has_control(id) then out[#out + 1] = id end
   end
   return out

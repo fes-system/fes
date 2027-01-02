@@ -4,7 +4,7 @@ set -u
 PR=$1 H=$2 SELECTION=$3 K=${4:-core}
 Q=${SEAL_Q:-/home/deano/lander-hilq}; B=$Q/builds/$PR-${H:0:8}
 RW=${DE25_REMOTE_ROOT:-/home/deano/fes-hil-work}; RB=$RW/hilq/builds/$PR-${H:0:8}
-REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/codex-jobs/de25-kit-parity-p3-20261116/wt}
+REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/hil-assets/de25-source/wt}
 # FES main on Powerboat is the source for org trial builds.
 if [[ "$SELECTION" == de25:org-* ]]; then LOCAL_REPO=${DE25_ORG_LOCAL_REPO:-/home/deano/fes}; fi
 HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_pro/26.3/quartus}
@@ -129,7 +129,11 @@ copy_runner(){ local h=$1
     fi
     "${SSH[@]}" "$h" "mkdir -p '$RW/hilq' && rm -f '$RB/seal.result' '$RB/core-build.result' '$RB/build.result'"
     rsync -a "$Q/de25-seal-auto.sh" "$Q/org_trial_runner.py" "$h:$RW/hilq/" </dev/null
-  else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
+  else
+    mkdir -p "$Q/builds/$PR-${H:0:8}"
+    # A failed clone is logged here; the seal's own preflight then refuses.
+    [[ "$SELECTION" == de25:org-* ]] || bash "$Q/de25-source-clone.sh" "$LOCAL_REPO" >> "$B/logs/seal.log" 2>&1 || true
+  fi
 }
 # Fork trials leave no source or fit tree behind, whether they passed or not.
 TRIAL_HOSTS=()

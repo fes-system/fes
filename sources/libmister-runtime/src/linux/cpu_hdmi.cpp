@@ -3769,6 +3769,48 @@ Error CpuHdmiWorker::OverlayBackSlot(std::uint8_t* slot) const
 	return {};
 }
 
+Error CpuHdmiWorker::FreeOverlayBufferLocked(int* index)
+{
+	{
+		std::lock_guard<std::mutex> lock(overlay_mutex_);
+		*index = 0;
+		while (*index < 2 && (*index == render_idx_ || *index == pending_idx_)) ++*index;
+	}
+	auto& pixels = overlay_buffers_[*index].pixels;
+	if (!pixels) pixels.reset(new (std::nothrow) std::uint32_t[
+		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * CpuHdmiScaler::kOverlayHeight]);
+	if (!pixels) return {ErrorCode::io_failed, "failed to allocate CPU HDMI overlay buffer", "menu"};
+	return {};
+}
+
+Error CpuHdmiWorker::ShowPicture(const CapturedFrame& picture)
+{
+	constexpr unsigned kWidth = CpuHdmiScaler::kOverlayWidth, kHeight = CpuHdmiScaler::kOverlayHeight;
+	if (picture.width != kWidth || picture.height != kHeight || picture.stride != kWidth * 3u ||
+		picture.rgb24.size() != static_cast<std::size_t>(kWidth) * kHeight * 3u)
+		return {ErrorCode::invalid_request, "picture is not the size of the screen", "menu"};
+	std::lock_guard<std::mutex> publish_lock(publish_mutex_);
+	if (!running_.load(std::memory_order_acquire))
+		return {ErrorCode::busy, "CPU HDMI overlay unavailable", "menu"};
+	int index = 0;
+	const Error buffer = FreeOverlayBufferLocked(&index);
+	if (!buffer.ok()) return buffer;
+	OverlaySlotBuffer& target = overlay_buffers_[index];
+	const auto* rgb = reinterpret_cast<const unsigned char*>(picture.rgb24.data());
+	for (std::size_t i = 0; i < static_cast<std::size_t>(kWidth) * kHeight; ++i, rgb += 3)
+		target.pixels[i] = CpuHdmiScaler::kOpaqueAlphaMask | std::uint32_t(rgb[0]) << 16 |
+			std::uint32_t(rgb[1]) << 8 | rgb[2];
+	CpuHdmiScaler::AnalyzeOverlay(target.pixels.get(), kWidth, &target.view);
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	if (!running_.load(std::memory_order_acquire))
+		return {ErrorCode::busy, "CPU HDMI overlay stopped", "menu"};
+	pending_idx_ = index;
+	has_published_overlay_ = true;
+	overlay_visible_ = true;
+	overlay_seq_.fetch_add(1u, std::memory_order_release);
+	return {};
+}
+
 Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info)
 {
 	if (!info) return {ErrorCode::invalid_request, "missing menu completion output", "menu"};
@@ -3783,13 +3825,6 @@ Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info
 			slot != static_cast<std::uint8_t>(overlay_front_slot_ ^ 1u)) {
 			return {ErrorCode::invalid_request, "menu commit names the displayed slot", "menu"};
 		}
-		for (int i = 0; i < 3; ++i) {
-			if (i != render_idx_ && i != pending_idx_) {
-				free_idx = i;
-				break;
-			}
-		}
-		if (free_idx < 0) free_idx = 0;
 		slot_src = reinterpret_cast<const std::uint32_t*>(
 			overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
 	}
@@ -3797,14 +3832,9 @@ Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info
 	static_assert(CpuHdmiScaler::kOverlayWidth == CpuHdmiScaler::kOutWidth &&
 		CpuHdmiScaler::kOverlayHeight == CpuHdmiScaler::kOutHeight,
 		"overlay buffer geometry must match output frame");
+	const Error buffer = FreeOverlayBufferLocked(&free_idx);
+	if (!buffer.ok()) return buffer;
 	OverlaySlotBuffer& target = overlay_buffers_[free_idx];
-	constexpr std::size_t kOverlayWords =
-		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * CpuHdmiScaler::kOverlayHeight;
-	if (!target.pixels) {
-		target.pixels.reset(new (std::nothrow) std::uint32_t[kOverlayWords]);
-		if (!target.pixels)
-			return {ErrorCode::io_failed, "failed to allocate CPU HDMI overlay buffer", "menu"};
-	}
 	const std::size_t row_bytes =
 		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * sizeof(std::uint32_t);
 	for (unsigned oy = 0; oy < CpuHdmiScaler::kOverlayHeight; ++oy) {

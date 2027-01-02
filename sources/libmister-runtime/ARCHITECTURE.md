@@ -2258,6 +2258,18 @@ presenter also lift the pen. A busy response means the client should send
 the latest state again only while the original session still owns input.
 Ordinary GP gamepad and keyboard reports leave the pen unchanged.
 
+### The loading picture
+
+A core that takes its game after it is loaded (`fes.media.blob-stream`) stands
+still meanwhile, 20 s and more with a large cartridge. Before such a core with
+`fes.capture.de25-native` is loaded, the runtime copies the menu's displayed
+frame, which during a launch is its loading box. The first
+`load_media_stream` of that generation shows the copy as the CPU HDMI overlay
+until the game is in. It is a still picture and no menu display: `menu_display`
+stays unavailable, and a client's overlay slots are not written. Without a
+menu frame, without CPU HDMI or under an open overlay, the load goes on as
+before. The FPGA load itself stays black.
+
 ### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
 
 Sealed `.fhshell` bundles may declare an optional per-persona `"capture"` string

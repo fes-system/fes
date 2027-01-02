@@ -219,6 +219,44 @@ func TestSetupSystemsRoomTicksTheSystemsOfTheGamesFound(t *testing.T) {
 	}
 }
 
+// Games a core plays beside its own system's are found for it too: a disc is
+// filed under PC Engine CD, a .gbc file under Game Boy Color.
+func TestSetupSystemsRoomCountsEverySystemACorePlays(t *testing.T) {
+	svc := &fakeStarterCatalogSvc{fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+		Sources: []CatalogSourceItem{{ID: "official", Official: true}},
+		Cores: []CatalogCoreItem{
+			{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+			{SourceID: "official", CoreID: "mister.fes-pce", System: "pce", Extensions: []string{".pce", ".sgx"}, FamilyID: "pce", Label: "PC Engine", Status: "ready"},
+			{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Extensions: []string{".gb", ".gbc"}, FamilyID: "gb", Label: "Game Boy", Status: "ready"},
+		},
+	}}}
+	folders := &fakeFolderServices{scan: hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{
+		{RootID: "a", System: "pcecd", State: "done", Games: 7},
+		{RootID: "b", System: "gb", State: "done", Games: 2},
+		{RootID: "c", System: "gbc", State: "done", Games: 3},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: folders, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "7 games found") && strings.Contains(text, "5 games found")
+	})
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 2
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	slices.Sort(svc.installed)
+	if !slices.Equal(svc.installed, []string{"core:official:mister.fes-pce", "core:official:mister.gameboy"}) {
+		t.Fatalf("installed %v", svc.installed)
+	}
+}
+
 // The games step can be left while FES still lists the folder: nothing is
 // ticked until a system is found there, before its games are counted.
 func TestSetupSystemsRoomFollowsAFolderStillBeingListed(t *testing.T) {

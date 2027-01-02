@@ -590,6 +590,9 @@ public:
 	Error OverlayBackSlot(std::uint8_t* slot) const;
 	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
 	void SetOverlayVisible(bool visible);
+	// Shows a whole opaque picture as the overlay until SetOverlayVisible(false).
+	// The slots a menu client draws in are left alone.
+	Error ShowPicture(const CapturedFrame& picture);
 	std::uint64_t OverlayFramesComposited() const;
 
 private:
@@ -600,6 +603,8 @@ private:
 
 	Error InitOverlayStorageLocked(bool initial_visible);
 	void TeardownOverlayStorage();
+	// A buffer the presenter does not read, for the next overlay. Needs publish_mutex_.
+	Error FreeOverlayBufferLocked(int* index);
 	void Run(CpuHdmiRequest request, CpuHdmiMapping mapping, std::array<std::uint32_t, 3> initial,
 		int helper_cpu);
 	void CopyDisplayFrames(CpuHdmiMapping mapping, int presenter_cpu);

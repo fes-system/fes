@@ -763,7 +763,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
 			return fmt.Errorf("Choose %s", setupMediaText(capMatched))
 		}
-		media, err = a.importSetupMedia(ctx, role, size, content)
+		media, err = a.importSetupMedia(ctx, role, name, size, content)
 		disks = []importedDisk{{MediaID: media.MediaID, Name: name}}
 		return err
 	}, func() {
@@ -840,6 +840,7 @@ func (a *App) createCoreLibraryGameLocked() {
 	req := hostclient.CoreSetupRequest{CoreReference: *s.Ref, Title: s.Title, ROMs: roms, Media: media}
 	setNote := ""
 	a.coreLibraryAsyncDisksLocked(max(1, totalDisks), func(ctx context.Context) error {
+		a.setImportStatus(ctx, "Adding "+req.Title+"…")
 		var entry hostclient.CoreEntry
 		var err error
 		if installedSetup {

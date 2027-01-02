@@ -227,6 +227,10 @@ void TestProtocol2GoldenRequestsAndResponses()
 	status.state = State::idle;
 	status.capabilities = FixtureCapabilities();
 	assert(mister::daemon::EncodeResponse(2, true, status, "fixture") == lines[1]);
+	status.capabilities.pad_actions = {{"x", "jump"}, {"b", "9\" kick"}};
+	const auto guide = mister::daemon::EncodeResponse(2, true, status, "fixture");
+	assert(guide.find(R"("pad_actions":{"x":"jump","b":"9\" kick"})") != std::string::npos);
+	status.capabilities.pad_actions.clear();
 
 	mister::CorePackageInspection inspection;
 	inspection.package_id = request.package_id =

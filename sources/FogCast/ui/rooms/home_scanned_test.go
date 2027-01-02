@@ -83,6 +83,21 @@ func familyGames(t *testing.T, r *Instance, id string) string {
 	return lua.LVAsString(v)
 }
 
+// A disc is filed under PC Engine CD, which the PC Engine core plays though
+// its catalog entry lists HuCard files only: the host streams the disc.
+func TestHomeCountsTheDiscsAPCEngineStarts(t *testing.T) {
+	svc := &scannedServices{}
+	svc.setGames(scannedGame("disc", "pcecd"))
+	local := &fakeLocalCores{cores: []localcores.Core{
+		{PackageID: corePongID, CoreID: "mister.fes-pce", Name: "PC Engine", Needs: "cartridge", Cartridge: true},
+	}}
+	r := loadHome(t, Options{Services: svc, Local: local, CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "mister.fes-pce", System: "pce", FamilyID: "pce", Label: "PC Engine", CoreClass: corecatalog.ClassConsole,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".pce", ".sgx"}}, Presentation: &corecatalog.PresentationV2{FamilyLabel: "PC Engine"}}}
+	}})
+	stepUntil(t, r, func(Frame) bool { return familyGames(t, r, "pce") == "1 game" })
+}
+
 // A kit core that boots a cartridge image has the scanned games of every
 // system it plays, as its own screen lists them; an installed core that takes
 // no cartridge has not. Home does not say a machine has no games before it

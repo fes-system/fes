@@ -68,6 +68,8 @@ func TestPlayedFollowsTheCoresFileTypes(t *testing.T) {
 		{"takes both types", protocol.SystemGameBoy, []string{".GBC", "gb", ".bin"}, []protocol.System{protocol.SystemGameBoy, protocol.SystemGameBoyColor}},
 		{"plain Game Boy only", protocol.SystemGameBoy, []string{".gb"}, []protocol.System{protocol.SystemGameBoy}},
 		{"SG-1000 in a ColecoVision", protocol.SystemColecoVision, []string{".col", ".bin", ".rom", ".sg"}, []protocol.System{protocol.SystemColecoVision, protocol.SystemSG1000}},
+		{"a PC Engine and its CD", protocol.SystemPCE, []string{".pce", ".sgx"}, []protocol.System{protocol.SystemPCE, protocol.PceCDPlatform}},
+		{"a PC Engine that lists no types", protocol.SystemPCE, nil, []protocol.System{protocol.SystemPCE, protocol.PceCDPlatform}},
 		{"an Amiga with floppies", "amiga", []string{".adf", ".hdf"}, []protocol.System{"amiga"}},
 		{"a CD32", "amiga", []string{".iso", ".cue"}, []protocol.System{protocol.AmigaCD32Platform}},
 		{"an Amiga with a hard disk only", "amiga", []string{".hdf"}, []protocol.System{"amiga"}},

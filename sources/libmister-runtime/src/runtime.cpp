@@ -819,6 +819,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		Status result = status_;
 		result.runtime_instance = instance_;
+		if (result.generation != 0 && !result.active_package.package_id.empty() &&
+			result.active_package.descriptor.target.programming_profile == "de25-mister-shell-v1")
+			result.capabilities.pad_actions = hardware_.GamepadActions();
 		// The core may change its picture's shape while it runs.
 		const auto& geometry = result.menu_display.geometry;
 		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&
@@ -1184,6 +1187,7 @@ public:
 				return refreshed;
 			}
 		}
+		KeepLoadingPicture(info.descriptor);
 		if (retire_shell) {
 			const Error shut = ShutdownPersistentShellBeforeTier2("load_core");
 			if (!shut.ok()) return shut;
@@ -1635,6 +1639,39 @@ public:
 		return error;
 	}
 
+	// A core that is sent its game after it is loaded stands still with a black
+	// picture meanwhile, for 20 s and more with a large cartridge. The menu's
+	// last frame, its loading box, is kept over the core load and shown until
+	// the game is in. Only a picture: nothing here fails a launch. The caller
+	// of both holds busy_, which guards loading_picture_.
+	void KeepLoadingPicture(const CoreDescriptor& descriptor)
+	{
+		loading_picture_.reset();
+		const auto declares = [&](const char* id) {
+			return std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+				[id](const CoreInterface& item) { return item.id == id; });
+		};
+		if (!declares(De25NativeCaptureID) ||
+			!declares(native::generated::FesSimpleComputerInterfaceMediaBlobStreamID)) return;
+		std::unique_ptr<CapturedFrame> picture(new CapturedFrame);
+		// Sequence 0 is the black the menu starts with.
+		if (hardware_.CaptureMenuFrame(picture.get()).ok() && picture->sequence)
+			loading_picture_ = std::move(picture);
+	}
+
+	bool ShowLoadingPicture()
+	{
+		const std::unique_ptr<CapturedFrame> picture = std::move(loading_picture_);
+		if (!picture) return false;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (!cpu_hdmi_active_ || cpu_hdmi_overlay_visible_) return false;
+		}
+		const Error error = cpu_hdmi_.ShowPicture(*picture);
+		if (!error.ok()) Log("loading_picture", "", "", "show", error);
+		return error.ok();
+	}
+
 	Error LoadComputerMediaStream(const std::string& path, const std::string& package_id,
 		std::uint64_t generation, std::uint32_t size, const MediaDataQuery& cartridge)
 	{
@@ -1657,7 +1694,9 @@ public:
 				return Invalid("media exceeds observed endpoint capacity");
 			busy_ = true;
 		}
+		const bool picture_shown = ShowLoadingPicture();
 		const Error error = hardware_.LoadComputerMediaStream(path, size, cartridge);
+		if (picture_shown) cpu_hdmi_.SetOverlayVisible(false);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			status_.error = error;
@@ -3648,6 +3687,7 @@ public:
 	bool appcore_custom_active_ = false;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
+	std::unique_ptr<CapturedFrame> loading_picture_;
 	CpuHdmiRequest cpu_hdmi_active_request_;
 #ifdef MISTER_RUNTIME_TESTING
 	std::function<std::unique_ptr<CpuHdmiBackend>()> cpu_hdmi_factory_;

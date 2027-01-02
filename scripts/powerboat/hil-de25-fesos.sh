@@ -130,6 +130,7 @@ if [[ "$PR" =~ ^[0-9]+$ ]] && [ "$PR" -gt 0 ]; then
 fi
 [ -z "${FESOS_HOST_BIN:-}" ] || CMD+=(--host-bin "$FESOS_HOST_BIN")
 [ -z "${FESOS_APPCORE_BENCH_FCORE:-}" ] || CMD+=(--appcore-bench-fcore "$FESOS_APPCORE_BENCH_FCORE")
+[ -z "${FESOS_DREAMCAST_HYBRID_FCORE:-}" ] || CMD+=(--dreamcast-hybrid-fcore "$FESOS_DREAMCAST_HYBRID_FCORE")
 [ -z "${FESOS_RESTORE_PY:-}" ] || CMD+=(--restore-py "$FESOS_RESTORE_PY")
 [ -z "${FESOS_RERECORD_PY:-}" ] || CMD+=(--rerecord-py "$FESOS_RERECORD_PY")
 

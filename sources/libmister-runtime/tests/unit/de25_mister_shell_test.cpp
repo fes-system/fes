@@ -2309,7 +2309,7 @@ void TestTheCoresPictureShapeIsRead()
 void TestAnArcadeGameTurnsThePicture()
 {
 	FakeShell fake;
-	fake.config = "A.TAITO;;J1,Fire;";
+	fake.config = "A.TAITO;;J1,Fire;jn,A;";
 	fake.aspect = 1u << 29 | 896u << 16 | 1024u;
 	FixedClock clock;
 	De25MisterShellSpi shell(fake, clock);
@@ -2323,14 +2323,16 @@ void TestAnArcadeGameTurnsThePicture()
 		return value;
 	};
 	const auto launch = [&](std::uint8_t turn) {
-		auto stream = ArcadeStream("", "", {{0, {1, 2}}});
+		auto stream = ArcadeStream("Shot,-,Bomb", "X,A", {{0, {1, 2}}});
 		PutLe32(&stream, 28, turn);
 		assert(driver.LoadMedia(stream, 100).ok());
 	};
 	assert(rotation() == 1);
-	for (const std::uint8_t turn : {1, 2, 3, 4}) {
+	assert((driver.GamepadActions() == PadActions{{"a", "fire"}}));
+ for (const std::uint8_t turn : {1, 2, 3, 4}) {
 		launch(turn);
-		assert(rotation() == turn - 1);
+		assert((driver.GamepadActions() == PadActions{{"x", "shot"}, {"a", "bomb"}}));
+  assert(rotation() == turn - 1);
 	}
 	launch(0);
 	assert(rotation() == 1);
