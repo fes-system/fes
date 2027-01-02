@@ -287,7 +287,7 @@ func writeTrampoline() {
 		0xc8dffc82, // ldar x2, [x4]           (resp_head)
 		0xf9406023, // ldr  x3, [x1, #0xc0]    (resp_tail)
 		0xeb03005f, // cmp  x2, x3
-		0x54000120, // b.eq empty
+		0x54000160, // b.eq empty
 		0x92400c65, // and  x5, x3, #15
 		0x910c0024, // add  x4, x1, #0x300
 		0x8b051084, // add  x4, x4, x5, lsl #4
