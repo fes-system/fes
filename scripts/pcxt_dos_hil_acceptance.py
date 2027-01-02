@@ -10,11 +10,13 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = ROOT / 'sources/misteross/cores/fes-pcxt'
+# The tree with the core's own files: a native family's, when the nightly kit worker names one.
+CORE_TREE = Path(os.environ.get('FES_NIGHTLY_CORE_TREE', ROOT))
 PROMPT = b'A:\\>'
 
 
@@ -42,7 +44,7 @@ def _median_color(samples):
     return tuple(result)
 
 
-def load_font(root=ROOT):
+def load_font(root=CORE_TREE):
     """Return the package's locked 256-character 8x8 CGA font, 16 bytes per character."""
     core = Path(root) / 'sources/misteross/cores/fes-pcxt'
     font = json.loads((core / 'firmware/hardware-dos.json').read_text())['font']
