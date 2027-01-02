@@ -57,7 +57,8 @@ class ParentWorkflowTests(unittest.TestCase):
         development = ' '.join((repository / 'docs/development.md').read_text().split())
         self.assertIn('nightly and manual runs cover the complete suite', readme)
         self.assertIn('nightly and manual runs cover the complete suite', changed)
-        reduced = ' and '.join(f'`{core}`' for core in SMOKE_TARGETS)
+        *first, last = (f'`{core}`' for core in SMOKE_TARGETS)
+        reduced = ', '.join(first) + ' and ' + last
         self.assertIn(f'The smoke tier is smaller for {reduced};', changed)
         self.assertNotIn('16 focused simulation jobs', development)
         self.assertNotIn('weekly/manual', (repository / 'scripts/test_policy.py').read_text())
