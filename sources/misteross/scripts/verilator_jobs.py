@@ -775,7 +775,12 @@ def _merge_makeflags(existing: str, jobs: int) -> str:
     raw = existing.strip()
     if not raw:
         return f"-j{jobs}"
-    flags_part, sep, rest = raw.partition(" -- ")
+    if raw == "--":
+        flags_part, sep, rest = "", " -- ", ""
+    elif raw.startswith("-- "):
+        flags_part, sep, rest = "", " -- ", raw[3:]
+    else:
+        flags_part, sep, rest = raw.partition(" -- ")
     kept: list[str] = []
     tokens = flags_part.split()
     skip_next = False

@@ -544,6 +544,8 @@ class JobsTests(unittest.TestCase):
         for before, want in (
             ("n", "n -j3"),
             ("rn -- VERILATOR=true", "rn -j3 -- VERILATOR=true"),
+            (" -- VERILATOR=verilator", "-j3 -- VERILATOR=verilator"),
+            ("-- VERILATOR=verilator", "-j3 -- VERILATOR=verilator"),
             ("-n -j8", "-n -j3"),
             ("-n --jobs=4 -- FOO=bar", "-n -j3 -- FOO=bar"),
         ):
