@@ -49,6 +49,7 @@ module fes_ia32 (
     decoded_t u, entry_op, preview;
     wire preview_valid, preview_hit, real_word;
     wire [31:0] preview_address;
+    wire [31:0] preview_regs [8];
     logic consume, quick_write;
     // Read the architectural store value on issue, after any preceding
     // register update. The earlier probe selects only the destination.
@@ -115,7 +116,7 @@ module fes_ia32 (
         .following,.code_limit(text_hi),.flags,.second_load,.second_use,.second_add,.side,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
-        .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
+        .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr(preview_regs),.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -287,28 +288,33 @@ module fes_ia32 (
     wire increment = valid && (u.op == POP || u.op == POP_SEG || u.op == RET);
     wire [31:0] predicted_sp = decrement ? esp - 4 : increment ? esp + 4 : esp;
     logic [31:0] expected_sp;
-    // A pointer load can supply the next base before the register
-    // file changes. Use the aligned lane directly, without waiting
-    // for the load's tag, alignment, or writeback mux. A wrong guess
-    // can only lose a preview. Check all 32 bits at issue below.
-    wire pointer_move = u.op == MOV && !u.dst_mem && !u.immediate &&
-                        u.width == DWORD && preview.base == u.rd;
-    wire stack_base = preview.base == 4 && (decrement || increment);
-    wire forward_base = preview.use_base && !preview.use_index &&
-                        (pointer_move || stack_base);
-    wire [31:0] guess = stack_base ? predicted_sp :
-                        u.src_mem ? hit_value : gpr[u.rs];
+    // Pick one speculative register before the fetch tags resolve.
+    // All four banks can use it in either operand of their existing
+    // adder. Even a partial, misaligned or superseded result must
+    // match the complete committed register before a probe can hit.
+    wire stack_update = decrement || increment;
+    wire byte_load = u.op == MOV && u.src_mem && u.width == BYTE && !u.rd[2];
+    wire move = u.op == MOV && !u.dst_mem && u.width == DWORD;
+    wire adjust = (u.op == ADD || u.op == SUB) && !u.dst_mem &&
+                  !u.src_mem && u.width == DWORD;
+    wire [31:0] rhs = u.immediate ? u.literal : gpr[u.rs];
+    wire [31:0] adjusted = u.op == SUB ? gpr[u.rd] - rhs : gpr[u.rd] + rhs;
     wire [7:0] hit_byte = hit_value[8*lane_offset[1:0] +: 8];
-    // A byte load often indexes a table. Predict zero upper bits and
-    // share the pointer displacement adder for index-only addresses.
-    wire table_read = preview.use_index && !preview.use_base &&
-                      u.op == MOV && u.src_mem && u.width == BYTE &&
-                      !u.rd[2] && preview.index == u.rd;
-    wire [31:0] term = table_read ? {24'd0,hit_byte} << preview.scale : guess;
-    logic forwarded_index;
-    logic [7:0] expected_byte;
-    logic forwarded_base;
-    logic [31:0] expected_base;
+    wire [31:0] guess = stack_update ? predicted_sp : adjust ? adjusted :
+                        byte_load ? {24'd0,hit_byte} : u.src_mem ? hit_value : rhs;
+    wire [2:0] guess_id = stack_update ? 3'd4 : u.rd;
+    wire [7:0] predict_mask = stack_update || byte_load || move || adjust ?
+                              8'b1 << guess_id : 0;
+    for (genvar n=0; n<8; n++) begin : g_preview
+        assign preview_regs[n] = predict_mask[n] ? guess : gpr[n];
+    end
+
+    logic [7:0] changed, predicted_regs;
+    logic [2:0] expected_id;
+    logic [31:0] expected_value;
+    wire confirmed = gpr[expected_id] == expected_value;
+    wire [7:0] stable_regs = (predicted_regs & {8{confirmed}}) |
+                             (~predicted_regs & ~changed);
     // The string source advances by the preceding transfer width.
     // The preview never authorizes a transfer by itself, including
     // after a zero-count REP or a stack return with extra cleanup.
@@ -321,19 +327,16 @@ module fes_ia32 (
                       preview.op == MOVS ? (u.op == MOVS ? next_source : esi) :
                       pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
                       preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
-                      (forward_base || table_read) ? term + preview.disp : preview_address;
+                      preview_address;
     logic previewed;
     logic [31:0] probed;
-    logic [7:0] changed;
     wire push_reg = (u.op == PUSH || u.op == CALL) && !u.src_mem;
     wire stable_base = u.op == MOVS ? probed == esi :
                        u.op == LEAVE ? !changed[5] :
                        stack_read || push_reg ? expected_sp == esp :
-                       forwarded_base ? expected_base == gpr[u.base] :
-                       !u.use_base || !changed[u.base];
+                       !u.use_base || stable_regs[u.base];
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
-    wire stable_index = forwarded_index ? gpr[u.index] == {24'd0,expected_byte} :
-                        !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
+    wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && stable_regs[u.index]);
     wire operand_hit = previewed && preview_hit && stable_index &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
     // Bypass the byte rotator for a naturally aligned dword. The
@@ -393,10 +396,9 @@ module fes_ia32 (
     always_ff @(posedge clk) begin
         probed <= proposed;
         expected_sp <= predicted_sp;
-        forwarded_index <= table_read;
-        expected_byte <= hit_byte;
-        forwarded_base <= forward_base;
-        expected_base <= guess;
+        predicted_regs <= predict_mask;
+        expected_id <= guess_id;
+        expected_value <= guess;
         previewed <= !reset && (preview_valid || repeat_source);
     end
     // Scoreboard every write, including implicit stack, string and

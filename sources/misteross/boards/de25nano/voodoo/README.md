@@ -672,17 +672,19 @@ Each instruction bank adds two terms in parallel with its tag check.
 The terms can be a base register, a scaled index or a displacement.
 The matching bank selects the proposed address. A load can consume a hit
 at issue if the address is still valid and all bytes lie in one RAM
-line. For a base plus displacement without an index, a preceding
-dword MOV can supply the base directly from a register or the aligned
-cache lane. Explicit ESP-relative operands can use the predicted stack
-adjustment. Issue compares the proposed base with all 32 bits of the
-committed register before accepting the hit. A mismatch uses the
-checked path.
+line.
 
-A low-byte load can preview a scaled table index without a base using
-the same adder. Issue checks the full register against the zero-extended
-byte, so nonzero upper bits force a checked lookup. Other explicit
-addresses still require unchanged source registers. Consecutive MOVS
+Before the tag checks finish, the CPU supplies all four banks with
+one predicted register. Either the base or the scaled index, or both,
+can use it. Sources include a dword MOV, a zero-extended low byte from
+a load, a dword register ADD or SUB with a register or immediate source,
+and the implicit stack adjustment. A load uses the aligned cache lane
+without waiting for a hit. Issue checks all 32 bits of the predicted
+register against the committed value, even if the register did not
+change. Other address registers must remain unchanged. A mismatch
+forces a checked lookup.
+
+Consecutive MOVS
 instructions and REP iterations preview the next source using the
 previous transfer width and check the address against ESI. Aligned
 byte, word and dword MOV stores, register or immediate pushes and CALL

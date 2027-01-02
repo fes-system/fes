@@ -586,6 +586,15 @@ static void early_lookup() {
     // suggested by DL alone is warm but the full index faults.
     test({0xbb,0,0,8,0, 0xba,0,0,0,1, 0x8a,0x13,
           0x8b,0x04,0x55,0,0,8,0}, 3, {}, 0x202, false, 0, 0, 0, false, 0, 12);
+    // SUB supplies the next base before the load, then the paired
+    // ADD restores EBX. Each iteration must read the stored word.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,7,0,0,0,
+          0x89,0x03, 0x83,0xeb,4, 0x8b,0x53,4, 0x83,0xc3,4, 0x49,0x75,0xf2,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}}, 0x202, false, 0, 0, 5);
+    // The same updated register supplies both SIB terms. EDX is
+    // 0x40000 after the addition, so [EDX+EDX] reads 0x80000.
+    test({0xba,0xff,0xff,3,0, 0xc7,0x05,0,0,8,0,9,0,0,0,
+          0x83,0xc2,1, 0x8b,0x04,0x12, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,9}});
     // Toggle EBX after storing each Fibonacci number. The preview
     // sees the old base. ADD must use the other lane on the checked
     // read, costing one lookup cycle and no extra execute cycle.
