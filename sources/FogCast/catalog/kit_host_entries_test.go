@@ -146,7 +146,19 @@ func TestGeneratedEntryLeavesItsTitleToThePlayer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, ok, err := s.KitHostEntry(ctx, strings.Repeat("b", 64)); err != nil || !ok {
-		t.Fatalf("generated entry lost: %v %v", ok, err)
+	moved, ok, err := s.KitHostEntry(ctx, strings.Repeat("b", 64))
+	if err != nil || !ok || moved.GameID != generated.GameID || moved.Title != "ZX Spectrum (2)" {
+		t.Fatalf("generated entry %+v %v %v", moved, ok, err)
+	}
+	// Edited, the generated entry is the player's too. With both removed, the
+	// name can still be used again.
+	if err := s.DetachKitHostEntry(ctx, moved.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveCoreEntry(ctx, moved.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.CreateCoreEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg); err != nil || again.GameID != first.GameID {
+		t.Fatalf("again %+v err=%v", again, err)
 	}
 }
