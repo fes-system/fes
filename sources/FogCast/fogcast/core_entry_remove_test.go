@@ -557,7 +557,7 @@ func TestRemoveCoreEntryTargetStatusIsBounded(t *testing.T) {
 // A title that Turn on made can be deleted by its ID, and frees its files.
 func TestRemoveCoreEntryRemovesAGeneratedTitle(t *testing.T) {
 	ctx := context.Background()
-	s, store, _, _ := removeEntryFixture(t)
+	s, store, userPath, _ := removeEntryFixture(t)
 	media, _, err := store.ImportCoreMedia(ctx, []byte{1, 2, 3, 4})
 	if err != nil {
 		t.Fatal(err)
@@ -567,8 +567,27 @@ func TestRemoveCoreEntryRemovesAGeneratedTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.users.SetFavorite(ctx, entry.GameID, true); err != nil {
+		t.Fatal(err)
+	}
+	// While the user state can't be cleaned, nothing is removed.
+	clearFailure := failUserCleanup(t, userPath)
+	if err := s.RemoveCoreEntry(ctx, entry.GameID); err == nil {
+		t.Fatal("cleanup failure returned success")
+	}
+	if _, err := store.CoreEntry(ctx, entry.GameID); err != nil {
+		t.Fatalf("entry after a failed cleanup: %v", err)
+	}
+	clearFailure()
+	if s.users, err = libraryuser.Open(userPath); err != nil {
+		t.Fatal(err)
+	}
+	defer s.users.Close()
 	if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
 		t.Fatal(err)
+	}
+	if state, err := s.users.State(ctx, entry.GameID); err != nil || state.Favorite {
+		t.Fatalf("user state %+v %v", state, err)
 	}
 	if _, err := store.CoreEntry(ctx, entry.GameID); !errors.Is(err, catalog.ErrCoreEntryNotFound) {
 		t.Fatalf("entry after removal: %v", err)
