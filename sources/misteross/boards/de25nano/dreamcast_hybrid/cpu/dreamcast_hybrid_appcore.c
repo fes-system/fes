@@ -252,28 +252,30 @@ static int bus_wait_idle(volatile uint32_t *mmio) {
 }
 
 static uint32_t bus_read_cb(void *user, uint32_t phys_addr, uint32_t size) {
-    uint32_t p24 = phys_addr & 0x00FFFFFFu;
-    if (p24 == MAPLE_PAD_PHYS) {
+    const uint32_t p29 = phys_addr & 0x1FFFFFFFu;
+    if (p29 == MAPLE_PAD_PHYS) {
         return g_maple_pad;
     }
-    if (p24 >= HYB_FLASH_PHYS_BASE && p24 + size <= HYB_FLASH_PHYS_END && g_flash_ptr) {
-        uint32_t off = p24 - HYB_FLASH_PHYS_BASE;
+    if (p29 >= HYB_FLASH_PHYS_BASE && size <= HYB_FLASH_PHYS_END - HYB_FLASH_PHYS_BASE &&
+        p29 - HYB_FLASH_PHYS_BASE <= (HYB_FLASH_PHYS_END - HYB_FLASH_PHYS_BASE) - size && g_flash_ptr) {
+        uint32_t off = p29 - HYB_FLASH_PHYS_BASE;
         if (size == 1u) return g_flash_ptr[off];
         if (size == 2u) return (uint32_t)g_flash_ptr[off] | ((uint32_t)g_flash_ptr[off + 1u] << 8);
         return (uint32_t)g_flash_ptr[off] | ((uint32_t)g_flash_ptr[off + 1u] << 8) |
                ((uint32_t)g_flash_ptr[off + 2u] << 16) | ((uint32_t)g_flash_ptr[off + 3u] << 24);
     }
-    if (p24 >= HYB_AICA_RAM_BASE && p24 + size <= HYB_AICA_RAM_END && g_aica_ram) {
-        uint32_t off = p24 - HYB_AICA_RAM_BASE;
+    if (p29 >= HYB_AICA_RAM_BASE && size <= HYB_AICA_RAM_END - HYB_AICA_RAM_BASE &&
+        p29 - HYB_AICA_RAM_BASE <= (HYB_AICA_RAM_END - HYB_AICA_RAM_BASE) - size && g_aica_ram) {
+        uint32_t off = p29 - HYB_AICA_RAM_BASE;
         if (size == 1u) return g_aica_ram[off];
         if (size == 2u) return (uint32_t)g_aica_ram[off] | ((uint32_t)g_aica_ram[off + 1u] << 8);
         return (uint32_t)g_aica_ram[off] | ((uint32_t)g_aica_ram[off + 1u] << 8) |
                ((uint32_t)g_aica_ram[off + 2u] << 16) | ((uint32_t)g_aica_ram[off + 3u] << 24);
     }
-    if (p24 >= HYB_AICA_REG_BASE && p24 < HYB_AICA_REG_END) {
-        if (p24 == 0x00710000u) return 0x5C000000u; /* AICA RTC seconds high */
-        if (p24 == 0x00710004u) return 0x00000001u; /* AICA RTC seconds low */
-        uint32_t idx = (p24 - HYB_AICA_REG_BASE) >> 2;
+    if (p29 >= HYB_AICA_REG_BASE && p29 < HYB_AICA_REG_END) {
+        if (p29 == 0x00710000u) return 0x5C000000u; /* AICA RTC seconds high */
+        if (p29 == 0x00710004u) return 0x00000001u; /* AICA RTC seconds low */
+        uint32_t idx = (p29 - HYB_AICA_REG_BASE) >> 2;
         if (idx < (sizeof(g_aica_regs) / sizeof(g_aica_regs[0]))) {
             return g_aica_regs[idx];
         }
@@ -295,9 +297,10 @@ static uint32_t bus_read_cb(void *user, uint32_t phys_addr, uint32_t size) {
 }
 
 static void bus_write_cb(void *user, uint32_t phys_addr, uint32_t val, uint32_t size) {
-    uint32_t p24 = phys_addr & 0x00FFFFFFu;
-    if (p24 >= HYB_AICA_RAM_BASE && p24 + size <= HYB_AICA_RAM_END && g_aica_ram) {
-        uint32_t off = p24 - HYB_AICA_RAM_BASE;
+    const uint32_t p29 = phys_addr & 0x1FFFFFFFu;
+    if (p29 >= HYB_AICA_RAM_BASE && size <= HYB_AICA_RAM_END - HYB_AICA_RAM_BASE &&
+        p29 - HYB_AICA_RAM_BASE <= (HYB_AICA_RAM_END - HYB_AICA_RAM_BASE) - size && g_aica_ram) {
+        uint32_t off = p29 - HYB_AICA_RAM_BASE;
         g_aica_ram[off] = (uint8_t)(val & 0xFFu);
         if (size >= 2u) g_aica_ram[off + 1u] = (uint8_t)((val >> 8) & 0xFFu);
         if (size >= 4u) {
@@ -306,8 +309,8 @@ static void bus_write_cb(void *user, uint32_t phys_addr, uint32_t val, uint32_t 
         }
         return;
     }
-    if (p24 >= HYB_AICA_REG_BASE && p24 < HYB_AICA_REG_END) {
-        uint32_t idx = (p24 - HYB_AICA_REG_BASE) >> 2;
+    if (p29 >= HYB_AICA_REG_BASE && p29 < HYB_AICA_REG_END) {
+        uint32_t idx = (p29 - HYB_AICA_REG_BASE) >> 2;
         if (idx < (sizeof(g_aica_regs) / sizeof(g_aica_regs[0]))) {
             g_aica_regs[idx] = val;
         }
@@ -325,7 +328,7 @@ static void bus_write_cb(void *user, uint32_t phys_addr, uint32_t val, uint32_t 
     b->mmio[FES_SH4_MMIO_CTRL / 4u]  = FES_SH4_MMIO_CTRL_GO | FES_SH4_MMIO_CTRL_WRITE | sz_bits;
     (void)bus_wait_idle(b->mmio);
     /* Allow fes_holly_bin OPB head initialization writes to settle after TA_LIST_INIT. */
-    if (p24 == (PVR_TA_LIST_INIT & 0x00FFFFFFu)) {
+    if (p29 == (PVR_TA_LIST_INIT & 0x1FFFFFFFu)) {
         for (volatile uint32_t d = 0u; d < 4000u; ++d) { }
     }
 }
@@ -530,7 +533,7 @@ static uint32_t hyb_load_live_elf_or_bin(const fes_routine_ctx_t *ctx) {
             uint32_t p_memsz  = read_u32_le(ph + 20u);
             if (p_paddr < SH4_RAM_BASE || p_paddr >= SH4_RAM_BASE + HYB_RAM_SIZE) continue;
             uint32_t roff = p_paddr - SH4_RAM_BASE;
-            if (roff + p_memsz > HYB_RAM_SIZE) continue;
+            if (p_filesz > p_memsz || p_memsz > HYB_RAM_SIZE - roff) continue;
             uint32_t pos = 0u;
             while (pos < p_filesz) {
                 uint32_t c = p_filesz - pos;
@@ -1018,6 +1021,12 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
     }
     const uint32_t entry_pc = (g_live_bytes > 0u) ? g_live_entry : DC_BREAKOUT_ENTRY_PC;
     g_cpu.bios_size = g_bios_bytes;
+    if (g_live_bytes > 0u) {
+        g_cpu.pc = entry_pc;
+        g_cpu.pr = 0x8C00FFFCu;
+        g_cpu.r[15] = 0x8CFFFF00u;
+        g_cpu.in_delay_slot = 0u;
+    }
 
     while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
         const uint32_t fb_idx = frame_num & 1u;
@@ -1028,20 +1037,35 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
 
         const uint32_t done0 = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u] & 0x3FFFFFFFu;
 
-        /* Execute one full SH-4 frame through the W^X AArch64 dynarec. */
-        g_cpu.pc = entry_pc;
-        g_cpu.pr = 0x8C00FFFCu;
-        g_cpu.r[15] = 0x8CFFFF00u;
-        g_cpu.in_delay_slot = 0u;
         int ok = 0;
-        for (uint32_t steps = 0u; steps < 200000u; ++steps) {
-            int rc = sh4_jit_step_block(&g_jit, &g_cpu);
-            if (rc != SH4_STEP_OK) {
-                break;
+        if (g_live_bytes > 0u) {
+            /* Live homebrew owns its own main loop; preserve CPU state across slices. */
+            ok = 1;
+            for (uint32_t steps = 0u; steps < 20000u; ++steps) {
+                if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+                    return;
+                }
+                int rc = sh4_jit_step_block(&g_jit, &g_cpu);
+                if (rc != SH4_STEP_OK) {
+                    ok = 0;
+                    break;
+                }
             }
-            if (g_cpu.pc == 0x8C00FFFCu) {
-                ok = 1;
-                break;
+        } else {
+            /* Bundled Holly Breakout 3D frame ABI: one full frame returning to 0x8C00FFFC. */
+            g_cpu.pc = entry_pc;
+            g_cpu.pr = 0x8C00FFFCu;
+            g_cpu.r[15] = 0x8CFFFF00u;
+            g_cpu.in_delay_slot = 0u;
+            for (uint32_t steps = 0u; steps < 200000u; ++steps) {
+                int rc = sh4_jit_step_block(&g_jit, &g_cpu);
+                if (rc != SH4_STEP_OK) {
+                    break;
+                }
+                if (g_cpu.pc == 0x8C00FFFCu) {
+                    ok = 1;
+                    break;
+                }
             }
         }
         if (!ok) {
@@ -1049,16 +1073,20 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
             break;
         }
 
-        /* Wait for Holly ISP/TSP to finish rendering all 80 tiles into HPS LPDDR4 VRAM. */
+        /* Wait for Holly ISP/TSP to finish rendering (bundled Breakout always submits a frame). */
         uint32_t hstat = 0u;
-        for (uint32_t i = 0u; i < 4000000u; ++i) {
-            if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
-                return;
+        if (g_live_bytes == 0u) {
+            for (uint32_t i = 0u; i < 4000000u; ++i) {
+                if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+                    return;
+                }
+                hstat = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u];
+                if ((hstat & 0x3FFFFFFFu) != done0) {
+                    break;
+                }
             }
+        } else {
             hstat = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u];
-            if ((hstat & 0x3FFFFFFFu) != done0) {
-                break;
-            }
         }
 
         ++frame_num;

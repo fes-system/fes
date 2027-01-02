@@ -133,9 +133,9 @@ module fes_de25_sh4_hybrid_mmio (
     // 512-entry 16-bit signed PCM FIFO (100 MHz clk -> 48 kHz held-sample toggle CDC).
     localparam integer AUDIO_DIV_LIMIT = 2083; // 100_000_000 / 48_000 ~= 2083.33
     reg signed [15:0] audio_fifo [0:511];
-    reg [8:0]         audio_wr_ptr;
-    reg [8:0]         audio_rd_ptr;
-    wire [9:0]        audio_level = {1'b0, audio_wr_ptr} - {1'b0, audio_rd_ptr};
+    reg [9:0]         audio_wr_ptr;
+    reg [9:0]         audio_rd_ptr;
+    wire [9:0]        audio_level = audio_wr_ptr - audio_rd_ptr;
     reg [11:0]        audio_div;
     (* preserve, dont_merge *) reg [15:0] audio_hold_sample;
     (* preserve, dont_merge *) reg        audio_hold_toggle;
@@ -162,8 +162,8 @@ module fes_de25_sh4_hybrid_mmio (
             telem_rdata       <= 32'd0;
             mmio_oob_rvalid   <= 1'b0;
             frame_done_count  <= 30'd0;
-            audio_wr_ptr      <= 9'd0;
-            audio_rd_ptr      <= 9'd0;
+            audio_wr_ptr      <= 10'd0;
+            audio_rd_ptr      <= 10'd0;
             audio_div         <= 12'd0;
             audio_hold_sample <= 16'd0;
             audio_hold_toggle <= 1'b0;
@@ -174,14 +174,14 @@ module fes_de25_sh4_hybrid_mmio (
                 frame_done_count <= frame_done_count + 30'd1;
 
             if (avs_write && audio_push_sel && audio_level < 10'd511) begin
-                audio_fifo[audio_wr_ptr] <= avs_writedata[15:0];
-                audio_wr_ptr <= audio_wr_ptr + 9'd1;
+                audio_fifo[audio_wr_ptr[8:0]] <= avs_writedata[15:0];
+                audio_wr_ptr <= audio_wr_ptr + 10'd1;
             end
             if (audio_div == 12'(AUDIO_DIV_LIMIT - 1)) begin
                 audio_div <= 12'd0;
                 if (audio_level != 10'd0) begin
-                    audio_hold_sample <= audio_fifo[audio_rd_ptr];
-                    audio_rd_ptr <= audio_rd_ptr + 9'd1;
+                    audio_hold_sample <= audio_fifo[audio_rd_ptr[8:0]];
+                    audio_rd_ptr <= audio_rd_ptr + 10'd1;
                 end else begin
                     audio_hold_sample <= 16'd0;
                 end
