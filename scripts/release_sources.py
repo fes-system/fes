@@ -109,8 +109,58 @@ def verify_de10_archive(archive: Path, *, expected_sha256: str | None = None) ->
     }
 
 
+def _de10_bound_sources_sha256(release_dir: Path, image_output: Path, rootfs_sha: str,
+                                 expected_sha256: str | None) -> str:
+    """Bind a DE10 source archive digest to the sealed release via image.json and reproducibility.txt."""
+    release_resolved = release_dir.resolve()
+    output_resolved = image_output.resolve()
+    if output_resolved == release_resolved or output_resolved.is_relative_to(release_resolved):
+        raise ValueError('DE10 image output must not be inside the sealed release directory')
+    evidence = json.loads(appliance.regular(release_dir / 'evidence.json').read_bytes(),
+                          object_pairs_hook=appliance.unique)
+    provenance = evidence.get('provenance') if isinstance(evidence, dict) else None
+    if not isinstance(provenance, dict) or provenance.get('rootfs_sha256') != rootfs_sha:
+        raise ValueError('release evidence.json does not match release.json image_sha256')
+    receipt_sha = provenance.get('image_receipt_sha256', '')
+    if not isinstance(receipt_sha, str) or HEX64_RE.fullmatch(receipt_sha) is None:
+        raise ValueError('release evidence.json lacks a valid image_receipt_sha256')
+    receipt_path = appliance.regular(image_output / 'image.json')
+    if digest(receipt_path) != receipt_sha:
+        raise ValueError('DE10 image.json differs from release evidence image_receipt_sha256')
+    receipt = json.loads(receipt_path.read_bytes(), object_pairs_hook=appliance.unique)
+    files = receipt.get('files') if isinstance(receipt, dict) else None
+    if not isinstance(files, dict) or files.get('linux.img') != rootfs_sha:
+        raise ValueError('DE10 image.json does not match release.json image_sha256')
+    repro_expected = files.get('reproducibility.txt', '')
+    if not isinstance(repro_expected, str) or HEX64_RE.fullmatch(repro_expected) is None:
+        raise ValueError('DE10 image.json lacks a valid reproducibility.txt digest')
+    repro_path = appliance.regular(image_output / 'reproducibility.txt')
+    if digest(repro_path) != repro_expected:
+        raise ValueError('DE10 reproducibility.txt differs from image.json')
+    repro = {}
+    for line in repro_path.read_text().splitlines():
+        if '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        if key in ('run_1_sha256', 'run_2_sha256', 'sources_sha256') and key in repro:
+            raise ValueError(f'DE10 reproducibility.txt has duplicate {key}')
+        repro[key] = value
+    if repro.get('run_1_sha256') != rootfs_sha:
+        raise ValueError('DE10 reproducibility.txt run_1_sha256 does not match release image_sha256')
+    if 'run_2_sha256' in repro and repro['run_2_sha256'] != rootfs_sha:
+        raise ValueError('DE10 reproducibility.txt run_2_sha256 does not match release image_sha256')
+    bound_sha = repro.get('sources_sha256', '')
+    if not isinstance(bound_sha, str) or HEX64_RE.fullmatch(bound_sha) is None:
+        raise ValueError('DE10 reproducibility.txt lacks a valid sources_sha256')
+    if files.get('linux-sources.tar') != bound_sha:
+        raise ValueError('DE10 image.json linux-sources.tar differs from reproducibility.txt sources_sha256')
+    if expected_sha256 is not None and expected_sha256 != bound_sha:
+        raise ValueError('expected SHA-256 differs from DE10 image evidence sources_sha256')
+    return bound_sha
+
+
 def verify_release(release_dir: Path, *, board: str, archive: Path | None = None,
-                   expected_sha256: str | None = None) -> dict:
+                   expected_sha256: str | None = None, image_output: Path | None = None) -> dict:
     """Verify a sealed appliance release bundle and its adjacent source archive."""
     appliance.selected_board(board)
     release_dir = Path(release_dir)
@@ -125,8 +175,13 @@ def verify_release(release_dir: Path, *, board: str, archive: Path | None = None
     if archive_path.resolve().is_relative_to(release_dir.resolve()):
         raise ValueError('source archive must live beside the sealed release directory, not inside it')
     if board == appliance.BOARD:
-        checked = verify_de10_archive(archive_path, expected_sha256=expected_sha256)
+        if image_output is None:
+            raise ValueError('DE10 source verification requires --image-output with image.json and reproducibility.txt')
+        bound_sha = _de10_bound_sources_sha256(release_dir, Path(image_output), rootfs_sha, expected_sha256)
+        checked = verify_de10_archive(archive_path, expected_sha256=bound_sha)
     else:
+        if image_output is not None:
+            raise ValueError('--image-output applies only to DE10 releases')
         checked = de25_sources_archive.verify(
             archive_path, expected_rootfs_sha256=rootfs_sha, expected_sha256=expected_sha256)
     appliance.require_sealed_bundle(release_dir, bundle_files)
@@ -145,14 +200,20 @@ def verify_release(release_dir: Path, *, board: str, archive: Path | None = None
 
 def stage_assets(release_dir: Path, *, board: str, tag: str, output: Path,
                  archive: Path | None = None, expected_sha256: str | None = None,
-                 repo: str = PUBLIC_REPO) -> dict:
+                 image_output: Path | None = None, repo: str = PUBLIC_REPO) -> dict:
     """Stage content-keyed release assets and metadata without modifying the release dir."""
     _validate_repo(repo)
     _validate_tag(tag)
+    release_dir = Path(release_dir)
     output = Path(output)
+    release_resolved = release_dir.resolve()
+    output_resolved = output.resolve()
+    if output_resolved == release_resolved or output_resolved.is_relative_to(release_resolved):
+        raise ValueError('staging output must not be inside the sealed release directory')
     if output.exists() or output.is_symlink():
         raise ValueError(f'staging output already exists: {output}')
-    verified = verify_release(release_dir, board=board, archive=archive, expected_sha256=expected_sha256)
+    verified = verify_release(release_dir, board=board, archive=archive,
+                              expected_sha256=expected_sha256, image_output=image_output)
     name = verified['asset_name']
     url = public_asset_url(tag, name, repo=repo)
     metadata = {
@@ -248,6 +309,7 @@ def main(argv=None):
     ver.add_argument('--board', choices=tuple(appliance.PROFILES), required=True)
     ver.add_argument('--archive', type=Path)
     ver.add_argument('--sha256')
+    ver.add_argument('--image-output', type=Path, help='DE10 image output holding image.json and reproducibility.txt')
 
     stg = sub.add_parser('stage', help='stage content-keyed GitHub Release assets and metadata')
     stg.add_argument('--release', required=True, type=Path)
@@ -256,6 +318,7 @@ def main(argv=None):
     stg.add_argument('--output', required=True, type=Path)
     stg.add_argument('--archive', type=Path)
     stg.add_argument('--sha256')
+    stg.add_argument('--image-output', type=Path, help='DE10 image output holding image.json and reproducibility.txt')
 
     chk = sub.add_parser('check-published', help='verify a published GitHub Release contains the expected assets')
     chk.add_argument('--metadata', required=True, type=Path)
@@ -266,10 +329,11 @@ def main(argv=None):
     try:
         if args.command == 'verify':
             result = verify_release(args.release, board=args.board, archive=args.archive,
-                                    expected_sha256=args.sha256)
+                                    expected_sha256=args.sha256, image_output=args.image_output)
         elif args.command == 'stage':
             result = stage_assets(args.release, board=args.board, tag=args.tag, output=args.output,
-                                  archive=args.archive, expected_sha256=args.sha256)
+                                  archive=args.archive, expected_sha256=args.sha256,
+                                  image_output=args.image_output)
         else:
             metadata = json.loads(appliance.regular(args.metadata).read_text())
             release_doc = (json.loads(appliance.regular(args.release_json).read_text())

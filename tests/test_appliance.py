@@ -259,10 +259,24 @@ class ReleaseTests(unittest.TestCase):
         release=self.root/'de25-releases'/p.rootfs_sha256/'manifest-1pass'
         result=appliance.export_release(release,self.rootfs,self.kernel,version='0.2.0',provenance=p,board='de25-nano')
         tree=self.root/'de25-sources-tree'
+        manifest_hdr='"PACKAGE","VERSION","LICENSE","LICENSE FILES","SOURCE ARCHIVE","SOURCE SITE","DEPENDENCIES WITH LICENSES"\n'
         for rel,body in (
             ('SOURCE.md',f'# Source code\nroot file system SHA-256 `{p.rootfs_sha256}`\nhttps://github.com/fes-system/fes\n'),
-            ('buildroot/legal-info/manifest.csv','"PACKAGE","VERSION","LICENSE"\n"glibc","2.32","LGPL-2.1"\n"linux-headers","5.10","GPL-2.0"\n'),
-            ('buildroot/legal-info/host-manifest.csv','"PACKAGE","VERSION","LICENSE"\n"gcc-final","9","GPL-3.0"\n"binutils","2.35","GPL-3.0"\n'),
+            ('buildroot/legal-info/manifest.csv',
+             manifest_hdr
+             + '"glibc","2.32","LGPL-2.1","COPYING.LIB","glibc-2.32.tar.xz","https://example.invalid",""\n'
+             + '"linux-headers","5.10","GPL-2.0","COPYING","linux-5.10.tar.xz","https://example.invalid",""\n'),
+            ('buildroot/legal-info/host-manifest.csv',
+             manifest_hdr
+             + '"gcc-final","9","GPL-3.0","not saved","gcc-9.tar.xz","https://example.invalid",""\n'
+             + '"binutils","2.35","GPL-3.0","COPYING3","binutils-2.35.tar.xz","https://example.invalid",""\n'),
+            ('buildroot/legal-info/sources/glibc-2.32/glibc-2.32.tar.xz','glibc'),
+            ('buildroot/legal-info/licenses/glibc-2.32/COPYING.LIB','lgpl'),
+            ('buildroot/legal-info/sources/linux-headers-5.10/linux-5.10.tar.xz','linux-headers'),
+            ('buildroot/legal-info/licenses/linux-headers-5.10/COPYING','gpl'),
+            ('buildroot/legal-info/host-sources/gcc-final-9/gcc-9.tar.xz','gcc'),
+            ('buildroot/legal-info/host-sources/binutils-2.35/binutils-2.35.tar.xz','binutils'),
+            ('buildroot/legal-info/host-licenses/binutils-2.35/COPYING3','gpl3'),
             ('buildroot/config',''),
             ('buildroot/buildroot-2021.02.4.tar.gz','br'),
             ('linux/config','CONFIG_ARM64=y\n'),

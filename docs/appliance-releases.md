@@ -275,6 +275,10 @@ python3 scripts/release_sources.py check-published \
 `stage` writes `linux-sources-<board>-<rootfs-sha256>.tar`, its `.sha256`
 sidecar and its `.json` metadata naming the canonical
 `https://github.com/fes-system/fes/releases/download/<tag>/<asset>` URL.
+For DE10 releases, pass `--image-output /absolute/out/<profile>` to `verify`
+and `stage` so the archive digest is bound to the sealed release via
+`image.json` and `reproducibility.txt`. Staging rejects output directories
+that resolve inside the sealed release directory.
 `check-published` rejects drafts, missing checksum sidecars, non-`fes-system/fes`
 URLs, mismatched sizes or mismatched SHA-256 digests. It never uploads assets.
 

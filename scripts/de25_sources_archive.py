@@ -11,9 +11,11 @@ also the FPGA design in the boot flash contents that an image can install.
 It downloads what the caches lack. It uploads nothing.
 """
 import argparse
+import csv
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ TFA = 'https://github.com/terasic/arm-trusted-firmware'
 REVISION = re.compile('[0-9a-f]{40}')
 SOURCES_NAME = 'fes-de25-sources.tar'
 INTERNAL_TOOLCHAIN = ('BR2_TOOLCHAIN_BUILDROOT_', 'BR2_GCC_VERSION_', 'BR2_KERNEL_HEADERS_')
+MANIFEST_COLUMNS = {'PACKAGE', 'VERSION', 'LICENSE', 'LICENSE FILES', 'SOURCE ARCHIVE'}
 
 NOTICE = '''# Source code of the FES DE25-Nano card image
 
@@ -137,16 +140,73 @@ def resolve_links(legal_info, recipes):
         shutil.copyfile(real.pop(), path)
 
 
-def packages(manifest):
-    """{package: version} of a Buildroot manifest.csv."""
-    rows = [line.split('","') for line in Path(manifest).read_text().splitlines()[1:]]
-    return {row[0].lstrip('"'): row[1] for row in rows}
+def _check_relative_entry(value, *, label, allow_slash):
+    if not value or '\\' in value or value.startswith('/'):
+        raise ValueError(f'{label} has invalid path: {value!r}')
+    parts = Path(value).parts
+    if not parts or any(part in ('', '.', '..') for part in parts):
+        raise ValueError(f'{label} has invalid path: {value!r}')
+    if not allow_slash and len(parts) != 1:
+        raise ValueError(f'{label} must be a single path segment: {value!r}')
+
+
+def _parse_manifest_entries(text, *, label, source_dir, license_dir, members):
+    """Parse a Buildroot manifest CSV and verify listed source and licence files exist."""
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None or not MANIFEST_COLUMNS <= set(reader.fieldnames):
+        missing = sorted(MANIFEST_COLUMNS - set(reader.fieldnames or ()))
+        raise ValueError(f'{label} lacks required columns: {", ".join(missing)}')
+    saved = {}
+    for row in reader:
+        if all(value is None or not value.strip() for value in row.values() if isinstance(value, str) or value is None):
+            continue
+        if None in row or any(row[column] is None for column in MANIFEST_COLUMNS):
+            raise ValueError(f'{label} has a malformed CSV row')
+        package = row['PACKAGE'].strip()
+        version = row['VERSION'].strip()
+        license_files = row['LICENSE FILES'].strip()
+        source_archive = row['SOURCE ARCHIVE'].strip()
+        if not package:
+            raise ValueError(f'{label} has a row with an empty PACKAGE field')
+        package_dir = f'{package}-{version}' if version else package
+        _check_relative_entry(package_dir, label=f'{label} package {package}', allow_slash=False)
+        if source_archive and source_archive.lower() != 'not saved':
+            _check_relative_entry(source_archive, label=f'{label} source archive for {package}', allow_slash=False)
+            source_path = f'{source_dir}/{package_dir}/{source_archive}'
+            if source_path not in members:
+                raise ValueError(f'{label} source archive missing for {package}: {source_path}')
+            saved[package] = version
+        if license_files and license_files.lower() != 'not saved':
+            for entry in license_files.split():
+                cleaned = entry.rstrip('/')
+                _check_relative_entry(cleaned, label=f'{label} license file for {package}', allow_slash=True)
+                license_path = f'{license_dir}/{package_dir}/{cleaned}'
+                if license_path not in members and not any(name.startswith(license_path + '/') for name in members):
+                    raise ValueError(f'{label} license file missing for {package}: {license_path}')
+    return saved
+
+
+def check_legal_info(manifest_text, host_text, configuration, *, members):
+    """Verify target/host manifests list every selected package with saved sources and licence files."""
+    target = _parse_manifest_entries(
+        manifest_text, label='manifest.csv', source_dir='sources', license_dir='licenses', members=members)
+    host = _parse_manifest_entries(
+        host_text, label='host-manifest.csv', source_dir='host-sources', license_dir='host-licenses', members=members)
+    saved = target | host
+    check_package_manifests(saved, configuration)
+    return saved
 
 
 def check_packages(legal_info, configuration):
     """Every package the image selects must be listed, and with its source."""
-    found = packages(legal_info / 'manifest.csv') | packages(legal_info / 'host-manifest.csv')
-    check_package_manifests(found, configuration)
+    legal_info = Path(legal_info)
+    members = {path.relative_to(legal_info).as_posix() for path in legal_info.rglob('*') if path.is_file()}
+    check_legal_info(
+        (legal_info / 'manifest.csv').read_text(),
+        (legal_info / 'host-manifest.csv').read_text(),
+        configuration,
+        members=members,
+    )
 
 
 def check_package_manifests(found, configuration):
@@ -160,11 +220,6 @@ def check_package_manifests(found, configuration):
                      - names - {'HOST_' + name for name in names})
     if missing:
         raise ValueError('legal-info lacks: ' + ', '.join(missing))
-
-
-def _csv_packages(text):
-    rows = [line.split('","') for line in text.splitlines()[1:] if line.strip()]
-    return {row[0].lstrip('"'): row[1] for row in rows}
 
 
 def verify(archive, *, expected_rootfs_sha256=None, expected_sha256=None):
@@ -227,8 +282,9 @@ def verify(archive, *, expected_rootfs_sha256=None, expected_sha256=None):
         manifest_text = opened.extractfile(names[f'{prefix}buildroot/legal-info/manifest.csv']).read().decode('utf-8')
         host_text = opened.extractfile(names[f'{prefix}buildroot/legal-info/host-manifest.csv']).read().decode('utf-8')
         config_text = opened.extractfile(names[f'{prefix}buildroot/config']).read().decode('utf-8')
-        found = _csv_packages(manifest_text) | _csv_packages(host_text)
-        check_package_manifests(found, config_text)
+        legal_prefix = f'{prefix}buildroot/legal-info/'
+        legal_members = {name[len(legal_prefix):] for name in names if name.startswith(legal_prefix)}
+        check_legal_info(manifest_text, host_text, config_text, members=legal_members)
     return {
         'file': archive.name,
         'size': archive.stat().st_size,
