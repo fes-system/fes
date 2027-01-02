@@ -1,12 +1,32 @@
 """pc386 discovery admits only complete atomically published evidence entries."""
+import importlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from scripts import bundle
-from scripts.recipes import recipe_for
+FES = Path(__file__).resolve().parents[3]
+
+
+def fes_script(name):
+    """Import one of fes's own scripts, which share names with packages of this tree."""
+    saved = {key: sys.modules.pop(key) for key in list(sys.modules)
+             if key.split('.')[0] in ('scripts', 'cores')}
+    sys.path.insert(0, str(FES / 'scripts'))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(FES / 'scripts'))
+        for key in list(sys.modules):
+            if key.split('.')[0] in ('scripts', 'cores'):
+                del sys.modules[key]
+        sys.modules.update(saved)
+
+
+bundle = fes_script('bundle')
+recipe_for = bundle.recipe_for
 
 
 class Pc386DiscoveryTests(unittest.TestCase):
@@ -35,7 +55,7 @@ class Pc386DiscoveryTests(unittest.TestCase):
                 bundle.canonical_package_record(self.root, recipe=self.recipe, selection_only=True)
 
     def test_core_owned_sibling_symlinks_never_execute_on_either_loader(self):
-        source = Path(__file__).resolve().parents[1] / 'sources/misteross/cores/fes-pc386/tools'
+        source = FES / 'sources/misteross/cores/fes-pc386/tools'
         tools = self.root / 'cores/fes-pc386/tools'
         tools.mkdir(parents=True)
         (tools / 'build_pc386_product.py').write_bytes((source / 'build_pc386_product.py').read_bytes())
@@ -79,7 +99,7 @@ class Pc386DiscoveryTests(unittest.TestCase):
         import os
         import shutil
         import sys
-        source = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        source = FES / 'sources/misteross'
         # Disabled where the owned-job disk guard cannot pass (Deano,
         # 2026-12-06): fes-system's hosted runners sit at the 30 GiB line.
         if shutil.disk_usage(source).free < 30 * 1024**3:
