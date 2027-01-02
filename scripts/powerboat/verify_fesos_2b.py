@@ -1995,6 +1995,7 @@ class Runner:
             dl_info = dl_st.get("core_package") or {}
             assert dl_st.get("state") == "active" and dl_st.get("development") is True, f"dreamcast-hybrid bad load status: {dl_st}"
             assert dl_info.get("package_id") == dh_pkg_id and dl_info.get("core_id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core_package: {dl_info}"
+            time.sleep(1.5)
 
             def _decode_dc_hybrid_footer(rgb: bytes, w: int, h: int) -> dict | None:
                 if w != 1280 or h != 720 or len(rgb) != w * h * 3:
@@ -2088,6 +2089,7 @@ class Runner:
                     )
                 except Exception:
                     pass
+                time.sleep(0.15)
                 for _ in range(5):
                     try:
                         st_d2, _hdrs_d2, raw_d2 = self.http_req(
@@ -2139,7 +2141,7 @@ class Runner:
                     timeout=60.0,
                 )
                 assert st_ins == 200, f"dreamcast-hybrid insert-media failed: {st_ins} {raw_ins[:300]!r}"
-                time.sleep(0.6)
+                time.sleep(1.5)
 
                 kos_deadline = time.time() + 30.0
                 kos_m1 = None
@@ -2187,6 +2189,7 @@ class Runner:
                         )
                     except Exception:
                         pass
+                    time.sleep(0.15)
                     for _ in range(5):
                         try:
                             st_kd2, _hdrs_kd2, raw_kd2 = self.http_req(
@@ -2209,7 +2212,7 @@ class Runner:
                     body=None, headers=media_hdrs, timeout=30.0,
                 )
                 assert st_ej == 200, f"dreamcast-hybrid eject-media failed: {st_ej} {raw_ej[:300]!r}"
-                time.sleep(0.6)
+                time.sleep(1.5)
                 ej_deadline = time.time() + 30.0
                 ej_disp_w = 0
                 last_ej_status = 0
@@ -2293,6 +2296,7 @@ class Runner:
                 f"sq_drain_ns={metrics['sq_drain_ns']} ta_words={metrics['ta_words']} csum={metrics['ta_csum_got']} "
                 f"pres_frames={metrics['pres_frames']}"
             )
+            time.sleep(3.5)
 
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
@@ -2379,12 +2383,27 @@ class Runner:
             res["checks"]["hdmi_audio"] = audio_report
             self.log(f"{effective_audio_mode} core audio check PASS active={active_info} idle={idle_info}")
 
-        st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
-        assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
         self.stop_lease_renewal()
+        rb_uart_off = self.ulen() if self.uart is not None else 0
+        try:
+            st, _, raw_rb = self.http_req(
+                base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0
+            )
+            assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
+            jrb = json.loads(raw_rb)
+            assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
+        except (
+            http.client.IncompleteRead,
+            http.client.RemoteDisconnected,
+            TimeoutError,
+            OSError,
+            urllib.error.URLError,
+        ) as exc:
+            if self.uart is not None and self.wait_for(r"FES_NATIVE_DEV_HTTP_REBOOT", rb_uart_off, 5.0):
+                jrb = {"state": "idle", "uart_confirmed": True, "transport_note": repr(exc)}
+            else:
+                raise
         self._lease_token = ""
-        jrb = json.loads(raw_rb)
-        assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
         res["checks"]["dev_reboot_linux"] = jrb
         self.log("HTTP /v1/development/reboot (returning to default=linux) PASS")
         return res

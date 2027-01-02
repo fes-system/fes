@@ -1493,6 +1493,70 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
         bad_png = _build_png(w, h, 2, 8, [bytes(w * 3)] * h)
         self.assertIsNone(v2b.decode_dc_hybrid_footer_png(bad_png))
 
+    def test_dev_reboot_timeout_propagates_without_uart_marker(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                orig_http = runner.http_req
+
+                def _timeout_reboot(base_url, tok, method, path, body=None, headers=None, timeout=30.0):
+                    if method == "POST" and path == "/v1/development/reboot":
+                        raise TimeoutError("timed out")
+                    return orig_http(base_url, tok, method, path, body=body, headers=headers, timeout=timeout)
+
+                runner.http_req = _timeout_reboot
+                try:
+                    with self.assertRaises(TimeoutError):
+                        runner.exercise_fesos_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+    def test_dev_reboot_timeout_confirmed_by_uart_marker(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                runner.uart = {"lock": threading.Lock(), "buf": bytearray(b"BOOT\n")}
+                orig_http = runner.http_req
+
+                def _timeout_reboot_with_uart(base_url, tok, method, path, body=None, headers=None, timeout=30.0):
+                    if method == "POST" and path == "/v1/development/reboot":
+                        with runner.uart["lock"]:
+                            runner.uart["buf"].extend(b"FES_NATIVE_DEV_HTTP_REBOOT\n")
+                        raise TimeoutError("timed out")
+                    return orig_http(base_url, tok, method, path, body=body, headers=headers, timeout=timeout)
+
+                runner.http_req = _timeout_reboot_with_uart
+                try:
+                    res = runner.exercise_fesos_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                    rb = res["checks"]["dev_reboot_linux"]
+                    self.assertEqual(rb["state"], "idle")
+                    self.assertTrue(rb["uart_confirmed"])
+                    self.assertIn("TimeoutError", rb["transport_note"])
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()
