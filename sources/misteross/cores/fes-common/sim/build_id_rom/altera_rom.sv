@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The ROM fes_build_id_rom.v asks of both Quartus editions: registered
-// address, registered output. The bench writes the memory file's words as
+// address, unregistered output. The bench writes the memory file's words as
 // plain hexadecimal, which $readmemh reads, under the same name.
 module altera_rom_model #(
     parameter operation_mode = "", ram_block_type = "", intended_device_family = "", init_file = "",
@@ -14,13 +14,11 @@ module altera_rom_model #(
     logic [width_a-1:0] memory[numwords_a];
     logic [widthad_a-1:0] address;
     initial begin
-        if (operation_mode != "ROM" || outdata_reg_a != "CLOCK0" || width_byteena_a != 1) $fatal(1, "ROM parameters");
+        if (operation_mode != "ROM" || outdata_reg_a != "UNREGISTERED" || width_byteena_a != 1) $fatal(1, "ROM parameters");
         $readmemh(init_file, memory);
     end
-    always_ff @(posedge clock0) begin
-        address <= address_a;
-        q_a <= memory[address];
-    end
+    always_ff @(posedge clock0) address <= address_a;
+    assign q_a = memory[address];
 endmodule
 `define ROM(name) \
 module name #( \

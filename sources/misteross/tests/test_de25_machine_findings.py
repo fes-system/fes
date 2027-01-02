@@ -588,7 +588,7 @@ class MachineFindingsTests(unittest.TestCase):
     def test_flp_fifo_advisories_match_only_the_reviewed_logical_ram(self):
         flp_bases = [basis for basis in TABLE.BASES if basis['rule'] == 'FLP-10000']
         new_bases = [basis for basis in flp_bases if basis['name'] != 'small-rams']
-        self.assertEqual({basis['name'] for basis in new_bases}, {'f2sdram-write-rsp-fifo'})
+        self.assertEqual({basis['name'] for basis in new_bases}, {'f2sdram-write-rsp-fifo', 'build-id-rom'})
 
         def new_matches(logical_name):
             return [basis['name'] for basis in new_bases
@@ -599,6 +599,18 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO.replace('mm_interconnect_0', 'mm_interconnect_1')), [])
         self.assertEqual(new_matches(SCANOUT_RAM), [])
 
+        # Fitted names of the two build ID memories at 331a69ba3 (486DX, seed 3).
+        rom = S.replace('system|', '') + 'build_id_rom|agilex.rom|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
+        display_rom = rom.replace('build_id_rom', 'display|memory|build_id_rom')
+        self.assertEqual([new_matches(rom), new_matches(display_rom)], [['build-id-rom']] * 2)
+        self.assertEqual(new_matches(rom.replace('build_id_rom', 'window|build_id_rom')), [])
+        roms = [['M20K_X116_Y13_N0', '128', '0.6', rom, ''], ['M20K_X97_Y50_N0', '128', '0.6', display_rom, '']]
+        [entry] = mf.review(report({'FLP-10000': (FLP, roms)}, severity='Low'), '', flp_bases)
+        self.assertEqual({group['name']: group['rows'] for group in entry['groups'] if group['rows']},
+                         {'build-id-rom': 2})
+        with self.assertRaisesRegex(mf.BuildError, 'build-id-rom covers 3 rows'):
+            mf.review(report({'FLP-10000': (FLP, [*roms, roms[0]])}, severity='Low'), '', flp_bases)
+
         rows = [
             ['M20K_X97_Y51_N0', '160', '0.8', F2SDRAM_WRITE_RSP_FIFO, ''],
             ['M20K_X116_Y11_N0', '44', '0.2', SCANOUT_RAM, ''],
@@ -607,7 +619,7 @@ class MachineFindingsTests(unittest.TestCase):
         [entry] = mf.review(drc, '', flp_bases)
         self.assertEqual(entry['violations'], 2)
         self.assertEqual({group['name']: group['rows'] for group in entry['groups']},
-                         {'small-rams': 1, 'f2sdram-write-rsp-fifo': 1})
+                         {'small-rams': 1, 'f2sdram-write-rsp-fifo': 1, 'build-id-rom': 0})
 
     def test_every_row_matches_exactly_one_basis_with_its_constraint(self):
         drc = report({'CDC-50001': (CDC, self.window_base_rows())})
