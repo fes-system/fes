@@ -212,7 +212,7 @@ module fes_de25_sh4_hybrid_mmio (
     wire vblank_rise = pvr_vblank && !prev_pvr_vblank;
 
     wire unused_ok = &{1'b0, avs_address[1:0], coh_aw_handshake_pulse,
-                       win_fault_clear, win_writeresponsevalid, win_response,
+                       win_fault_clear, win_response,
                        vram_wr_count};
 
     fes_sh4_sq_dma u_sq_dma (
@@ -279,6 +279,7 @@ module fes_de25_sh4_hybrid_mmio (
         .win_waitrequest       (win_waitrequest),
         .win_readdata          (win_readdata),
         .win_readdatavalid     (win_readdatavalid),
+        .win_writeresponsevalid(win_writeresponsevalid),
         .rd_count              (vram_rd_count),
         .wr_count              (vram_wr_count),
         .row_count             (vram_row_count),

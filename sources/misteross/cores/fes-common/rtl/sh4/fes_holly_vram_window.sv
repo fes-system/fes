@@ -50,6 +50,7 @@ module fes_holly_vram_window #(
     input  logic         win_waitrequest,
     input  logic [127:0] win_readdata,
     input  logic         win_readdatavalid,
+    input  logic         win_writeresponsevalid,
 
     // Telemetry counters.
     output logic [31:0]  rd_count,
@@ -69,21 +70,28 @@ module fes_holly_vram_window #(
         ST_ROW_CAP,
         ST_ROW_PREP,
         ST_ROW_WR,
+        ST_ROW_DRAIN,
         ST_ROW_RETIRE,
         ST_RESP
     } state_t;
 
     state_t state;
 
-    // 1-line (128-bit) read cache.
+    // 1-line (128-bit) read cache (indexed by linear 8 MiB VRAM line).
     logic         rd_buf_valid;
     logic [18:0]  rd_buf_line;
     logic [127:0] rd_buf_data;
+
+    // Outstanding Avalon-MM write response counter (P1 drained/retire safety).
+    logic [7:0]   wr_pending;
+    wire          wr_fire     = win_write && !win_waitrequest;
+    wire [7:0]    wr_pending_next = wr_pending + (wr_fire ? 8'd1 : 8'd0) - (win_writeresponsevalid ? 8'd1 : 8'd0);
 
     // Active scalar / texture request registers.
     logic [22:4]  req_line;
     logic [1:0]   req_lane;
     logic [2:0]   req_tex_word;
+    logic [127:0] tex_bank0_data;
 
     // Framebuffer row capture & beat-walker registers.
     logic [2:0]   cap_idx;
@@ -96,9 +104,18 @@ module fes_holly_vram_window #(
     logic         last_beat;
 
     wire [31:0] vram_base = grant_base + VRAM_OFFSET;
-    wire unused_ok = &{1'b0, pvr_mem_address[0]};
 
-    assign drained = (state == ST_IDLE);
+    // Translate Dreamcast 64-bit interleaved aperture (0x04xxxxxx, bit 24 = 0)
+    // into linear 8 MiB backing order (0x05xxxxxx, bit 24 = 1).
+    // Matches PvrMemory::access in bios_probe.cpp inverted:
+    //   0x04000008 <-> 0x05000004 (bank 0), 0x04000004 <-> 0x05400000 (bank 1).
+    wire [22:0] scalar_linear_off = pvr_mem_address[24]
+        ? pvr_mem_address[22:0]
+        : {pvr_mem_address[2], pvr_mem_address[22:3], pvr_mem_address[1:0]};
+
+    wire unused_ok = &{1'b0, pvr_mem_address[0], scalar_linear_off[1:0]};
+
+    assign drained = (state == ST_IDLE) && (wr_pending == 8'd0);
 
     // Current halfword byte enables for ST_ROW_PREP.
     wire [4:0]  cur_lane   = cur_off[5:1];
@@ -115,6 +132,8 @@ module fes_holly_vram_window #(
             req_line              <= 19'd0;
             req_lane              <= 2'd0;
             req_tex_word          <= 3'd0;
+            tex_bank0_data        <= 128'd0;
+            wr_pending            <= 8'd0;
             pvr_mem_ready         <= 1'b0;
             pvr_mem_rdata         <= 32'd0;
             texture_line          <= 256'd0;
@@ -140,6 +159,7 @@ module fes_holly_vram_window #(
             row_count             <= 32'd0;
             cache_hits            <= 32'd0;
         end else begin
+            wr_pending     <= wr_pending_next;
             pvr_mem_ready  <= 1'b0;
             pvr_row_retire <= 1'b0;
 
@@ -168,32 +188,33 @@ module fes_holly_vram_window #(
                             framebuffer_read_beat <= 2'd0;
                             state                 <= ST_ROW_CAP;
                         end else if (pvr_mem_write) begin
-                            if (rd_buf_valid && (rd_buf_line == pvr_mem_address[22:4])) begin
+                            if (rd_buf_valid && (rd_buf_line == scalar_linear_off[22:4])) begin
                                 rd_buf_valid <= 1'b0;
                             end
-                            win_address    <= vram_base + {9'd0, pvr_mem_address[22:4], 4'd0};
+                            win_address    <= vram_base + {9'd0, scalar_linear_off[22:4], 4'd0};
                             win_write      <= 1'b1;
                             win_burstcount <= 7'd1;
-                            win_byteenable <= {12'd0, pvr_mem_mask} << {pvr_mem_address[3:2], 2'b00};
+                            win_byteenable <= {12'd0, pvr_mem_mask} << {scalar_linear_off[3:2], 2'b00};
                             win_writedata  <= {4{pvr_mem_wdata}};
                             state          <= ST_WR_SEND;
                         end else if (pvr_mem_address[28:23] == 6'h08) begin
+                            // Interleaved 0x04xxxxxx 256-bit line: 4 bank-0 words + 4 bank-1 words.
                             req_line       <= pvr_mem_address[22:4];
                             req_tex_word   <= pvr_mem_address[4:2];
-                            win_address    <= vram_base + {9'd0, pvr_mem_address[22:5], 5'd0};
+                            win_address    <= vram_base + {9'd0, 1'b0, pvr_mem_address[22:5], 4'd0};
                             win_read       <= 1'b1;
                             win_burstcount <= 7'd1;
                             win_byteenable <= 16'hFFFF;
                             state          <= ST_TEX_LO_SEND;
-                        end else if (rd_buf_valid && (rd_buf_line == pvr_mem_address[22:4])) begin
-                            pvr_mem_rdata <= rd_buf_data[{pvr_mem_address[3:2], 5'b00000} +: 32];
+                        end else if (rd_buf_valid && (rd_buf_line == scalar_linear_off[22:4])) begin
+                            pvr_mem_rdata <= rd_buf_data[{scalar_linear_off[3:2], 5'b00000} +: 32];
                             pvr_mem_ready <= 1'b1;
                             cache_hits    <= cache_hits + 32'd1;
                             state         <= ST_RESP;
                         end else begin
-                            req_line       <= pvr_mem_address[22:4];
-                            req_lane       <= pvr_mem_address[3:2];
-                            win_address    <= vram_base + {9'd0, pvr_mem_address[22:4], 4'd0};
+                            req_line       <= scalar_linear_off[22:4];
+                            req_lane       <= scalar_linear_off[3:2];
+                            win_address    <= vram_base + {9'd0, scalar_linear_off[22:4], 4'd0};
                             win_read       <= 1'b1;
                             win_burstcount <= 7'd1;
                             win_byteenable <= 16'hFFFF;
@@ -239,12 +260,12 @@ module fes_holly_vram_window #(
 
                 ST_TEX_LO_WAIT: begin
                     if (win_readdatavalid) begin
-                        texture_line[127:0] <= win_readdata;
-                        win_address         <= vram_base + {9'd0, req_line[22:5], 5'b10000};
-                        win_read            <= 1'b1;
-                        win_burstcount      <= 7'd1;
-                        win_byteenable      <= 16'hFFFF;
-                        state               <= ST_TEX_HI_SEND;
+                        tex_bank0_data <= win_readdata;
+                        win_address    <= vram_base + {9'd0, 1'b1, req_line[22:5], 4'd0};
+                        win_read       <= 1'b1;
+                        win_burstcount <= 7'd1;
+                        win_byteenable <= 16'hFFFF;
+                        state          <= ST_TEX_HI_SEND;
                     end
                 end
 
@@ -257,11 +278,16 @@ module fes_holly_vram_window #(
 
                 ST_TEX_HI_WAIT: begin
                     if (win_readdatavalid) begin
-                        texture_line[255:128] <= win_readdata;
-                        if (req_tex_word[2])
-                            pvr_mem_rdata <= win_readdata[{req_tex_word[1:0], 5'b00000} +: 32];
-                        else
-                            pvr_mem_rdata <= texture_line[{1'b0, req_tex_word[1:0], 5'b00000} +: 32];
+                        // Re-interleave bank 0 (even words) and bank 1 (odd words).
+                        texture_line <= {
+                            win_readdata[127:96],   tex_bank0_data[127:96],
+                            win_readdata[95:64],    tex_bank0_data[95:64],
+                            win_readdata[63:32],    tex_bank0_data[63:32],
+                            win_readdata[31:0],     tex_bank0_data[31:0]
+                        };
+                        pvr_mem_rdata <= req_tex_word[0]
+                            ? win_readdata[{req_tex_word[2:1], 5'b00000} +: 32]
+                            : tex_bank0_data[{req_tex_word[2:1], 5'b00000} +: 32];
                         pvr_mem_ready <= 1'b1;
                         rd_count      <= rd_count + 32'd2;
                         state         <= ST_RESP;
@@ -321,12 +347,24 @@ module fes_holly_vram_window #(
                         beat_be   <= 16'd0;
                         wr_count  <= wr_count + 32'd1;
                         if (last_beat) begin
-                            pvr_row_retire <= 1'b1;
-                            row_count      <= row_count + 32'd1;
-                            state          <= ST_ROW_RETIRE;
+                            if (wr_pending_next == 8'd0) begin
+                                pvr_row_retire <= 1'b1;
+                                row_count      <= row_count + 32'd1;
+                                state          <= ST_ROW_RETIRE;
+                            end else begin
+                                state <= ST_ROW_DRAIN;
+                            end
                         end else begin
-                            state          <= ST_ROW_PREP;
+                            state <= ST_ROW_PREP;
                         end
+                    end
+                end
+
+                ST_ROW_DRAIN: begin
+                    if (wr_pending_next == 8'd0) begin
+                        pvr_row_retire <= 1'b1;
+                        row_count      <= row_count + 32'd1;
+                        state          <= ST_ROW_RETIRE;
                     end
                 end
 
