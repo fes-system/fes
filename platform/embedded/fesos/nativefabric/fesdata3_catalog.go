@@ -319,7 +319,11 @@ var fesData3SystemScans = []fesData3SystemScan{
 	{
 		system: "atari-st",
 		dirs:   []string{FESData3GamesRoot + "/atari-st"},
-		rules:  []fesData3MediaRule{{ext: ".st", format: packagestore.AtariStFloppyFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStFloppyBytes, slot: fesMediaSlotTape}},
+		rules: []fesData3MediaRule{
+			{ext: ".st", format: packagestore.AtariStFloppyFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStFloppyBytes, slot: fesMediaSlotTape},
+			{ext: ".ipf", format: packagestore.AtariStIpfFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStIpfBytes, slot: fesMediaSlotTape},
+			{ext: ".zip", format: packagestore.AtariStZipFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStZipBytes, slot: fesMediaSlotTape},
+		},
 	},
 	{
 		system: "pcxt-dos",
@@ -745,6 +749,18 @@ func scanFESData3UserGamesInternal(
 				}
 				if rule.align512 && sz%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
 					continue
+				}
+				if rule.format == packagestore.AtariStZipFormat {
+					rawZip, readErr := store.ReadDataFile(ctx, fullPath, rule.maxBytes)
+					if readErr != nil {
+						if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+							return nil, errors.Join(readErr, activeErr)
+						}
+						continue
+					}
+					if !atariStZipHasDisk(rawZip) {
+						continue
+					}
 				}
 
 				hashLimit := rule.maxBytes

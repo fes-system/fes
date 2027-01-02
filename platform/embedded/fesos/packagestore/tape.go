@@ -36,6 +36,12 @@ const MaxRetainedSpectrumDiskBytes = 1 << 20
 const AtariStFloppyFormat = "atari-st-floppy"
 const MaxRetainedAtariStFloppyBytes = 3 << 20
 
+const AtariStIpfFormat = "atari-st-ipf"
+const MaxRetainedAtariStIpfBytes = 16 << 20
+
+const AtariStZipFormat = "atari-st-zip"
+const MaxRetainedAtariStZipBytes = 16 << 20
+
 const PcxtFloppyFormat = "pcxt-floppy"
 const MaxRetainedPcxtFloppyBytes = 3 << 20
 
@@ -83,6 +89,10 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedSpectrumDiskBytes
 	case AtariStFloppyFormat:
 		return MaxRetainedAtariStFloppyBytes
+	case AtariStIpfFormat:
+		return MaxRetainedAtariStIpfBytes
+	case AtariStZipFormat:
+		return MaxRetainedAtariStZipBytes
 	case PcxtFloppyFormat:
 		return MaxRetainedPcxtFloppyBytes
 	case PcFloppyFormat:
