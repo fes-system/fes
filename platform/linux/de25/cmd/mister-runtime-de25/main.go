@@ -21,6 +21,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/audiotap"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/linux/de25/backupstore"
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
 	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/platform/linux/de25/i2cdev"
@@ -59,14 +60,25 @@ func readDisplayEDID(ctx context.Context, dev edidDevice) (de25engine.DisplayEDI
 	}, nil
 }
 
+func openBackupStore(root string) (*backupstore.Store, error) {
+	return backupstore.New(root)
+}
+
 func main() {
 	socketPath := flag.String("socket", "/run/mister-runtime.sock", "Unix socket path for Protocol-2 control")
+	backupRoot := flag.String("backup-root", "/var/lib/fes/de25-backups", "root directory for atomic core backup RAM persistence")
 	skipBoard := flag.Bool("skip-board-check", false, "skip DE25 device-tree board model check")
 	flag.Parse()
 
 	if os.Getenv(de25engine.FeatureFlagEnv) != "1" {
 		fmt.Fprintf(os.Stderr, "mister-runtime-de25: disabled (set %s=1 to enable Stage 2b Go runtime)\n", de25engine.FeatureFlagEnv)
 		os.Exit(2)
+	}
+
+	backups, err := openBackupStore(*backupRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mister-runtime-de25: backup store init failed: %v\n", err)
+		os.Exit(1)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -135,6 +147,7 @@ func main() {
 		},
 		ReadTransmitter: txReader,
 		ReadEDID:        edidReader,
+		SaveBackup:      backups.SaveBackup,
 		SkipBoardCheck:  *skipBoard,
 	})
 	if err != nil {
