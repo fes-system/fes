@@ -46,7 +46,8 @@ Only these roots are allowed:
 
 - `cores/fes-<family>/`
 - `boards/<board>/<family>/`
-- files named for the family under `boards/<board>/producers/`, `scripts/` and `tests/`
+- files named for the family under `boards/<board>/producers/`, `scripts/` and `tests/`,
+  and files or directories named for it under `tests/fixtures/`
 
 A family of several machines lists them as `members` in `fes/core.toml`. Each
 member has the same roots as a family of that name, so the machines of the PC

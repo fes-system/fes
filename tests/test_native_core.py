@@ -224,6 +224,8 @@ seeds = [5, 1, 2]
                 ("boards/de25nano/producers/build_atari_st_package.py", True),
                 ("scripts/build_fes_atari_st_oss.py", True),
                 ("tests/test_atari_st_media.py", True),
+                ("tests/fixtures/atari_st/disk.json", True),
+                ("tests/fixtures/shared.json", False),
                 ("scripts/build_fes_atari_stx.py", False),
                 ("boards/de25nano/producers/hdmi_pr_shell_personas.py", False),
                 ("boards/de25nano/atari-st", False),

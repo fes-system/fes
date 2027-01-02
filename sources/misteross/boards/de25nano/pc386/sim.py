@@ -95,7 +95,7 @@ def system_testbench(args) -> Path:
         rom = sim.firmware.write_rom_hex(images)
     # The model's parameters as the producer elaborates them (build.py machine_parameters: its guest rates at
     # its own machine clock, the CPU identity, VBE, and for the 486DX the 387), except that the top declares
-    # I486 and VBE as bits; pc386_de25_sim passes them to pc386_system (tests/test_de25_i486dx.py elaborates
+    # I486 and VBE as bits; pc386_de25_sim passes them to pc386_system (tests/test_de25_pc386_i486dx.py elaborates
     # them). The 486SX's X87_PRESENT is pc386_system's own 0, which the producer leaves unset; the bench's top
     # defaults to 1, so the bench sets it for both models.
     # The status ring is on, whatever the producer's STATUS_RING: system_tb checks its records.

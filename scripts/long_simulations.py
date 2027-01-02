@@ -47,7 +47,7 @@ LONG_SIMULATIONS = {
                    'cores/fes-common/rtl/fes_dma8237.sv', 'cores/fes-common/rtl/fes_video_part_direct.v',
                    'cores/fes-common/rtl/fes_video_part_scanlines.v',
                    'cores/fes-ramtest/rtl/sdram_addon_port.v', 'cores/fes-ramtest/rtl/sdram_cas3_capture.v',
-                   'scripts/build_fes_xt_bios.py', 'scripts/build_pcxt_freedos_image.py',
+                   'scripts/build_pcxt_bios.py', 'scripts/build_pcxt_freedos_image.py',
                    'scripts/pcxt_acceptance_media.py', 'scripts/pcxt_bios.py',
                    'scripts/sim_fes_pcxt.py', 'scripts/sim_fes_pcxt_dos.py', 'scripts/verilator_config.py')
         + (COMPILER,)),

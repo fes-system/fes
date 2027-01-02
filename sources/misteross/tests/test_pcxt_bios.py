@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import pcxt_bios as bios
-import build_fes_xt_bios
+import build_pcxt_bios
 
 
 class BiosInputsTest(unittest.TestCase):
@@ -29,8 +29,8 @@ class BiosInputsTest(unittest.TestCase):
     @unittest.skipUnless(all(shutil.which(x) for x in ('as', 'ld', 'nm')), 'binutils required')
     def test_fes_xt_rom_layout_checksum_lock_and_source(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
-            rom1, proof1 = build_fes_xt_bios.build(first)
-            rom2, proof2 = build_fes_xt_bios.build(second)
+            rom1, proof1 = build_pcxt_bios.build(first)
+            rom2, proof2 = build_pcxt_bios.build(second)
             image = rom1.read_bytes()
             self.assertEqual(image, rom2.read_bytes())
             self.assertEqual(proof1, proof2)
@@ -40,13 +40,13 @@ class BiosInputsTest(unittest.TestCase):
             self.assertEqual(image[-2], 0xfe)
             self.assertEqual(sum(image) & 255, 0)
             self.assertIn(b'FES XT BIOS 1.00', image)
-            self.assertEqual(proof1['sha256'], build_fes_xt_bios.LOCK.read_text().strip())
+            self.assertEqual(proof1['sha256'], build_pcxt_bios.LOCK.read_text().strip())
             self.assertEqual(proof1['symbols']['reset'], 0xfe000)
             self.assertTrue(all(0xfe000 <= value < 0xffff0 for value in proof1['symbols'].values()))
-            with patch.object(build_fes_xt_bios, 'LOCK', Path(first) / 'wrong.lock'):
-                build_fes_xt_bios.LOCK.write_text('0' * 64 + '\n')
+            with patch.object(build_pcxt_bios, 'LOCK', Path(first) / 'wrong.lock'):
+                build_pcxt_bios.LOCK.write_text('0' * 64 + '\n')
                 with self.assertRaisesRegex(ValueError, 'differs from rom.lock'):
-                    build_fes_xt_bios.build(first)
+                    build_pcxt_bios.build(first)
 
     def test_explicit_rom_font_and_mutated_inputs(self):
         with tempfile.TemporaryDirectory() as directory:

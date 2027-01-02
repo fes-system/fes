@@ -14,7 +14,7 @@ every file under `cores/fes-pcxt` is compiled as it is: the MCL86 8088, the
 motherboard (8259A, 8253, 8255, 8237A DMA subset, XT keyboard, speaker), the
 ISA CGA and MDA cards, the XT floppy adapter with sector writes, the HID
 keyboard frontend, `pcxt_memory` and the CAS-3 capture pipeline.
-`../shared-rtl/fes_pcxt_core.v` replaces `fes_pcxt_top`'s shell.
+`fes_pcxt_core.v` replaces `fes_pcxt_top`'s shell.
 
 The clocks are the DE10 board's. One PLL on CLOCK1_50 (`machine_pll.ip`,
 x 30) makes the machine's 100 MHz for the CPU, motherboard and SDRAM, and

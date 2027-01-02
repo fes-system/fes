@@ -722,9 +722,12 @@ def resolve_toolchain_need(value: str | None) -> str:
 
 
 def host_has_pc386_toolchain(host: str, revision: str, timeout: float = 60) -> tuple[bool, str]:
-    """Authenticate the pc386 slot variant the build will select on host."""
+    """Authenticate the Yosys slot variant the build will select on host.
+
+    The i386 lock pins the Yosys that every fes toolchain.lock pins, and a slot
+    is keyed by tool, so its slot is the pc386 lock's too."""
     paths = ("scripts/lockfile.py", "scripts/bootstrap-build.sh", "scripts/bootstrap-build.py",
-             "cores/fes-pc386/toolchain.lock")
+             "cores/fes-common/rtl/i386/toolchain.lock")
     try:
         files = {}
         for path in paths:
@@ -756,7 +759,7 @@ with tempfile.TemporaryDirectory() as tmp:
  sys.path.insert(0, str(root))
  from scripts import toolchain_cache as cache
  try:
-  req = cache.request_from_environment(root, root / 'cores/fes-pc386/toolchain.lock',
+  req = cache.request_from_environment(root, root / 'cores/fes-common/rtl/i386/toolchain.lock',
       cache_root=pathlib.Path(os.path.expanduser(payload['cache'])), gpu_router=lane)
   cache.verify_ready(req)
   sys.exit(0)

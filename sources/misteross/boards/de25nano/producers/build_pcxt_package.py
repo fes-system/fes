@@ -32,7 +32,7 @@ class PcxtMachine(Machine):
             'fes_xt/fes-xt.bin', 'fes_xt/rom.lock', 'fes_xt/COPYING',
             'hardware-dos.json', 'cga-font-8x8.bin', 'mda-font-8x14.bin'))
         spec.SOURCES.update('sources/misteross/scripts/' + name for name in (
-            'build_fes_xt_bios.py', 'pcxt_bios.py', 'sim_fes_pcxt.py'))
+            'build_pcxt_bios.py', 'pcxt_bios.py', 'sim_fes_pcxt.py'))
         return spec
 
     def memory_parameters(self, root, spec, model):

@@ -69,7 +69,7 @@ def sources(output):
     pcxt_sys.write_bytes(derive.strip_unused_video((PCXT / "rtl/pcxt_system.sv").read_bytes())[0])
     return [HERE / "fes_de25_pcxt_standard.v", SHARED / "fes_de25_computer_transport.v", sdram, pcxt_sys,
             ROOT / "cores/fes-ramtest/rtl/sdram_cas3_capture.v",
-            SHARED / "fes_pcxt_core.v", SHARED / "fes_pcxt_firmware.v", SHARED / "fes_gp_crossing.v",
+            HERE / "fes_pcxt_core.v", HERE / "fes_pcxt_firmware.v", SHARED / "fes_gp_crossing.v",
             SHARED / "fes_firmware_upload.v", SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",

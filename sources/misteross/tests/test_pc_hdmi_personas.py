@@ -56,7 +56,7 @@ class PcPersonaTests(unittest.TestCase):
             'boards/de25nano/pcxt/hdmi_pr_persona/pcxt_pr_window_memory.v',
             'boards/de25nano/pcxt/hdmi_pr_persona/persona_pcxt_wrapper.v',
             'boards/de25nano/pcxt/derive.py',
-            'boards/de25nano/shared-rtl/fes_pcxt_firmware.v',
+            'boards/de25nano/pcxt/fes_pcxt_firmware.v',
             'cores/fes-pcxt/rtl/pcxt_machine.sv',
             'cores/fes-pcxt/vendor/mcl86/i8088.sv',
             'cores/fes-common/generated/fes_pcxt_isa.vh',

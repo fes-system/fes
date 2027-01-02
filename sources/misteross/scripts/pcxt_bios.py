@@ -38,10 +38,10 @@ def upload_image(root=ROOT):
 
 def fes_fixture_inputs(build, font=None):
     if __package__:
-        from . import build_fes_xt_bios
+        from . import build_pcxt_bios
     else:
-        import build_fes_xt_bios
-    rom, info = build_fes_xt_bios.build(build)
+        import build_pcxt_bios
+    rom, info = build_pcxt_bios.build(build)
     write_inputs(build, rom.read_bytes(), {'bios': info}, font)
     symbols = info['symbols']
     names = {'POST': 'post_complete', 'BOOT': 'boot', 'ERROR': 'no_boot',

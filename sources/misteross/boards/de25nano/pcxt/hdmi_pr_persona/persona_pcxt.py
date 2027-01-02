@@ -47,7 +47,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/machine/window_guard.py",
         "boards/de25nano/shared-rtl/fes_computer_mailbox.v",
         "boards/de25nano/shared-rtl/fes_firmware_upload.v",
-        "boards/de25nano/shared-rtl/fes_pcxt_firmware.v",
+        "boards/de25nano/pcxt/fes_pcxt_firmware.v",
         "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
         "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
@@ -147,7 +147,7 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_firmware_upload.v",
     )
     shared_v = (
-        BOARD / "shared-rtl/fes_pcxt_firmware.v",
+        BOARD / "pcxt/fes_pcxt_firmware.v",
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
     )

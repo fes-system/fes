@@ -84,12 +84,11 @@ UCODE = CORE + "vendor/mcl86/mcl86_ucode.mem"
 # The vendored chips' own headers, included by name beside their sources.
 HEADERS = (CORE + "vendor/kf8255/KF8255_Definitions.svh", COMMON + "vendor/kf8253/KF8253_Definitions.svh",
            COMMON + "vendor/kf8259/KF8259_Common_Package.svh")
-SHARED_FILES = ("fes_pcxt_core.v", "fes_pcxt_firmware.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v", "fes_de25_pcm_capture.v")
-LOCAL_FILES = ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl", "pcxt-clocks.sdc",
-               "signoff_bases.py", "machine_pll.ip", "derive.py", "build.py")
+LOCAL_FILES = ("fes_pcxt_core.v", "fes_pcxt_firmware.v", "fes_de25_pcxt_standard.v",
+               "fes_de25_pcxt_standard_hw.tcl", "pcxt-clocks.sdc", "signoff_bases.py", "machine_pll.ip", "derive.py", "build.py")
 SOURCES = ({BOARD + "pcxt/" + name for name in LOCAL_FILES} |
-           {BOARD + "shared-rtl/" + name for name in SHARED_FILES + WINDOW_SHARED_FILES} |
+           {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} |
            {CORE + name for name in MACHINE_FILES + ("rtl/pcxt_system.sv",)} |
            {COMMON + name for name in COMMON_FILES} |
            set(HEADERS) | {UCODE,
@@ -116,9 +115,9 @@ def component_files(sources):
     derive = board.module(sources, BOARD + "pcxt/derive.py", "pcxt_selected_derive")
     sdram = board.module(sources, BOARD + "machine/sdram.py", "pcxt_selected_sdram")
     files, derived = {}, {}
-    for name in ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl"):
+    for name in LOCAL_FILES[:4]:
         files[name] = sources[BOARD + "pcxt/" + name]
-    for name in SHARED_FILES + WINDOW_SHARED_FILES:
+    for name in WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]

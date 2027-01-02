@@ -83,6 +83,8 @@ def owned(path, names):
         return core_family.named_for(parts[3], names)
     if len(parts) == 2 and parts[0] in ("scripts", "tests"):
         return core_family.named_for(parts[1], names)
+    if len(parts) >= 3 and parts[:2] == ("tests", "fixtures"):
+        return core_family.named_for(parts[2], names)
     return False
 
 

@@ -382,7 +382,7 @@ make -C sources/misteross sim-fes-pcxt-fes-bios
 The builder emits `build/firmware/fes-xt/fes-xt.bin` with a reset vector at
 FFFF0h, an XT compatibility date, model byte, ROM checksum and source/symbol
 receipt. `firmware/fes_xt/rom.lock` authenticates the ROM bytes. For a
-deliberate ROM revision, run `scripts/build_fes_xt_bios.py --update-lock`
+deliberate ROM revision, run `scripts/build_pcxt_bios.py --update-lock`
 from the misteross directory. Graphics text uses the same public-domain
 CGA character glyphs as the display card, with attribution in
 `firmware/THIRD-PARTY-NOTICES.md`. The synthetic boot-sector service test uses the real FDC, DMA, CGA and
@@ -1360,7 +1360,7 @@ MDA text). Both use the extracted public-domain CP437 8×14 MDA glyph ROM in
 `firmware/mda-font-8x14.bin` with 9th-dot box-drawing continuation (`C0h–DFh`),
 underline scanline 13 (`01h`/`09h`), bright (`08h`), reverse (`70h`), and hidden (`00h`)
 text attributes. Production DE10 (`rtl/fes_pcxt_top.sv` binding `HERCULES` to
-`HARDWARE_DOS`) and DE25 (`boards/de25nano/shared-rtl/fes_pcxt_core.v` with
+`HARDWARE_DOS`) and DE25 (`boards/de25nano/pcxt/fes_pcxt_core.v` with
 `HERCULES=1`) tops enable MDA/Hercules and expose `fes.pcxt.machine` (`video_card`
 and `mono_tint`) per-game settings through the mailbox, `libmister-runtime`, and
 FogCast; `HERCULES=0` remains available as an elaboration option where `pcxt_machine`

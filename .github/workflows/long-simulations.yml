@@ -19,7 +19,7 @@ on:
       - 'sources/misteross/cores/fes-common/rtl/fes_video_part_scanlines.v'
       - 'sources/misteross/cores/fes-ramtest/rtl/sdram_addon_port.v'
       - 'sources/misteross/cores/fes-ramtest/rtl/sdram_cas3_capture.v'
-      - 'sources/misteross/scripts/build_fes_xt_bios.py'
+      - 'sources/misteross/scripts/build_pcxt_bios.py'
       - 'sources/misteross/scripts/build_pcxt_freedos_image.py'
       - 'sources/misteross/scripts/pcxt_acceptance_media.py'
       - 'sources/misteross/scripts/pcxt_bios.py'

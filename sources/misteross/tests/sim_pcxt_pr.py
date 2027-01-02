@@ -81,7 +81,7 @@ def main():
             SHELL / "fes_pr_window_capture_arbiter.v",
             SHELL / "fes_pr_firmware_upload.v",
             SHELL / "fes_pr_computer_mailbox.v",
-            SHARED / "fes_pcxt_firmware.v",
+            SHARED.parent / "pcxt/fes_pcxt_firmware.v",
             SHARED / "fes_de25_raw_capture_dyn.v",
             SHARED / "fes_de25_hps_window_capture.v",
             work / "fes_hps_ddr_guard.v",

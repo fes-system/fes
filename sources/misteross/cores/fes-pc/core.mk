@@ -46,7 +46,7 @@ sim-fes-pcxt-dos:
 # Original XT ROM build and isolated BIOS-service tests.
 .PHONY: pcxt-fes-bios sim-fes-pcxt-fes-bios sim-fes-pcxt-fes-bios-services
 pcxt-fes-bios:
-	$(PYTHON) scripts/build_fes_xt_bios.py
+	$(PYTHON) scripts/build_pcxt_bios.py
 
 sim-fes-pcxt-fes-bios:
 	$(require_local_sim)

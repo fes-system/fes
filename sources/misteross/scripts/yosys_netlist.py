@@ -27,7 +27,7 @@ unchanged invocation is what makes a netlist reproduce.
 
   python3 scripts/yosys_netlist.py cpu --cache-root /abs/out/cache/misteross-toolchains
 
-writes the lockstep's CPU netlist with the pc386 lock's Yosys and prints its
+writes the lockstep's CPU netlist with the i386 lock's Yosys and prints its
 digest, the program digest and the CPU source digest.
 """
 from __future__ import annotations
@@ -52,10 +52,11 @@ if TYPE_CHECKING:
 # producer that only renders and runs a program (PC/XT) reads no more of it.
 
 ROOT = Path(__file__).resolve().parents[1]
-# The seal's lock: one Yosys reads the CPU for the seal, lockstep and the
-# Quartus oracle (#1581 D2).
-LOCK = 'cores/fes-pc386/toolchain.lock'
-TOOLCHAIN_ROOT = 'build/toolchain/fes-pc386'
+# The CPU's lock: one Yosys reads the CPU for the seal, lockstep and the
+# Quartus oracle (#1581 D2). A machine's seal names its own lock, which pins
+# the same Yosys.
+LOCK = 'cores/fes-common/rtl/i386/toolchain.lock'
+TOOLCHAIN_ROOT = 'build/toolchain/fes-i386'
 GPU_ROUTERS = ('OFF', 'HIP', 'CUDA')
 I386 = 'cores/fes-common/rtl/i386'
 # fes_i386_cpu, in read order. The pc386 machine reads these first.
@@ -364,8 +365,8 @@ def locate(args: argparse.Namespace, root: Path = ROOT) -> AuthenticatedTool | N
     if not args.netlist:
         return None
     if args.cache_root is None or not Path(args.cache_root).is_absolute():
-        raise NetlistError('--netlist needs an absolute --cache-root holding the pc386 lock\'s slot '
-                           '(make toolchain-fes-pc386 CACHE_ROOT=...)')
+        raise NetlistError('--netlist needs an absolute --cache-root holding the i386 lock\'s slot '
+                           '(make toolchain-fes-i386 CACHE_ROOT=...)')
     return authenticate(root, cache_root=Path(args.cache_root), gpu_router=args.gpu_router)
 
 

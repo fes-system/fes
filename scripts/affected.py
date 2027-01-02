@@ -709,8 +709,6 @@ def fpga_cores(path):
             if name in ('fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v',
                         'window_arbiter_tb.cpp', 'window_fault_tb.cpp', 'window_hold_tb.cpp', 'window_hold_tb.v'):
                 return ('pc386', 'pcp5'), 'DE25 three-port HPS window consumers'
-            if name in ('fes_pcxt_core.v', 'fes_pcxt_firmware.v'):
-                return ('pcxt',), 'DE25 PC/XT machine shell'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
                 return ('pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
@@ -887,7 +885,7 @@ def fpga_cores(path):
             return (core,), core + ' simulation recipe'
         if parts[1] == 'fes_68070_oracle.py':
             return ('m68070',), 'SCC68070 lockstep oracle provisioning'
-        if parts[1] in ('pcxt_bios.py', 'build_fes_xt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
+        if parts[1] in ('pcxt_bios.py', 'build_pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):
             return ('pcxt',), 'PC/XT BIOS, floppy and DOS simulation recipes'

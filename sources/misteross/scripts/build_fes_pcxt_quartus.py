@@ -80,7 +80,7 @@ def source_roots(root):
               'scripts/input_identity.py',
               'scripts/fes_build_common.py', 'scripts/functional_execution.py',
               'scripts/compiler_read_audit.py', 'scripts/source_provenance.py',
-              'scripts/source_repository.py', 'scripts/build_fes_xt_bios.py', ABI]
+              'scripts/source_repository.py', 'scripts/build_pcxt_bios.py', ABI]
     roots.update(p for p in paths if not any(p == r or p.startswith(r + '/') for r in roots))
     return sorted(roots)
 

@@ -171,8 +171,8 @@ fixture builder. The three RTL commands use Verilator (tested with 5.032),
 a C++ compiler and make.
 
 ```sh
-python3 tests/test_fes_at_bios.py
-python3 tests/test_fes_at_bios.py --qemu --download
+python3 tests/test_pc386_fes_at_bios.py
+python3 tests/test_pc386_fes_at_bios.py --qemu --download
 python3 scripts/sim_fes_pc386.py --suite vga --fes-bios --download
 python3 scripts/sim_fes_pc386.py --suite vbe --fes-bios --download
 python3 boards/de25nano/pc386/sim.py --model 486sx --fes-bios probe --download
@@ -217,7 +217,7 @@ described in `docs/pc386-windows-corpus.md` under misteross. Supply the
 drive locally. Never distribute Windows files, frames or the disk with the ROMs.
 
 ```sh
-python3 tests/test_fes_at_bios.py --qemu --wfw --download
+python3 tests/test_pc386_fes_at_bios.py --qemu --wfw --download
 python3 scripts/sim_fes_pc386.py --suite wfw --fes-bios --cpu rtl --drive wfw-msdos --download
 ```
 

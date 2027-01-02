@@ -1,8 +1,8 @@
 `verilator_config
 // Lint that Verilator 5.054 raises on simulation builds 5.032 accepted.
 // scripts/verilator_waivers.py passes this file only to a Verilator that
-// knows every rule it names; older ones reject unknown rule names. pcxt and
-// pc386 keep their own lint configuration.
+// knows every rule it names; older ones reject unknown rule names. A family
+// keeps its own in cores/fes-<family>/sim/verilator-5054.vlt.
 //
 // PROCASSINIT: a register declared with an initial value and then assigned
 // in an always block. That initial value is the FPGA power-on state the
@@ -106,7 +106,6 @@ lint_off -rule PROCASSINIT -file "*/fes_de25_computer_transport.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_hps_window_capture.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_hps_window_control.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_min_scanout.v"
-lint_off -rule PROCASSINIT -file "*/fes_de25_pc386_standard.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_pr_core_bridge.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_raw_capture_dyn.v"
 lint_off -rule PROCASSINIT -file "*/fes_de25_scanout_board.v"
@@ -161,37 +160,6 @@ lint_off -rule PROCASSINIT -file "*/fes_hps_ddr_guard.v"
 // DE25 HDMI PR shell staged PC/XT and PC/286 persona files keep the same
 // power-on initializations and upstream MCL86 case-folded names that their
 // native core waivers cover at un-staged paths.
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/fes_pcxt_firmware.v"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media.sv" -match "*'previous_state'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'held_read_address'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'prefer_snapshot'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'read_snapshot'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'read_state'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'write_guest'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_media_arbiter.sv" -match "*'write_state'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_sector_writer.sv" -match "*'lba'*"
-lint_off -rule PROCASSINIT -file "*/fes_pcxt/pcxt_sector_writer.sv" -match "*'state'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_cs'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_ds'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_es'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_reg'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_rm'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_register_ss'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'biu_segment'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'eu_biu_strobe'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'pfq_addr_out'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_biu_max.sv" -match "*'pfq_empty'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_eu_core.sv" -match "*'eu_biu_command'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_eu_core.sv" -match "*'eu_biu_dataout'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_eu_core.sv" -match "*'eu_flag_i'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_eu_core.sv" -match "*'eu_prefix_lock'*"
-lint_off -rule SIMILARNAME -file "*/fes_pcxt/mcl86_eu_core.sv" -match "*'eu_register_r3'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc286_system.sv" -match "*'drained'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc286_system.sv" -match "*'machine_held'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc286_system.sv" -match "*'memory_reset'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc286_system.sv" -match "*'reset'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc386_rtc.sv" -match "*'setup'*"
-lint_off -rule PROCASSINIT -file "*/fes_pc286/pc386_rtc.sv" -match "*'step'*"
 lint_off -rule MULTIDRIVEN -file "*/fes-common/rtl/z80/fes_z80_nmos.sv" -match "*'a'"
 lint_off -rule MULTIDRIVEN -file "*/fes_*/fes_z80_nmos.sv" -match "*'a'"
 lint_off -rule MULTIDRIVEN -file "*/fes-common/rtl/z80/fes_z80_nmos.sv" -match "*'busak_n'"
