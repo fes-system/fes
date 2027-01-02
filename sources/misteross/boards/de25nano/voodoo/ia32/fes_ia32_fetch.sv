@@ -6,11 +6,12 @@ module fes_ia32_fetch (
     input logic clk, reset, sweep,
     input logic [12:0] sweep_index,
     input logic jump, accept, issuing,
-    input logic [23:0] following,
+    input logic [31:0] following,
     input logic [24:0] code_limit,
     input logic [5:0] flags,
-    output logic second_use, second_add, second_move, second_branch,
+    output logic second_load, second_use, second_add, second_move, second_branch,
     output logic [2:0] move_src, move_dst,
+    output logic [11:0] side,
     input logic [31:0] target, return_pc,
     output logic valid,
     output logic [31:0] pc, successor,
@@ -62,7 +63,7 @@ module fes_ia32_fetch (
     wire wide = pair ? (decoded.disp[31:12] != {20{decoded.disp[11]}} || |decoded.literal[31:12]) :
                        (single_data[31:24] != {8{single_data[23]}});
     typedef struct packed {logic [7:0] upper; logic [31:0] disp;} extension_t;
-    // MOV, CMP and TEST do not need word_dest. Use that bit to
+    // MOV, comparisons and dword ALU operations can use word_dest to
     // distinguish pairs. Keep the four 70-bit banks unchanged.
     function automatic logic comparison(input operation_t op);
         return op == CMP || op == TEST;
@@ -84,19 +85,37 @@ module fes_ia32_fetch (
     wire fuse_move = room && decoded.op == MOV && decoded.width == DWORD && !decoded.dst_mem &&
                      (following[7:0] == 8'h89 || following[7:0] == 8'h8b) &&
                      &following[15:14] && independent && single_data[31:18] == {14{single_data[17]}};
-    // Memory MOV consumes the old address and store data before
-    // writeback. Allow post-increment, but never read or overwrite
-    // a load result (AH..BH alias EAX..EBX).
-    wire increment = following[7:3] == 5'b01000;
+    // Slot two shares one adder with immediate updates. A MOV may
+    // use either operand before the update (including post-increment).
+    // Only the first destination can create RAW or WAW hazards.
+    function automatic logic arithmetic(input operation_t op);
+        return op == ADD || op == SUB || op == INC || op == DEC ||
+               op == ANDD || op == ORR || op == XORR;
+    endfunction
+    wire inc_dec = following[7:4] == 4'h4;
+    wire dec_low = following[7:0] == 8'hfe && following[15:10] == 6'b110010;
     wire add_byte = following[7:0] == 8'h83 && following[15:11] == 5'b11000;
-    wire [2:0] counter = increment ? following[2:0] : following[10:8];
+    wire reg_math = &following[15:14] &&
+                    (following[7:0] == 8'h01 || following[7:0] == 8'h03 ||
+                     following[7:0] == 8'h29 || following[7:0] == 8'h2b ||
+                     following[7:0] == 8'h31 || following[7:0] == 8'h33);
+    wire [2:0] counter = inc_dec ? following[2:0] : reg_math ? dst : following[10:8];
     wire [2:0] load_reg = decoded.width == BYTE ? {1'b0,decoded.rd[1:0]} : decoded.rd;
-    wire [3:0] step = increment ? 4'd1 : 4'd3;
-    wire fuse_add = decoded.op == MOV && !decoded.immediate &&
-                    (decoded.dst_mem || (decoded.src_mem && load_reg != counter)) &&
-                    decoded.disp[31:12] == {20{decoded.disp[11]}} &&
-                    (increment || add_byte) && decoded.len <= 4'd12 - step &&
+    wire [3:0] step = inc_dec ? 4'd1 : add_byte ? 4'd3 : 4'd2;
+    wire reg_first = arithmetic(decoded.op) && decoded.width == DWORD &&
+                     !decoded.src_mem && !decoded.dst_mem &&
+                     decoded.literal[31:12] == {20{decoded.literal[11]}};
+    wire mov_first = decoded.op == MOV && !decoded.immediate &&
+                     decoded.disp[31:12] == {20{decoded.disp[11]}};
+    wire fuse_add = (reg_first || mov_first) &&
+                    (decoded.dst_mem || (counter != load_reg && (!reg_math || src != load_reg))) &&
+                    (inc_dec || dec_low || add_byte || reg_math) && decoded.len <= 4'd12 - step &&
                     pc + {28'd0,decoded.len} + {28'd0,step} <= {7'd0,code_limit};
+    // 0xxxxxxxx is ADD imm8. 10xxxxxx selects INC, DEC or DEC low
+    // byte. The low bit distinguishes register math from forwarding.
+    wire [8:0] update_code = add_byte ? {1'b0,following[23:16]} :
+                             reg_math ? {2'b11,src,following[5:3],1'b1} :
+                             {7'b1000000,dec_low,inc_dec && following[3]};
     // Forward a MOV load to a two-byte register instruction.
     // ADD/SUB must replace that load's destination. CMP preserves
     // the load and may read it on either side. TEST checks it for zero.
@@ -110,6 +129,22 @@ module fes_ia32_fetch (
                     decoded.disp[31:12] == {20{decoded.disp[11]}} && &following[15:14] &&
                     ((next_math && first && !last) || (next_cmp && (first ^ last)) ||
                      (next_test && first && last));
+    // Two dword reads can share one line. The second instruction
+    // must use exactly the same base with no index. Recognize [base],
+    // [base+disp8] and the corresponding no-index ESP encodings.
+    wire stack_sib = following[10:8] == 4;
+    wire disp8 = following[15:14] == 1;
+    wire [3:0] load_len = 4'd2 + {3'd0,stack_sib} + {3'd0,disp8};
+    wire [31:0] load_disp = disp8 ? sign_byte(stack_sib ? following[31:24] : following[23:16]) : 0;
+    wire backwards = decoded.disp == load_disp + 4;
+    wire fuse_load = decoded.op == MOV && decoded.src_mem && decoded.width == DWORD &&
+                     decoded.use_base && !decoded.use_index && decoded.base != decoded.rd &&
+                     following[7:0] == 8'h8b && !following[15] && decoded.rd != following[13:11] &&
+                     decoded.base == following[10:8] && (disp8 || decoded.base != 5) &&
+                     (!stack_sib || following[23:16] == 8'h24) &&
+                     (backwards || decoded.disp == load_disp - 4) &&
+                     decoded.len <= 4'd12 - load_len &&
+                     pc + {28'd0,decoded.len} + {28'd0,load_len} <= {7'd0,code_limit};
     function automatic compact_t pack_op(input decoded_t x, input logic other);
         logic conditional;
         compact_t c;
@@ -141,12 +176,17 @@ module fes_ia32_fetch (
         // Format 2 already carries a signed displacement and a
         // literal. A non-immediate MOV leaves that literal free.
         if (fuse_add) begin
-            c.format = 2;
             c.word_dest = 1;
-            c.data = {x.disp[11:0],counter,increment,increment ? 8'd1 : following[23:16]};
+            if (reg_first) begin
+                c.format = 0;
+                c.data = {counter,update_code,x.literal[11:0]};
+            end else begin
+                c.format = 2;
+                c.data = {x.disp[11:0],counter,update_code};
+            end
             if (!sweep) c.len = x.len + step;
         end
-        // INC encodes literal 1. Its unused negative literals mark
+        // Code 11 with three low zero bits marks
         // a dependent register operation in the same 12-bit field.
         if (fuse_use) begin
             c.format = 2;
@@ -154,6 +194,12 @@ module fes_ia32_fetch (
             c.data = {x.disp[11:0],first ? src : dst,2'b11,first,next_cmp,
                       next_test,following[5],3'b0};
             if (!sweep) c.len = x.len + 4'd2;
+        end
+        if (fuse_load) begin
+            c.format = 2;
+            c.word_dest = 1;
+            c.data = {x.disp[11:0],following[13:11],2'b11,backwards,load_len[2:0],3'b010};
+            if (!sweep) c.len = x.len + load_len;
         end
         return c;
     endfunction
@@ -165,6 +211,8 @@ module fes_ia32_fetch (
         logic repeated;
         if (c.word_dest && comparison(c.op)) c.data[23:8] = {16{c.data[7]}};
         if (c.word_dest && c.op == MOV && c.format != 2) c.data[23:18] = {6{c.data[17]}};
+        if (c.word_dest && c.width == DWORD && arithmetic(c.op))
+            c.data[23:12] = {12{c.data[11]}};
         repeated = (c.op == MOVS || c.op == STOS) && c.format == 1;
         x = {c.op,c.width,c.len,c.word_dest,c.rs,c.rd,c.rs,
              c.src_mem,c.dst_mem,c.immediate,c.word_dest,repeated,
@@ -323,10 +371,15 @@ module fes_ia32_fetch (
         if (pop) begin
             second_branch <= folded;
             second_move <= selected.word_dest && selected.op == MOV && selected.format != 2;
-            second_add <= selected.word_dest && selected.op == MOV &&
-                          selected.format == 2 && !(&selected.data[8:7]);
+            side <= selected.op == MOV ? selected.data[11:0] : selected.data[23:12];
+            second_add <= selected.word_dest &&
+                          ((selected.width == DWORD && arithmetic(selected.op)) ||
+                           (selected.op == MOV && selected.format == 2 &&
+                            (!(&selected.data[8:7]) || selected.data[0])));
             second_use <= selected.word_dest && selected.op == MOV &&
-                          selected.format == 2 && &selected.data[8:7];
+                          selected.format == 2 && &selected.data[8:7] && selected.data[2:0] == 0;
+            second_load <= selected.word_dest && selected.op == MOV &&
+                           selected.format == 2 && &selected.data[8:7] && selected.data[2:0] == 2;
             {move_dst,move_src} <= selected.data[23:18];
             pair_taken <= taken;
             pair_cc <= selected.data[11:8];
@@ -390,14 +443,19 @@ module fes_ia32_fetch (
         end
         if (fuse_add) begin
             assert (!fuse_move && !wide && !pair && x.len == decoded.len + step);
-            assert (!x.immediate && x.literal[11:8] == {counter,increment});
-            assert (x.literal[7:0] == (increment ? 8'd1 : following[23:16]));
+            assert ((reg_first ? other.data[23:12] : other.data[11:0]) == {counter,update_code});
             x.len = decoded.len;
-            x.literal = 0;
+            if (reg_first) x.word_dest = decoded.word_dest;
+            else x.literal = 0;
         end
         if (fuse_use) begin
             assert (!fuse_move && !fuse_add && !wide && !pair && x.len == decoded.len + 2);
             assert (!x.immediate && &x.literal[8:7]);
+            x.len = decoded.len;
+            x.literal = 0;
+        end
+        if (fuse_load) begin
+            assert (!fuse_move && !fuse_add && !fuse_use && !wide && !pair && x.len == decoded.len + load_len);
             x.len = decoded.len;
             x.literal = 0;
         end

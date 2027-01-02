@@ -89,23 +89,30 @@ module fes_ia32 (
             cache_op.literal = pc + {28'd0,entry_op.len} + entry_op.literal;
     end
     logic [63:0] loaded;
-    logic [23:0] following;
+    logic [31:0] following;
     logic [2:0] move_src, move_dst;
-    logic second_use, second_add, second_move, second_branch;
-    // Keep MOV's operand/address path unchanged. Reuse the second
-    // write port for an immediate add, preserving CF on INC.
-    wire [2:0] counter = u.literal[11:9];
+    logic second_load, second_use, second_add, second_move, second_branch;
+    // The primary ALU and the independent update both read old
+    // registers. INC and DEC preserve the carry produced by slot one.
+    logic [11:0] side;
+    wire [2:0] counter = side[11:9];
+    wire reg_math = &side[8:7];
+    wire byte_dec = side[8:7] == 2'b10 && side[1];
     wire [31:0] augend = gpr[counter];
-    wire [31:0] delta = {{24{u.literal[7]}},u.literal[7:0]};
-    wire [32:0] sum = {1'b0,augend} + {1'b0,delta};
-    wire [5:0] sum_flags = {~(augend[31] ^ delta[31]) & (sum[31] ^ augend[31]),
-                            sum[31], ~|sum[31:0], sum[4] ^ augend[4] ^ delta[4],
-                            ~^sum[7:0], u.literal[8] ? flags[0] : sum[32]};
+    wire [31:0] delta = reg_math ? gpr[side[6:4]] : {{24{side[7]}},side[7:0]};
+    wire operation_t update_op = !side[8] ? ADD :
+                                 !reg_math ? (|side[1:0] ? DEC : INC) :
+                                 side[3:1] == 5 ? SUB : side[3:1] == 6 ? XORR : ADD;
+    wire [31:0] sum;
+    wire [5:0] sum_flags;
+    wire [31:0] updated_reg = byte_dec ? {augend[31:8],sum[7:0]} : sum;
     // A final swap ends execution exactly at the posted store.
     wire commit_add = second_add && !(posted && stop_after_post);
-    assign retire_pair = retire && (second_move || second_branch || second_use || commit_add);
+    wire load_pair = second_load && state == ISSUE;
+    wire [31:0] next_load_pc = successor - {29'b0,side[5:3]};
+    assign retire_pair = retire && (load_pair || second_move || second_branch || second_use || commit_add);
     fes_ia32_fetch fetch (
-        .following,.code_limit(text_hi),.flags,.second_use,.second_add,.second_move,.second_branch,.move_src,.move_dst,
+        .following,.code_limit(text_hi),.flags,.second_load,.second_use,.second_add,.side,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
         .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
@@ -153,6 +160,12 @@ module fes_ia32 (
     fes_ia32_alu alu (
         .op(u.op),.width(u.width),.lhs(left),.rhs(right),.count(shift_count),
         .flags,.result(alu_out),.next_flags(alu_flags)
+    );
+
+    fes_ia32_alu update_alu (
+        .op(update_op),.width(byte_dec ? BYTE : DWORD),.lhs(augend),.rhs(delta),
+        .count(5'd0),.flags({5'd0,u.op == MOV ? flags[0] : alu_flags[0]}),
+        .result(sum),.next_flags(sum_flags)
     );
 
     logic signed [31:0] mul_a, mul_b;
@@ -291,6 +304,12 @@ module fes_ia32 (
     // in parallel with tag and scoreboard checks, qualify with consume.
     wire [31:0] hit_value = line[32*probed[4:2] +: 32];
     wire direct = u.width == DWORD && probed[1:0] == 0;
+    // An aligned adjacent lane never crosses a page or a protection
+    // boundary within RAM. Skip the entire timer line conservatively.
+    wire [2:0] neighbor = probed[4:2] + (side[6] ? 3'd7 : 3'd1);
+    wire [31:0] neighbor_value = line[32*neighbor +: 32];
+    wire same_line = direct && probed[4:2] != (side[6] ? 0 : 7) &&
+                     probed[24:5] != clock_addr[24:5];
     wire memory_math = u.src_mem && (u.op == ADD || u.op == SUB);
     wire memory_compare = u.op == CMP || u.op == TEST;
     wire [31:0] forwarded = state == EXECUTE ? loaded[31:0] : hit_value;
@@ -547,7 +566,7 @@ module fes_ia32 (
                 else if (fp_ready) retire = 1;
             end else if (u.op == IMUL || u.op == IMUL3 || u.op == IMUL_WIDE) begin
                 next = PRODUCT;
-            end else if (moving && !second_use) begin
+            end else if (moving && !second_use && (!second_load || (consume && same_line))) begin
                 // A paired miss or misaligned load retries with the
                 // registered checked word. Never issue the MOV alone.
                 result = move_value(u.op,u.width,fetched_word[31:0]);
@@ -572,6 +591,13 @@ module fes_ia32 (
             set_flags = 1;
             new_flags = fast_flags;
             retire = 1;
+        end
+        // Miss, stale probe, unaligned data or a line boundary. Retire
+        // only the first checked load and fetch the second at its own
+        // PC, so it can miss, read a device or fault independently.
+        if (state == EXECUTE && second_load) begin
+            jump = 1;
+            target = next_load_pc;
         end
         if (do_store) begin
             cache_start = 1;
@@ -651,10 +677,11 @@ module fes_ia32 (
             if (retire) begin
                 // The second destination uses the same scoreboard as
                 // the first. Neither updates on a load fault or stall.
-                if (second_move || commit_add)
-                    put_reg(second_add ? counter : move_dst, second_add ? sum[31:0] : gpr[move_src]);
-                if (commit_add) flags <= sum_flags;
+                if (load_pair || second_move || commit_add)
+                    put_reg(second_move ? move_dst : counter,
+                            load_pair ? neighbor_value : second_add ? updated_reg : gpr[move_src]);
                 if (set_flags) flags <= new_flags;
+                if (commit_add) flags <= sum_flags;
                 if (u.op == CLI || u.op == STI) interrupts <= u.op == STI;
                 if (load_seg) begin
                     if ((u.op == LSEG ? u.rd : u.rs) == 0) es <= segment_value;
@@ -698,6 +725,9 @@ module fes_ia32 (
                             ({27'd0,probed[4:0]} + (32'd1 << size)) <= 32 && !bar_read);
         if (consume && u.width == BYTE) assert (hit_byte == rdata[7:0]);
         if (consume && direct) assert (hit_value == rdata[31:0]);
+        if (retire && load_pair)
+            assert (consume && same_line && u.op == MOV && u.src_mem && write_reg &&
+                    u.rd != counter && u.rd != u.base && !second_add && !second_use);
         if (retire && second_use)
             assert (u.op == MOV && u.src_mem && !u.dst_mem && !u.immediate &&
                     u.width == DWORD && write_reg && set_flags && !second_add && !second_move);

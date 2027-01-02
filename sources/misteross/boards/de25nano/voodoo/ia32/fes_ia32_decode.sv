@@ -5,7 +5,7 @@ module fes_ia32_decode (
     input logic clk, reset, start,
     input logic [95:0] bytes,
     output logic done,
-    output logic [23:0] following,
+    output logic [31:0] following,
     output fes_ia32_pkg::decoded_t result
 );
     import fes_ia32_pkg::*;
@@ -24,7 +24,7 @@ module fes_ia32_decode (
         return (o < 64 && !o[2]) || o == 8'h69 || o == 8'h6b ||
                o[7:4] == 8 || o[7:1] == 7'h60 || o[7:1] == 7'h63 ||
                o[7:2] == 6'h34 || &o[7:6] && o[5:3] == 3 ||
-               o[7:1] == 7'h7b || o == 8'hff;
+               o[7:1] == 7'h7b || o[7:1] == 7'h7f;
     endfunction
     always_ff @(posedge clk) begin
         pipe <= reset ? 0 : {pipe[1:0],start};
@@ -225,6 +225,9 @@ module fes_ia32_decode (
             8'hfa: d.op = CLI;
             8'hfb: d.op = STI;
             8'hfc: d.op = CLD;
+            8'hfe: if (group < 2) begin
+                d.op = group[0] ? DEC : INC; d.width = BYTE; d.dst_mem = m;
+            end
             8'hff: case (group)
                 0,1: begin d.op = group[0] ? DEC : INC; d.dst_mem = m; end
                 2,4,6: if (!word_op) begin
@@ -258,11 +261,11 @@ module fes_ia32_decode (
                 default: ;
             endcase
         end
-        // Inspect only the two bytes immediately after this instruction.
+        // Inspect up to four bytes immediately after this instruction.
         // Fill checks both the window length and the executable boundary.
         if (pipe[2]) begin
             result <= packed_op;
-            following <= 24'(bytes >> {packed_op.len,3'b0});
+            following <= 32'(bytes >> {packed_op.len,3'b0});
         end
     end
 endmodule
