@@ -38,6 +38,7 @@ TARGETS = {
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
     'm68070': ('sim-fes-m68070',),
+    'i386': ('sim-fes-i386',),
     'sdram': ('sim-fes-sdram',),
     'de25-combined': ('sim-fes-de25-combined-full',),
 }
@@ -48,6 +49,7 @@ SMOKE_TARGETS = {
     # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
+    'i386': ('sim-fes-i386-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),

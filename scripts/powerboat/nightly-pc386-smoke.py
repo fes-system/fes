@@ -31,13 +31,13 @@ def preflight(directory):
         pc386.require(shutil.which(tool), f"required capture tool missing: {tool}")
 
 
-def package_contract(package, head):
+def package_contract(package, revision):
     pc386.require(re.fullmatch(r"[a-f0-9]{64}", package.stem), "invalid pc386 package ID")
     with tarfile.open(package, "r:") as archive:
         descriptor = tomllib.loads(archive.extractfile("manifest.toml").read(65536).decode())
     pc386.require(descriptor["core"]["id"] == "fes.pc386" and
                   descriptor["target"]["platform"] == "de10_nano" and
-                  descriptor["build"]["revision"] == head,
+                  descriptor["build"]["revision"] == revision,
                   "pc386 package target or revision differs from the request")
 
 
@@ -85,7 +85,8 @@ def run(env):
     failure = None
     try:
         pc386.require(kit in ("A", "B") and target, "a claimed DE10 kit is required")
-        package_contract(package, head)
+        # A native family's package is built at its assembled commit, not at the nightly main.
+        package_contract(package, env.get("FES_NIGHTLY_PACKAGE_REVISION", head))
         preflight(drives())
         args = SimpleNamespace(api=env["C_API"], fogcast=env["C_FOGCAST"],
                                package=package, out=output, drives=drives(), video=env["C_VID"])
