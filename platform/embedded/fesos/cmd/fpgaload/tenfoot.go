@@ -156,6 +156,13 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if rawBIOSDirs, readErr := fs.ReadFile(programVolume, nativefabric.BIOSFoldersConfigPath); readErr == nil {
 			if decoded, decErr := nativefabric.DecodeBIOSFolders(rawBIOSDirs); decErr == nil {
 				initialBIOSFolders = decoded
+				extraRels := make([]string, 0, len(decoded))
+				for _, full := range decoded {
+					if _, rel, ok := nativefabric.NormalizeBIOSFolderPath(full); ok && rel != "" {
+						extraRels = append(extraRels, rel)
+					}
+				}
+				nativefabric.SetExtraBIOSRoots(extraRels)
 			} else {
 				fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", decErr)
 			}
