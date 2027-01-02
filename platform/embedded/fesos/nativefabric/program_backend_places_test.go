@@ -65,6 +65,7 @@ func TestReadSMBGamesLibrary(t *testing.T) {
 		f.r.f.files.files[SMBMountPrefix+"/Games/bios/skip.p"] = &fstest.MapFile{Data: []byte("skip")}
 		f.r.f.files.files[SMBMountPrefix+"/Games/dc/game/disc.gdi"] = &fstest.MapFile{Data: []byte("gdi")}
 		f.r.f.files.files[SMBMountPrefix+"/Games/pc386/dos.vhd"] = &fstest.MapFile{Data: make([]byte, packagestore.MinAtaDiskBytes)}
+		f.r.f.files.files[SMBMountPrefix+"/Games/pcp5/win95.img"] = &fstest.MapFile{Data: make([]byte, packagestore.MinAtaDiskBytes)}
 
 		initial := []ProgramEntry{
 			{ID: "zx81", Title: "ZX81", System: "zx81", Request: zxReq},
@@ -92,13 +93,13 @@ func TestReadSMBGamesLibrary(t *testing.T) {
 	if len(states) != 2 {
 		t.Fatalf("states len = %d, want 2: %+v", len(states), states)
 	}
-	if states[0].Path != "/smb0/Games" || states[0].State != "ready" || states[0].Files != 2 || len(states[0].Systems) != 2 {
+	if states[0].Path != "/smb0/Games" || states[0].State != "ready" || states[0].Files != 5 || len(states[0].Systems) != 5 {
 		t.Fatalf("unexpected /smb0/Games place state: %+v", states[0])
 	}
 	if states[1].Path != "/smb0/Missing" || states[1].State != "offline" {
 		t.Fatalf("unexpected /smb0/Missing place state: %+v", states[1])
 	}
-	var sawZX, sawNG bool
+	var sawZX, sawNG, sawDC, sawPC386, sawPCP5 bool
 	for _, sys := range states[0].Systems {
 		if sys.System == "zx81" && sys.Path == "zx81" && sys.Files == 1 && sys.RootID == "/smb0/Games/zx81" {
 			sawZX = true
@@ -106,8 +107,17 @@ func TestReadSMBGamesLibrary(t *testing.T) {
 		if sys.System == "neogeo" && sys.Path == "neogeo" && sys.Files == 1 && sys.RootID == "" {
 			sawNG = true
 		}
+		if sys.System == "dreamcast" && sys.Path == "dc" && sys.Files == 1 && sys.RootID == "" {
+			sawDC = true
+		}
+		if sys.System == "pc386" && sys.Path == "pc386" && sys.Files == 1 && sys.RootID == "" {
+			sawPC386 = true
+		}
+		if sys.System == "pcp5" && sys.Path == "pcp5" && sys.Files == 1 && sys.RootID == "" {
+			sawPCP5 = true
+		}
 	}
-	if !sawZX || !sawNG {
+	if !sawZX || !sawNG || !sawDC || !sawPC386 || !sawPCP5 {
 		t.Fatalf("unexpected systems in /smb0/Games: %+v", states[0].Systems)
 	}
 }
@@ -251,4 +261,50 @@ func TestLaunchSMBEntryPrestagesBeforeNetworkPause(t *testing.T) {
 			t.Fatalf("retained tape = %q, want %q", string(got), string(tapeBytes))
 		}
 	})
+}
+
+func TestPrestageSMBMediaATAUsesSizeOverlayAndDeferredOpen(t *testing.T) {
+	ctx := context.Background()
+	f := newProgramMenuFixtureContext(t, ctx, "")
+	ataBytes := make([]byte, packagestore.MinAtaDiskBytes)
+	ataBytes[512] = 0x77
+	ataPath := SMBMountPrefix + "/Games/pc386/dos.img"
+	f.r.f.files.files[ataPath] = &fstest.MapFile{Data: ataBytes}
+	sum := sha256.Sum256(ataBytes)
+	req := packagestore.Request{
+		Disk: packagestore.TapeRequest{
+			Path:   ataPath,
+			Format: packagestore.AtaDiskFormat,
+			SHA256: hex.EncodeToString(sum[:]),
+			Size:   int64(len(ataBytes)),
+		},
+	}
+	preloaded, preloadedSizes, mediaPaths, err := f.s.prestageSMBMedia(ctx, f.s.Status().Generation, req)
+	if err != nil {
+		t.Fatalf("prestageSMBMedia: %v", err)
+	}
+	if len(preloaded) != 0 {
+		t.Fatalf("expected ATA image not loaded into RAM, got %d preloaded entries", len(preloaded))
+	}
+	if preloadedSizes[ataPath] != int64(len(ataBytes)) || mediaPaths[1] != ataPath {
+		t.Fatalf("unexpected preloadedSizes=%v mediaPaths=%v", preloadedSizes, mediaPaths)
+	}
+	// Simulate Ethernet paused while opening the deferred base image handle.
+	if err := f.s.RunWithStorage(ctx, func(rCtx context.Context) error {
+		delete(f.r.f.files.files, ataPath)
+		img, closer, openErr := f.r.f.store.OpenDeferredBaseImage(rCtx, req.Disk)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = closer.Close() }()
+		// Simulate Ethernet resumed for demand-paged ReadAt.
+		f.r.f.files.files[ataPath] = &fstest.MapFile{Data: ataBytes}
+		buf := make([]byte, 512)
+		if n, readErr := img.ReadAt(buf, 512); readErr != nil || n != 512 || buf[0] != 0x77 {
+			t.Fatalf("deferred ReadAt = (%d, 0x%x, %v)", n, buf[0], readErr)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("RunWithStorage deferred ATA check: %v", err)
+	}
 }

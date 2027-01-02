@@ -166,10 +166,13 @@ func (s *smbFS) Open(name string) (fs.File, error) {
 
 type smbTimedFile struct {
 	inner   fs.File
+	ioMu    sync.Mutex
 	cancel  context.CancelFunc
 	timeout time.Duration
 	once    sync.Once
 }
+
+var _ io.ReaderAt = (*smbTimedFile)(nil)
 
 func (f *smbTimedFile) runOp(fn func() error) error {
 	var opMu sync.Mutex
@@ -205,6 +208,47 @@ func (f *smbTimedFile) Read(p []byte) (int, error) {
 		var rErr error
 		n, rErr = f.inner.Read(p)
 		return rErr
+	})
+	return n, err
+}
+
+func (f *smbTimedFile) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, &fs.PathError{Op: "readat", Err: fs.ErrInvalid}
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var n int
+	if ra, ok := f.inner.(io.ReaderAt); ok {
+		err := f.runOp(func() error {
+			var rErr error
+			n, rErr = ra.ReadAt(p, off)
+			return rErr
+		})
+		return n, err
+	}
+	rs, ok := f.inner.(io.ReadSeeker)
+	if !ok {
+		return 0, &fs.PathError{Op: "readat", Err: fs.ErrInvalid}
+	}
+	f.ioMu.Lock()
+	defer f.ioMu.Unlock()
+	err := f.runOp(func() error {
+		if _, sErr := rs.Seek(off, io.SeekStart); sErr != nil {
+			return sErr
+		}
+		for n < len(p) {
+			readN, rErr := rs.Read(p[n:])
+			n += readN
+			if rErr != nil {
+				return rErr
+			}
+			if readN == 0 {
+				return io.ErrNoProgress
+			}
+		}
+		return nil
 	})
 	return n, err
 }

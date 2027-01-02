@@ -5,11 +5,14 @@ package nativefabric
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,28 +90,9 @@ func normalizeSMBPlaces(places []string) ([]string, error) {
 	return out, nil
 }
 
-// smbScanSupported limits /smb0 library scanning to in-RAM media systems
-// whose images can be pre-staged before Ethernet pauses at launch. Dreamcast
-// GDI multi-track staging and random-access PC386/PCP5 ATA disk images are
-// tracked in #2085.
-func smbScanSupported(scan fesData3SystemScan) bool {
-	if scan.system == "dreamcast" {
-		return false
-	}
-	for _, rule := range scan.rules {
-		if rule.slot == fesMediaSlotAtaDisk {
-			return false
-		}
-	}
-	return true
-}
-
 var smbSystemFolderAliases = func() map[string]int {
 	aliases := make(map[string]int, len(fesData3SystemScans)*2)
 	for idx, scan := range fesData3SystemScans {
-		if !smbScanSupported(scan) {
-			continue
-		}
 		aliases[strings.ToLower(scan.system)] = idx
 		for _, dir := range scan.dirs {
 			if strings.HasPrefix(dir, FESData3GamesRoot+"/") {
@@ -289,19 +273,36 @@ func ReadSMBGamesLibrary(
 					if !hasCore {
 						continue
 					}
-					hashLimit := rule.maxBytes
-					if hashLimit <= 0 {
-						hashLimit = rule.exact
-					}
-					digestHex, hashedSize, hashErr := store.HashDataFile(ctx, fullPath, hashLimit)
-					if hashErr != nil {
-						if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-							return nil, nil, errors.Join(hashErr, activeErr)
+					var digestHex string
+					if rule.slot == fesMediaSlotAtaDisk {
+						prefix, prefErr := store.ReadDataPrefix(ctx, fullPath, 64<<10)
+						if prefErr != nil {
+							if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+								return nil, nil, errors.Join(prefErr, activeErr)
+							}
+							continue
 						}
-						continue
-					}
-					if hashedSize != sz {
-						continue
+						h := sha256.New()
+						_, _ = h.Write([]byte("fes-smb-ata-v1\x00" + strconv.FormatInt(sz, 10) + "\x00"))
+						_, _ = h.Write(prefix)
+						digestHex = hex.EncodeToString(h.Sum(nil))
+					} else {
+						hashLimit := rule.maxBytes
+						if hashLimit <= 0 {
+							hashLimit = rule.exact
+						}
+						var hashedSize int64
+						var hashErr error
+						digestHex, hashedSize, hashErr = store.HashDataFile(ctx, fullPath, hashLimit)
+						if hashErr != nil {
+							if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+								return nil, nil, errors.Join(hashErr, activeErr)
+							}
+							continue
+						}
+						if hashedSize != sz {
+							continue
+						}
 					}
 					id, okID := sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
 					if !okID {

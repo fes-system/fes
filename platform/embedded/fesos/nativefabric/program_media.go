@@ -415,7 +415,16 @@ func (p *programService) setupStandardCore(
 		if p.window == nil {
 			return errors.New("native program service: paged ATA requires an open HPS window")
 		}
-		baseImg, closer, err := p.store.OpenBaseImage(ctx, ataReq)
+		var (
+			baseImg atapaged.BaseImage
+			closer  io.Closer
+			err     error
+		)
+		if strings.HasPrefix(ataReq.Path, SMBMountPrefix+"/") {
+			baseImg, closer, err = p.store.OpenDeferredBaseImage(ctx, ataReq)
+		} else {
+			baseImg, closer, err = p.store.OpenBaseImage(ctx, ataReq)
+		}
 		if err != nil {
 			return err
 		}
