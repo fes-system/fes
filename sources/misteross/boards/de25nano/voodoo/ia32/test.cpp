@@ -604,7 +604,7 @@ static void early_lookup() {
          2, {{4,70}}, 0x202, false, 0, 0, 8);
     // An empty callee probes the return stack on the CALL itself.
     // Recovery must discard the wrong path and its operand preview.
-    test({0xb8,7,0,0,0, 0x50,0x53,0xe8,9,0,0,0, 0x58,
+    test({0xb8,7,0,0,0, 0x50,0x53,0xe8,8,0,0,0, 0x58,
           0xa3,4,0,0,0xd0, 0x0f,0x0b, 0xc2,4,0}, 2, {{4,7}});
     // Caller cleanup in the second slot of MOV EDX,EAX / ADD ESP,4.
     test({0xb8,7,0,0,0, 0x50,0x53, 0x89,0xc2, 0x83,0xc4,4, 0x58,
