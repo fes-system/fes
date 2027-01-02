@@ -86,27 +86,46 @@ func validateRegularSize(ctx context.Context, files fs.FS, path string, wantSize
 }
 
 type fsBaseImage struct {
-	mu    sync.Mutex
-	store *Store
-	path  string
-	file  fs.File
-	ra    io.ReaderAt
-	rs    io.ReadSeeker
-	size  int64
+	mu     sync.Mutex
+	store  *Store
+	path   string
+	file   fs.File
+	ra     io.ReaderAt
+	rs     io.ReadSeeker
+	size   int64
+	lazy   bool
+	closed bool
 }
 
-func (b *fsBaseImage) ReadAt(p []byte, off int64) (int, error) {
-	if off < 0 || off >= b.size {
-		return 0, io.EOF
+func (b *fsBaseImage) openLazyLocked() error {
+	if b.closed {
+		return fs.ErrClosed
 	}
-	if int64(len(p)) > b.size-off {
-		p = p[:b.size-off]
+	if b.store == nil {
+		return ErrState
 	}
+	f, err := b.store.files.Open(b.path)
+	if err != nil {
+		return err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() != b.size {
+		_ = f.Close()
+		if statErr != nil {
+			return statErr
+		}
+		return errors.New("package store: base disk size differs or is not regular")
+	}
+	b.file = f
+	b.ra, _ = f.(io.ReaderAt)
+	b.rs, _ = f.(io.ReadSeeker)
+	return nil
+}
+
+func (b *fsBaseImage) readCurrentLocked(p []byte, off int64) (int, error) {
 	if b.ra != nil {
 		return b.ra.ReadAt(p, off)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.rs != nil {
 		if _, err := b.rs.Seek(off, io.SeekStart); err != nil {
 			return 0, err
@@ -128,6 +147,43 @@ func (b *fsBaseImage) ReadAt(p []byte, off int64) (int, error) {
 		}
 	}
 	return readExactAt(f, p)
+}
+
+func (b *fsBaseImage) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= b.size {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.size-off {
+		p = p[:b.size-off]
+	}
+	if !b.lazy && b.ra != nil {
+		return b.ra.ReadAt(p, off)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, fs.ErrClosed
+	}
+	if b.lazy {
+		if b.file == nil {
+			if err := b.openLazyLocked(); err != nil {
+				return 0, err
+			}
+		}
+		n, err := b.readCurrentLocked(p, off)
+		if err != nil && !errors.Is(err, io.EOF) {
+			if b.file != nil {
+				_ = b.file.Close()
+				b.file, b.ra, b.rs = nil, nil, nil
+			}
+			if reopenErr := b.openLazyLocked(); reopenErr != nil {
+				return n, errors.Join(err, reopenErr)
+			}
+			return b.readCurrentLocked(p, off)
+		}
+		return n, err
+	}
+	return b.readCurrentLocked(p, off)
 }
 
 func readExactAt(r io.Reader, p []byte) (int, error) {
@@ -156,13 +212,18 @@ func (b *fsBaseImage) closeLocked() error {
 
 func (b *fsBaseImage) closeWith(release func(string)) error {
 	b.mu.Lock()
-	file := b.file
-	b.file = nil
-	b.mu.Unlock()
-	if file == nil {
+	if b.closed {
+		b.mu.Unlock()
 		return nil
 	}
-	err := file.Close()
+	b.closed = true
+	file := b.file
+	b.file, b.ra, b.rs = nil, nil, nil
+	b.mu.Unlock()
+	var err error
+	if file != nil {
+		err = file.Close()
+	}
 	release(b.path)
 	return err
 }
@@ -174,6 +235,30 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 		return nil, nil, ErrState
 	}
 	return s.openBaseFile(ctx, req.Path, req.Size)
+}
+
+// OpenDeferredBaseImage registers a demand-paged ATA or streaming ATAPI CD base
+// image whose backing file (such as an /smb0 share) may be temporarily unreachable
+// while Ethernet is paused during core launch. The file is opened and size-checked
+// on the first ReadAt, and reopened once if a read fails after resume.
+func (s *Store) OpenDeferredBaseImage(ctx context.Context, req TapeRequest) (img atapaged.BaseImage, closer io.Closer, err error) {
+	if s == nil || ctx == nil || (req.Format != AtaDiskFormat && req.Format != AtapiCdFormat) || req.Validate() != nil {
+		return nil, nil, ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err = s.observe(); err != nil {
+		return nil, nil, err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return nil, nil, ErrState
+	}
+	s.retainOpenBasePathLocked(req.Path)
+	wrapped := &fsBaseImage{store: s, path: req.Path, size: req.Size, lazy: true}
+	return wrapped, wrapped, nil
 }
 
 // OpenDiscTrack gives a running drive read-only random access to a track

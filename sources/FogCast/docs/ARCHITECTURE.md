@@ -1195,6 +1195,16 @@ already revoked, expired, or superseded the grant — is read from a bounded
 response and mapped to the same sanitized `KIT_LEASE_DENIED` before reconnect
 sees it. The host does not redial that stale handle for the network reconnect
 grace period. This releases the input lock for ownership reconciliation.
+The initial `CONNECT /v1/input/stream` dial during attach
+(`RemoteInput.connectInitialLocked`) retries up to four times with bounded
+backoff (`150ms`, `300ms`, `600ms`) on transient `ErrRemoteInputNoStream` so a
+kit draining stale post-load connections does not trigger a spurious rollback;
+lease/ownership refusals and context cancellation fail immediately. If attach
+still fails and the rollback stop or media stop also fails,
+`stopAfterFailedAttach` keeps the rollback error code (`TARGET_UNAVAILABLE` for
+non-API errors, or the rollback API error's code) and `stop_stage`, while
+setting `phase: "input"` and a user-facing message that preserves the remote
+input cause.
 Heartbeat and event-driven reconnect both record `lease_lost` rather than a
 network reconnect timeout, and event delivery keeps the sanitized refusal.
 Transient stream failures retain the bounded reconnect grace. No mutation is

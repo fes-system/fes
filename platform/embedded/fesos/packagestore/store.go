@@ -435,8 +435,17 @@ type preloadedFile struct {
 func (f *preloadedFile) Stat() (fs.FileInfo, error) { return f.info, nil }
 func (f *preloadedFile) Close() error               { return nil }
 
+type preloadedSizeFile struct {
+	info preloadedFileInfo
+}
+
+func (f *preloadedSizeFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *preloadedSizeFile) Read([]byte) (int, error)   { return 0, fs.ErrInvalid }
+func (f *preloadedSizeFile) Close() error               { return nil }
+
 type preloadedFilesFS struct {
 	preloaded map[string][]byte
+	sizes     map[string]int64
 	fallback  fs.FS
 }
 
@@ -447,6 +456,11 @@ func (p preloadedFilesFS) Open(name string) (fs.File, error) {
 			info:   preloadedFileInfo{name: name, size: int64(len(data))},
 		}, nil
 	}
+	if size, ok := p.sizes[name]; ok {
+		return &preloadedSizeFile{
+			info: preloadedFileInfo{name: name, size: size},
+		}, nil
+	}
 	return p.fallback.Open(name)
 }
 
@@ -454,7 +468,7 @@ func (p preloadedFilesFS) Open(name string) (fs.File, error) {
 // links exactly selected ROM/part inputs. Rejected content leaves a healthy
 // active SD lease alone. Device failure retires the store without auto-stop.
 func (s *Store) Retain(ctx context.Context, request Request) (*Selection, error) {
-	return s.retain(ctx, request, nil)
+	return s.retain(ctx, request, nil, nil)
 }
 
 // RetainWithPreloaded behaves like Retain while satisfying any paths present
@@ -462,10 +476,17 @@ func (s *Store) Retain(ctx context.Context, request Request) (*Selection, error)
 // callers stage network-backed media (such as /smb0) before pausing Ethernet
 // for hardware containment while preserving full size and digest validation.
 func (s *Store) RetainWithPreloaded(ctx context.Context, request Request, preloaded map[string][]byte) (*Selection, error) {
-	return s.retain(ctx, request, preloaded)
+	return s.retain(ctx, request, preloaded, nil)
 }
 
-func (s *Store) retain(ctx context.Context, request Request, preloaded map[string][]byte) (selection *Selection, err error) {
+// RetainWithPreloadedSizes behaves like RetainWithPreloaded and additionally
+// satisfies Stat-only size checks (such as demand-paged ATA/CD images) from
+// preloadedSizes without opening those paths on s.files while Ethernet is paused.
+func (s *Store) RetainWithPreloadedSizes(ctx context.Context, request Request, preloaded map[string][]byte, preloadedSizes map[string]int64) (*Selection, error) {
+	return s.retain(ctx, request, preloaded, preloadedSizes)
+}
+
+func (s *Store) retain(ctx context.Context, request Request, preloaded map[string][]byte, preloadedSizes map[string]int64) (selection *Selection, err error) {
 	if s == nil || ctx == nil {
 		return nil, ErrState
 	}
@@ -484,8 +505,8 @@ func (s *Store) retain(ctx context.Context, request Request, preloaded map[strin
 		}
 	}()
 	files := s.files
-	if len(preloaded) > 0 {
-		files = preloadedFilesFS{preloaded: preloaded, fallback: s.files}
+	if len(preloaded) > 0 || len(preloadedSizes) > 0 {
+		files = preloadedFilesFS{preloaded: preloaded, sizes: preloadedSizes, fallback: s.files}
 	}
 	if s.cache != nil {
 		if err = validateRequest(request); err != nil {
