@@ -380,6 +380,7 @@ class AffectedTests(unittest.TestCase):
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', []),
                             ('mister_shell/fes_mister_lpddr_calibration.v', ['de25-ramtest', 'sh4']),
                             ('pcxt/fes_pcxt_core.v', ['pcxt']),
+                            ('shared-rtl/generated/fes_de25_ata_paged.vh', ['pc386', 'pcp5']),
                             ('shared-rtl/generated/fes_firmware_upload.vh', ['pc386', 'pcp5', 'pcxt']),
                             ('shared-rtl/fes_firmware_upload.v', ['pc386', 'pcp5', 'pcxt']),
                             ('shared-rtl/fes_gp_crossing.v', ['pc386', 'pcp5', 'pcxt']),

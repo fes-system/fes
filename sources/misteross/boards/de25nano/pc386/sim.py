@@ -123,8 +123,8 @@ def system_testbench(args) -> Path:
         if getattr(args, 'fes_bios', False):
             board_lint += (str(HERE / 'fes_at.vlt'),)
     sim.verilate(args.verilator, 'system', 'pc386_de25_sim', rtl, sim.CORE / 'sim/system_tb.cpp', [], args.jobs,
-                 parameters, include=(HERE / 'generated',),
-                 flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-SYNCASYNCNET', f'-I{HERE / "generated"}',
+                 parameters, include=(SHARED_RTL / 'generated',),
+                 flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-SYNCASYNCNET', f'-I{SHARED_RTL / "generated"}',
                         '--prefix', 'Vpc386_system', '-CFLAGS', '-DFES_PC386_DE25'),
                  defines=('FES_PC386_DE25',))
     return sim.OUTPUT / 'system' / 'obj' / 'Vpc386_system'

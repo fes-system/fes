@@ -709,6 +709,9 @@ def fpga_cores(path):
             if name in ('fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v',
                         'window_arbiter_tb.cpp', 'window_fault_tb.cpp', 'window_hold_tb.cpp', 'window_hold_tb.v'):
                 return ('pc386', 'pcp5'), 'DE25 three-port HPS window consumers'
+            if parts[3:] in (('generated', 'fes_de25_ata_paged.vh'), ('generated', 'fes_pc386_net.vh'),
+                             ('generated', 'fes_pc386_serial.vh')):
+                return ('pc386', 'pcp5'), 'pc386 disk, network and serial contracts'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
                 return ('pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
