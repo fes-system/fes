@@ -477,10 +477,18 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-timer-check"], 2)
         self.assertEqual(counts["guest-x87-dependencies"], 4)
         self.assertEqual(counts["guest-x87-reservation"], 4)
+        # b78843490 retimed two pending bits on the 8 ns clock. No other
+        # slot or second copy of either control was reviewed.
+        pending = ["processor|fpu|pending[0]~RTM", "processor|fpu|pending[4]~RTM"]
+        self.assertEqual(review([sync] + pending)[0]["violations"], 3)
+        for node in pending:
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + pending + [node])
         for node in ("cache|bypass_way[2]~RTM", "bad_memory~13" + placed, "LessThan_2~1" + placed,
                      "Mux_379~1" + placed, "reduce_nor_25~" + placed[1:], "changed[8]~SCLR_dff",
                      "fetch|insn.literal[12]~RTM_2", "fetch|insn.op[6]~RTM_1DUPLICATE",
-                     "fpu|pending[8]~_Duplicate", "fpu|pending[0]~RTM", "fpu|names[7][3]~RTM_Duplicate",
+                     "fpu|pending[8]~_Duplicate", "fpu|pending[1]~RTM", "fpu|pending[5]~RTM",
+                     "fpu|pending[0]~RTM_1", "fpu|names[7][3]~RTM_Duplicate",
                      "fpu|arithmetic|slow|out_valid~DUPLICATE_1", "fpu|normal|divider|busy~DUPLICATE_1",
                      "fpu|left[63]~RTM" + placed, "fpu|normal|i4~4" + placed):
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):

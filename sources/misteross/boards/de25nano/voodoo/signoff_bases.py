@@ -50,6 +50,8 @@ SOURCES = {
         '05f919c3f05f7f4be06f433780126c338e2b38dcc4b486b712f575bbb5560e18',
     'boards/de25nano/voodoo/ia32/fes_ia32_ring.sv':
         'b2b685f63a7853f0b570eae1dfc47c41d74e3b52f45712ae784a49fccb3d6665',
+    'boards/de25nano/voodoo/fes_sst1_de25.sv':
+        'b4221fb1f3baeab22e5372da498ab71a70a06e83b8fd840a70cfcc8760babf4a',
     'boards/de25nano/voodoo/fes_sst1_raster.sv':
         '259ffa27f16f137b49413efa0f5fdfd074baae25daa6ad7ed146c10901e93700',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
@@ -439,6 +441,21 @@ BASES = (
      'qualifier': ('The device select checks the high address byte of a load or store '
                    'and cancels the RAM lookup for BAR accesses. It stays timed on cpu_clk.'),
      'match': {0: PROCESSOR + r'device~0_' + MUX}},
+    # b78843490 binds the three retimed x87 controls below to outclk2
+    # at 8 ns. The reduction has the same 6800 endpoints and centroid
+    # as the two operands. The pending bits each reach 6312 endpoints.
+    *({'rule': 'TMC-20602', 'name': 'guest-x87-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
+       'qualifier': reason + ' This retimed register remains timed on cpu_clk.',
+       'match': {0: PROCESSOR + re.escape('fpu|' + node)}}
+      for name, node, reason in (
+          ('operand-reduction', 'reduce_or_13~4xsyn_7_BLOCK_INPUT_MUX_PASSTHROUGH_X37_Y40_N0_I71_dff',
+           'The operand reduction distributes short-lane eligibility.'),
+          ('pending-zero', 'pending[0]~RTM', 'Slot zero interlocks dependent instructions and FWAIT.'),
+          ('pending-four', 'pending[4]~RTM', 'Slot four interlocks dependent instructions and FWAIT.'))),
+    {'rule': 'TMC-20602', 'name': 'replay-memory-fault-copy', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The sticky AXI response fault in fes_sst1_de25 gates card admission and drain. '
+                   'This duplicate and its consumers stay timed on machine_clk.'),
+     'match': {0: E + re.escape('replay|card|mem_fault~DUPLICATE')}},
     # d6a4d6c33 places these two retimed x87 mux registers alongside
     # names at (43, 43), with the same 6008 endpoints. The guest clock
     # report binds each to outclk2 at 8 ns. I57 to gpr[4][6] has 157 ps
