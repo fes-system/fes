@@ -29,6 +29,7 @@ from scripts.quartus_tools import load_quartus_lock, locate_quartus
 PC, AT = project.PC, project.AT
 RECIPE = "scripts/build_fes_pc286_quartus.py"
 LOCK = f"{PC}/quartus.lock"
+REGISTRY = "sources/misteross/cores/fes-pc/fes/core.toml"  # the family's rows, relative to the repository root
 TOOLCHAIN_LOCK = f"{AT}/toolchain.lock"
 FIRMWARE = f"{PC}/de10-firmware.lock"
 ABI = f"{project.COMMON}/generated/fes_computer.vh"
@@ -40,7 +41,7 @@ INTERFACES = ("fes.video.fixed-720p60", "fes.keyboard.events", "fes.audio.pcm-s1
 
 def selected_recipe(root=ROOT):
     root = Path(root).resolve()
-    data = tomllib.loads((root.parents[1] / "config/core-recipes.toml").read_text())
+    data = tomllib.loads((root.parents[1] / REGISTRY).read_text())
     entry, = [r for r in data["recipes"] if r["core_id"] == "fes.pc286"]
     lock = load_quartus_lock(root, LOCK)
     q = entry["quartus"]
@@ -57,7 +58,7 @@ def source_roots(root):
     roots = {f"{PC}/rtl", f"{PC}/sim", f"{PC}/firmware/fes_at286", f"{PC}/clocks.sdc", LOCK, TOOLCHAIN_LOCK, FIRMWARE,
              f"{AT}/constraints-oss.qsf", f"{AT}/firmware/fes_at",
              f"{AT}/sim/pc386.vlt", f"{AT}/sim/pc386_verilator_5054.vlt", *project.INCLUDES,
-             "Makefile", "scripts/run_logged.sh", *source_closure.TOOLCHAIN_RECIPE_FILES}
+             "Makefile", "cores/fes-pc/core.mk", "scripts/run_logged.sh", *source_closure.TOOLCHAIN_RECIPE_FILES}
     for script in ("build_fes_pc286_quartus", "build_pc286_vgabios", "build_pc386_firmware",
                    "test_fes_i386_test386"):
         roots.update(source_closure.imports(script, root))

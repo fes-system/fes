@@ -58,7 +58,7 @@ def _target_rows(drc, original_basis=None):
     if summary is None or mf.count(summary[1]) == 0:
         return (), ()
     if original_basis is None:
-        original_basis = mf.bases().CPU_CONTROL_TENSION
+        original_basis = mf.bases('fes.pc386').CPU_CONTROL_TENSION
     header, rows = mf.table(drc, RULE)
     mf.require(len(rows) == mf.count(summary[1]), RULE + ' detail rows differ from its violation count')
     for row in rows:
@@ -309,7 +309,7 @@ def collect(selected, quartus_sta, subjects):
     sources = {path.relative_to(HERE.parents[2]).as_posix(): async_inputs.sha(path)
                for path in (Path(__file__).resolve(), TCL, STRUCTURE_TCL)}
     record = json.loads((selected.parent / 'build-inputs.json').read_bytes())
-    core = record['parameters'].get('core_id', mf.CORE)
+    core = record['parameters'].get('core_id', 'fes.pc386')
     mf.require(record['parameters'].get('model') in MODELS.get(core, ()),
                'retimed tension proof requires a recorded pc386 model fit (or fes.pcp5\'s model)')
     mf.require(all(record['source_inputs'].get(name) == digest for name, digest in sources.items()),

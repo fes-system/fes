@@ -86,6 +86,7 @@ INLINE_LICENCES = (
 )
 LICENCES = (GPL_TEXT, *INLINE_LICENCES)
 LOCK = machine.QUARTUS_LOCK
+REGISTRY = "sources/misteross/cores/fes-pc/fes/core.toml"  # the family's rows, relative to the repository root
 TOOLCHAIN_LOCK = machine.LOCK
 _authenticate_tools = machine._authenticate_tools
 _check_seed = machine._check_seed
@@ -202,7 +203,7 @@ def execution_inputs(paths, env, device=0):
 
 
 def selected_recipe(root: Path) -> dict:
-    data = tomllib.loads((Path(root).parents[1] / "config/core-recipes.toml").read_text())
+    data = tomllib.loads((Path(root).parents[1] / REGISTRY).read_text())
     matches = [r for r in data["recipes"] if r["core_id"] == "fes.pc386"
                and r.get("board", "de10-nano") == "de10-nano"]
     if len(matches) != 1:

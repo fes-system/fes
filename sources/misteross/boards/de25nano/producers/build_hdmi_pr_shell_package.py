@@ -28,7 +28,7 @@ from boards.de25nano.package.export_core_package import (
 )
 from boards.de25nano.producers import build_menu_package as common
 from boards.de25nano.producers.hdmi_pr_shell_personas import (
-    PERSONA_ORDER, PERSONAS, PERSONA_SHELL_FILES, PERSONA_ONLY_PATHS, persona_source_roots,
+    PERSONA_ORDER, PERSONAS, PERSONA_SHELL_FILES, PERSONA_ONLY_PATHS, TOOLCHAIN_CACHE_PERSONAS, persona_source_roots,
 )
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.quartus_tools import quartus_lease
@@ -90,9 +90,6 @@ COHERENT_ARENA_CSR_OFFSETS = {
     'fes_appcore_mmio': '0x20000',
 }
 
-# Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
-TOOLCHAIN_CACHE_PERSONAS = frozenset(('486sx', 'pc286'))
-
 # Roots the static shell (pr_base_b2 plus its idle slot) reads whatever
 # personas are selected. SHELL_DIR also holds files only persona revisions
 # stage; PERSONA_SHELL_FILES takes those out of the static identity. Any other
@@ -126,7 +123,6 @@ STATIC_SOURCE_ROOTS = (
 PERSONA_TOOL_ROOTS = (
     'boards/de25nano/producers/hdmi_pr_shell_personas.py',
     'boards/de25nano/link-proof/hdmi-shell-explore/persona_staging.py',
-    'scripts/build_pc386_firmware.py',
 )
 
 # Build-record parameters that set up the static shell. `personas` is a
@@ -298,7 +294,7 @@ def static_source_roots(root: Path) -> list[str]:
 
 def persona_tool_roots(root: Path) -> set[str]:
     """Return the persona tooling roots every build record carries outside the static shell."""
-    return set(PERSONA_TOOL_ROOTS) | set(common.script_imports('build_pc386_firmware', root))
+    return set(PERSONA_TOOL_ROOTS)
 
 
 def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:

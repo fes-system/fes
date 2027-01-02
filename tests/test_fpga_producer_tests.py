@@ -89,10 +89,10 @@ class RunnerTests(unittest.TestCase):
     def test_real_suite_partitions_with_shared_suites_kept(self):
         everything, none = runner.plan('all')
         self.assertEqual(none, [])
-        chosen, omitted = runner.plan({'families': ['pc286'], 'modules': []})
+        chosen, omitted = runner.plan({'families': ['menu'], 'modules': []})
         self.assertEqual(sorted(chosen + omitted), everything)
-        self.assertIn('test_pc286_pipeline', chosen)
-        self.assertIn('test_pc386_seal_evidence', omitted)
+        self.assertIn('test_fes_menu', chosen)
+        self.assertIn('test_dreamcast_wet_sdram', omitted)
         self.assertIn('test_pll_dsp', chosen)
 
 

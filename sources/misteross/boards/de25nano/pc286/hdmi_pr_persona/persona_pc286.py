@@ -1,4 +1,8 @@
-"""DE25 HDMI+PR persona definition and source staging for IBM PC/AT 286 (0xc003000b)."""
+"""DE25 HDMI+PR persona definition and source staging for IBM PC/AT 286 (0xc003000b).
+
+The PC family owns this directory (ADR 0013), persona wrapper included. The
+family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +16,7 @@ import tomllib
 
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -21,9 +25,9 @@ def _load_common():
 
 _common = _load_common()
 BOARD = _common.BOARD
-SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
+HERE = Path(__file__).resolve().parent
 
 PERSONA_ID = "pc286"
 SPEC = {
@@ -33,7 +37,9 @@ SPEC = {
     "entity": "hdmi_pr_realcore_slot_pc286",
     "capture": "de25-native",
 }
-SHELL_FILES = ("persona_pc286_wrapper.v",)
+SHELL_FILES = ()
+# Its staging runs the locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
+TOOLCHAIN_CACHE = True
 
 _PC286_DIR = "cores/fes-pc286"
 _PC386_DIR = "cores/fes-pc386"
@@ -71,6 +77,7 @@ def source_roots() -> set[str]:
     from scripts import source_closure
 
     return {
+        "boards/de25nano/pc286/hdmi_pr_persona",
         f"{_PC286_DIR}/rtl",
         f"{_PC286_DIR}/firmware",
         f"{_PC286_DIR}/firmware.lock",
@@ -98,8 +105,8 @@ def source_roots() -> set[str]:
         f"{_COMMON_DIR}/generated/fes_application.vh",
         "scripts/pc286_diagnostic.py",
         "scripts/pc286_pipeline.py",
-        "scripts/build_pc286_vgabios.py",
-        "scripts/build_pc386_firmware.py",
+        *source_closure.imports("build_pc286_vgabios", _common.MISTEROSS),
+        *source_closure.imports("build_pc386_firmware", _common.MISTEROSS),
         "scripts/yosys_netlist.py",
         "scripts/pc386_device_fit.py",
     }
@@ -460,7 +467,7 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_de25_window_unpack.v",
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / _COMMON_DIR / "generated/fes_application.vh",
-        SHELL_RTL / "persona_pc286_wrapper.v",
+        HERE / "persona_pc286_wrapper.v",
     ):
         shutil.copyfile(src_path, dst / src_path.name)
 

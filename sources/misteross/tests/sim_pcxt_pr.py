@@ -11,6 +11,7 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 BOARD = ROOT / "boards/de25nano"
 SHELL = BOARD / "hdmi_pr_shell"
+PERSONA = BOARD / "pcxt/hdmi_pr_persona"
 CORE = ROOT / "cores/fes-pcxt"
 COMMON = ROOT / "cores/fes-common"
 SHARED = BOARD / "shared-rtl"
@@ -75,8 +76,8 @@ def main():
         (work / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
         sources = [
-            SHELL / "persona_pcxt_wrapper.v",
-            SHELL / "pcxt_pr_window_memory.v",
+            PERSONA / "persona_pcxt_wrapper.v",
+            PERSONA / "pcxt_pr_window_memory.v",
             SHELL / "fes_pr_window_capture_arbiter.v",
             SHELL / "fes_pr_firmware_upload.v",
             SHELL / "fes_pr_computer_mailbox.v",

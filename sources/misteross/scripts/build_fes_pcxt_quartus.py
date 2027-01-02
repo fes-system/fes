@@ -42,7 +42,7 @@ RECIPE = 'scripts/build_fes_pcxt_quartus.py'
 LOCK = 'cores/fes-pcxt/quartus.lock'
 TOOLCHAIN_LOCK = 'cores/fes-pcxt/toolchain.lock'
 ABI = 'cores/fes-common/generated/fes_computer.vh'
-REGISTRY = ROOT.parents[1] / 'config/core-recipes.toml'
+REGISTRY = 'sources/misteross/cores/fes-pc/fes/core.toml'  # the family's rows, relative to the repository root
 
 
 def sha(path):
@@ -51,7 +51,7 @@ def sha(path):
 
 
 def selected_recipe(root=ROOT):
-    data = tomllib.loads((Path(root).parents[1] / 'config/core-recipes.toml').read_text())
+    data = tomllib.loads((Path(root).parents[1] / REGISTRY).read_text())
     entry = next(r for r in data['recipes'] if r['core_id'] == 'fes.pcxt-dos')
     if entry.get('toolchain') != 'quartus' or entry['producer_script'] != RECIPE:
         raise BuildError('PC/XT must select its Quartus package producer')

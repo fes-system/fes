@@ -114,8 +114,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         self.assertEqual(parameters['fes_xt_rom_sha256'], metadata['bios']['sha256'])
 
     def test_dos_resolver_and_producer_use_the_same_record(self):
-        registry = tomllib.loads((producer.ROOT.parents[1] / 'config/core-recipes.toml').read_text())
-        recipe = next(r for r in registry['recipes'] if r['core_id'] == 'fes.pcxt-dos')
+        recipe = producer.selected_recipe()
         options = recipe.get('producer_options', {})
         self.assertEqual(options, {})
         arguments = (producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,

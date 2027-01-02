@@ -575,6 +575,7 @@ CORE_DIRECTORIES = {
     'fes-menu': ('menu',),
     'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
     'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',),
+    'fes-pc': ('pcxt', 'pc286', 'pc386', 'pcp5'),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -986,7 +987,7 @@ BENCH_INPUTS = {
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
     'dreamcast': 'sh4', 'x87': 'de25-x87',
-    'pcxt': 'pcxt', 'pc386': 'pc386',
+    'pcxt': 'pcxt', 'pc286': 'pc286', 'pc386': 'pc386',
 }
 
 

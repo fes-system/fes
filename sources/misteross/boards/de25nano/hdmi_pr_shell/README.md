@@ -299,7 +299,8 @@ same. The manifest's `static_shell` object holds:
   (`PERSONA_SHELL_FILES`) are left out, as is the persona tooling the record
   always carries (`PERSONA_TOOL_ROOTS`). Each non-idle persona declares its
   spec, persona-only shell files, source roots, and staging in its own
-  `boards/de25nano/producers/hdmi_pr_personas/persona_<pid>.py` module, and
+  `boards/de25nano/producers/hdmi_pr_personas/persona_<pid>.py` module (or, for
+  a native family, `boards/de25nano/<machine>/hdmi_pr_persona/persona_<pid>.py`), and
   `hdmi_pr_shell_personas.py` / `persona_staging.py` discover those modules
   dynamically; adding or editing one persona stays out of the static identity
   and out of every other persona's owned inputs. Other files under static

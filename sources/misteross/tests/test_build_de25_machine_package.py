@@ -302,7 +302,7 @@ class MachineProducerTests(MachineProducerFixture):
         self.assertEqual(json.loads(record)['tools']['yosys'], 'explicit fixture yosys')
         # The reviewed signoff bases and the handshake sources they cite are in the record.
         from boards.de25nano.scanout import machine_findings
-        table = machine_findings.bases()
+        table = machine_findings.bases('fes.pc386')
         self.assertEqual(set(machine_findings.sources(json.loads(record), table)), {*table.SOURCES, table.TABLE})
         self.assertEqual(parameters['signoff_findings_review_policy'], machine_findings.POLICY)
         work = self.root / 'build/pc386'

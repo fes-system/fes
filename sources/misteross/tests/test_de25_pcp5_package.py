@@ -17,7 +17,7 @@ from boards.de25nano.scanout import audio_reference, machine_findings as mf
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = mf.bases('fes.pcp5')
-PC386 = mf.bases()
+PC386 = mf.bases('fes.pc386')
 E = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|'
 S = E + 'system|'
 TENSION = ['Register Name', 'Register Location', 'Number of Endpoints', 'Endpoint Centroid',
@@ -144,9 +144,9 @@ class Pcp5PolicyTests(unittest.TestCase):
         self.assertTrue(self.selected('fes.pcxt-dos'))
         with self.assertRaisesRegex(mf.BuildError, 'another core'):
             self.selected('fes.zx81')
-        self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
-        self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
-        self.assertIn('fes.pcxt-dos', mf.TABLES)
+        self.assertEqual(mf.table_path('fes.pcp5'), TABLE.TABLE)
+        self.assertEqual(mf.table_path('fes.pc386'), PC386.TABLE)
+        self.assertTrue(mf.reviewed('fes.pcxt-dos'))
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
             mf.bases('fes.zx81')
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -28,21 +29,39 @@ from scripts.fes_build_common import BuildError  # noqa: E402
 
 _REAL_CONTROLLED_ENV = producer.common.controlled_environment
 
-PERSONAS = ('idle', 'pong', 'pcxt')
+PERSONAS = ('idle', 'pong', 'demo')
 SHELL = producer.SHELL_DIR
 POF_HASH = 'a' * 64
 STATIC_FILE = f'{SHELL}/personas_realcore.v'
 PONG_FILE = 'cores/pong/rtl/pong_game.sv'
 PONG_WRAPPER = f'{SHELL}/persona_pong_wrapper.v'
-PCXT_FILE = 'cores/fes-pcxt/rtl/pcxt_machine.sv'
+DEMO_FILE = 'cores/fes-demo/rtl/demo_machine.sv'
 # Inputs the fake compile folds into each persona's RBF bytes.
 FAKE_OWNERS = {
     'persona_idle_b2': (),
     'persona_pong_b2': (PONG_FILE, PONG_WRAPPER),
-    'persona_pcxt_b2': (PCXT_FILE,),
-    'persona_pc286_b2': (),
-    'persona_486sx_b2': (),
+    'persona_demo_b2': (DEMO_FILE,),
+    'persona_tool_a_b2': (),
+    'persona_tool_b_b2': (),
 }
+
+
+def demo_personas():
+    """Patches that add a family's personas: one plain, two staged with a locked toolchain."""
+    modules = {pid: SimpleNamespace(
+        PERSONA_ID=pid, SHELL_FILES=(), TOOLCHAIN_CACHE=pid != 'demo',
+        SPEC={'hardware_id': 0xc00300f0 + n, 'core_id': 'fes.' + pid.replace('_', '-'),
+              'revision': f'persona_{pid}_b2', 'entity': 'hdmi_pr_realcore_slot_' + pid},
+        source_roots=lambda: {DEMO_FILE}, stage_sources=lambda project, output: '')
+        for n, pid in enumerate(('demo', 'tool_a', 'tool_b'))}
+    return [
+        mock.patch.dict(registry._MODULES, modules),
+        mock.patch.dict(registry._MODULE_PATHS, {
+            pid: f'boards/de25nano/demo/hdmi_pr_persona/persona_{pid}.py' for pid in modules}),
+        mock.patch.dict(producer.PERSONAS, {pid: module.SPEC for pid, module in modules.items()}),
+        mock.patch.object(producer, 'PERSONA_ORDER', (*producer.PERSONA_ORDER, *modules)),
+        mock.patch.object(producer, 'TOOLCHAIN_CACHE_PERSONAS', frozenset(('tool_a', 'tool_b'))),
+    ]
 
 
 def _digest(text: str) -> str:
@@ -60,8 +79,8 @@ class FakeState:
             f'{SHELL}/pr_audio_mux.v': _digest('audio-mux'),
             PONG_FILE: _digest('pong-v1'),
             PONG_WRAPPER: _digest('pong-wrapper-v1'),
-            PCXT_FILE: _digest('pcxt-v1'),
-            'scripts/build_pc386_firmware.py': _digest('pc386-fw-tool'),
+            DEMO_FILE: _digest('demo-v1'),
+            'scripts/build_demo_firmware.py': _digest('demo-fw-tool'),
         }
         self.identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
         # Constant across shell changes on purpose: persona entries must still
@@ -194,7 +213,7 @@ class HdmiPrShellCacheTests(unittest.TestCase):
                               lambda paths, env: {'toolchain': 'quartus', 'installations': {'/': 'a' * 64}}),
             mock.patch.object(producer.common, 'controlled_environment', lambda env: contextlib.nullcontext()),
         ]
-        for patch in patches:
+        for patch in (*patches, *demo_personas()):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -232,7 +251,7 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         os.chmod(path, 0o644)
         path.write_bytes(b'X' + path.read_bytes()[1:])
 
-    ALL_REVS = ['pr_base_b2', 'persona_idle_b2', 'persona_pong_b2', 'persona_pcxt_b2']
+    ALL_REVS = ['pr_base_b2', 'persona_idle_b2', 'persona_pong_b2', 'persona_demo_b2']
 
     def test_unchanged_rebuild_compiles_nothing_and_matches_a_fresh_build(self):
         fresh, fresh_summary, explore = self.run_build(use_cache=False)
@@ -277,12 +296,12 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         self.assertEqual(summary['cache']['static']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['pong']['source'], 'compiled')
         self.assertEqual(summary['cache']['personas']['idle']['source'], 'cache')
-        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'cache')
+        self.assertEqual(summary['cache']['personas']['demo']['source'], 'cache')
         self.assertEqual(summary['control_build_id'], first_summary['control_build_id'])
         self.assertNotEqual(summary['build_id'], first_summary['build_id'])
         old, new = self.files(first), self.files(bundle)
         self.assertNotEqual(new['persona_pong.rbf'], old['persona_pong.rbf'])
-        for name in ('shell.core.rbf', 'persona_idle.rbf', 'persona_pcxt.rbf'):
+        for name in ('shell.core.rbf', 'persona_idle.rbf', 'persona_demo.rbf'):
             self.assertEqual(new[name], old[name], name)
 
         # The persona-only wrapper is a persona input too.
@@ -317,16 +336,16 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 
     def test_persona_entry_against_another_root_qdb_is_rejected(self):
         _, summary, _ = self.run_build()
-        key = summary['cache']['personas']['pcxt']['key']
+        key = summary['cache']['personas']['demo']['key']
         other_root = 'f' * 64
 
         def other_root_qdb(doc):
             doc['material']['root_qdb_sha256'] = other_root
         self.replace_entry('persona', key, other_root_qdb)
         bundle, summary, explore = self.run_build()
-        self.assertEqual(explore.compiled, ['persona_pcxt_b2'])
-        self.assertIn('root_qdb_sha256', summary['cache']['personas']['pcxt']['rejected'])
-        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'compiled')
+        self.assertEqual(explore.compiled, ['persona_demo_b2'])
+        self.assertIn('root_qdb_sha256', summary['cache']['personas']['demo']['rejected'])
+        self.assertEqual(summary['cache']['personas']['demo']['source'], 'compiled')
         manifest = producer.verify_bundle(bundle)
         for entry in manifest['personas']:
             self.assertEqual(entry['selection']['root_qdb_sha256'], summary['root_qdb_sha256'])
@@ -377,14 +396,14 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 
     def test_incremental_persona_addition_reuses_static_with_base_assembler_files(self):
         self.run_build(personas=('idle', 'pong'))
-        bundle, summary, explore = self.run_build(personas=('idle', 'pong', 'pcxt'))
-        self.assertEqual(explore.compiled, ['persona_pcxt_b2'])
-        self.assertEqual(explore.staged, ['pcxt'])
+        bundle, summary, explore = self.run_build(personas=('idle', 'pong', 'demo'))
+        self.assertEqual(explore.compiled, ['persona_demo_b2'])
+        self.assertEqual(explore.staged, ['demo'])
         self.assertEqual(summary['cache']['static']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['idle']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['pong']['source'], 'cache')
-        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'compiled')
-        fresh = self.run_build(use_cache=False, personas=('idle', 'pong', 'pcxt'))[0]
+        self.assertEqual(summary['cache']['personas']['demo']['source'], 'compiled')
+        fresh = self.run_build(use_cache=False, personas=('idle', 'pong', 'demo'))[0]
         self.assertEqual(self.files(bundle), self.files(fresh))
 
     def test_cached_evidence_must_still_pass_sign_off(self):
@@ -403,9 +422,9 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         self.assertEqual(explore.compiled, ['pr_base_b2', 'persona_idle_b2'])
 
     def test_failed_build_caches_nothing(self):
-        self.state.fail_rev = 'persona_pcxt_b2'
+        self.state.fail_rev = 'persona_demo_b2'
         self.explore = FakeExplore(self.state)
-        with self.assertRaisesRegex(BuildError, 'persona_pcxt_b2 failed STA'):
+        with self.assertRaisesRegex(BuildError, 'persona_demo_b2 failed STA'):
             producer.build(MISTEROSS, quartus_root='/fake', vendor_archive=self.work / 'vendor.zip',
                            output=self.work / 'failed', package_output=self.work / 'failed-bundle',
                            personas=PERSONAS, cache_dir=self.cache_dir)
@@ -428,7 +447,7 @@ class HdmiPrShellCacheTests(unittest.TestCase):
             self.assertEqual(producer.resolve_cache_dir(MISTEROSS),
                              (self.work / 'xdg/fes/de25-hdmi-pr-shell').resolve())
 
-    def test_pc286_only_build_forwards_toolchain_cache_root(self):
+    def test_tool_a_only_build_forwards_toolchain_cache_root(self):
         toolchain = self.work / 'toolchains'
         toolchain.mkdir()
         execution_env_seen = {}
@@ -442,10 +461,10 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         with mock.patch.dict(os.environ, clean_outer, clear=True), \
                 mock.patch.object(producer.common, 'controlled_environment', _REAL_CONTROLLED_ENV), \
                 mock.patch.object(producer.common, 'execution_inputs', record_execution_inputs):
-            _, _, explore = self.run_build(personas=('idle', 'pc286'), toolchain_cache_root=toolchain)
-            self.assertEqual(explore.staged, ['pc286'])
+            _, _, explore = self.run_build(personas=('idle', 'tool_a'), toolchain_cache_root=toolchain)
+            self.assertEqual(explore.staged, ['tool_a'])
             self.assertEqual(
-                explore.staged_env['pc286'].get('FES_TOOLCHAIN_CACHE_ROOT'),
+                explore.staged_env['tool_a'].get('FES_TOOLCHAIN_CACHE_ROOT'),
                 str(toolchain.resolve()),
             )
             self.assertNotIn('FES_TOOLCHAIN_CACHE_ROOT', execution_env_seen)
@@ -454,15 +473,15 @@ class HdmiPrShellCacheTests(unittest.TestCase):
             self.assertEqual(pong_explore.staged, ['pong'])
             self.assertNotIn('FES_TOOLCHAIN_CACHE_ROOT', pong_explore.staged_env['pong'])
 
-    def test_toolchain_cache_required_for_pc286_and_486sx(self):
+    def test_toolchain_cache_is_required_by_each_persona_that_names_it(self):
         missing = self.work / 'missing-toolchains'
         not_a_dir = self.work / 'toolchain-file'
         not_a_dir.write_text('not a directory\n')
         cases = (
-            (('idle', 'pc286'), r'pc286 persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
-            (('idle', '486sx'), r'486sx persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
-            (('idle', '486sx', 'pc286'),
-             r'486sx, pc286 personas require --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+            (('idle', 'tool_a'), r'tool_a persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+            (('idle', 'tool_b'), r'tool_b persona requires --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
+            (('idle', 'tool_a', 'tool_b'),
+             r'tool_a, tool_b personas require --toolchain-cache-root or FES_TOOLCHAIN_CACHE_ROOT'),
         )
         for personas, expected in cases:
             for bad_root in (None, missing, not_a_dir):
@@ -610,8 +629,9 @@ print(json.dumps({
                     self.assertIn(f'{SHELL}/{name}', owned[pid])
                 for other in set(owned) - owners:
                     self.assertNotIn(f'{SHELL}/{name}', owned[other])
-        self.assertTrue(any(path.startswith('cores/fes-pc386/') for path in owned['486sx']))
-        self.assertFalse(any(path.startswith('cores/fes-pc386/rtl') for path in owned['pong']))
+        for pid in owned.keys() - {'idle', 'pong'}:
+            self.assertNotIn(PONG_FILE, owned[pid])
+        self.assertIn(PONG_FILE, owned['pong'])
         for digests in owned.values():
             self.assertFalse(set(digests) & set(static['source_inputs']))
 

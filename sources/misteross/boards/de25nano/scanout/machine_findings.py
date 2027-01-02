@@ -32,13 +32,8 @@ from scripts.fes_build_common import BuildError
 
 POLICY = 'de25-pc386-reviewed-signoff-findings-v1'
 HERE = Path(__file__).resolve().parent
-CORE = 'fes.pc386'
-# Each core whose records may select the policy, and its basis table. fes.pcp5
-# is the DE25 AT motherboard with the P5 CPU: pc386's bases plus its own
-# (Deano, 7 Dec 2026, #38).
-TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
-          'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
-          'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py',
+# Each core whose records may select the policy, and its basis table.
+TABLES = {'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py',
           'fes.core-pilot': 'boards/de25nano/core_pilot/signoff_bases.py',
           'fes.appcore-bench': 'boards/de25nano/appcore_bench/signoff_bases.py',
           'fes.dreamcast-hybrid': 'boards/de25nano/dreamcast_hybrid/signoff_bases.py'}
@@ -191,8 +186,8 @@ def port_bases(core_id, text):
     return result
 
 
-def bases(core=CORE):
-    """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
+def bases(core):
+    """A core's basis table, in its own source closure."""
     table = table_path(core)
     require(table is not None, 'no reviewed basis table for ' + str(core))
     path = HERE.parents[2] / table

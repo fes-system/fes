@@ -55,8 +55,9 @@ class DesignV2RecordTests(unittest.TestCase):
             target = cls.source / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, target)
-        (cls.repo / 'config').mkdir()
-        shutil.copy2(ROOT.parents[1] / 'config/core-recipes.toml', cls.repo / 'config/core-recipes.toml')
+        for path in ('config/core-recipes.toml', 'sources/misteross/cores/fes-pc/fes/core.toml'):
+            (cls.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT.parents[1] / path, cls.repo / path)
         git = ['git', '-C', str(cls.repo)]
         subprocess.run(git + ['init', '-q'], check=True)
         (cls.repo / '.gitignore').write_text('__pycache__/\nbuild/\n')

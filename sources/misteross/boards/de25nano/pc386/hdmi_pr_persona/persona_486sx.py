@@ -1,4 +1,8 @@
-"""DE25 HDMI+PR persona definition and source staging for 486SX (0xc0030003)."""
+"""DE25 HDMI+PR persona definition and source staging for 486SX (0xc0030003).
+
+The PC family owns this directory (ADR 0013), persona wrapper included. The
+family's fes/core.toml names this module so the shell build finds it.
+"""
 from __future__ import annotations
 
 from fractions import Fraction
@@ -12,7 +16,7 @@ import sys
 
 
 def _load_common():
-    path = Path(__file__).resolve().parent / "_common.py"
+    path = Path(__file__).resolve().parents[2] / "producers/hdmi_pr_personas/_common.py"
     spec = importlib.util.spec_from_file_location("de25_hdmi_pr_personas_common", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -21,9 +25,9 @@ def _load_common():
 
 _common = _load_common()
 BOARD = _common.BOARD
-SHELL_RTL = _common.SHELL_RTL
 ROOT = _common.ROOT
 load = _common.load
+HERE = Path(__file__).resolve().parent
 
 PERSONA_ID = "486sx"
 SPEC = {
@@ -33,7 +37,9 @@ SPEC = {
     "entity": "hdmi_pr_realcore_slot_486sx",
     "capture": "pc386-native",
 }
-SHELL_FILES = ("persona_486sx_wrapper.v",)
+SHELL_FILES = ()
+# Its staging runs the locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
+TOOLCHAIN_CACHE = True
 
 
 def source_roots() -> set[str]:
@@ -156,7 +162,7 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_de25_window_unpack.v",
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / "cores/fes-common/generated/fes_application.vh",
-        SHELL_RTL / "persona_486sx_wrapper.v",
+        HERE / "persona_486sx_wrapper.v",
     ):
         shutil.copyfile(src_path, dst / src_path.name)
 
