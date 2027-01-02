@@ -183,7 +183,8 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(static_small, static_full)
         self.assertEqual(producer.control_build_id_for(static_small), producer.control_build_id_for(static_full))
         self.assertFalse(producer.PERSONA_ONLY_PATHS & set(static_full['source_inputs']))
-        self.assertTrue(producer.PERSONA_ONLY_PATHS <= set(json.loads(full)['source_inputs']))
+        self.assertTrue({f'{producer.SHELL_DIR}/{name}' for names in producer.PERSONA_SHELL_FILES.values() for name in names}
+                        <= set(json.loads(full)['source_inputs']))
         for tool in producer.PERSONA_TOOL_ROOTS:
             self.assertIn(tool, json.loads(small)['source_inputs'])
             self.assertNotIn(tool, static_full['source_inputs'])
@@ -221,8 +222,6 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/pong/rtl/pong_game.sv',
             'cores/fes-pong/rtl/fes_gp.v',
             'cores/fes-pong/generated/fes_gp.vh',
-            'boards/de25nano/shared-rtl/fes_firmware_upload.v',
-            'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
             'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',

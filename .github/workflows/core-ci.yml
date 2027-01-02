@@ -76,10 +76,10 @@ jobs:
           persist-credentials: false
       - name: Assemble the family into fes at its fes_ref
         run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
-      - name: Install AArch64 cross-compiler for fes.appcore.v1 builds
+      - name: Install the AArch64 cross-compiler for fes.appcore.v1 builds, the DOS disk tools and Yosys for the formal proofs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu mtools yosys
       - name: Family Python tests
         env:
           TESTS: ${{ needs.plan.outputs.tests }}
@@ -126,7 +126,7 @@ jobs:
         run: |
           (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
           sudo apt-get update
-          sudo apt-get install -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev
+          sudo apt-get install -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev mtools
       - name: Cache the simulation compiler fes_ref pins
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
