@@ -126,6 +126,64 @@ class SourcesArchiveTest(unittest.TestCase):
             sources.pack(tree, output, 7)
         self.assertEqual([p.name for p in self.root.iterdir()], ['tree'])
 
+    def _valid_tree(self, rootfs_sha, source_url=sources.FES):
+        tree = self.root / 'valid-tree'
+        for rel, body in (
+            ('SOURCE.md', f'# Source code\nroot file system SHA-256 `{rootfs_sha}`\n{source_url}\n'),
+            ('buildroot/legal-info/manifest.csv', MANIFEST + '"glibc","2.32","LGPL-2.1"\n"linux-headers","5.10","GPL-2.0"\n"dropbear","2020.81","MIT"\n'),
+            ('buildroot/legal-info/host-manifest.csv', MANIFEST + '"gcc-final","9","GPL-3.0"\n"binutils","2.35","GPL-3.0"\n'),
+            ('buildroot/config', 'BR2_PACKAGE_DROPBEAR=y\n'),
+            ('buildroot/buildroot-2021.02.4.tar.gz', 'br'),
+            ('linux/config', 'CONFIG_ARM64=y\n'),
+            ('linux/linux-socfpga-123456789012.tar.gz', 'linux'),
+            ('u-boot/u-boot-socfpga-123456789012.tar.gz', 'uboot'),
+            ('trusted-firmware/arm-trusted-firmware-123456789012.tar.gz', 'tfa'),
+            ('bundled/emutos-src-1.4.tar.gz', 'emutos'),
+            ('fes/fes-123456789012.tar.gz', 'fes'),
+        ):
+            path = tree / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return tree
+
+    def test_verify_accepts_complete_archive_and_refuses_tampering(self):
+        rootfs_sha = '1' * 64
+        tree = self._valid_tree(rootfs_sha)
+        archive = self.root / sources.SOURCES_NAME
+        sources.pack(tree, archive, 1751459412)
+        result = sources.verify(archive, expected_rootfs_sha256=rootfs_sha,
+                                expected_sha256=sources.digest(archive))
+        self.assertTrue(result['packages_verified'])
+        self.assertEqual(result['rootfs_sha256'], rootfs_sha)
+        with self.assertRaisesRegex(ValueError, 'not ' + '2' * 64):
+            sources.verify(archive, expected_rootfs_sha256='2' * 64)
+        with self.assertRaisesRegex(ValueError, 'SHA-256 differs'):
+            sources.verify(archive, expected_sha256='0' * 64)
+        (tree / 'u-boot/u-boot-socfpga-123456789012.tar.gz').unlink()
+        missing = self.root / 'missing-uboot.tar'
+        sources.pack(tree, missing, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'U-Boot source tarball'):
+            sources.verify(missing)
+        (tree / 'u-boot/u-boot-socfpga-123456789012.tar.gz').write_text('uboot')
+        (tree / 'SOURCE.md').write_text(
+            f'# Source code\nroot file system SHA-256 `{rootfs_sha}`\nhttps://github.com/DeanoC/fes\n')
+        retired = self.root / 'retired-url.tar'
+        sources.pack(tree, retired, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'DeanoC/fes'):
+            sources.verify(retired)
+
+    def test_verify_cli_reports_json_for_valid_archive(self):
+        rootfs_sha = '3' * 64
+        archive = self.root / sources.SOURCES_NAME
+        sources.pack(self._valid_tree(rootfs_sha), archive, 1751459412)
+        proc = subprocess.run(
+            ['python3', str(sources.ROOT / 'scripts/de25_sources_archive.py'),
+             '--verify', str(archive), '--rootfs-sha256', rootfs_sha],
+            check=True, capture_output=True, text=True)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload['rootfs_sha256'], rootfs_sha)
+        self.assertEqual(payload['sha256'], sources.digest(archive))
+
 
 if __name__ == '__main__':
     unittest.main()

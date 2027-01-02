@@ -382,6 +382,7 @@ def export_release(output,rootfs,kernel,*,version,provenance,image_passes=None,b
 
 
 SOURCES_NAME='linux-sources.tar'
+DE25_SOURCES_NAME='fes-de25-sources.tar'
 
 
 def export_release_sources(release,image_output):
@@ -407,6 +408,34 @@ def export_release_sources(release,image_output):
     try:
         shutil.copyfile(source,temporary)
         if digest(temporary)!=expected: raise ValueError('corresponding-source archive changed during export')
+        temporary.chmod(0o444)
+        with temporary.open('rb') as stream: os.fsync(stream.fileno())
+        temporary.rename(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    sync_directory(destination.parent)
+    return destination
+
+
+def export_de25_release_sources(release,archive,*,expected_sha256=None):
+    """Verify and place a DE25 corresponding-source archive beside its sealed release."""
+    release=Path(release)
+    require_sealed_bundle(release,('rootfs.img','release.json','evidence.json'))
+    manifest=load_manifest(release/'release.json',board='de25-nano')
+    from scripts import de25_sources_archive
+    source=regular(archive)
+    verified=de25_sources_archive.verify(
+        source,expected_rootfs_sha256=manifest['image_sha256'],expected_sha256=expected_sha256)
+    expected=verified['sha256']
+    destination=release.parent/DE25_SOURCES_NAME
+    if destination.exists() or destination.is_symlink():
+        if digest(regular(destination))!=expected:
+            raise ValueError('existing DE25 corresponding-source archive differs: '+str(destination))
+        return destination
+    temporary=destination.with_name(f'.{DE25_SOURCES_NAME}.{os.getpid()}')
+    try:
+        shutil.copyfile(source,temporary)
+        if digest(temporary)!=expected: raise ValueError('DE25 corresponding-source archive changed during export')
         temporary.chmod(0o444)
         with temporary.open('rb') as stream: os.fsync(stream.fileno())
         temporary.rename(destination)
@@ -542,6 +571,8 @@ def main():
         child.add_argument('--output',type=Path)
         if command=='release':
             child.add_argument('--version',required=True);child.add_argument('--image-passes',type=int,default=validate_image_passes(),choices=(1,2))
+            child.add_argument('--sources-archive',type=Path,help='verified DE25 corresponding-source archive to place beside the release')
+            child.add_argument('--sources-sha256',help='expected SHA-256 of --sources-archive')
         else:
             child.add_argument('--release',type=Path,required=True)
     args=parser.parse_args();root=Path(__file__).resolve().parents[1]
@@ -551,6 +582,10 @@ def main():
         artifact_args={} if args.board==BOARD else {'board':args.board}
         if args.command == 'release':
             validate_image_passes(args.image_passes)
+            if args.board==BOARD and (args.sources_archive is not None or args.sources_sha256 is not None):
+                raise ValueError('--sources-archive and --sources-sha256 apply only to DE25 releases')
+            if args.sources_sha256 is not None and args.sources_archive is None:
+                raise ValueError('--sources-sha256 requires --sources-archive')
         if args.output is not None:
             args.output=args.output.resolve()
             if args.command=='bootstrap' and not args.output.is_relative_to(root):
@@ -568,6 +603,8 @@ def main():
                 result=export_release(output,rootfs,kernel,version=version,provenance=p,image_passes=args.image_passes,**artifact_args)
                 if args.board==BOARD:
                     export_release_sources(result.directory,root/'out'/args.profile)
+                elif args.sources_archive is not None:
+                    export_de25_release_sources(result.directory,args.sources_archive,expected_sha256=args.sources_sha256)
             else:
                 factory=load_manifest(args.release/'release.json',**artifact_args)
                 if recorded_image_passes(args.release, factory) != p.image_passes:

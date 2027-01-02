@@ -152,7 +152,7 @@ rollback-media:
 
 .PHONY: release bootstrap appliance-media verify-appliance-media
 release:
-	$(PYTHON) scripts/appliance.py release --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) --version "$(RELEASE_VERSION)" --image-passes "$(IMAGE_PASSES)"
+	$(PYTHON) scripts/appliance.py release --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) --version "$(RELEASE_VERSION)" --image-passes "$(IMAGE_PASSES)" $(if $(APPLIANCE_SOURCES_ARCHIVE),--sources-archive "$(APPLIANCE_SOURCES_ARCHIVE)") $(if $(APPLIANCE_SOURCES_SHA256),--sources-sha256 "$(APPLIANCE_SOURCES_SHA256)")
 bootstrap: platform-provision
 	$(if $(strip $(RELEASE)),,$(error bootstrap requires RELEASE=/absolute/path/to/release-directory))
 	$(PYTHON) scripts/appliance.py bootstrap --profile "$(APPLIANCE_PROFILE)" $(APPLIANCE_SELECTION) --release "$(RELEASE)"

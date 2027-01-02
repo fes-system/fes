@@ -253,6 +253,41 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'no corresponding-source archive'):
             appliance.export_release_sources(release,image)
 
+    def test_de25_release_sources_sit_beside_sealed_release(self):
+        from scripts import de25_sources_archive
+        p=dataclasses.replace(provenance(self.rootfs,self.kernel),image_passes=1)
+        release=self.root/'de25-releases'/p.rootfs_sha256/'manifest-1pass'
+        result=appliance.export_release(release,self.rootfs,self.kernel,version='0.2.0',provenance=p,board='de25-nano')
+        tree=self.root/'de25-sources-tree'
+        for rel,body in (
+            ('SOURCE.md',f'# Source code\nroot file system SHA-256 `{p.rootfs_sha256}`\nhttps://github.com/fes-system/fes\n'),
+            ('buildroot/legal-info/manifest.csv','"PACKAGE","VERSION","LICENSE"\n"glibc","2.32","LGPL-2.1"\n"linux-headers","5.10","GPL-2.0"\n'),
+            ('buildroot/legal-info/host-manifest.csv','"PACKAGE","VERSION","LICENSE"\n"gcc-final","9","GPL-3.0"\n"binutils","2.35","GPL-3.0"\n'),
+            ('buildroot/config',''),
+            ('buildroot/buildroot-2021.02.4.tar.gz','br'),
+            ('linux/config','CONFIG_ARM64=y\n'),
+            ('linux/linux-socfpga-123456789012.tar.gz','linux'),
+            ('u-boot/u-boot-socfpga-123456789012.tar.gz','uboot'),
+            ('trusted-firmware/arm-trusted-firmware-123456789012.tar.gz','tfa'),
+            ('bundled/emutos-src-1.4.tar.gz','emutos'),
+            ('fes/fes-123456789012.tar.gz','fes'),
+        ):
+            path=tree/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body)
+        archive=self.root/'fes-de25-sources.tar'
+        de25_sources_archive.pack(tree,archive,1751459412)
+        placed=appliance.export_de25_release_sources(result.directory,archive)
+        self.assertEqual(placed,result.directory.parent/appliance.DE25_SOURCES_NAME)
+        self.assertEqual(stat.S_IMODE(placed.stat().st_mode),0o444)
+        appliance.require_sealed_bundle(result.directory,('rootfs.img','release.json','evidence.json'))
+        self.assertEqual(appliance.export_de25_release_sources(result.directory,archive),placed)
+        with self.assertRaisesRegex(ValueError,'SHA-256 differs'):
+            appliance.export_de25_release_sources(result.directory,archive,expected_sha256='0'*64)
+        import sys
+        with mock.patch.object(sys,'argv',['appliance.py','release','--version','0.2.0','--sources-archive',str(archive)]):
+            with self.assertRaises(SystemExit) as exited:
+                appliance.main()
+            self.assertNotEqual(exited.exception.code,0)
+
     def test_reject_mismatched_provenance_and_unknown_manifest(self):
         p = dataclasses.replace(provenance(self.rootfs,self.kernel),rootfs_sha256='0'*64)
         with self.assertRaisesRegex(ValueError,'rootfs'):
