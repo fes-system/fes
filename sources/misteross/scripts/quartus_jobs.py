@@ -715,7 +715,7 @@ def resolve_toolchain_need(value: str | None) -> str:
 
 
 def host_has_pc386_toolchain(host: str, revision: str, timeout: float = 60) -> tuple[bool, str]:
-    """Authenticate the entire pc386 slot remotely using the selected source revision."""
+    """Authenticate the pc386 slot variant the build will select on host."""
     paths = ("scripts/lockfile.py", "scripts/bootstrap-build.sh", "scripts/bootstrap-build.py",
              "cores/fes-pc386/toolchain.lock")
     try:
@@ -726,8 +726,20 @@ def host_has_pc386_toolchain(host: str, revision: str, timeout: float = 60) -> t
             files[path] = base64.b64encode(data).decode("ascii")
         files["scripts/toolchain_cache.py"] = base64.b64encode(
             (ROOT / "scripts/toolchain_cache.py").read_bytes()).decode("ascii")
-        program = """import base64, json, os, pathlib, sys, tempfile
+        program = """import base64, json, os, pathlib, shutil, sys, tempfile
 payload = json.loads(PAYLOAD)
+configured = (payload.get('gpu_router') or os.environ.get('FES_GPU_ROUTER', '')).strip()
+if configured:
+ if configured not in ('OFF', 'HIP', 'CUDA'):
+  print(f'FES_GPU_ROUTER must be OFF, HIP or CUDA, got {configured!r}', file=sys.stderr)
+  sys.exit(75)
+ lane = configured
+elif shutil.which('hipcc'):
+ lane = 'HIP'
+elif shutil.which('nvcc') or pathlib.Path('/usr/local/cuda/bin/nvcc').is_file():
+ lane = 'CUDA'
+else:
+ lane = 'OFF'
 with tempfile.TemporaryDirectory() as tmp:
  root = pathlib.Path(tmp)
  for name, value in payload['files'].items():
@@ -736,19 +748,20 @@ with tempfile.TemporaryDirectory() as tmp:
   path.write_bytes(base64.b64decode(value))
  sys.path.insert(0, str(root))
  from scripts import toolchain_cache as cache
- errors = []
- for lane in ('OFF', 'HIP', 'CUDA'):
-  try:
-   req = cache.request_from_environment(root, root / 'cores/fes-pc386/toolchain.lock',
-       cache_root=pathlib.Path(os.path.expanduser(payload['cache'])), gpu_router=lane)
-   cache.verify_ready(req)
-   sys.exit(0)
-  except Exception as error:
-   errors.append(lane + ': ' + str(error))
- print('; '.join(errors), file=sys.stderr)
- sys.exit(75)
+ try:
+  req = cache.request_from_environment(root, root / 'cores/fes-pc386/toolchain.lock',
+      cache_root=pathlib.Path(os.path.expanduser(payload['cache'])), gpu_router=lane)
+  cache.verify_ready(req)
+  sys.exit(0)
+ except Exception as error:
+  print(lane + ': ' + str(error), file=sys.stderr)
+  sys.exit(75)
 """
-        payload = json.dumps({"files": files, "cache": TOOLCHAIN_CACHES[host]}, separators=(",", ":"))
+        payload = json.dumps({
+            "files": files,
+            "cache": TOOLCHAIN_CACHES[host],
+            "gpu_router": os.environ.get("FES_GPU_ROUTER", ""),
+        }, separators=(",", ":"))
         program = "PAYLOAD = " + repr(payload) + "\n" + program
         command = [sys.executable, "-"] if host == local_host() else [
             *SSH, host, "python3 -"]
@@ -2855,6 +2868,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
         *[f"export {name}={q(os.environ[name])}" for name in
           (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
+        *([f"export FES_GPU_ROUTER={q(os.environ['FES_GPU_ROUTER'].strip())}"]
+          if os.environ.get("FES_GPU_ROUTER", "").strip() else []),
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         # Feature-detect flags and the claim env on the checked-out commit.
         # Older heads reject unknown flags, and ignore an unknown env var, so
