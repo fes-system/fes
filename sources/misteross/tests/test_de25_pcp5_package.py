@@ -313,7 +313,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         # Both readers of the build ID take it from a memory written after the fit.
         self.assertIn("fes_build_id_rom.v", observed["files"])
         scanout = observed["files"]["fes_de25_min_scanout.v"].decode()
-        self.assertNotIn("BUILD_ID[", scanout.replace("rom_build_id[", ""))
+        self.assertNotIn("BUILD_ID[", scanout)
         self.assertEqual(scanout.count("fes_build_id_rom #"), 1)
         self.assertEqual(standard_v.decode().count("fes_build_id_rom #"), 1)
         self.assertNotIn("BUILD_ID", standard_v.decode())

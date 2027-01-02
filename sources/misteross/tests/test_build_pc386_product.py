@@ -25,7 +25,7 @@ from scripts.export_core_package import build_identity
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ID = "0123456789abcdef0123456789abcdef"
 STAMP_FIT = """; Fitter RAM Summary ;
-; fes_build_id_rom:build_id_rom|ALTSYNCRAM ; M10K block ; ROM ; 8 ; fes-build-id.mif ;
+; fes_build_id_rom:build_id_rom|ALTSYNCRAM ; M10K block ; ROM ; 4 ; fes-build-id.mif ;
 """
 IDENTITIES = {"quartus_sh": "version=17.0.2; sha256=" + "1" * 64, "yosys": "commit=1f7d0273; sha256=" + "2" * 64}
 EXECUTION = {"toolchain": "quartus", "gpu_device": "lease", "selection_only": True}
@@ -610,7 +610,7 @@ class GpuRouterTest(unittest.TestCase):
             "yosys": board.AuthenticatedTool(Path("/tools/yosys/bin/yosys"), IDENTITIES["yosys"]),
             "quartus": board.AuthenticatedTool(Path("/tools/quartus/bin/quartus_sh"), IDENTITIES["quartus_sh"]),
         }, "CUDA")
-        record = json.dumps({"parameters": {"quartus_qsf_sha256": hashlib.sha256(b"project").hexdigest()},
+        record = json.dumps({"parameters": {"quartus_qsf_sha256": "0" * 64},
                              "identities": {"record": "1" * 64},
                              "tools": {name: tool.identity for name, tool in tools.items()}}).encode()
         environments = []

@@ -70,7 +70,12 @@ module top #(
     // The seal keeps the build ID out of the fit (scripts/build_id_rom.py).
     wire [127:0] build_id;
 `ifdef QUARTUS
-    fes_build_id_rom #(.DEVICE_FAMILY("Cyclone V")) build_id_rom (.clk(clk_sys), .build_id(build_id));
+    // The mailbox samples the ID at least two clocks after the request's
+    // index (8 for the ID's top half-word) is on the bus.
+    wire [31:0] build_id_word;
+    fes_build_id_rom #(.DEVICE_FAMILY("Cyclone V")) build_id_rom (
+        .clk(clk_sys), .word(~hps_to_fpga[18:17]), .data(build_id_word));
+    assign build_id = {4{build_id_word}};
 `else
     assign build_id = BUILD_ID;
 `endif

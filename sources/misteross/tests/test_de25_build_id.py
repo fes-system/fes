@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,23 +35,33 @@ class ScanoutTests(unittest.TestCase):
         self.source = (DE25 / "scanout/fes_de25_min_scanout.v").read_bytes()
 
     def test_only_the_readback_changes(self):
-        before, after = self.source.decode().splitlines(), board.build_id_rom_scanout(self.source).decode().splitlines()
-        self.assertEqual(len(after), len(before) + 2)
-        added = [line for line in after if line not in before]
-        self.assertEqual(len(added), 6)
-        self.assertEqual(sum("readdata <= rom_build_id[" in line for line in added), 4)
+        before = self.source.decode()
+        after = board.build_id_rom_scanout(self.source).decode()
+        self.assertNotIn("BUILD_ID[", after)
+        self.assertEqual(after.count("fes_build_id_rom #"), 1)
+        ports = "output reg  [31:0]  readdata = 32'd0,"
+        kept = [line for line in before.splitlines() if "readdata <= " not in line and ports not in line]
+        self.assertEqual([line for line in after.splitlines() if line in kept], kept)
         with self.assertRaisesRegex(ValueError, "readback changed"):
             board.build_id_rom_scanout(self.source.replace(b"BUILD_ID[31:0]", b"32'd0"))
 
     @unittest.skipUnless(shutil.which("verilator"), "verilator is not installed")
-    def test_the_derived_scanout_elaborates(self):
+    def test_the_derived_scanout_reads_the_id(self):
+        sim = ROOT / "cores/fes-common/sim/build_id_rom"
+        header = (DE25 / "scanout/generated/fes_de25_scanout.vh").read_text()
+        identity = re.search(r"`define FES_DE25_SCANOUT_IDENTITY 32'h([0-9a-f]{8})", header)[1]
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "fes_de25_min_scanout.v"
             path.write_bytes(board.build_id_rom_scanout(self.source))
-            subprocess.run(["verilator", "--lint-only", "-Wno-fatal", "-Wno-lint", "-Wno-MULTIDRIVEN",
-                            "--top-module", "fes_de25_min_scanout", f"-I{DE25 / 'scanout'}", str(path),
-                            str(ROOT / rom.RTL), str(ROOT / "cores/fes-common/sim/build_id_rom/altera_rom.sv")],
+            subprocess.run(["verilator", "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-MULTIDRIVEN",
+                            "--top-module", "fes_de25_min_scanout", f"-I{DE25 / 'scanout'}", "--Mdir", work,
+                            str(path), str(ROOT / rom.RTL), str(sim / "altera_rom.sv"), str(sim / "scanout_tb.cpp")],
                            check=True, capture_output=True, text=True)
+            words = re.findall(r" : ([0-9a-f]{8});", rom.mif(BUILD_ID))
+            (Path(work) / rom.MIF).write_text("\n".join(words) + "\n")
+            result = subprocess.run([str(Path(work) / "Vfes_de25_min_scanout"), BUILD_ID, identity], cwd=work,
+                                    capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout), (0, "PASS\n"), result.stderr)
 
 
 class StampTests(unittest.TestCase):
