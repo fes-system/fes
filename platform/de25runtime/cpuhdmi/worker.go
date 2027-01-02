@@ -150,8 +150,8 @@ func captureRestarted(b Backend, seen *[CaptureSlotCount]uint32) bool {
 	return restarted
 }
 
-func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
-	var best capturedFrame
+func chooseCommittedFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32, ordered bool) (capturedFrame, bool) {
+	var best, next capturedFrame
 	found := false
 	for i := 0; i < CaptureSlotCount; i++ {
 		seq := b.ReadTrailerWord(i, trailerSeqWord)
@@ -161,7 +161,9 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 		if seq == initial[i] || !isNewerSequence(seq, lastPresented) {
 			continue
 		}
-		if found && !isNewerSequence(seq, best.sequence) {
+		newest := !found || isNewerSequence(seq, best.sequence)
+		adjacent := ordered && lastPresented != 0 && sequenceDistance(lastPresented, seq) == 1
+		if !newest && !adjacent {
 			continue
 		}
 		dims := b.ReadTrailerWord(i, trailerDimsWord)
@@ -171,7 +173,7 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 		}
 		if fmtVal == FormatDirect {
 			direct := capturedFrame{slotIndex: i, sequence: seq, format: fmtVal}
-			if readDirectFrame(b, mapping, i, &direct) {
+			if newest && readDirectFrame(b, mapping, i, &direct) {
 				best, found = direct, true
 			}
 			continue
@@ -180,7 +182,7 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 		if w <= 0 || w > kernels.CpuHdmiMaxSrcWidth || h <= 0 || h > kernels.CpuHdmiMaxSrcHeight {
 			continue
 		}
-		best = capturedFrame{
+		candidate := capturedFrame{
 			slotIndex:  i,
 			sequence:   seq,
 			width:      w,
@@ -190,13 +192,29 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 			interlaced: interlaced,
 			fieldOdd:   fieldOdd,
 		}
-		found = true
+		if adjacent {
+			next = candidate
+		}
+		if newest {
+			best, found = candidate, true
+		}
+	}
+	// A short scheduling delay can leave two committed pictures in
+	// the three-slot ring. Preserve continuity while the next one is
+	// still safe to snapshot. Never chase a longer backlog or a slot
+	// the producer has already started writing again.
+	if next.sequence != 0 && sequenceDistance(lastPresented, best.sequence) == 2 &&
+		best.format == next.format && best.width == next.width && best.height == next.height && best.interlaced == next.interlaced {
+		progress := readCaptureProgress(b, next.slotIndex)
+		if !progress.valid || progress.token == next.sequence {
+			return next, true
+		}
 	}
 	return best, found
 }
 
 func chooseStripeCandidate(b Backend, preferCommitted bool, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
-	if newest, ok := chooseNewestFrame(b, mapping, initial, lastPresented); ok {
+	if newest, ok := chooseCommittedFrame(b, mapping, initial, lastPresented, false); ok {
 		// A back-buffered stripe can start late after a page flip. Don't
 		// discard the next complete frame to wait for a newer live one.
 		if preferCommitted {
@@ -754,7 +772,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 					}
 				}
 				var zeroInit [CaptureSlotCount]uint32
-				if newest, ok := chooseNewestFrame(w.backend, &mapping, &zeroInit, 0); ok {
+				if newest, ok := chooseCommittedFrame(w.backend, &mapping, &zeroInit, 0, false); ok {
 					if cf, ok := capture(newest, nil); ok {
 						rawFrame = cf
 						gotRaw = true
@@ -790,6 +808,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 	}
 
+	canStage := scaler.slotSess != nil || scaler.pool != nil
 	var rotation uint8
 	var arcade arcadePicture
 	defer arcade.close()
@@ -797,7 +816,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		// In beam mode the stripe waits normally let FesOS service input
 		// and network requests. Rotation uses complete frames instead and
 		// can always have another frame ready, even after a slot race.
-		if rotation > 1 {
+		if rotation > 1 && !pending {
 			time.Sleep(pollDur)
 		}
 		if pending {
@@ -855,8 +874,8 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		var seenProgress, found bool
 		// Quarter turns need complete columns, not stripes that the core is writing.
 		wholeFrame := cfg.Mode == ModeFrame || rotation > 1
-		if wholeFrame {
-			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
+		if wholeFrame || lastInterlaced {
+			frame, found = chooseCommittedFrame(w.backend, &mapping, &initial, lastPresented, canStage)
 		} else {
 			frame, seenProgress, found = chooseStripeCandidate(w.backend, cfg.Mode == ModeStripe, &mapping, &initial, lastPresented)
 		}
@@ -889,7 +908,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			// of a 480i session, do not stripe a live field. Keep the
 			// newest committed field so a capture that has already
 			// started cannot hide the field that just finished.
-			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
+			frame, found = chooseCommittedFrame(w.backend, &mapping, &initial, lastPresented, canStage)
 		}
 		if !found {
 			serviceFrameWaiters(hasActiveSlot)
@@ -1001,13 +1020,32 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		deinterlaced := false
-		privateField := false
+		privateSource := false
 		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
 		scaleStride := capStride
 		scaleW := frame.width
 		scaleH := frame.height
 		scaleFmt := frame.format
 		scalePal := activePalette
+		// Copy committed captures with the scaler workers while the prior
+		// flip is outstanding. CPU 0 then reads cacheable memory and the
+		// FPGA can recycle this slot during reconstruction or scanout.
+		// No frame waiter can reuse the scratch picture until we publish.
+		if canStage && (wholeFrame || frame.interlaced) && !direct && !overlayOnlyRefresh && !frame.inProgress {
+			if w.slotReused(frame, false) {
+				continue
+			}
+			pixels, err := scaler.copyWords(scaleSrc, int(capStride)*frame.height)
+			if err != nil {
+				failureMessage = err.Error()
+				break
+			}
+			if w.slotReused(frame, false) {
+				continue
+			}
+			scaleSrc = uintptr(unsafe.Pointer(&pixels[0]))
+			privateSource = true
+		}
 		if cfg.NDSLayout != NDSLayoutNone && frame.width == 2*NDSWidth && frame.height == NDSHeight && frame.format == FormatRGB565 {
 			panelW := NDSWidth
 			if cfg.NDSLayout == NDSLayoutSideBySide {
@@ -1051,7 +1089,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				activeOverlay = scaler.prepareOverlay(&maskView)
 			}
 		} else if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
-			privateField = true
 			if overlayOnlyRefresh && deint.wovenH > 0 && deint.lastSeq == frame.sequence &&
 				deint.wovenW == frame.width {
 				scaleSrc = deint.wovenBase()
@@ -1061,14 +1098,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				scalePal = nil
 				lastInterlaced = true
 			} else {
-				if w.slotReused(frame, overlayOnlyRefresh) {
+				if !privateSource && w.slotReused(frame, overlayOnlyRefresh) {
 					continue
 				}
 				if !decodeCaptureFieldBGRX(scaleSrc, frame.format, frame.width, frame.height, activePalette, deint.scratchField()) {
 					failureMessage = "cpuhdmi: interlaced field decode failed"
 					break
 				}
-				if w.slotReused(frame, overlayOnlyRefresh) {
+				if !privateSource && w.slotReused(frame, overlayOnlyRefresh) {
 					continue
 				}
 				wovenH, ok := deint.Process(frame.sequence, frame.width, frame.height, frame.fieldOdd, deint.scratchField())
@@ -1084,6 +1121,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				scalePal = nil
 				lastInterlaced = true
 			}
+			privateSource = true
 		} else {
 			deint.reset()
 			lastInterlaced = false
@@ -1095,7 +1133,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				failureMessage = "cpuhdmi: invalid arcade capture"
 				break
 			}
-			if !privateField && w.slotReused(frame, overlayOnlyRefresh) {
+			if !privateSource && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 			if !arcade.orient(scaleW, scaleH, rotation, scaleFmt, scalePal) {
@@ -1157,7 +1195,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
 			w.backend.WriteFence()
 
-			if !rotated && !privateField && w.slotReused(frame, overlayOnlyRefresh) {
+			if !rotated && !privateSource && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 

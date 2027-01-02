@@ -649,3 +649,62 @@ func TestVectorFieldRows(t *testing.T) {
 		}
 	}
 }
+
+func TestCommittedFrameOrder(t *testing.T) {
+	b := newFakeWorkerBackend(t)
+	var initial [CaptureSlotCount]uint32
+	b.publishCapturedFrame(0, 12, 320, 224, CaptureMagicRGB565, 0)
+	b.publishCapturedFrame(1, 11, 320, 224, CaptureMagicRGB565, 0)
+	check := func(ordered bool, want uint32) {
+		t.Helper()
+		f, ok := chooseCommittedFrame(b, &Mapping{}, &initial, 10, ordered)
+		if !ok || f.sequence != want {
+			t.Fatalf("ordered=%v got %d want %d", ordered, f.sequence, want)
+		}
+	}
+	check(false, 12)
+	check(true, 11)
+	b.capTrailers[1][progressLoWord].Store(14)
+	b.capTrailers[1][progressHiWord].Store(1 << 31)
+	check(true, 12)
+	b.capTrailers[1][progressHiWord].Store(0)
+	b.publishCapturedFrame(2, 13, 320, 224, CaptureMagicRGB565, 0)
+	check(true, 13)
+}
+
+type stagingPool struct {
+	Pool
+	copies atomic.Int32
+}
+
+func (*stagingPool) CortexA76Workers() []int { return []int{1, 2} }
+func (p *stagingPool) CopyCpuHdmiBands(a, b *kernels.CpuHdmiCopyArgs) error {
+	kernels.ExecuteCpuHdmiCopyScalar(a)
+	kernels.ExecuteCpuHdmiCopyScalar(b)
+	p.copies.Add(1)
+	return nil
+}
+func (*stagingPool) ScaleCpuHdmiBands(a, b *kernels.CpuHdmiScaleBandArgs) error {
+	kernels.ExecuteCpuHdmiScaleBandScalar(a)
+	if b != nil {
+		kernels.ExecuteCpuHdmiScaleBandScalar(b)
+	}
+	return nil
+}
+
+func TestWorkerStagesFrameBeforeSlotReuse(t *testing.T) {
+	b := newFakeWorkerBackend(t)
+	p := new(stagingPool)
+	w := NewWorker(p, recyclingArcadeBackend{b})
+	cfg := DefaultConfig()
+	cfg.Mode = ModeFrame
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop(context.Background())
+	b.publishCapturedFrame(0, 1, 320, 224, CaptureMagicRGB565, 0x12341234)
+	waitUntil(t, time.Second, func() bool { return w.Status().FramesPresented == 1 }, "staged frame")
+	if p.copies.Load() != 1 || w.Status().SlotRaces != 0 {
+		t.Fatal("capture was not isolated before scaling")
+	}
+}
