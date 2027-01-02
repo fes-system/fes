@@ -737,6 +737,48 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 	if !foundNeo {
 		t.Fatalf("FESData3Systems missing neogeo / Neo Geo: %+v", systems)
 	}
+	wantConsoles := map[string]struct {
+		label string
+		dir   string
+		file  string
+	}{
+		"megadrive": {"Mega Drive", "fesdata3/games/megadrive", "sonic.md"},
+		"snes":      {"SNES", "fesdata3/games/snes", "smw.sfc"},
+		"nes":       {"NES", "fesdata3/games/nes", "mario.nes"},
+		"gb":        {"Game Boy", "fesdata3/games/gb", "tetris.gb"},
+		"gbc":       {"Game Boy Color", "fesdata3/games/gbc", "zelda.gbc"},
+		"gba":       {"Game Boy Advance", "fesdata3/games/gba", "metroid.gba"},
+		"sms":       {"Sega Master System", "fesdata3/games/sms", "alex.sms"},
+		"gg":        {"Game Gear", "fesdata3/games/gg", "ggshinobi.gg"},
+		"pce":       {"PC Engine", "fesdata3/games/pce", "bonk.pce"},
+		"a2600":     {"Atari 2600", "fesdata3/games/a2600", "pitfall.a26"},
+		"a7800":     {"Atari 7800", "fesdata3/games/a7800", "asteroids.a78"},
+		"coleco":    {"ColecoVision", "fesdata3/games/coleco", "donkey.col"},
+		"sg1000":    {"SG-1000", "fesdata3/games/sg1000", "flicky.sg"},
+		"lynx":      {"Atari Lynx", "fesdata3/games/lynx", "klax.lnx"},
+		"ws":        {"WonderSwan", "fesdata3/games/ws", "gunpey.ws"},
+		"wsc":       {"WonderSwan Color", "fesdata3/games/wsc", "ff.wsc"},
+		"intv":      {"Intellivision", "fesdata3/games/intv", "tron.int"},
+	}
+	byID := make(map[string]FESData3SystemSpec, len(systems))
+	for _, sys := range systems {
+		byID[sys.ID] = sys
+	}
+	for id, want := range wantConsoles {
+		got, ok := byID[id]
+		if !ok || got.Label != want.label || got.Dir != want.dir {
+			t.Fatalf("FESData3Systems[%q] = %+v (ok=%v), want label=%q dir=%q", id, got, ok, want.label, want.dir)
+		}
+		if d, r, err := ValidateFESData3Upload(id, want.file, 4096); err != nil || d != want.dir || r != "games/"+id+"/"+want.file {
+			t.Fatalf("ValidateFESData3Upload(%q, %q) = (%q, %q, %v)", id, want.file, d, r, err)
+		}
+		if _, _, err := ValidateFESData3Upload(id, want.file, (32<<20)+1); err == nil {
+			t.Fatalf("expected >32 MiB rejection for %s/%s", id, want.file)
+		}
+	}
+	if idx, ok := smbSystemFolderAliases["genesis"]; !ok || fesData3SystemScans[idx].system != "megadrive" {
+		t.Fatalf("expected SMB alias genesis -> megadrive, got idx=%d ok=%v", idx, ok)
+	}
 	for _, bad := range []struct {
 		sys, name string
 		size      int64
