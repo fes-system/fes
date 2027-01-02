@@ -131,7 +131,9 @@ module fes_ia32 (
     wire [31:0] left = u.dst_mem ? loaded[31:0] : value(u.rd,u.width);
     wire [31:0] right = u.immediate ? u.literal :
                         u.src_mem ? narrow(loaded[31:0],u.width) : value(u.rs,u.width);
-    wire [31:0] dest = right;
+    // Indirect near branches use full dword operands only. Keep the
+    // high-byte register and narrowing muxes off the fetch address.
+    wire [31:0] dest = u.immediate ? u.literal : u.src_mem ? loaded[31:0] : gpr[u.rs];
     logic [31:0] alu_out;
     logic [5:0] alu_flags;
     // D3 can only select CL. Avoid routing a variable GPR read
@@ -608,6 +610,8 @@ module fes_ia32 (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
+        if (execute && (u.op == JMP || u.op == CALL || u.op == JCC))
+            assert (dest == right);
         if (load_seg) assert (!jump);
         if (valid && (u.op == SHL || u.op == SHR || u.op == SAR))
             assert (shift_count == right[4:0]);

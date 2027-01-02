@@ -97,7 +97,7 @@ module fes_ia32_float (
     logic [63:0] fraction;
     logic [10:0] exponent;
     logic [52:0] rounded;
-    logic guard_bit, tail_bit, retained, increment;
+    logic guard_bit, tail_bit, retained, increment, single_carry;
     logic signed [16:0] biased_exp;
     logic [66:0] denormal;
     always_comb begin
@@ -115,13 +115,17 @@ module fes_ia32_float (
             3: increment = 0;
         endcase
         rounded = {1'b0,store_double ? fraction[62:11] : {29'b0,fraction[62:40]}} + {52'b0,increment};
+        // Compute the single-precision exponent carry in parallel
+        // with rounding the significand. The data cache classifies
+        // this exponent on the same edge that writes the word.
+        single_carry = increment && &fraction[62:40];
         if (store_word) stored = {48'b0,store_control};
         else if (biased_exp >= (store_double ? 17'sd2047 : 17'sd255)) begin
             if (store_double) stored = {store_value[79],11'h7ff,is_nan(store_value),51'd0};
             else stored = {32'd0,store_value[79],8'hff,is_nan(store_value),22'd0};
         end else if (store_double)
             stored = {store_value[79],exponent + {10'd0,rounded[52]},rounded[51:0]};
-        else stored = {32'd0,store_value[79],exponent[7:0]+{7'd0,rounded[23]},rounded[22:0]};
+        else stored = {32'd0,store_value[79],exponent[7:0]+{7'd0,single_carry},rounded[22:0]};
     end
 
     // FRNDINT in the truncating control-word mode.
