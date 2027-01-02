@@ -1,5 +1,6 @@
 """Which DE25 kit the queue gives a job, with kits that joined the pool by themselves."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -68,9 +69,14 @@ class JoinedKitDispatchTests(unittest.TestCase):
         self.assertEqual(self.choose('network', J8G, CBL, NEW, OTHER), NEW)
 
     def test_hdmi_job_only_gets_the_capture_kit(self):
-        for mode in ('hdmi', None):
-            self.assertEqual(self.choose(mode, J8G, CBL, NEW), J8G)
-            self.assertIsNone(self.choose(mode, CBL, NEW))
+        self.assertEqual(self.choose('hdmi', J8G, CBL, NEW), J8G)
+        self.assertIsNone(self.choose('hdmi', CBL, NEW))
+
+    def test_unset_video_defaults_to_network(self):
+        self.ran('CBL', '461')
+        self.assertEqual(self.choose(None, J8G, CBL, NEW), CBL)
+        self.assertEqual(self.choose(None, CBL, NEW), CBL)
+        self.assertEqual(self.choose(None, J8G), J8G)
 
     def test_capture_kit_is_the_last_resort_for_other_jobs(self):
         self.ran('J8G', 'CBL', '461')
@@ -135,6 +141,16 @@ class PoolAdapterTests(unittest.TestCase):
         for kit, label in (('J8G', 'D25'), ('CBL', 'CBL'), ('461', '461'), ('POOL', 'POOL')):
             self.assertEqual(self.call(kit, label)[2:5], (kit, 'network', label))
 
+    def test_default_video_reaches_the_pool_as_network(self):
+        adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ['hilq-de25-pool.py', '--kit', '461', '--needs-video', 'default', '461', '1', 'f' * 40, '/build', tmp]
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(adapter.subprocess, 'run') as run:
+                run.return_value.returncode = 0
+                adapter.main()
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('--needs-video') + 1], 'network')
+
     def test_no_video_job_reaches_the_pool_in_its_own_word(self):
         adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
         with tempfile.TemporaryDirectory() as tmp:
@@ -171,6 +187,71 @@ class PoolAdapterTests(unittest.TestCase):
         for kit, label in (('J8G', 'J8G'), ('461', 'CBL'), ('CBL', 'D25'), ('POOL', 'D25'), ('461', 'POOL'), ('../x', '../x')):
             with self.assertRaises(SystemExit):
                 self.call(kit, label)
+
+
+class EffectiveVideoModeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.hilq, _ = load_hilq(self.tmp.name)
+        self.build = self.home / 'build'
+        self.build.mkdir()
+
+    def entry(self, **kwargs):
+        data = {'kind': 'de25-core', 'kit_target': 'D25', 'build_dir': str(self.build)}
+        data.update(kwargs)
+        return data
+
+    def write_plan(self, *cores):
+        jobs = [{'package_core_id': core} for core in cores]
+        (self.build / 'de25-plan.json').write_text(json.dumps({'jobs': jobs}))
+
+    def write_network_head(self, *, native_audio=False):
+        wt = self.build / 'wt-seal'
+        (wt / 'scripts/powerboat').mkdir(parents=True, exist_ok=True)
+        (wt / 'sources/FogCast/internal/httpapi').mkdir(parents=True, exist_ok=True)
+        (wt / 'scripts/powerboat/hil-de25-core.sh').write_text('DE25_VIDEO_MODE=network\n')
+        (wt / 'sources/FogCast/internal/httpapi/display_frame.go').write_text('package httpapi\n')
+        if native_audio:
+            (wt / 'scripts').mkdir(exist_ok=True)
+            (wt / 'scripts/de25_pc386_smoke.py').write_text('NATIVE_AUDIO_MIN_RMS = 1\naudio_source = 1\n')
+
+    def test_unspecified_job_defaults_to_network_when_the_head_can_capture(self):
+        self.write_plan('fes.pong')
+        self.write_network_head()
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'network')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(kind='kit-sw')), 'network')
+
+    def test_explicit_hdmi_and_none_keep_their_modes(self):
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video=True)), 'hdmi')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video='yes')), 'hdmi')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video='hdmi')), 'hdmi')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video=False)), 'none')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video='no')), 'none')
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(needs_video='network')), 'network')
+
+    def test_forced_hdmi_cores_and_missing_network_support_fall_back_to_hdmi(self):
+        self.write_plan('fes.ramtest')
+        self.write_network_head()
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'hdmi')
+
+        self.write_plan('fes.pong')
+        (self.build / 'wt-seal' / 'scripts/powerboat/hil-de25-core.sh').unlink()
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'hdmi')
+
+        (self.build / 'de25-plan.json').unlink()
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'hdmi')
+
+    def test_native_audio_cores_need_exact_head_support(self):
+        self.write_plan('fes.pc386')
+        self.write_network_head()
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'hdmi')
+        self.write_network_head(native_audio=True)
+        self.assertEqual(self.hilq.effective_video_mode(self.entry()), 'network')
+
+    def test_fesos_stays_without_hdmi_capture(self):
+        self.assertEqual(self.hilq.effective_video_mode(self.entry(kind='de25-fesos')), 'none')
 
 
 if __name__ == '__main__':

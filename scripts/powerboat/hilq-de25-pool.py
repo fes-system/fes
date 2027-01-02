@@ -22,9 +22,10 @@ def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_sec
     which = ['--joined-kits'] if kit == 'POOL' else ['--kit', kit]
     command = [sys.executable, str(pool), *which, '--wait',
                '--wait-timeout', str(wait_seconds), '--owner', f'hilq-pr{pr}-{head[:8]}']
-    if needs_video != 'default':
-        # hilq.py's word for a job without video is 'none', the pool's is 'no'.
-        command += ['--needs-video', 'no' if needs_video == 'none' else needs_video]
+    # 'default' is the pool default: network frame capture on any DE25 kit.
+    video = 'network' if needs_video == 'default' else needs_video
+    # hilq.py's word for a job without video is 'none', the pool's is 'no'.
+    command += ['--needs-video', 'no' if video == 'none' else video]
     if needs_serial:
         command.append('--needs-serial')
     command += ['--run', sys.executable, str(Path(__file__).resolve()), '--claimed',

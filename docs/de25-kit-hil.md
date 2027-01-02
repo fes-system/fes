@@ -22,10 +22,12 @@ fault (since 2026-12-15), so its HDMI capture is unusable: CBL jobs use
 framebuffer capture, network frame capture, and automated tests, and they never
 open the capture device. Automated non-video tests use a non-capture kit (such
 as CBL or another discovered board) and physical HDMI video stays on J8G
-(Deano, 2026-12-15). Jobs that need physical HDMI capture (`--needs-video yes`,
-`--needs-video hdmi`, or omitted) go to the kit with HDMI capture and wait for
-it. Non-scanout DE25 CPU-HDMI cores default to network frame and audio capture
-(`--needs-video network`) across all dynamically discovered DE25 kits:
+(Deano, 2026-12-15). Jobs that need physical HDMI capture (`--needs-video yes`
+or `--needs-video hdmi`) go to the kit with HDMI capture and wait for it.
+A job that omits `--needs-video` defaults to network frame capture
+(Deano, 2027-01-02). Non-scanout DE25 CPU-HDMI cores default to network
+frame and audio capture (`--needs-video network`) across all dynamically
+discovered DE25 kits:
 `nightly-kit-worker.py` dispatches every DE25 core except `fes.menu` and
 `fes.ramtest` in `network` mode (override with `FES_DE25_NETWORK_VIDEO=0` or
 `hil.video = "hdmi"`), and `hil-de25-core.sh` defaults unset/`auto`
@@ -58,7 +60,8 @@ PR HIL runs the MENU smoke script from the exact-head source checkout, so its
 network checks match the code under test. Nightly runs use the
 policy runner copy.
 `de25_pool.py --kit <SHORT>` refuses a physical HDMI video job on any kit
-without capture, while allowing `--needs-video network` and `--needs-video no`.
+without capture, while allowing omitted `--needs-video`, `--needs-video network`
+and `--needs-video no`.
 Any DE25 kit can also open a network audio stream without HDMI capture hardware:
 `GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
 auth, no kit lease, max 4 concurrent streams) and the host proxy
@@ -119,8 +122,8 @@ direct message.
 
 Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-ALL` or another `core:de25-*`, DE25 board/runtime paths,
-the DE25 image, or bare-metal FesOS. Video jobs default to J8G and wait for
-it. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
+the DE25 image, or bare-metal FesOS. Jobs that omit a video need default to
+network capture on any free DE25 kit. HDMI jobs wait for J8G. DE10 PRs use Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL
 gate. The repo HIL planner reports kit type `DE25` (and the legacy name
 `D25`). Runners that still hard-code J8G are a follow-up; until they take a
 kit argument, use the runner that matches the kit you claimed.
