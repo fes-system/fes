@@ -47,6 +47,32 @@ def is_sim_line(command: str) -> bool:
     return any(marker.lower() in lowered for marker in SIM_MARKERS)
 
 
+_MAKE_ARG_FLAGS = frozenset("ICfloWE")
+
+
+def is_make_dry_run(makeflags: str | None = None) -> bool:
+    """True when GNU Make MAKEFLAGS carries --dry-run / -n before `--`."""
+    raw = os.environ.get("MAKEFLAGS", "") if makeflags is None else makeflags
+    flags_part = raw.partition(" -- ")[0]
+    for index, tok in enumerate(flags_part.split()):
+        if tok in {"--dry-run", "--just-print", "--recon"}:
+            return True
+        if tok.startswith("--"):
+            continue
+        if tok.startswith("-"):
+            letters = tok[1:]
+        elif index == 0 and "=" not in tok:
+            letters = tok
+        else:
+            continue
+        for ch in letters:
+            if ch == "n":
+                return True
+            if ch in _MAKE_ARG_FLAGS:
+                break
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -55,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     if args[0] in {"-c", "-ec", "-ce"} and len(args) >= 2:
         command = args[1]
         rest = args[2:]
-        if vt.lease_required() and is_sim_line(command) and vt.held_verilator_lease() is None:
+        if (vt.lease_required() and is_sim_line(command)
+                and not is_make_dry_run()
+                and vt.held_verilator_lease() is None):
             jobs = os.environ.get("FES_VERILATOR_MAKE_JOBS")
             wrapper = [sys.executable, str(ROOT / "scripts" / "verilator_jobs.py"),
                        "run", "--stay", "--label", "make-sim"]
