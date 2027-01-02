@@ -19,7 +19,7 @@ suite_sources = [
     "cores/fes-common/sim/i386/biu_dma_tb.cpp",
     "cores/fes-common/sim/i386/divergences.toml",
     "cores/fes-common/sim/i386/smc_stale.h",
-    "cores/fes-pc386/sim/pc386_ddr_model.h",
+    "cores/fes-common/sim/i386/pc386_ddr_model.h",
 ]
 # The objects a report names in its linked_sha256, in link order.
 linked_names = ["adapter", "paramtree", "cpu", "fpu", "softfloat"]

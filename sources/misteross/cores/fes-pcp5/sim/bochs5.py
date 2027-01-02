@@ -246,7 +246,7 @@ def main() -> None:
             receipt['kernel_sha256'] = digest(kernel)
         receipt['test_sha256']['bochs5_boot_video.h'] = digest(HERE/'bochs5_boot_video.h')
         receipt['test_sha256']['refill.h'] = digest(HERE/'refill.h')
-        receipt['test_sha256']['pc386_ddr_model.h'] = digest(ROOT/'cores/fes-pc386/sim/pc386_ddr_model.h')
+        receipt['test_sha256']['pc386_ddr_model.h'] = digest(ROOT/'cores/fes-common/sim/i386/pc386_ddr_model.h')
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:

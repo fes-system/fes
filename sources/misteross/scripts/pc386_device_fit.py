@@ -22,7 +22,7 @@ fitter, and in those two attribute rewrites -- and in nothing else.
 Cyclone V ALMs and Agilex 5 ALMs are not the same unit. This script reports
 raw resources with each device's totals and never compares the two devices.
 
-  QUARTUS_ROOTDIR=/abs/<install>/quartus python3 scripts/fit_i386_device.py \
+  QUARTUS_ROOTDIR=/abs/<install>/quartus python3 scripts/pc386_device_fit.py \
       --design cpu --device de25 --period-ns 16.276 --seed 1 \
       --cache-root /abs/out/cache/misteross-toolchains --output /abs/new/dir
 
@@ -408,7 +408,7 @@ def write_project(output: Path, device: Device, design: dict, netlist: Path,
     top = design["top"]
     text = netlist.read_text(errors="replace")
     shutil.copyfile(netlist, project / f"{top}.v")
-    shutil.copyfile(Path(__file__), project / "fit_i386_device.py")
+    shutil.copyfile(Path(__file__), project / "pc386_device_fit.py")
     shutil.copyfile(Path(__file__).with_name("fit_timing.tcl"), project / "timing.tcl")
     (project / f"{top}.qpf").write_text(
         f'QUARTUS_VERSION = "{metadata["series"]}"\nPROJECT_REVISION = "{top}"\n')

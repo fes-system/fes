@@ -100,7 +100,7 @@ MEMORY_POLICIES = {
 ATTRIBUTE_MODES = {
     'keep': ('attrmap -remove src; attrmap -remove hdlname; ', ''),
     # As keep, with flatten's hdlname kept: a diagnostic netlist whose labels
-    # read the flattened hierarchy (scripts/quartus_fes_i386.py).
+    # read the flattened hierarchy (scripts/pc386_cpu_quartus.py).
     'hdlname': ('attrmap -remove src; ', ''),
     'none': ('', '-noattr '),
 }

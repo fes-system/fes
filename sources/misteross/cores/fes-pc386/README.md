@@ -75,7 +75,7 @@ Quartus 17.0.2.
 | [`sim/presenter_tb.cpp`](sim/presenter_tb.cpp), [`sim/pc386_presenter_model.h`](sim/pc386_presenter_model.h) | The presenter against its bit-exact C++ model |
 | [`sim/capture_tb.cpp`](sim/capture_tb.cpp), [`sim/vga_capture_top.sv`](sim/vga_capture_top.sv) | Forces capture FIFO overflow and checks that the damaged frame is discarded and a later frame completes |
 | [`sim/plane_tb.cpp`](sim/plane_tb.cpp), [`sim/plane_top.sv`](sim/plane_top.sv) | The plane through the bridge and the port 2 arbiter beside the presenter and capture traffic |
-| [`sim/pc386_ddr_model.h`](sim/pc386_ddr_model.h) | The DDR window and 64-bit port model with the measured latency |
+| [`pc386_ddr_model.h`](../fes-common/sim/i386/pc386_ddr_model.h) | The DDR window and 64-bit port model with the measured latency |
 | [`sim/freedos.lock`](sim/freedos.lock) | The FreeDOS kernel 2046 source archive and how its kernel and SHARE are built (toolchains, patches, output hashes), the FreeDOS 1.4 package commits and the file hashes of the simulation and games disks |
 | [`sim/freedos-patches/`](sim/freedos-patches) | Our patches to FreeDOS source, each with its upstream report: the kernel's 10A6h stub (#1777, FDOS/kernel#276), and a fixed build date so the kernel build reproduces |
 | [`sim/share_test.asm`](sim/share_test.asm) | `SHRTEST.COM`: delete and rename under SHARE on the games image's entry 4 (`--suite share`, #1777) |
@@ -238,7 +238,7 @@ outside the repository.
   address, the ROM images in the two ROM ranges. A0000h-BFFFFh is MMIO into
   the RTL VGA: each access becomes dword requests with byte enables in address
   order, writes posted, reads blocking. Above 16 MiB is a hole.
-- **DDR.** Ports 1 and 2 are `sim/pc386_ddr_model.h` ports on one 256 MiB
+- **DDR.** Ports 1 and 2 are `pc386_ddr_model.h` ports on one 256 MiB
   window: reads answer 17-18 clocks after the command, 32-51 for 1.5% and
   54-79 for 0.1% (Kit B, archive DeanoC/fes#1076),
   commands are refused at random and while 14 reads wait, all from a seeded
@@ -537,7 +537,7 @@ capture's: trials release the machine and hold it again a clock later each
 time until four holds have cut a burst, and port 2 must take write bursts
 again after each (archive DeanoC/fes#1372). A held port is its
 guard's, as on a kit: the rest of a cut burst goes with byte enables clear and
-read data is hidden (`hold()` in [`sim/pc386_ddr_model.h`](sim/pc386_ddr_model.h)).
+read data is hidden (`hold()` in [`pc386_ddr_model.h`](../fes-common/sim/i386/pc386_ddr_model.h)).
 The storage suite replays every scenario of the 1.1 golden
 exchanges against the mailbox and the storage endpoint. The [1.1 record](../../../../docs/validation/2026-10-31-pc386-m5-computer11/summary.md)
 has the seal and the Kit B run through the runtime's library launch, and the

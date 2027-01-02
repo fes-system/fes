@@ -14,7 +14,7 @@ import unittest
 
 from scripts import pc386_cpu_profile as profile
 from scripts import sim_fes_pc386 as sim
-from scripts import test_fes_i386_latency as latency
+from scripts import pc386_latency_bench as latency
 
 HEADER = sim.CORE / 'sim/cpu_profile.h'
 VLT = sim.CORE / 'sim/cpu_profile.vlt'

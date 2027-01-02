@@ -899,7 +899,7 @@ pc286-video-model:
 		--Mdir $(PC286_VIDEO_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt) \
-		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim) -I$(abspath cores/fes-common/sim/i386)" \
 		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
 		$(PC286_BOARD_RTL) $(PC286_AT)/rtl/pc386_vga.sv $(PC286_AT)/rtl/pc386_vga_scanout.sv \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
@@ -969,7 +969,7 @@ define pc286_system_model
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
 		$(3) \
-		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(2) \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim) -I$(abspath cores/fes-common/sim/i386)" -f $(2) \
 		$(PC286)/sim/pc286_system_tb.sv $(abspath $(PC286)/sim/pc286_system_tb.cpp)
 endef
 
@@ -1014,7 +1014,7 @@ pc286-at-build: pc286-test-rom
 		$(PC286)/sim/native_at_audio.sv
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_GAME_BUILD)/obj $(VERILATOR_WAIVERS) \
-		-CFLAGS "-I$(abspath $(PC286_GAME_BUILD)/vga) -I$(abspath $(PC286_GAME_BUILD)/audio) -I$(abspath $(PC286_AT)/sim) -DFES_PC286_VGA" \
+		-CFLAGS "-I$(abspath $(PC286_GAME_BUILD)/vga) -I$(abspath $(PC286_GAME_BUILD)/audio) -I$(abspath $(PC286_AT)/sim) -I$(abspath cores/fes-common/sim/i386) -DFES_PC286_VGA" \
 		-LDFLAGS "$(abspath $(PC286_GAME_BUILD)/vga/Vvga_replay_top__ALL.a) $(abspath $(PC286_GAME_BUILD)/audio/Vnative_at_audio__ALL.a)" \
 		$(PC286_NATIVE_RTL) $(abspath $(PC286)/sim/native_tb.cpp)
 

@@ -1058,7 +1058,7 @@ class DdrModelTest(unittest.TestCase):
         and drops a refused command (#1372)."""
         with tempfile.TemporaryDirectory(prefix='pc386-ddr-model-') as directory:
             binary = Path(directory) / 'pc386-ddr-model-test'
-            source = sim.CORE / 'sim/pc386_ddr_model_tb.cpp'
+            source = sim.COMMON / 'sim/i386/pc386_ddr_model_tb.cpp'
             compiler = shutil.which(os.environ.get('CXX', 'c++'))
             result = subprocess.run([compiler, '-std=c++17', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(binary)],
                                     capture_output=True, text=True)

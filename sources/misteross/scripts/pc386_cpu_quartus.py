@@ -39,7 +39,7 @@ register: Quartus's synthesis-only depth, to set beside Yosys's.
 
 Example:
   QUARTUS_ROOTDIR=/abs/<the Quartus install quartus.lock names>/quartus \\
-    python3 scripts/quartus_fes_i386.py --cache-root /abs/out/cache/misteross-toolchains
+    python3 scripts/pc386_cpu_quartus.py --cache-root /abs/out/cache/misteross-toolchains
 
 Writes build/quartus/fes-i386/<fingerprint>/summary.json.
 """

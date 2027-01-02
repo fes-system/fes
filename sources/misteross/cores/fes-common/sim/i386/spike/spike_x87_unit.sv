@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The real x87 unit (rtl/i386/fes_i386_x87.sv) in the timing-spike envelope,
 // so its area and slack can be measured before the CPU side is built
-// (#1768 slice 2). scripts/quartus_x87_spike.py --unit fits it with the
+// (#1768 slice 2). scripts/pc386_x87_spike.py --unit fits it with the
 // seal's settings, as it fits the slice-1 spike. Nothing here ships in a
 // core.
 //

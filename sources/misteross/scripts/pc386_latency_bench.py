@@ -4,7 +4,7 @@
 Host simulation only (docs/i386-cpu-design.md, "Phase 4: speed").
 cores/fes-common/sim/i386/latency_bench.asm runs in lockstep_tb.cpp's governor
 mode, the RTL alone at max with port 0 at its fixed latency, as the governor
-bench runs (scripts/test_fes_i386_governor.py). Each loop runs between two
+bench runs (scripts/pc386_governor_bench.py). Each loop runs between two
 marks, so its clocks are the cycles between them. The RTL alone is
 deterministic, so each loop must take exactly the clocks in EXPECTED. A Phase 4
 slice that changes a loop's clocks updates EXPECTED in the same change, and
@@ -14,8 +14,8 @@ Per iteration is the loop's clocks over its iterations. Per case takes the
 bare DEC BP and JNZ loop's iteration (jcc_loop) out of the iteration and
 divides by the eight cases it runs; the loops' set-up moves are left in.
 
-  python3 scripts/test_fes_i386_latency.py
-  python3 scripts/test_fes_i386_latency.py --netlist
+  python3 scripts/pc386_latency_bench.py
+  python3 scripts/pc386_latency_bench.py --netlist
 
 With --netlist the CPU is the seal's netlist of it (scripts/yosys_netlist.py,
 the pc386 lock's Yosys from its --cache-root slot), with the sealed GOV rates.
@@ -37,7 +37,7 @@ if __package__ in (None, ''):
 from scripts import pc386_quartus as producer
 from scripts import fes_i386_oracle as oracle
 from scripts import i386_verilator
-from scripts import test_fes_i386_governor as governor_bench
+from scripts import pc386_governor_bench as governor_bench
 from scripts import test_fes_i386_lockstep as lockstep
 from scripts import yosys_netlist
 from scripts import test_fes_i386_test386 as test386

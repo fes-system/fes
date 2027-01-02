@@ -100,7 +100,6 @@ from scripts import yosys_netlist
 ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / 'cores/fes-common/rtl/i386'
 SIM = ROOT / 'cores/fes-common/sim/i386'
-DDR_MODEL = ROOT / 'cores/fes-pc386/sim'  # pc386_ddr_model.h: HPS DDR port 0
 OUTPUT = ROOT / 'build/sim/fes-i386-lockstep'
 CPU_RTL = tuple(Path(path).name for path in yosys_netlist.CPU_SOURCES)
 TOP = yosys_netlist.CPU_TOP
@@ -567,12 +566,12 @@ def label_fields(entries: list[dict], stem: str, test: vectors.MooTest) -> tuple
 
 
 # What the testbench is built from, apart from the oracle's inputs (which
-# report['oracle'] covers): the CPU's RTL, the C++ bench and its two local
-# headers' directories, and this runner.
+# report['oracle'] covers): the CPU's RTL, the C++ bench and its local headers,
+# and this runner.
 def tested_sources() -> list[Path]:
     return sorted({*(RTL / path for path in CPU_RTL), *SIM.glob('*.cpp'), *SIM.glob('*.h'), *SIM.glob('*.toml'),
                    SIM / 'x87_built_tb_top.sv',
-                   *DDR_MODEL.glob('*.h'), Path(__file__).resolve(), Path(yosys_netlist.__file__).resolve()})
+                   Path(__file__).resolve(), Path(yosys_netlist.__file__).resolve()})
 
 
 def source_record() -> dict:
@@ -616,7 +615,7 @@ def verilate(verilator: i386_verilator.LockedVerilator, linked: list[Path], jobs
                *(f'-G{name}={value}' for name, value in sorted((parameters or {}).items()) if not yosys),
                # -D, not +define+: the guard is in the C++ testbench, not the RTL. A
                # flattened netlist has no hierarchy for the x87's backend counters.
-               '-CFLAGS', f'-std=c++17 -O2 -I{SIM} -I{DDR_MODEL}'
+               '-CFLAGS', f'-std=c++17 -O2 -I{SIM}'
                          + (' -DFES_I386_NETLIST' if yosys else ''), '-LDFLAGS', '-pthread',
                *map(str, design), str(SIM / 'lockstep_tb.cpp'), *map(str, linked)]
     log = output / 'build.log'

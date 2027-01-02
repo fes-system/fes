@@ -603,8 +603,8 @@ SHARED_RTL = {
 # existing FPGA software classification. The pc386 CPU profile reporter is
 # classified separately below because its machine simulation consumes the report.
 I386_SCRIPTS = frozenset({'audit_fes_i386_case.py', 'fes_i386_oracle.py', 'test_fes_i386_vectors.py', 'test_fes_i386_test386.py',
-                          'test_fes_i386_frontend.py', 'test_fes_i386_lockstep.py', 'test_fes_i386_governor.py',
-                          'test_fes_i386_latency.py', 'benchmark_fes_i386.py', 'quartus_fes_i386.py', 'quartus_x87_spike.py',
+                          'test_fes_i386_frontend.py', 'test_fes_i386_lockstep.py', 'pc386_governor_bench.py',
+                          'pc386_latency_bench.py', 'benchmark_fes_i386.py', 'pc386_cpu_quartus.py', 'pc386_x87_spike.py',
                           'fes_i386_ucode.py', 'i386_verilator.py',
                           'fes_i486_oracle.py', 'fes_i486_cases.py', 'test_fes_i486_lockstep.py'})
 
@@ -826,6 +826,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
+        if parts[1:] == ('fes-common', 'sim', 'i386', 'pc386_ddr_model.h'):
+            return ('pc286', 'pc386', 'pcp5'), 'DDR port model of the i386 and AT machine benches'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
             return (), 'i386 oracle adapter, testbenches, timing spikes and divergence list; no core consumer'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'rtl', 'i386'):
@@ -845,7 +847,7 @@ def fpga_cores(path):
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
                 ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),
-                ('rtl', 'pc386_rom.sv'), ('sim', 'pc386_ddr_model.h'),
+                ('rtl', 'pc386_rom.sv'),
                 ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
                 ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
                 ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),

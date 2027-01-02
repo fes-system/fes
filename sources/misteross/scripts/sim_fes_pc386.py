@@ -1932,7 +1932,7 @@ TICK_SECONDS = 65536 / (105_000_000 / 88)
 
 
 def governor_pass_ops(loop: str) -> list:
-    from scripts import test_fes_i386_governor as bench
+    from scripts import pc386_governor_bench as bench
     compare = [bench.m('cmp_load', 1), bench.taken('jcc')]
     if loop == 'crt':
         return [bench.r('alu_ri'), bench.r('alu_ri'), bench.r('jcc'), *compare]
@@ -1946,7 +1946,7 @@ def governor_pass_ops(loop: str) -> list:
 
 def governor_pass_clocks(preset, loop: str = 'crt', frequency: int = 0) -> int:
     from scripts import fes_i386_governor as table
-    from scripts import test_fes_i386_governor as bench
+    from scripts import pc386_governor_bench as bench
     loaded = table.load()
     return sum(bench.charge(loaded, preset, op, frequency) for op in governor_pass_ops(loop))
 
