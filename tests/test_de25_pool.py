@@ -518,11 +518,11 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_hdmi_switch_defaults_to_j8g_and_cbl_is_explicit(self) -> None:
         self.assertEqual(pool.hdmi_switch(), "TRWU8J8G")
         self.assertEqual(pool.choose_board(True, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
-        self.assertEqual(pool.choose_board(None, ("TRWU8J8G", "TRWU8CBL")), "TRWU8J8G")
+        self.assertEqual(pool.choose_board(None, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
         self.assertEqual(pool.choose_board(False, ("TRWU8J8G", "TRWU8CBL")), "TRWU8CBL")
         self.assertIsNone(pool.choose_board(True, ("TRWU8CBL",)))
         self.assertEqual(pool._ticket_candidates(True, "CBL"), ())
-        self.assertEqual(pool._ticket_candidates(None, "CBL"), ())
+        self.assertEqual(pool._ticket_candidates(None, "CBL"), ("TRWU8CBL",))
         self.assertEqual(pool._ticket_candidates(False, "CBL"), ("TRWU8CBL",))
         err = io.StringIO()
         with redirect_stderr(err):
@@ -531,9 +531,8 @@ class De25PoolQueueTests(unittest.TestCase):
         self.assertIn("refused: CBL", err.getvalue())
         self.assertNotIn("flip the shared", err.getvalue())
         self.assertNotIn("DE25_HDMI_SWITCH", err.getvalue())
-        with redirect_stderr(err):
-            undeclared = pool.run_job(None, [sys.executable, "-c", "pass"], only="CBL")
-        self.assertEqual(undeclared, 4)
+        undeclared = pool.run_job(None, [sys.executable, "-c", "pass"], only="CBL")
+        self.assertEqual(undeclared, 0)
 
         with tempfile.TemporaryDirectory() as tmp:
             switch = Path(tmp) / "DE25_HDMI_SWITCH"
@@ -1387,6 +1386,7 @@ class De25PoolQueueTests(unittest.TestCase):
             }
             with patch.dict(os.environ, env):
                 self.assertEqual(pool.choose_board("network", ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
+                self.assertEqual(pool.choose_board(None, ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
                 self.assertEqual(pool.choose_board("network", ("TRWU8J8G",), "TRWU8J8G"), "TRWU8J8G")
                 self.assertEqual(pool.refusal("network", ("TRWU8CBL",), "TRWU8J8G"), "")
                 self.assertEqual(pool._ticket_candidates("network", "CBL", "TRWU8J8G"), ("TRWU8CBL",))
@@ -1398,6 +1398,14 @@ class De25PoolQueueTests(unittest.TestCase):
                 ])
                 self.assertEqual(rc, 0)
                 self.assertEqual(picked.read_text(), "TRWU8CBL:network")
+                omitted = root / "omitted.txt"
+                rc_omitted = pool.main([
+                    "--run", "--",
+                    sys.executable, "-c",
+                    f"import os, pathlib; pathlib.Path({str(omitted)!r}).write_text(os.environ['DE25_SERIAL'] + ':' + os.environ['DE25_VIDEO_MODE'])",
+                ])
+                self.assertEqual(rc_omitted, 0)
+                self.assertEqual(omitted.read_text(), "TRWU8CBL:network")
 
     def test_live_serial_console_detection_and_routing(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-serial-") as tmp:
