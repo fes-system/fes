@@ -1237,7 +1237,8 @@ int main(int argc, char **argv) {
             return false;
         }
 
-        // VA0 GPIO A0/A1 tie: driving A0 output low pulls A1 low.
+        // VA0 GPIO A0/A1 tie: enable BCR2.PORTEN, then driving A0 output low pulls A1 low.
+        rig.bus_write(0xFF800004u, 0x0001u, 2u);     // BCR2.PORTEN = 1
         rig.bus_write(0xFF80002Cu, 0x000A03FBu, 4u); // A0 out, A1 in+pullup
         rig.bus_write(0xFF800030u, 0x0000FFFEu, 2u); // A0 low
         for (int i = 0; i < 8; ++i) rig.tick();
