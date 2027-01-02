@@ -875,7 +875,7 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
     sh4_write32(&st, PVR_TA_TILE_CLIP, ((tiles_y - 1u) << 16) | (tiles_x - 1u));
     sh4_write32(&st, PVR_TA_ALLOC_CTRL, 0x00000001u); // 32B ascending opaque OPBs
     sh4_write32(&st, PVR_TA_NEXT_OPB_I, 0x00001000u); // past 80 * 32B heads
-    sh4_write32(&st, PVR_PARAM_BASE, 0x00000000u);
+    sh4_write32(&st, PVR_PARAM_BASE, 0x00100000u);
     sh4_write32(&st, PVR_REGION_BASE, region_base);
     sh4_write32(&st, PVR_FB_W_CTRL, 0x00000001u); // RGB565
     sh4_write32(&st, PVR_FB_W_LINESTR, 80u);      // 320 * 2 / 8
