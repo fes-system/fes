@@ -100,6 +100,15 @@ module fes_ia32_float (
     logic guard_bit, tail_bit, retained, increment, single_carry;
     logic signed [16:0] biased_exp;
     logic [66:0] denormal;
+    // A single can carry into its exponent only with all 23 retained
+    // fraction bits set. At a tie this odd mantissa rounds up. Below
+    // the normal range only a one-place shift can leave all ones.
+    wire round_away = store_control[11:10] == (store_value[79] ? 2'd1 : 2'd2);
+    wire nearest = store_control[11:10] == 0;
+    wire normal_carry = &store_value[62:40] &&
+        ((nearest && store_value[39]) || (round_away && |store_value[39:0]));
+    wire subnormal_carry = &store_value[63:41] &&
+        ((nearest && store_value[40]) || (round_away && |store_value[40:0]));
     always_comb begin
         biased_exp = $signed({2'd0,store_value[78:64]}) - (store_double ? 17'sd15360 : 17'sd16256);
         denormal = shr_sticky({store_value[63:0],3'b0},18'd1-{biased_exp[16],biased_exp});
@@ -115,17 +124,14 @@ module fes_ia32_float (
             3: increment = 0;
         endcase
         rounded = {1'b0,store_double ? fraction[62:11] : {29'b0,fraction[62:40]}} + {52'b0,increment};
-        // Compute the single-precision exponent carry in parallel
-        // with rounding the significand. The data cache classifies
-        // this exponent on the same edge that writes the word.
-        single_carry = increment && &fraction[62:40];
+        single_carry = biased_exp == 0 ? subnormal_carry : biased_exp > 0 && normal_carry;
         if (store_word) stored = {48'b0,store_control};
         else if (biased_exp >= (store_double ? 17'sd2047 : 17'sd255)) begin
             if (store_double) stored = {store_value[79],11'h7ff,is_nan(store_value),51'd0};
             else stored = {32'd0,store_value[79],8'hff,is_nan(store_value),22'd0};
         end else if (store_double)
             stored = {store_value[79],exponent + {10'd0,rounded[52]},rounded[51:0]};
-        else stored = {32'd0,store_value[79],exponent[7:0]+{7'd0,single_carry},rounded[22:0]};
+        else stored = {32'd0,store_value[79],single_carry ? exponent[7:0] + 8'd1 : exponent[7:0],rounded[22:0]};
     end
 
     // FRNDINT in the truncating control-word mode.

@@ -94,8 +94,11 @@ module fes_ia32_cache (
     wire update = (hit && writing) || quick_write;
     wire [9:0] ram_index = sweep ? sweep_index[9:0] : set_number;
     wire [31:0] mask = second ? {24'b0,strobe[39:32]} : strobe[31:0];
-    wire [19:0] read_block = state == RETRY ? current : start ? address[24:5] : preview[24:5];
-    wire [9:0] read_index = set_of(read_block);
+    // Fold each source independently so the speculative address
+    // need only pass the final port select after the set XOR.
+    (* keep *) wire [9:0] preview_set = set_of(preview[24:5]);
+    wire [9:0] read_index = state == RETRY ? set_number :
+                            start ? set_of(address[24:5]) : preview_set;
     (* ramstyle = "M20K, no_rw_check" *) logic replace_way [1024];
     always_ff @(posedge clk) begin
         if (hit || consume || quick_write) replace_way[set_number] <= match_way[0];
@@ -148,7 +151,7 @@ module fes_ia32_cache (
     assign rdata = 64'(pair >> {offset[2:0],3'b0});
     always_ff @(posedge clk) begin
         previewed <= !reset && peek && (!update || current == preview[24:5] ||
-                                         set_number != set_of(preview[24:5]));
+                                         set_number != preview_set);
         bypass <= !reset && peek && update && current == preview[24:5];
         bypass_way <= match_way;
         bypass_line <= merged;
