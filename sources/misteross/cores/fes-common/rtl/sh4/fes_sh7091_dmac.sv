@@ -94,7 +94,8 @@ module fes_sh7091_dmac #(parameter bit LINE_READS=0) (
     assign reg_selected = reg_addr[31:7] == 25'h1ff4000 && (!op_register || reg_addr[5:2] == 0);
     assign write_reg = reg_request && reg_selected && !stopped && reg_wstrb == 4'hf;
     assign read_reg = reg_request && reg_selected && !stopped && reg_wstrb == 0 && reg_rmask == 4'hf;
-    assign channel_write = write_reg && !op_register && (reg_channel != 0 || !dmaor[15]);
+    wire channel_access = !op_register && (reg_channel != 0 || !dmaor[15]);
+    assign channel_write = write_reg && channel_access;
 
     // The board converts the external bus handshake to command, repeat and
     // direct-channel-2 requests. The data port carries one packed 32-bit beat.
@@ -355,13 +356,18 @@ module fes_sh7091_dmac #(parameter bit LINE_READS=0) (
     // update always lands before CAPTURE can replace SOURCE, DESTINATION
     // or CHANNEL. A read in between returns the waiting value.
     // Bit 0 is SAR, bit 1 is DAR and bit 2 is DMATCR.
-    assign cpu_field = reset || !channel_write ? 3'b0 :
-                       {reg_addr[3:2] == 2, reg_addr[3:2] == 1, reg_addr[3:2] == 0};
+    // Decode the low address and retirement collision while the processor
+    // request and register page are checked. Neither candidate writes alone.
+    wire [2:0] register_lanes = reset || !channel_access ? 3'b0 :
+        {reg_addr[3:2] == 2, reg_addr[3:2] == 1, reg_addr[3:2] == 0};
+    assign cpu_field = write_reg ? register_lanes : 3'b0;
     (* keep *) wire [2:0] setup_mask = reset || !setup_offer ? 3'b0 :
         {1'b1, ddt_device_to_mem, !ddt_device_to_mem};
     assign setup_field = write_reg ? 3'b0 : setup_mask;
     // RETIRE overrides a write to the count it is decrementing.
-    assign port_write = {cpu_field[2] && !(state == RETIRE && reg_channel == channel), cpu_field[1:0]} | setup_field;
+    wire [2:0] register_mask = {register_lanes[2] && !(state == RETIRE && reg_channel == channel),
+                                register_lanes[1:0]};
+    assign port_write = write_reg ? register_mask : setup_mask;
     assign port_same = (cpu_field & {3{reg_channel == channel}}) | (setup_field & {3{channel == 0}});
     assign retire_field = reset || state != RETIRE ? 3'b0 :
                           {1'b1, !single_read && dest_mode != 0, !single_write && source_mode != 0};
@@ -374,9 +380,23 @@ module fes_sh7091_dmac #(parameter bit LINE_READS=0) (
                          reg_channel == channel;
     assign update_value = reg_addr[3] ? {8'b0, remaining - 24'd1} : reg_addr[2] ? next_destination : next_source;
     for (genvar i = 0; i < 4; i++) begin : channel_registers
-        wire port_channel = write_reg ? reg_channel == 2'(i) : i == 0;
-        wire [2:0] enable = (port_write & {3{port_channel}}) |
-                            (update & ~port_write & {3{channel == 2'(i)}});
+        wire [2:0] retiring = update & {3{channel == 2'(i)}};
+        (* keep *) wire [2:0] register_enable = (register_mask & {3{reg_channel == 2'(i)}}) |
+                                                (retiring & ~register_mask);
+        (* keep *) wire [2:0] setup_enable = (setup_mask & {3{i == 0}}) | (retiring & ~setup_mask);
+        wire [2:0] enable = write_reg ? register_enable : setup_enable;
+`ifdef VERILATOR
+        wire original_channel = write_reg ? reg_channel == 2'(i) : i == 0;
+        wire [2:0] original_field = reset || !channel_write ? 3'b0 :
+            {reg_addr[3:2] == 2, reg_addr[3:2] == 1, reg_addr[3:2] == 0};
+        wire [2:0] original_write = {original_field[2] && !(state == RETIRE && reg_channel == channel),
+                                     original_field[1:0]} | setup_field;
+        always @(posedge clk) begin
+            assert (original_field == cpu_field && original_write == port_write);
+            assert (enable == ((original_write & {3{original_channel}}) |
+                               (update & ~original_write & {3{channel == 2'(i)}})));
+        end
+`endif
         always_ff @(posedge clk) begin
             if (enable[0]) sar[i] <= sar_value;
             if (enable[1]) dar[i] <= dar_value;
