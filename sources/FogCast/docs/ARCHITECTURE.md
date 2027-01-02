@@ -971,7 +971,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun` and `mister.jtharier`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun`, `mister.jtharier` and `mister.jtshanon`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
