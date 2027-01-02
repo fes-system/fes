@@ -140,6 +140,7 @@ type programService struct {
 	workerPool         *smp.Pool
 	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
+	appCoreMedia              appCoreMediaState
 	loadingMu                 sync.Mutex
 	loadingLastFrame          *stdimage.RGBA
 	loadingPicture            *stdimage.RGBA
@@ -1343,6 +1344,11 @@ func (s *ProgramService) launchWithRetainer(
 	var appcoreELF []byte
 	if selection != nil && selection.Archive() != nil {
 		appcoreELF = selection.Archive().AppCoreELF()
+	}
+	if activeDesc.CPU != nil && selection != nil && len(selection.Tape()) > 0 {
+		p.setAppCoreUnit0Media(selection.Tape())
+	} else {
+		p.clearAppCoreMedia()
 	}
 	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc), appcoreELF)
 	return ProgramSession{p, view.Generation}, nil
