@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"

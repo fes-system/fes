@@ -3,31 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package smp
 
-import "unsafe"
+import "github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 
-func cpuHdmiOverlayConvertEntry() uintptr
-func cpuHdmiCompositeBandEntry() uintptr
-func cpuHdmiCompositeFullFrameEntry() uintptr
-func cpuHdmiCopyEntry() uintptr
-func cpuHdmiScaleBandEntry() uintptr
+func cpuHdmiOverlayConvertEntry() uintptr     { return kernels.CpuHdmiOverlayConvertEntry() }
+func cpuHdmiCompositeBandEntry() uintptr      { return kernels.CpuHdmiCompositeBandEntry() }
+func cpuHdmiCompositeFullFrameEntry() uintptr { return kernels.CpuHdmiCompositeFullFrameEntry() }
+func cpuHdmiCopyEntry() uintptr               { return kernels.CpuHdmiCopyEntry() }
+func cpuHdmiScaleBandEntry() uintptr          { return kernels.CpuHdmiScaleBandEntry() }
 
-// RegisterCpuHdmiHostBuffer is a no-op on bare-metal FesOS targets.
-func RegisterCpuHdmiHostBuffer(unsafe.Pointer, uintptr) {}
-
-// UnregisterCpuHdmiHostBuffer is a no-op on bare-metal FesOS targets.
-func UnregisterCpuHdmiHostBuffer(unsafe.Pointer) {}
-
-func registerCpuHdmiHostValue(unsafe.Pointer, uintptr) {}
-
-func resolveHostPtr(addr uint64) unsafe.Pointer {
-	if addr == 0 {
-		return nil
-	}
-	return unsafe.Add(nil, uintptr(addr))
-}
-
-// ResolveCpuHdmiPointer converts a flat uint64 physical address into an
-// unsafe.Pointer on bare-metal FesOS targets.
-func ResolveCpuHdmiPointer(addr uint64) unsafe.Pointer {
-	return resolveHostPtr(addr)
-}
+func copyWordsEntry() uintptr { return kernels.CopyWordsEntry() }

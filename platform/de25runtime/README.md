@@ -9,6 +9,7 @@ Packages here are consumed by bare-metal DE25 FesOS (`platform/embedded/fesos`) 
 - `adv7513` — ADV7513 HDMI TX & EDID/CEA-861 driver over an abstract `Bus` interface
 - `atapaged`, `atapicd` — ATA/ATAPI block & CD-ROM protocol helpers
 - `audiotap` — PCM1 audio capture tap ring for streaming core audio
+- `cpuhdmi` — shared capture, arcade rotation, deinterlacing, scaling, CRT filtering, overlay composition and presentation. `cpuhdmi/kernels` owns the scalar reference and ARM64 NEON bodies. OS adapters provide DMA mappings, fences, display control and execution slots.
 - `computer` — native `fes.computer` / `fes.core` mailbox protocol driver
 - `dreamcast` — Dreamcast GD-ROM drive state machine
 - `fabricmodel` — software FPGA fabric lifecycle model

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 // A direct frame (FVD1) is a picture that already has the output's size. Its
@@ -56,8 +56,8 @@ func (s *Scaler) copyWords(src uintptr, n int) ([]uint32, error) {
 	s.allocatePicture()
 	dst, half := uint64(uintptr(unsafe.Pointer(&s.picture[0]))), uint64(n/2)
 	first, second := &s.copyBands[0], &s.copyBands[1]
-	*first = smp.CpuHdmiCopyArgs{Dst: dst, Src: uint64(src), Words: half}
-	*second = smp.CpuHdmiCopyArgs{Dst: dst + half*4, Src: uint64(src) + half*4, Words: uint64(n) - half}
+	*first = kernels.CpuHdmiCopyArgs{Dst: dst, Src: uint64(src), Words: half}
+	*second = kernels.CpuHdmiCopyArgs{Dst: dst + half*4, Src: uint64(src) + half*4, Words: uint64(n) - half}
 	var err error
 	switch {
 	case s.slotSess != nil:
@@ -65,8 +65,8 @@ func (s *Scaler) copyWords(src uintptr, n int) ([]uint32, error) {
 	case s.pool != nil:
 		err = s.pool.CopyCpuHdmiBands(first, second)
 	default:
-		smp.ExecuteCpuHdmiCopyScalar(first)
-		smp.ExecuteCpuHdmiCopyScalar(second)
+		kernels.ExecuteCpuHdmiCopyScalar(first)
+		kernels.ExecuteCpuHdmiCopyScalar(second)
 	}
 	return s.picture[:n], err
 }
@@ -74,7 +74,7 @@ func (s *Scaler) copyWords(src uintptr, n int) ([]uint32, error) {
 func (s *Scaler) allocatePicture() {
 	if s.picture == nil {
 		s.picture = make([]uint32, OutWidth*OutHeight)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]), uintptr(len(s.picture))*4)
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]), uintptr(len(s.picture))*4)
 	}
 }
 
@@ -84,7 +84,7 @@ func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, o
 	for i := range s.directBands {
 		begin := i * OutHeight / 2
 		args := &s.directBands[i]
-		*args = smp.CpuHdmiCompositeFullFrameArgs{
+		*args = kernels.CpuHdmiCompositeFullFrameArgs{
 			Src:            uint64(src) + uint64(begin)*strideWords*4,
 			SrcStrideWords: strideWords,
 			Dst:            uint64(dst) + uint64(begin)*OutWidth*4,
@@ -99,25 +99,25 @@ func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, o
 			args.Overlay = uint64(overlay.Pixels) + uint64(begin)*args.OverlayStrideWords*4
 			args.RowMask = uint64(uintptr(unsafe.Pointer(&overlay.RowCenterNonEmpty[begin])))
 			if overlay.LeftNonEmpty {
-				args.Flags |= smp.CpuHdmiFullFrameLeftNonEmpty
+				args.Flags |= kernels.CpuHdmiFullFrameLeftNonEmpty
 			}
 			if overlay.RightNonEmpty {
-				args.Flags |= smp.CpuHdmiFullFrameRightNonEmpty
+				args.Flags |= kernels.CpuHdmiFullFrameRightNonEmpty
 			}
 		}
 	}
 	if overlay != nil && overlay.Pixels != 0 {
 		rows := unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
-		smp.RegisterCpuHdmiHostBuffer(rows, uintptr(len(overlay.RowCenterNonEmpty)))
-		defer smp.UnregisterCpuHdmiHostBuffer(rows)
+		kernels.RegisterCpuHdmiHostBuffer(rows, uintptr(len(overlay.RowCenterNonEmpty)))
+		defer kernels.UnregisterCpuHdmiHostBuffer(rows)
 	}
 	top, bottom := &s.directBands[0], &s.directBands[1]
 	if s.slotSess != nil {
 		return s.slotSess.CompositeFullFrameBands(top, bottom)
 	}
 	if s.pool == nil {
-		smp.ExecuteCpuHdmiCompositeFullFrameScalar(top)
-		smp.ExecuteCpuHdmiCompositeFullFrameScalar(bottom)
+		kernels.ExecuteCpuHdmiCompositeFullFrameScalar(top)
+		kernels.ExecuteCpuHdmiCompositeFullFrameScalar(bottom)
 		return nil
 	}
 	return s.pool.CompositeFullFrameBands(top, bottom)

@@ -6,7 +6,7 @@ import (
 	"image"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 const (
@@ -54,7 +54,7 @@ func SourceRowsForBand(srcH, dstH int, mode ScaleMode, crt CRTMode, oyBegin, oyE
 	}
 	halo := 0
 	if crt == CRTFull {
-		halo = smp.CpuHdmiBloomRadiusY
+		halo = kernels.CpuHdmiBloomRadiusY
 	}
 	effBegin := oyBegin - halo
 	if effBegin < 0 {
@@ -67,8 +67,8 @@ func SourceRowsForBand(srcH, dstH int, mode ScaleMode, crt CRTMode, oyBegin, oyE
 	h := srcH
 	if h < 1 {
 		h = 1
-	} else if h > smp.CpuHdmiMaxSrcHeight {
-		h = smp.CpuHdmiMaxSrcHeight
+	} else if h > kernels.CpuHdmiMaxSrcHeight {
+		h = kernels.CpuHdmiMaxSrcHeight
 	}
 	firstI0, _, _ := ComputeAxisSample(effBegin, h, dstH, mode)
 	lastI0, lastI1, lastW := ComputeAxisSample(effEnd-1, h, dstH, mode)
@@ -102,11 +102,11 @@ func ComputeScanlineGain(oy, srcH, dstH int) uint8 {
 }
 
 // Scaler caches axis lookup tables and aligned per-worker scratch buffers
-// to dispatch single- and dual-worker NEON CPU-HDMI scaling through smp.Pool
-// (or a leased smp.SlotSession when [cpu] slot allocation is active).
+// to dispatch single- and dual-worker NEON CPU-HDMI scaling through kernels.Pool
+// (or a leased kernels.SlotSession when [cpu] slot allocation is active).
 type Scaler struct {
-	pool     *smp.Pool
-	slotSess *smp.SlotSession
+	pool     Pool
+	slotSess SlotSession
 
 	cachedW       int
 	cachedH       int
@@ -124,8 +124,8 @@ type Scaler struct {
 	yW       [PictureHeight]uint16
 	scanGain [PictureHeight]uint8
 
-	scratchRawA   [smp.CpuHdmiScratchBytes + 64]byte
-	scratchRawB   [smp.CpuHdmiScratchBytes + 64]byte
+	scratchRawA   [kernels.CpuHdmiScratchBytes + 64]byte
+	scratchRawB   [kernels.CpuHdmiScratchBytes + 64]byte
 	scratchA      uintptr
 	scratchB      uintptr
 	bgrx          []uint32
@@ -133,30 +133,30 @@ type Scaler struct {
 	overlayView   OverlayView
 
 	// The workers read these by address, so they may not lie on the stack.
-	directBands [2]smp.CpuHdmiCompositeFullFrameArgs
-	copyBands   [2]smp.CpuHdmiCopyArgs
+	directBands [2]kernels.CpuHdmiCompositeFullFrameArgs
+	copyBands   [2]kernels.CpuHdmiCopyArgs
 	picture     []uint32 // copyPicture's and copyWords's buffer
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).
-func NewScaler(pool *smp.Pool) *Scaler {
+func NewScaler(pool Pool) *Scaler {
 	s := &Scaler{pool: pool}
 	s.scratchA = align64(&s.scratchRawA[0])
 	s.scratchB = align64(&s.scratchRawB[0])
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx0[0]), uintptr(len(s.xIdx0))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx1[0]), uintptr(len(s.xIdx1))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xW[0]), uintptr(len(s.xW))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx0[0]), uintptr(len(s.yIdx0))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx1[0]), uintptr(len(s.yIdx1))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yW[0]), uintptr(len(s.yW))*2)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scanGain[0]), uintptr(len(s.scanGain)))
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]), uintptr(len(s.scratchRawA)))
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]), uintptr(len(s.scratchRawB)))
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx0[0]), uintptr(len(s.xIdx0))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx1[0]), uintptr(len(s.xIdx1))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xW[0]), uintptr(len(s.xW))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx0[0]), uintptr(len(s.yIdx0))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx1[0]), uintptr(len(s.yIdx1))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yW[0]), uintptr(len(s.yW))*2)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scanGain[0]), uintptr(len(s.scanGain)))
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]), uintptr(len(s.scratchRawA)))
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]), uintptr(len(s.scratchRawB)))
 	return s
 }
 
 // SetSlotSession binds scaler band execution to a leased App Core SlotSession (ADR 0020).
-func (s *Scaler) SetSlotSession(sess *smp.SlotSession) {
+func (s *Scaler) SetSlotSession(sess SlotSession) {
 	if s != nil {
 		s.slotSess = sess
 	}
@@ -167,20 +167,20 @@ func (s *Scaler) Close() {
 	if s == nil {
 		return
 	}
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx0[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx1[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xW[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx0[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx1[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yW[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scanGain[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]))
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx0[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xIdx1[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.xW[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx0[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yIdx1[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.yW[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scanGain[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]))
 	if s.overlayPixels != nil {
-		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]))
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]))
 	}
 	if s.picture != nil {
-		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]))
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]))
 	}
 }
 
@@ -198,7 +198,7 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 	}
 	if s.overlayPixels == nil {
 		s.overlayPixels = make([]uint32, OutWidth*OutHeight)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]), uintptr(len(s.overlayPixels))*4)
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]), uintptr(len(s.overlayPixels))*4)
 	}
 	s.overlayView = *v
 	s.overlayView.Pixels = uintptr(unsafe.Pointer(&s.overlayPixels[0]))
@@ -210,12 +210,12 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 		s.overlayView.CenterNonEmpty = false
 		clear(s.overlayView.RowCenterNonEmpty[:])
 	} else if v.StrideWords == 0 || v.StrideWords == OutWidth {
-		src := smp.ResolveCpuHdmiPointer(uint64(v.Pixels))
+		src := kernels.ResolveCpuHdmiPointer(uint64(v.Pixels))
 		copy(s.overlayPixels, unsafe.Slice((*uint32)(src), len(s.overlayPixels)))
 	} else {
 		for y := range OutHeight {
 			src := uint64(v.Pixels) + uint64(y)*uint64(v.StrideWords)*4
-			copy(s.overlayPixels[y*OutWidth:], unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(src)), OutWidth))
+			copy(s.overlayPixels[y*OutWidth:], unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(src)), OutWidth))
 		}
 	}
 	// The NEON kernel processes 960 pixels per row. Composite any extra
@@ -261,13 +261,13 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 func (s *Scaler) EnsureLUTs(srcW, srcH int, mode ScaleMode, crt CRTMode, picture image.Rectangle) {
 	if srcW < 1 {
 		srcW = 1
-	} else if srcW > smp.CpuHdmiMaxSrcWidth {
-		srcW = smp.CpuHdmiMaxSrcWidth
+	} else if srcW > kernels.CpuHdmiMaxSrcWidth {
+		srcW = kernels.CpuHdmiMaxSrcWidth
 	}
 	if srcH < 1 {
 		srcH = 1
-	} else if srcH > smp.CpuHdmiMaxSrcHeight {
-		srcH = smp.CpuHdmiMaxSrcHeight
+	} else if srcH > kernels.CpuHdmiMaxSrcHeight {
+		srcH = kernels.CpuHdmiMaxSrcHeight
 	}
 	layoutChanged := picture != s.cachedPicture
 	if layoutChanged || s.cachedW != srcW || s.cachedH != srcH || s.cachedMode != mode {
@@ -305,8 +305,8 @@ func (s *Scaler) buildScaleArgs(
 	dstBase uintptr, dstStrideWords uint64, dstXOffset uint64,
 	oyBegin, oyEnd int, pillarboxes bool,
 	overlay *OverlayView, scratch uintptr,
-) *smp.CpuHdmiScaleBandArgs {
-	args := &smp.CpuHdmiScaleBandArgs{
+) *kernels.CpuHdmiScaleBandArgs {
+	args := &kernels.CpuHdmiScaleBandArgs{
 		Src:            uint64(srcBase),
 		SrcStrideWords: srcStrideWords,
 		SrcW:           uint64(srcW),
@@ -344,12 +344,12 @@ func (s *Scaler) buildScaleArgs(
 		}
 		args.OverlayStrideWords = uint64(stride)
 		args.OverlayRowMask = uint64(uintptr(unsafe.Pointer(&overlay.RowCenterNonEmpty[0])))
-		var flags uint64 = smp.CpuHdmiOverlayHasOverlay
+		var flags uint64 = kernels.CpuHdmiOverlayHasOverlay
 		if overlay.LeftNonEmpty {
-			flags |= smp.CpuHdmiOverlayLeftNonEmpty
+			flags |= kernels.CpuHdmiOverlayLeftNonEmpty
 		}
 		if overlay.RightNonEmpty {
-			flags |= smp.CpuHdmiOverlayRightNonEmpty
+			flags |= kernels.CpuHdmiOverlayRightNonEmpty
 		}
 		args.OverlayFlags = flags
 	}
@@ -388,7 +388,7 @@ func (s *Scaler) ScaleBand(
 	s.EnsureLUTs(srcW, srcH, mode, crt, picture)
 	if format == FormatBGR888 {
 		if srcBase == 0 || srcStrideWords != CaptureStrideWordsBGR888 ||
-			srcW < 1 || srcW > smp.CpuHdmiMaxSrcWidth || srcH < 1 || srcH > smp.CpuHdmiMaxSrcHeight ||
+			srcW < 1 || srcW > kernels.CpuHdmiMaxSrcWidth || srcH < 1 || srcH > kernels.CpuHdmiMaxSrcHeight ||
 			oyBegin < 0 || oyEnd > PictureHeight {
 			return errors.New("CPU HDMI: invalid FV24 band")
 		}
@@ -396,15 +396,15 @@ func (s *Scaler) ScaleBand(
 		// Expand only the rows covered by this band, including its CRT halo.
 		first, last := SourceRowsForBand(srcH, picture.Dy(), mode, crt, oyBegin, oyEnd)
 		if s.bgrx == nil {
-			s.bgrx = make([]uint32, smp.CpuHdmiMaxSrcWidth*smp.CpuHdmiMaxSrcHeight)
+			s.bgrx = make([]uint32, kernels.CpuHdmiMaxSrcWidth*kernels.CpuHdmiMaxSrcHeight)
 		}
 		// The FPGA writes to Normal Non-Cacheable memory. Fetch a row
 		// in bulk before unpacking it. Reading three separate bytes per
 		// pixel from the window can outlast the capture slot.
-		var row [3 * smp.CpuHdmiMaxSrcWidth]byte
+		var row [3 * kernels.CpuHdmiMaxSrcWidth]byte
 		for y := first; y < last; y++ {
 			addr := uint64(srcBase) + uint64(y)*srcStrideWords*4
-			copy(row[:], unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(addr)), srcW*3))
+			copy(row[:], unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(addr)), srcW*3))
 			dst := s.bgrx[y*CaptureStrideWordsBGRX:][:srcW]
 			for x := range dst {
 				i := 3 * x
@@ -412,8 +412,8 @@ func (s *Scaler) ScaleBand(
 			}
 		}
 		buf := unsafe.Pointer(&s.bgrx[0])
-		smp.RegisterCpuHdmiHostBuffer(buf, uintptr(len(s.bgrx))*4)
-		defer smp.UnregisterCpuHdmiHostBuffer(buf)
+		kernels.RegisterCpuHdmiHostBuffer(buf, uintptr(len(s.bgrx))*4)
+		defer kernels.UnregisterCpuHdmiHostBuffer(buf)
 		srcBase, srcStrideWords, format = uintptr(buf), CaptureStrideWordsBGRX, FormatBGRX8888
 	}
 	var palPtr uintptr
@@ -423,19 +423,19 @@ func (s *Scaler) ScaleBand(
 	var ovPinned unsafe.Pointer
 	if overlay != nil && overlay.Pixels != 0 {
 		ovPinned = unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
-		smp.RegisterCpuHdmiHostBuffer(ovPinned, uintptr(len(overlay.RowCenterNonEmpty)))
-		defer smp.UnregisterCpuHdmiHostBuffer(ovPinned)
+		kernels.RegisterCpuHdmiHostBuffer(ovPinned, uintptr(len(overlay.RowCenterNonEmpty)))
+		defer kernels.UnregisterCpuHdmiHostBuffer(ovPinned)
 	}
 	var palPinned unsafe.Pointer
 	if palPtr != 0 {
 		palPinned = unsafe.Pointer(&palette[0])
-		smp.RegisterCpuHdmiHostBuffer(palPinned, uintptr(len(palette))*4)
-		defer smp.UnregisterCpuHdmiHostBuffer(palPinned)
+		kernels.RegisterCpuHdmiHostBuffer(palPinned, uintptr(len(palette))*4)
+		defer kernels.UnregisterCpuHdmiHostBuffer(palPinned)
 	}
 
 	if s.slotSess != nil {
 		if !s.slotSess.HasHDMIScanout() {
-			return smp.ErrHDMISlotDisabled
+			return kernels.ErrHDMISlotDisabled
 		}
 		rows := oyEnd - oyBegin
 		if rows >= 48 && s.slotSess.HasHDMIHelper() {
@@ -454,9 +454,9 @@ func (s *Scaler) ScaleBand(
 	if s.pool == nil {
 		args := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
 			dstBase, dstStrideWords, dstXOffset, oyBegin, oyEnd, pillarboxes, overlay, s.scratchA)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
-		smp.ExecuteCpuHdmiScaleBandScalar(args)
-		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
+		kernels.ExecuteCpuHdmiScaleBandScalar(args)
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
 		return nil
 	}
 
@@ -479,13 +479,13 @@ func (s *Scaler) CompositeOverlayOverBlack(overlay *OverlayView, dstBase uintptr
 	if oyBegin >= oyEnd {
 		return nil
 	}
-	args := &smp.CpuHdmiCompositeBandArgs{
+	args := &kernels.CpuHdmiCompositeBandArgs{
 		Dst:            uint64(dstBase),
 		DstStrideWords: dstStrideWords,
 		DstXOffset:     PictureLeft,
 		OyBegin:        uint64(oyBegin),
 		OyEnd:          uint64(oyEnd),
-		Flags:          smp.CpuHdmiCompositeDoPillarboxes | smp.CpuHdmiCompositeOverBlack,
+		Flags:          kernels.CpuHdmiCompositeDoPillarboxes | kernels.CpuHdmiCompositeOverBlack,
 	}
 	if overlay != nil && overlay.Pixels != 0 {
 		args.Overlay = uint64(overlay.Pixels)
@@ -496,22 +496,22 @@ func (s *Scaler) CompositeOverlayOverBlack(overlay *OverlayView, dstBase uintptr
 		args.OverlayStrideWords = uint64(stride)
 		args.RowMask = uint64(uintptr(unsafe.Pointer(&overlay.RowCenterNonEmpty[0])))
 		if overlay.LeftNonEmpty {
-			args.Flags |= smp.CpuHdmiCompositeLeftNonEmpty
+			args.Flags |= kernels.CpuHdmiCompositeLeftNonEmpty
 		}
 		if overlay.RightNonEmpty {
-			args.Flags |= smp.CpuHdmiCompositeRightNonEmpty
+			args.Flags |= kernels.CpuHdmiCompositeRightNonEmpty
 		}
 		rowMaskPtr := unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
-		smp.RegisterCpuHdmiHostBuffer(rowMaskPtr, uintptr(len(overlay.RowCenterNonEmpty)))
-		defer smp.UnregisterCpuHdmiHostBuffer(rowMaskPtr)
+		kernels.RegisterCpuHdmiHostBuffer(rowMaskPtr, uintptr(len(overlay.RowCenterNonEmpty)))
+		defer kernels.UnregisterCpuHdmiHostBuffer(rowMaskPtr)
 	}
 	if s.slotSess != nil {
 		return s.slotSess.CompositeOverlayBand(args)
 	}
 	if s.pool == nil {
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
-		smp.ExecuteCpuHdmiCompositeBandScalar(args)
-		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
+		kernels.ExecuteCpuHdmiCompositeBandScalar(args)
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
 		return nil
 	}
 	return s.pool.CompositeOverlayBand(args)
@@ -519,19 +519,19 @@ func (s *Scaler) CompositeOverlayOverBlack(overlay *OverlayView, dstBase uintptr
 
 // FillCroppedBlack clears a packed 960x720 crop-mode scanout slot to opaque black.
 func (s *Scaler) FillCroppedBlack(dstBase uintptr) error {
-	args := &smp.CpuHdmiCompositeBandArgs{
+	args := &kernels.CpuHdmiCompositeBandArgs{
 		Dst:     uint64(dstBase),
 		OyBegin: 0,
 		OyEnd:   PictureHeight,
-		Flags:   smp.CpuHdmiCompositeFillCroppedBlk,
+		Flags:   kernels.CpuHdmiCompositeFillCroppedBlk,
 	}
 	if s.slotSess != nil {
 		return s.slotSess.CompositeOverlayBand(args)
 	}
 	if s.pool == nil {
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
-		smp.ExecuteCpuHdmiCompositeBandScalar(args)
-		smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
+		kernels.ExecuteCpuHdmiCompositeBandScalar(args)
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(args))
 		return nil
 	}
 	return s.pool.CompositeOverlayBand(args)

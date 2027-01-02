@@ -16,7 +16,7 @@ import (
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	ec "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
@@ -95,7 +95,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 				PollUS:  def.PollUS,
 			}, nil
 		}
-		return toProtocolCpuHdmiStatus(w.Status()), nil
+		return cpuhdmi.ProtocolStatus(w.Status()), nil
 
 	case "stop":
 		lockedP, lockedView, bErr := s.begin(ctx)
@@ -159,10 +159,10 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 			p.sessionDisplay.mu.Unlock()
 		}
 		p.cpuHdmi.mu.Unlock()
-		return toProtocolCpuHdmiStatus(w.Status()), nil
+		return cpuhdmi.ProtocolStatus(w.Status()), nil
 
 	case "start":
-		cfg, err := parseCpuHdmiConfig(req)
+		cfg, err := cpuhdmi.ConfigFromRequest(req)
 		if err != nil {
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
 		}
@@ -209,7 +209,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 	if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg, prDesc); err != nil {
 		return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
 	}
-	return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
+	return cpuhdmi.ProtocolStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
 		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
@@ -596,23 +596,10 @@ func (a *de25PresenterAdapter) Open() error {
 	ctx, cancel := a.opCtx()
 	defer cancel()
 	if a.comp != nil {
-		info, err := a.comp.ReadSessionDisplayInfo(ctx)
+		var err error
+		a.enabledDisplay, err = computer.EnableDisplayPlane(ctx, a.comp)
 		if err != nil {
 			return err
-		}
-		if info.Faulted {
-			return errors.New("presenter scanout: session display faulted")
-		}
-		if !info.Configured {
-			if err := a.comp.ConfigureSessionDisplay(ctx); err != nil {
-				return err
-			}
-		}
-		if !info.Enabled || info.Quiesced {
-			if err := a.comp.EnableSessionDisplay(ctx); err != nil {
-				return err
-			}
-			a.enabledDisplay = true
 		}
 	}
 	sess, err := scanout.OpenSessionScanout(a.scanCfg)
@@ -801,7 +788,9 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 				}
 			}
 		}
-		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		var pool cpuhdmi.Pool
+        if p.workerPool != nil { pool=p.workerPool }
+        w := cpuhdmi.NewWorker(pool, backend)
 		if p.computer != nil && !isPRShell && protocol.DeclaresArcadeRotation(p.activeDesc) {
 			if d := p.computer.MisterShell(); d != nil {
 				w.SetArcadeTurn(d.DisplayTurn())
@@ -904,89 +893,18 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	return nil
 }
 
-func parseCpuHdmiConfig(req protocol.CpuHdmiRequest) (cpuhdmi.Config, error) {
-	cfg := cpuhdmi.DefaultConfig()
-	mode, err := cpuhdmi.ParsePresentMode(req.Mode)
-	if err != nil {
-		return cfg, err
-	}
-	scale, err := cpuhdmi.ParseScaleMode(req.Scale)
-	if err != nil {
-		return cfg, err
-	}
-	crt, err := cpuhdmi.ParseCRTMode(req.CRT)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Mode = mode
-	cfg.Scale = scale
-	cfg.CRT = crt
-	if req.Stripes != 0 {
-		cfg.Stripes = req.Stripes
-	}
-	if req.PollUS != 0 {
-		cfg.PollUS = req.PollUS
-	}
-	if req.CPU != nil {
-		cfg.CPU = *req.CPU
-	}
-	if req.Realtime != nil {
-		cfg.Realtime = *req.Realtime
-	}
-	return cfg, nil
-}
-
-func toProtocolCpuHdmiStatus(s cpuhdmi.Status) protocol.CpuHdmiStatus {
-	convertStats := func(st cpuhdmi.StageStats) protocol.CpuHdmiStageStats {
-		return protocol.CpuHdmiStageStats{
-			Calls:   st.Calls,
-			TotalNS: st.TotalNS,
-			MinNS:   st.MinNS,
-			MaxNS:   st.MaxNS,
-		}
-	}
-	return protocol.CpuHdmiStatus{
-		State:                  s.State,
-		Error:                  s.Error,
-		Scale:                  s.Scale,
-		Mode:                   s.Mode,
-		Stripes:                s.Stripes,
-		CRT:                    s.CRT,
-		CPU:                    s.CPU,
-		RealtimeActive:         s.RealtimeActive,
-		HardwareStripeProgress: s.HardwareStripeProgress,
-		HardwareRasterBeacon:   s.HardwareRasterBeacon,
-		PollUS:                 s.PollUS,
-		SourceWidth:            s.SourceWidth,
-		SourceHeight:           s.SourceHeight,
-		WallNS:                 s.WallNS,
-		FramesPresented:        s.FramesPresented,
-		SourceFramesObserved:   s.SourceFramesObserved,
-		SourceFramesSkipped:    s.SourceFramesSkipped,
-		SlotRaces:              s.SlotRaces,
-		Underflows:             s.Underflows,
-		StripesRendered:        s.StripesRendered,
-		BeamWaits:              s.BeamWaits,
-		MinBeamMarginLines:     s.MinBeamMarginLines,
-		LastSourceSequence:     s.LastSourceSequence,
-		LastDisplayedSequence:  s.LastDisplayedSequence,
-		LastRasterV:            s.LastRasterV,
-		CaptureWait:            convertStats(s.CaptureWait),
-		ScaleWrite:             convertStats(s.ScaleWrite),
-		Publish:                convertStats(s.Publish),
-		ScanoutWait:            convertStats(s.ScanoutWait),
-		CaptureToPublish:       convertStats(s.CaptureToPublish),
-		CaptureToDisplayed:     convertStats(s.CaptureToDisplayed),
-		FrameInterval:          convertStats(s.FrameInterval),
-		StripeWait:             convertStats(s.StripeWait),
-		BeamWait:               convertStats(s.BeamWait),
-		StripeToScanout:        convertStats(s.StripeToScanout),
-	}
-}
-
 type scanoutCPUIO struct {
 	cpu  CPUTransport
 	base uint64
+}
+
+func (io scanoutCPUIO) WithScanoutBatch(use func(scanout.SessionScanoutIO) error) error {
+ if board, ok := io.cpu.(interface {
+  WithScanoutBatch(uint64, func(scanout.SessionScanoutIO) error) error
+ }); ok {
+  return board.WithScanoutBatch(io.base, use)
+ }
+ return use(io)
 }
 
 func (io scanoutCPUIO) Read32(offset uint32) (uint32, error) {
@@ -1020,6 +938,7 @@ type de25CpuHdmiBackend struct {
 	capSlice            []byte
 	direct              []byte
 	scanBytes           []byte
+	lastFlip            time.Time
 	scanSess            *scanout.SessionScanout
 	scanCfg             scanout.SessionScanoutConfig
 	order               func()
@@ -1040,25 +959,9 @@ func (b *de25CpuHdmiBackend) ensureDisplayPlane(ctx context.Context) error {
 	if b.comp == nil {
 		return nil
 	}
-	info, err := b.comp.ReadSessionDisplayInfo(ctx)
-	if err != nil {
-		return err
-	}
-	if info.Faulted {
-		return errors.New("native program cpuhdmi: session display faulted")
-	}
-	if !info.Configured {
-		if err := b.comp.ConfigureSessionDisplay(ctx); err != nil {
-			return err
-		}
-	}
-	if !info.Enabled || info.Quiesced {
-		if err := b.comp.EnableSessionDisplay(ctx); err != nil {
-			return err
-		}
-		b.enabledDisplay = true
-	}
-	return nil
+	var err error
+	b.enabledDisplay, err = computer.EnableDisplayPlane(ctx, b.comp)
+	return err
 }
 
 func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view ProgramServiceStatus) (cpuhdmi.Backend, error) {
@@ -1201,7 +1104,37 @@ func (b *de25CpuHdmiBackend) BackSlot() (uint8, error) {
 	if b.scanSess == nil {
 		return 0, errors.New("cpuhdmi backend: scanout session not open")
 	}
+	if _, err := b.WaitScanout(); err != nil {
+		return 0, err
+	}
 	return b.scanSess.BackSlot(), nil
+}
+
+func (b *de25CpuHdmiBackend) WaitScanout() (uint32, error) {
+	if b.scanSess == nil {
+		return 0, errors.New("cpuhdmi backend: scanout session not open")
+	}
+	ctx, cancel := b.opContext()
+	defer cancel()
+	return b.scanSess.WaitDisplayed(ctx)
+}
+
+// Each guarded CSR snapshot walks the live page tables twice on each
+// side of the access. Give capture and reconstruction the first part of
+// the refresh period. The last 4 ms allow for scheduling and observation
+// jitter. Only the hardware sequence can release a slot.
+func (b *de25CpuHdmiBackend) waitQueuedFlip() (uint32, error) {
+	if !b.lastFlip.IsZero() {
+		period := time.Second / time.Duration(b.RefreshHz())
+		if left := time.Until(b.lastFlip.Add(period - 4*time.Millisecond)); left > 0 {
+			time.Sleep(left)
+		}
+	}
+	seq, err := b.WaitScanout()
+	if err == nil {
+		b.lastFlip = time.Now()
+	}
+	return seq, err
 }
 
 func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
@@ -1210,11 +1143,18 @@ func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo
 	}
 	ctx, cancel := b.opContext()
 	defer cancel()
-	info, err := b.scanSess.Publish(ctx, slot)
+	info, err := b.scanSess.Queue(ctx, slot)
 	if err != nil {
 		return cpuhdmi.ScanoutInfo{}, err
 	}
+	var wait func() (uint32, error)
+	if info.Pending {
+		wait = b.waitQueuedFlip
+	} else {
+		b.lastFlip = time.Now()
+	}
 	return cpuhdmi.ScanoutInfo{
+		WaitDisplayed:     wait,
 		DisplayedSequence: info.DisplayedSequence,
 		Underflows:        info.Underflows,
 		SubmitUS:          info.SubmitUS,
@@ -1348,7 +1288,9 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 				}
 			}
 		}
-		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		var pool cpuhdmi.Pool
+        if p.workerPool != nil { pool=p.workerPool }
+        w := cpuhdmi.NewWorker(pool, backend)
 		if p.cpuHdmi.slotSess != nil {
 			w.SetSlotSession(p.cpuHdmi.slotSess)
 		}

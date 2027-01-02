@@ -114,6 +114,10 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
+	if engine.hasDisplay() && req.Protocol == ProtocolVersion && (req.Operation == "menu_frame_grant" || req.Operation == "menu_frame_begin") {
+		engine.handleFrame(conn, reader, req)
+		return
+	}
 	if req.Protocol == ProtocolVersion && req.Operation == "menu_frame_begin" {
 		deadline := engine.menuPrepDeadline()
 		_ = conn.SetDeadline(time.Now().Add(deadline))

@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 	"slices"
 	"testing"
 	"unsafe"
@@ -271,7 +272,7 @@ func TestPoolCompositeOverlayBand(t *testing.T) {
 	if got := dst[10*CpuHdmiOutWidth+1200]; got != 0xFF000000 {
 		t.Fatalf("right pillarbox=%#x, want 0xff000000", got)
 	}
-	wantPx := compositeOverlayPixelScalar(0x004080C0, 0x80402010)
+	wantPx := kernels.CompositeOverlayPixelScalar(0x004080C0, 0x80402010)
 	if got := dst[10*CpuHdmiOutWidth+160+5]; got != wantPx {
 		t.Fatalf("composited pixel=%#x, want %#x", got, wantPx)
 	}
@@ -295,10 +296,10 @@ func TestPoolCompositeOverlayBand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OverBlack: %v", err)
 	}
-	if got := dst[10*CpuHdmiOutWidth+160+5]; got != (0x80402010 | cpuHdmiOpaqueAlphaMask) {
+	if got := dst[10*CpuHdmiOutWidth+160+5]; got != (0x80402010 | 0xff000000) {
 		t.Fatalf("overblack center=%#x, want 0xff402010", got)
 	}
-	if got := dst[12*CpuHdmiOutWidth+160+5]; got != cpuHdmiOpaqueAlphaMask {
+	if got := dst[12*CpuHdmiOutWidth+160+5]; got != 0xff000000 {
 		t.Fatalf("overblack empty row=%#x, want 0xff000000", got)
 	}
 
@@ -313,7 +314,7 @@ func TestPoolCompositeOverlayBand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FillCroppedBlk: %v", err)
 	}
-	if got := dst[7*CpuHdmiPictureWidth+959]; got != cpuHdmiOpaqueAlphaMask {
+	if got := dst[7*CpuHdmiPictureWidth+959]; got != 0xff000000 {
 		t.Fatalf("cropped black=%#x, want 0xff000000", got)
 	}
 }
@@ -486,7 +487,7 @@ func TestCpuHdmiCompositeFullFrame(t *testing.T) {
 	if dst[0] != 0xFF0000FF {
 		t.Fatalf("left overlay pixel=%#x, want 0xff0000ff", dst[0])
 	}
-	if got := dst[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != compositeOverlayPixelScalar(0x00102030, 0x80FF0000) {
+	if got := dst[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != kernels.CompositeOverlayPixelScalar(0x00102030, 0x80FF0000) {
 		t.Fatalf("center blended pixel=%#x", got)
 	}
 	if got := dst[2*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != 0xFF102030 {

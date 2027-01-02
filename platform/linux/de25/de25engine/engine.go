@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,14 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
 	defaultOverlayName      = "fes-runtime"
-	defaultFirmwareName     = "fes-runtime-core.rbf"
+	defaultFirmwareName     = fpgamgr.DefaultFirmwareName
 	defaultMaxFirmwareBytes = 32 * 1024 * 1024
 	defaultLeaseTimeout     = 10 * time.Second
 	containedDevProfile     = "development-contained-v1"
@@ -29,6 +31,10 @@ const (
 
 // Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
 type Engine struct {
+	idleDisplay       IdleDisplay
+	displayEpoch      uint64
+	frames            frameWindow
+	arcadeDisplay     ArcadeDisplay
 	mu                sync.Mutex
 	cfg               Config
 	instance          string
@@ -106,19 +112,21 @@ func (e *Engine) InstanceID() string {
 func defaultCapabilities() Capabilities {
 	// Strictly sorted and unique to satisfy misterruntime.validCapabilities.
 	return Capabilities{
-		ProgrammingProfiles: []string{"de25-mister-shell-v1", containedDevProfile},
+		ProgrammingProfiles: []string{"de25-linux-menu-v1", "de25-mister-shell-v1", containedDevProfile},
 		ABIs: []ABI{
 			{
 				ID:    "fes.mister-shell",
 				Major: 1,
 				Minor: 12,
 				Interfaces: []Interface{
+					{ID: "fes.arcade.rotation", Major: 1, Minor: 0},
 					{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
 					{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
 					{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0},
 					{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
 					{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
 					{ID: "fes.gamepad", Major: 1, Minor: 0},
+					{ID: "fes.gamepad.analog", Major: 1, Minor: 0},
 					{ID: "fes.keyboard.hid", Major: 1, Minor: 0},
 					{ID: "fes.media.blob", Major: 1, Minor: 0},
 					{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
@@ -137,6 +145,22 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	caps := defaultCapabilities()
 	if len(e.activeInterfaces) > 0 {
 		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
+	}
+	if e.activePackage != nil && e.shell != nil && e.activePackage.Descriptor.Target.ProgrammingProfile == protocol.MisterShellProfile {
+		// The shell also maps triggers and stick directions. Keep their input
+		// bindings without emitting keys the Protocol 2 guide cannot represent.
+		caps.PadActions = make(map[string]string)
+		for key, label := range e.shell.PadActions() {
+			if protocol.ValidPadAction(key, label) {
+				caps.PadActions[key] = label
+			}
+		}
+		for _, iface := range caps.ActiveInterfaces {
+			if iface.ID == protocol.MediaStreamInterface().ID {
+				caps.MediaStream = shellStream(e.activePackage.Descriptor)
+				break
+			}
+		}
 	}
 	if len(e.mediaUnits) > 0 {
 		caps.MediaUnits = append([]protocol.MediaUnitStatus(nil), e.mediaUnits...)
@@ -157,6 +181,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 		gen := e.generation
 		resp.Generation = &gen
 	}
+	if e.arcadeDisplay != nil {
+		resp.MenuDisplay = e.menuStatusLocked()
+	}
 	return resp
 }
 
@@ -170,13 +197,13 @@ func (e *Engine) Status(ctx context.Context) Response {
 
 	if txReader != nil {
 		if tx, err := txReader(ctx); err == nil && tx != nil {
-			resp.MenuDisplay = &MenuDisplay{
-				Available: false,
-				Format:    "",
-				Live: &MenuDisplayLive{
-					Transmitter: tx,
-				},
+			if resp.MenuDisplay == nil {
+				resp.MenuDisplay = &MenuDisplay{}
 			}
+			if resp.MenuDisplay.Live == nil {
+				resp.MenuDisplay.Live = &MenuDisplayLive{}
+			}
+			resp.MenuDisplay.Live.Transmitter = tx
 		}
 	}
 	return resp
@@ -293,6 +320,9 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 	case "menu_audio":
 		return e.MenuAudio(ctx, req)
 	case "session_display":
+		if e.hasDisplay() {
+			return e.sessionDisplay(req)
+		}
 		return e.SessionDisplay(ctx, req)
 	case "display_refresh":
 		return e.DisplayRefresh(ctx, req)
@@ -459,13 +489,17 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	if e.rebootRequired {
 		return e.snapshotLocked(e.lastError)
 	}
+	if e.idleDisplay != nil {
+		return e.snapshotLocked(nil)
+	}
 	if !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
-		return e.snapshotLocked(nil)
+		return e.bootMenuLocked(ctx)
 	}
-	var stopErr error
+	_, arcade := e.arcadeDisplay.(ArcadeSession)
+	stopErr := e.closeDisplayLocked()
 	if e.specializedActive {
 		if e.cfg.SpecializedCores == nil {
 			stopErr = errors.New("stop specialized core: backend unavailable")
@@ -476,8 +510,10 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		}
 	}
 	if e.shell != nil {
-		if err := e.shell.Quiesce(ctx); err != nil {
-			stopErr = fmt.Errorf("quiesce shell: %w", err)
+		if !arcade {
+			if err := e.shell.Quiesce(ctx); err != nil {
+				stopErr = errors.Join(stopErr, fmt.Errorf("quiesce shell: %w", err))
+			}
 		}
 		e.shell = nil
 		e.resetInputLocked()
@@ -511,7 +547,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil
-	return e.snapshotLocked(nil)
+	return e.bootMenuLocked(ctx)
 }
 
 // RecoverIdle tears down any active shell, overlay, and FPGA lease—including
@@ -525,7 +561,8 @@ func (e *Engine) RecoverIdle(ctx context.Context) Response {
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
-	var recErr error
+	_, arcade := e.arcadeDisplay.(ArcadeSession)
+	recErr := e.closeDisplayLocked()
 	if e.specializedActive {
 		if e.cfg.SpecializedCores == nil {
 			recErr = errors.New("stop specialized core: backend unavailable")
@@ -537,8 +574,8 @@ func (e *Engine) RecoverIdle(ctx context.Context) Response {
 	}
 	if e.shell != nil {
 		e.shell.StopDisc()
-		if err := e.shell.Quiesce(ctx); err != nil {
-			recErr = fmt.Errorf("quiesce shell: %w", err)
+		if !arcade {
+			recErr = errors.Join(recErr, e.shell.Quiesce(ctx))
 		}
 		e.shell = nil
 		e.resetInputLocked()
@@ -575,6 +612,7 @@ func (e *Engine) RecoverIdle(ctx context.Context) Response {
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	if recErr != nil {
 		errPayload := &ErrorPayload{
 			Code:    "idle_failed",
@@ -591,7 +629,7 @@ func (e *Engine) RecoverIdle(ctx context.Context) Response {
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil
-	return e.snapshotLocked(nil)
+	return e.bootMenuLocked(ctx)
 }
 
 // SetController forwards gamepad button state to the active MiSTer shell session.
@@ -618,6 +656,9 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Message: fmt.Sprintf("controller port %d out of range [0, 3]", req.Port),
 			Phase:   "input",
 		})
+	}
+	if e.frames.focus == "launcher" && e.arcadeDisplay != nil {
+		return e.snapshotLocked(nil)
 	}
 	port := uint8(req.Port)
 	if err := e.shell.SetButtonsForPort(ctx, port, req.Buttons); err != nil {
@@ -749,6 +790,9 @@ func (e *Engine) SetKeyboardHID(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
+	if e.frames.focus == "launcher" && e.arcadeDisplay != nil {
+		return e.snapshotLocked(nil)
+	}
 	e.keyboard.SetDesired(req.Rows)
 	handled, err := e.serviceKeyboardLocked(ctx)
 	if !handled {
@@ -789,6 +833,17 @@ func (e *Engine) SetOSD(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
+	if e.arcadeDisplay != nil && e.idleDisplay == nil {
+		e.frames.visible = req.Open
+		if !req.Open {
+			e.frames.visible = false
+			e.frames.focus = "machine"
+			if err := e.arcadeDisplay.Submit(ctx, nil); err != nil {
+				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "overlay"})
+			}
+		}
+		return e.snapshotLocked(nil)
+	}
 	if err := e.shell.SetOsd(ctx, req.Open); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
@@ -814,5 +869,36 @@ func (e *Engine) ReadUart(maxBytes int) ([]byte, bool, error) {
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.idleDisplay != nil {
+		return e.releaseMenuLocked()
+	}
+	if err := e.closeDisplayLocked(); err != nil {
+		return err
+	}
 	return e.cfg.FPGA.ReleaseLease()
+}
+
+func (e *Engine) closeDisplayLocked() error {
+	if e.arcadeDisplay == nil {
+		return nil
+	}
+	e.frames.close()
+	err := e.arcadeDisplay.Close()
+	e.arcadeDisplay = nil
+	e.idleDisplay = nil
+	return err
+}
+
+// All declared slots must share the negotiated stream (Protocol 2).
+func shellStream(desc corepackage.Descriptor) *protocol.MediaStreamCapability {
+	slots := protocol.DeclaredCoreMediaCapabilities(desc)
+	if len(slots) == 0 {
+		return nil
+	}
+	for _, slot := range slots {
+		if slot.Interface != protocol.MediaStreamInterface() {
+			return nil
+		}
+	}
+	return &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: uint32(min(mediaSizeLimit(desc.Core.ID), protocol.MaxMediaStreamBytes+protocol.MaxMisterBootOverheadBytes)), ChunkBytes: 512}
 }

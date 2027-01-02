@@ -572,3 +572,13 @@ func (w *WindowGrant) Close() error {
 	}
 	return closeErr
 }
+
+// Arcade packages declare fes.video.fixed-720p60. A switchable raster
+// can override that rate, but the mode register is optional.
+func (g *Grant) arcadeRefresh(generation uint64) (uint32, error) {
+	mode, err := g.SetRefresh(generation, 0)
+	if errors.Is(err, unix.EOPNOTSUPP) {
+		return 60, nil
+	}
+	return mode.ActiveHz, err
+}

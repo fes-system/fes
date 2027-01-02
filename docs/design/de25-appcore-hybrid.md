@@ -82,7 +82,7 @@ flowchart LR
 | **Custom Dual-Screen Presenter** | `exclusive`: `custom:nds_presenter` (`scanout_role = "presenter"`) | `exclusive`: `custom:guest_assist` | `pipeline`: `[usb_input, fes.routine.audio_fifo]` |
 
 Moving the default CPU-HDMI presenter off CPU 0's current `Dispatch`/`Wait` loop in
-[`cpuhdmi/worker.go`](../../platform/embedded/fesos/cpuhdmi/worker.go) onto
+[`cpuhdmi/worker.go`](../../platform/de25runtime/cpuhdmi/worker.go) onto
 self-driving `perf1`+`perf0` removes CPU 0 from steady-state gameplay presentation
 (see [CPU-HDMI capture path](cpu-hdmi-capture-path.md) and
 [DE25 video tiers](de25-video-tiers.md)).

@@ -112,10 +112,12 @@ returns a non-blocking snapshot of the active persona (generation, ABI,
 capabilities). `ProgramMultiInputPlatform` and `ProgramBackend` use that
 snapshot so pad and keyboard input follow the running persona.
 
-PR-shell CPU-HDMI capture and overlay support landed in #650
-(`platform/embedded/fesos/cpuhdmi/`). The capture window uses three 2 MiB
-slots, a trailer, and BGRX / RGB565 / index8 formats. Overlay conversion,
-composite and scale run as SMP kernels (`smp/kernels_cpuhdmi.go`).
+FesOS and the Linux Go runtime share the [CPU-HDMI presenter](../../platform/de25runtime/cpuhdmi/worker.go).
+The capture window uses three 2 MiB slots, a trailer and BGRX, RGB565 or
+index8 pixels. The presenter reconstructs interlaced fields before rotation,
+scaling and CRT filtering. The status counters `deinterlaced_even` and
+`deinterlaced_odd` count presented fields and exclude overlay redraws.
+FesOS dispatches the shared kernels through `smp/kernels_cpuhdmi.go`.
 
 ## Input fallback
 

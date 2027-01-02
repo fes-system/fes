@@ -44,10 +44,10 @@ func ioc(dir, typ, nr, size uintptr) uintptr {
 	return (dir << iocDirShift) | (typ << iocTypShift) | (nr << iocNRShift) | (size << iocSizShift)
 }
 
-func iocIO(typ, nr uintptr) uintptr               { return ioc(iocNone, typ, nr, 0) }
-func iocIOR(typ, nr, size uintptr) uintptr        { return ioc(iocRead, typ, nr, size) }
-func iocIOW(typ, nr, size uintptr) uintptr        { return ioc(iocWrite, typ, nr, size) }
-func iocIOWR(typ, nr, size uintptr) uintptr       { return ioc(iocRead|iocWrite, typ, nr, size) }
+func iocIO(typ, nr uintptr) uintptr         { return ioc(iocNone, typ, nr, 0) }
+func iocIOR(typ, nr, size uintptr) uintptr  { return ioc(iocRead, typ, nr, size) }
+func iocIOW(typ, nr, size uintptr) uintptr  { return ioc(iocWrite, typ, nr, size) }
+func iocIOWR(typ, nr, size uintptr) uintptr { return ioc(iocRead|iocWrite, typ, nr, size) }
 
 // Linux ioctl request codes (uintptr so bit-31 _IOR/_IOWR values never overflow int32 on linux/arm).
 var (

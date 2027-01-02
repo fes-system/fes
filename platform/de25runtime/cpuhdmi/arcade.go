@@ -5,7 +5,7 @@ import (
 	"image"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 // A quarter turn exchanges the axes of the shell's 4:3 picture. The
@@ -26,7 +26,7 @@ type arcadePicture struct {
 // BGR888 one byte at a time can take longer than the producer keeps a slot.
 // The output scratch is free until we have decoded this snapshot.
 func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, format CaptureFormat) bool {
-	if width < 1 || height < 1 || width > smp.CpuHdmiMaxSrcWidth || height > smp.CpuHdmiMaxSrcHeight {
+	if width < 1 || height < 1 || width > kernels.CpuHdmiMaxSrcWidth || height > kernels.CpuHdmiMaxSrcHeight {
 		return false
 	}
 	rowWords := width
@@ -46,12 +46,16 @@ func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, 
 	}
 	n := width * height
 	if cap(p.output) < n {
+		p.close()
 		p.output = make([]uint32, n)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
+	}
+	if cap(p.input) < n {
+		p.input = make([]uint32, n)
 	}
 	for y := 0; y < height; y++ {
 		addr := uint64(src) + uint64(y)*stride*4
-		row := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(addr)), rowWords)
+		row := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), rowWords)
 		copy(p.output[y*rowWords:(y+1)*rowWords], row)
 	}
 	p.source = uintptr(unsafe.Pointer(&p.output[0]))
@@ -64,15 +68,20 @@ func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureForm
 	if turn != 4 {
 		w, h = height, width
 	}
-	if w > smp.CpuHdmiMaxSrcWidth || h > smp.CpuHdmiMaxSrcHeight {
+	if w > kernels.CpuHdmiMaxSrcWidth || h > kernels.CpuHdmiMaxSrcHeight {
 		return false
 	}
 	n := width * height
-	if cap(p.input) < n {
-		p.input = make([]uint32, n)
-	}
-	if !decodeStridedCapture(p.source, p.stride, format, width, height, palette, p.input[:n]) {
+	if format == FormatRGB565 {
+		for y := 0; y < height; y++ {
+			expandPacked(p.input[y*width:(y+1)*width], p.output[y*int(p.stride):(y+1)*int(p.stride)])
+		}
+	} else if !decodeStridedCapture(p.source, p.stride, format, width, height, palette, p.input[:n]) {
 		return false
+	}
+	if turnTiled(p.output, p.input, width, height, turn) {
+		p.stride, p.width, p.height = uint64(w), w, h
+		return true
 	}
 	// A complete output row is contiguous even for quarter turns.
 	for y := 0; y < h; y++ {
@@ -91,4 +100,10 @@ func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureForm
 	}
 	p.stride, p.width, p.height = uint64(w), w, h
 	return true
+}
+
+func (p *arcadePicture) close() {
+	if len(p.output) > 0 {
+		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]))
+	}
 }

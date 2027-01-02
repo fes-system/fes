@@ -4,12 +4,12 @@ package cpuhdmi
 import (
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 const (
 	deinterlaceMotionPerPixel = 18
-	deinterlaceMaxFieldHeight = smp.CpuHdmiMaxSrcHeight / 2
+	deinterlaceMaxFieldHeight = kernels.CpuHdmiMaxSrcHeight / 2
 )
 
 // deinterlacer turns committed interlaced fields into a phase-aligned
@@ -48,14 +48,14 @@ type fieldHistory struct {
 }
 
 func newDeinterlacer() *deinterlacer {
-	n := smp.CpuHdmiMaxSrcWidth * smp.CpuHdmiMaxSrcHeight
+	n := kernels.CpuHdmiMaxSrcWidth * kernels.CpuHdmiMaxSrcHeight
 	d := &deinterlacer{
 		woven: make([]uint32, n),
-		field: make([]uint32, n),
+		field: make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight),
 	}
-	d.even.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
-	d.odd.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]), uintptr(len(d.woven))*4)
+	d.even.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	d.odd.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]), uintptr(len(d.woven))*4)
 	return d
 }
 
@@ -63,7 +63,7 @@ func (d *deinterlacer) Close() {
 	if d == nil || d.woven == nil {
 		return
 	}
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]))
 	d.woven = nil
 }
 
@@ -89,14 +89,6 @@ func (d *deinterlacer) reset() {
 	d.wovenH = 0
 }
 
-func (h *fieldHistory) store(seq uint32, width, height int, src []uint32) {
-	h.valid = true
-	h.seq = seq
-	h.width = width
-	h.height = height
-	copy(h.pixels[:width*height], src[:width*height])
-}
-
 func previousSequence(seq uint32) uint32 {
 	if seq <= 1 {
 		return 0xFFFFFFFF
@@ -108,19 +100,22 @@ func fieldLineMotion(cur, prev []uint32, width int) bool {
 	if width <= 0 {
 		return false
 	}
-	sad := 0
 	limit := width * deinterlaceMotionPerPixel
-	for x := 0; x < width; x++ {
+	return fieldSAD(cur[:width], prev[:width], limit) > limit
+}
+func sadTail(cur, prev []uint32, limit int) int {
+	sad := 0
+	for x := range cur {
 		a := cur[x]
 		b := prev[x]
 		sad += absByte(int(a&0xFF) - int(b&0xFF))
 		sad += absByte(int((a>>8)&0xFF) - int((b>>8)&0xFF))
 		sad += absByte(int((a>>16)&0xFF) - int((b>>16)&0xFF))
 		if sad > limit {
-			return true
+			break
 		}
 	}
-	return false
+	return sad
 }
 
 func absByte(v int) int {
@@ -131,9 +126,8 @@ func absByte(v int) int {
 }
 
 func avgBGRX(a, b uint32) uint32 {
-	return ((a&0xFF)+(b&0xFF))/2 |
-		((((a>>8)&0xFF)+((b>>8)&0xFF))/2)<<8 |
-		((((a>>16)&0xFF)+((b>>16)&0xFF))/2)<<16
+	// Average each channel independently, rounding down.
+	return (a & b & 0xffffff) + (((a ^ b) & 0xfefefe) >> 1)
 }
 
 // bobMissingNeighbors returns the field lines that sit immediately above and
@@ -179,7 +173,10 @@ func fillBobRow(dst, field []uint32, width, y, fieldH, wovenH int, fieldOdd bool
 		copy(out, rowA)
 		return
 	}
-	for x := 0; x < width; x++ {
+	avgLine(out, rowA, rowB)
+}
+func avgTail(out, rowA, rowB []uint32) {
+	for x := range out {
 		out[x] = avgBGRX(rowA[x], rowB[x])
 	}
 }
@@ -193,13 +190,13 @@ func bobFillMissing(dst, field []uint32, width, fieldH, wovenH int, fieldOdd boo
 // Process weaves or bobs one decoded BGRX field into d.woven. The returned
 // height is twice the field height, clamped to the scaler maximum.
 func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, field []uint32) (wovenH int, ok bool) {
-	if d == nil || width <= 0 || fieldH <= 0 || width > smp.CpuHdmiMaxSrcWidth ||
+	if d == nil || width <= 0 || fieldH <= 0 || width > kernels.CpuHdmiMaxSrcWidth ||
 		fieldH > deinterlaceMaxFieldHeight || len(field) < width*fieldH {
 		return 0, false
 	}
 	wovenH = fieldH * 2
-	if wovenH > smp.CpuHdmiMaxSrcHeight {
-		wovenH = smp.CpuHdmiMaxSrcHeight
+	if wovenH > kernels.CpuHdmiMaxSrcHeight {
+		wovenH = kernels.CpuHdmiMaxSrcHeight
 	}
 
 	if d.haveLast && (d.lastW != width || d.lastH != fieldH) {
@@ -250,7 +247,14 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 		}
 	}
 
-	same.store(seq, width, fieldH, field)
+	// Transfer the private decoded field to history without copying it.
+	// External inputs still belong to the caller.
+	if &field[0] == &d.field[0] {
+		same.pixels, d.field = d.field, same.pixels
+	} else {
+		copy(same.pixels[:width*fieldH], field[:width*fieldH])
+	}
+	same.valid, same.seq, same.width, same.height = true, seq, width, fieldH
 	d.lastSeq = seq
 	d.lastW = width
 	d.lastH = fieldH
@@ -260,13 +264,58 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 	return wovenH, true
 }
 
+// RGB565 expansion is bitwise. Split the lookup into two cache-resident
+// halves, including the green bits that straddle the byte boundary.
+var rgb565Low, rgb565High = func() (lo, hi [256]uint32) {
+	for i := range lo {
+		x := uint32(i)
+		lo[i] = (x&31)<<3 | (x&31)>>2 | (x&0xe0)<<5
+		hi[i] = (x&0xf8)<<16 | (x&0xe0)<<11 | (x&7)<<13 | (x&6)<<7
+	}
+	return
+}()
+
+func expand565(v uint16) uint32 {
+	return rgb565Low[uint8(v)] | rgb565High[v>>8]
+}
+
+func expandTail(row, packed []uint32) {
+	for x := range row {
+		row[x] = expand565(uint16(packed[x>>1] >> ((x & 1) * 16)))
+	}
+}
+
 func decodeCaptureFieldBGRX(
 	base uintptr, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32,
 ) bool {
-	if base == 0 || width <= 0 || height <= 0 || len(dst) < width*height {
+	if base == 0 || width <= 0 || width > kernels.CpuHdmiMaxSrcWidth || height <= 0 || len(dst) < width*height {
 		return false
 	}
-	return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+	// Read each packed word from the uncached capture window once. Convert
+	// from a cacheable row and replicate high bits for full-range RGB.
+	if format == FormatRGB565 {
+		var packed [(kernels.CpuHdmiMaxSrcWidth + 1) / 2]uint32
+		n := (width + 1) / 2
+		for y := 0; y < height; y++ {
+			addr := uint64(base) + uint64(y)*CaptureStrideWords(format)*4
+			copy(packed[:n], unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), n))
+			row := dst[y*width : (y+1)*width]
+			expandPacked(row, packed[:n])
+		}
+		return true
+	}
+	if format != FormatBGR888 {
+		return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+	}
+	// Packed MiSTer fields live in an uncached window. Copy each active row
+	// in bulk before unpacking, while its committed slot is still valid.
+	var row [kernels.CpuHdmiMaxSrcWidth * 3]byte
+	for y := 0; y < height; y++ {
+		addr := uint64(base) + uint64(y)*CaptureStrideWordsBGR888*4
+		copy(row[:width*3], unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(addr)), width*3))
+		unpackBGR888(dst[y*width:(y+1)*width], row[:width*3])
+	}
+	return true
 }
 
 // The field weaver returns tightly packed rows, unlike the original slot.
@@ -276,17 +325,14 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 		out := dst[y*width : (y+1)*width]
 		switch format {
 		case FormatBGR888:
-			row := unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), width*3)
-			for x := 0; x < width; x++ {
-				i := 3 * x
-				out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
-			}
+			row := unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(rowAddr)), width*3)
+			unpackBGR888(out, row)
 		case FormatIndex8:
 			if palette == nil {
 				return false
 			}
 			packedWords := (width + 3) >> 2
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < width; x++ {
 				word := words[x>>2]
 				idx := byte(word >> ((x & 3) * 8))
@@ -294,7 +340,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 			}
 		case FormatRGB565:
 			packedWords := (width + 1) >> 1
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < width; x++ {
 				word := words[x>>1]
 				v := uint16(word >> ((x & 1) * 16))
@@ -307,11 +353,18 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 				out[x] = b | g<<8 | r<<16
 			}
 		default:
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), width)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), width)
 			for x := 0; x < width; x++ {
 				out[x] = words[x] & 0x00FFFFFF
 			}
 		}
 	}
 	return true
+}
+
+func unpackBGR888(out []uint32, row []byte) {
+	for x := 0; x < len(out); x++ {
+		i := 3 * x
+		out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
+	}
 }

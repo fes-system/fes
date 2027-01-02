@@ -117,7 +117,7 @@ func (e *Engine) InspectCore(req Request) Response {
 
 // LoadCore inspects, verifies payload digest, programs the FPGA overlay, opens
 // and starts the MiSTer shell session, and publishes the active package state.
-func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
+func (e *Engine) LoadCore(ctx context.Context, req Request) (result Response) {
 	if !validPackageRequest(req.PackagePath, req.PackageID) {
 		return e.errorResponse("invalid_request", "load_core requires absolute package_path and sha256 package_id", "request")
 	}
@@ -180,20 +180,44 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 			Phase:   "admission",
 		})
 	}
-	if e.cfg.BuildOverlay == nil {
+	if e.cfg.BuildOverlay == nil && e.cfg.BuildShellOverlay == nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "unsupported_interface",
 			Message: "overlay builder not configured",
 			Phase:   "programming",
 		})
 	}
-	dtbo, err := e.cfg.BuildOverlay()
+	var dtbo []byte
+	if e.cfg.BuildShellOverlay != nil {
+		dtbo, err = e.cfg.BuildShellOverlay(insp.Descriptor)
+	} else {
+		dtbo, err = e.cfg.BuildOverlay()
+	}
 	if err != nil || len(dtbo) == 0 {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "program_failed",
 			Message: fmt.Sprintf("build overlay: %v", err),
 			Phase:   "programming",
 		})
+	}
+	if e.idleDisplay != nil {
+		if err := e.releaseMenuLocked(); err != nil {
+			return e.menuFailureLocked(err)
+		}
+		// Once the launcher has released its grant, a rejected load must
+		// restore MENU before reporting an idle runtime to the agent.
+		defer func() {
+			if result.OK || e.rebootRequired || e.activeOverlay != "" {
+				return
+			}
+			recovery, cancel := context.WithTimeout(context.Background(), defaultLeaseTimeout)
+			defer cancel()
+			if menu := e.bootMenuLocked(recovery); !menu.OK {
+				result = menu
+			} else {
+				result = e.snapshotLocked(result.Error)
+			}
+		}()
 	}
 	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
 	defer leaseCancel()
@@ -226,7 +250,14 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 			return e.rollbackLocked("core_mismatch", fmt.Sprintf("open MiSTer shell: %v", err), "identity")
 		}
 		if shell != nil {
-			if err := shell.Start(ctx); err != nil {
+			if e.cfg.StartArcadeDisplay != nil && (protocol.DeclaresArcadeRotation(insp.Descriptor) || insp.Descriptor.Core.ID == "mister.megadrive") {
+				display, err := e.cfg.StartArcadeDisplay(ctx, shell)
+				if err != nil {
+					_ = shell.Quiesce(ctx)
+					return e.rollbackLocked("io_failed", fmt.Sprintf("start arcade: %v", err), "video")
+				}
+				e.bindDisplayLocked(display)
+			} else if err := shell.Start(ctx); err != nil {
 				_ = shell.Quiesce(ctx)
 				return e.rollbackLocked("io_failed", fmt.Sprintf("start MiSTer shell: %v", err), "lifecycle")
 			}
@@ -355,6 +386,9 @@ func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data [
 				Message: fmt.Sprintf("load arcade: %v", err),
 				Phase:   "media_data",
 			}
+		}
+		if display, ok := e.arcadeDisplay.(ArcadeSession); ok {
+			display.RefreshTurn()
 		}
 		return nil
 	case coreID == mistershell.NeoGeoCoreID:

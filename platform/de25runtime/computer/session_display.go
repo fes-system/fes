@@ -339,3 +339,34 @@ func (c *Computer) setSessionDisplayScanoutCropForced(ctx context.Context, crop9
 	o.finish(err)
 	return err
 }
+
+// SessionDisplayPlane is the mailbox control needed before starting scanout.
+type SessionDisplayPlane interface {
+	ReadSessionDisplayInfo(context.Context) (SessionDisplayInfo, error)
+	ConfigureSessionDisplay(context.Context) error
+	EnableSessionDisplay(context.Context) error
+}
+
+// EnableDisplayPlane prepares the core's plane before CPU-HDMI takes over.
+// True means this caller enabled the plane and must quiesce it after scanout.
+func EnableDisplayPlane(ctx context.Context, plane SessionDisplayPlane) (bool, error) {
+	info, err := plane.ReadSessionDisplayInfo(ctx)
+	if err != nil {
+		return false, err
+	}
+	if info.Faulted {
+		return false, errors.New("session display faulted")
+	}
+	if !info.Configured {
+		if err := plane.ConfigureSessionDisplay(ctx); err != nil {
+			return false, err
+		}
+	}
+	if info.Enabled && !info.Quiesced {
+		return false, nil
+	}
+	if err := plane.EnableSessionDisplay(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}

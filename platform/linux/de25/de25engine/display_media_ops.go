@@ -5,6 +5,9 @@ package de25engine
 import (
 	"context"
 	"fmt"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
+	"golang.org/x/sys/unix"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -28,6 +31,25 @@ func (e *Engine) CaptureFrame(ctx context.Context, req Request) (Response, []byt
 	}
 	e.mu.Lock()
 	tap := e.cfg.FrameTap
+	if tap == nil && source != "raw" && e.activePackage != nil {
+		if reader, ok := e.arcadeDisplay.(interface {
+			CaptureDisplay(context.Context) ([]byte, uint32, error)
+		}); ok {
+			// Keep the frame bound to its generation during capture.
+			defer e.mu.Unlock()
+			ctx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			pixels, seq, err := reader.CaptureDisplay(ctx)
+			if err != nil || len(pixels) != cpuhdmi.OutWidth*cpuhdmi.OutHeight*3 || seq == 0 {
+				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: "no displayed frame", Phase: "capture"}), nil
+			}
+			var now unix.Timespec
+			_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &now)
+			resp := e.snapshotLocked(nil)
+			resp.FrameCapture = &FrameCapture{Source: "display", CaptureFormat: "bgrx8888", PixelFormat: "rgb24", Width: cpuhdmi.OutWidth, Height: cpuhdmi.OutHeight, Stride: cpuhdmi.OutWidth * 3, Sequence: seq, MonotonicNS: uint64(now.Nano()), ByteCount: len(pixels)}
+			return resp, pixels
+		}
+	}
 	e.mu.Unlock()
 	if tap == nil {
 		return e.errorResponse("unsupported_interface", "frame capture is unavailable", "capture"), nil

@@ -16,9 +16,16 @@ func (s *Service) LoadDevelopmentMedia(parent context.Context, size int64, body 
 	if !b.Valid() || b.Target == "" {
 		return protocol.Status{}, protocol.DevelopmentMediaRequestError()
 	}
-	data, apiErr := protocol.ReadDevelopmentMedia(size, body)
-	if apiErr != nil {
-		return protocol.Status{}, apiErr
+	if b.Stream {
+		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
+			return protocol.Status{}, protocol.DevelopmentMediaRequestError()
+		}
+	} else {
+		data, apiErr := protocol.ReadDevelopmentMedia(size, body)
+		if apiErr != nil {
+			return protocol.Status{}, apiErr
+		}
+		body = bytes.NewReader(data)
 	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
@@ -27,7 +34,7 @@ func (s *Service) LoadDevelopmentMedia(parent context.Context, size int64, body 
 		return protocol.Status{}, err
 	}
 	defer release()
-	return s.loadDevelopmentMediaLocked(ctx, data, b)
+	return s.loadDevelopmentMediaReaderLocked(ctx, size, body, b)
 }
 
 // Caller holds lifecycle admission and supplies an already bounded snapshot.

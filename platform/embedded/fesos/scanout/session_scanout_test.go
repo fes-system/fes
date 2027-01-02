@@ -34,6 +34,7 @@ type fakeSessionScanoutIO struct {
 	displayedSlot    uint32
 	displayedSeq     uint32
 	pendingTicks     int
+	extraTicks       int
 	injectFaultOnSub bool
 	mode             uint32
 	modeWrites       int
@@ -169,7 +170,7 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 			f.acceptedSeq = f.staged[5]
 			f.status &^= cg.FesDe25ScanoutStatusDrained
 			f.status |= cg.FesDe25ScanoutStatusConfigured | cg.FesDe25ScanoutStatusRunning | cg.FesDe25ScanoutStatusPending
-			f.pendingTicks = 1
+			f.pendingTicks = 1 + f.extraTicks
 		case cg.FesDe25ScanoutCommandSnapshot:
 			if f.pendingTicks > 0 {
 				f.pendingTicks--
@@ -343,5 +344,71 @@ func TestSessionScanoutReopenStoppedRecoversOwnership(t *testing.T) {
 	}
 	if info2.DisplayedSequence != 6 || info2.DisplayedSlot != 0 {
 		t.Fatalf("reopened Publish(0) = %+v, want seq=6 slot=0", info2)
+	}
+}
+
+type guardedScanout struct {
+	SessionScanoutIO
+	batches int
+	failAt  int
+	err     error
+}
+
+func (g *guardedScanout) WithScanoutBatch(f func(SessionScanoutIO) error) error {
+	g.batches++
+	if err := f(g.SessionScanoutIO); err != nil {
+		return err
+	}
+	if g.batches == g.failAt {
+		return g.err
+	}
+	return nil
+}
+
+func TestSessionScanoutGuardFailureRetiresSubmission(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		build := [4]uint32{1, 2, 3, 4}
+		g := &guardedScanout{SessionScanoutIO: newFakeSessionScanoutIO(build), failAt: failAt, err: errors.New("changed mapping")}
+		s, err := OpenSessionScanout(SessionScanoutConfig{IO: g, BuildID: build, GrantBase: 0x95000000, GrantSpan: cg.FesDe25ScanoutAllocationBytes, Generation: 7, Now: time.Now, Yield: func() {}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.Publish(context.Background(), 1); !errors.Is(err, g.err) {
+			t.Fatalf("guard failure after batch %d: %v", failAt, err)
+		}
+		if _, err = s.Publish(context.Background(), 1); !errors.Is(err, ErrReaderRetired) || g.batches != failAt {
+			t.Fatalf("uncertain submission retried: %v (%d batches)", err, g.batches)
+		}
+	}
+}
+
+func TestSessionScanoutQueue(t *testing.T) {
+	build := [4]uint32{1, 2, 3, 4}
+	io := newFakeSessionScanoutIO(build)
+	io.extraTicks = 2
+	s, err := OpenSessionScanout(SessionScanoutConfig{IO: io, BuildID: build, GrantBase: 0x95000000, GrantSpan: cg.FesDe25ScanoutAllocationBytes, Generation: 7, Now: time.Now, Yield: func() {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	info, err := s.Queue(ctx, 1)
+	if err != nil || !info.Pending || info.AcceptedSequence != 1 || info.DisplayedSequence != 0 {
+		t.Fatalf("queue %+v %v", info, err)
+	}
+	if _, err := s.Queue(ctx, 1); !errors.Is(err, ErrReaderProtocol) {
+		t.Fatalf("double queue %v", err)
+	}
+	if seq, err := s.WaitDisplayed(ctx); err != nil || seq != 1 || s.BackSlot() != 0 {
+		t.Fatalf("wait %d %v", seq, err)
+	}
+	if _, err := s.Queue(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	io.status |= cg.FesDe25ScanoutStatusFault
+	if _, err := s.WaitDisplayed(ctx); !errors.Is(err, ErrReaderProtocol) {
+		t.Fatalf("fault %v", err)
+	}
+	if _, err := s.WaitDisplayed(ctx); !errors.Is(err, ErrReaderRetired) {
+		t.Fatalf("retired %v", err)
 	}
 }

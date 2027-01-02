@@ -1046,3 +1046,21 @@ func TestProtocol2PublishesPadActionsForLoadedPackage(t *testing.T) {
 		t.Fatal("status shared the loaded package map")
 	}
 }
+
+func TestArcadeActionRefreshMatchesShellGeneration(t *testing.T) {
+	status := misterShellResponse(t)
+	status.Capabilities.PadActions = map[string]string{"a": "SHOOT", "b": "BOMB"}
+	ctrl := &portControl{response: status}
+	runtime := &Runtime{control: ctrl, healthTimeout: time.Second}
+	pkg, gen := status.ActivePackage.PackageID, *status.Generation
+	if actions, ok := runtime.PadActions(t.Context(), pkg, gen); !ok || actions["a"] != "SHOOT" || actions["b"] != "BOMB" {
+		t.Fatal("missing arcade actions", actions)
+	}
+	if _, ok := runtime.PadActions(t.Context(), pkg, gen+1); ok {
+		t.Fatal("accepted stale actions")
+	}
+	ctrl.response.ActivePackage.Descriptor.Target.ProgrammingProfile = "another-profile"
+	if _, ok := runtime.PadActions(t.Context(), pkg, gen); ok {
+		t.Fatal("accepted foreign actions")
+	}
+}

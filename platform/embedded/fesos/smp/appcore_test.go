@@ -4,6 +4,7 @@ package smp
 import (
 	"encoding/binary"
 	"errors"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -444,7 +445,7 @@ func TestCustomPresenterOverlayAndCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CapturePresenterFrame(display): %v", err)
 	}
-	wantBlend := compositeOverlayPixelScalar(0x00102030, 0x80800000)
+	wantBlend := kernels.CompositeOverlayPixelScalar(0x00102030, 0x80800000)
 	off165 := (CpuHdmiOutWidth + CpuHdmiPictureLeft + 5) * 3
 	if raw.RGB24[0] != 0x10 || raw.RGB24[1] != 0x20 || raw.RGB24[2] != 0x30 ||
 		raw.RGB24[off165+0] != 0x10 || raw.RGB24[off165+1] != 0x20 || raw.RGB24[off165+2] != 0x30 {

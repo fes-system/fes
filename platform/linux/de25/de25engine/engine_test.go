@@ -18,17 +18,17 @@ import (
 )
 
 type fakeFPGA struct {
-	verifyErr error
+	verifyErr        error
 	leaseErr         error
 	sawLeaseDeadline bool
-	stageErr  error
-	applyErr  error
-	removeErr error
-	state     string
-	stateErr  error
-	staged    map[string][]byte
-	overlays  map[string][]byte
-	leased    bool
+	stageErr         error
+	applyErr         error
+	removeErr        error
+	state            string
+	stateErr         error
+	staged           map[string][]byte
+	overlays         map[string][]byte
+	leased           bool
 }
 
 func newFakeFPGA() *fakeFPGA {
@@ -39,7 +39,7 @@ func newFakeFPGA() *fakeFPGA {
 	}
 }
 
-func (f *fakeFPGA) VerifyBoardModel() error         { return f.verifyErr }
+func (f *fakeFPGA) VerifyBoardModel() error { return f.verifyErr }
 func (f *fakeFPGA) AcquireLease(ctx context.Context) error {
 	_, f.sawLeaseDeadline = ctx.Deadline()
 	if f.leaseErr != nil {
@@ -95,6 +95,9 @@ type fakeShell struct {
 	options     []protocol.CoreOption
 }
 
+func (s *fakeShell) PadActions() map[string]string {
+	return map[string]string{"a": "Shoot", "l2": "PAUSE", "r2": "TEST", "l3": "SERVICE", "b": "bad\nlabel"}
+}
 func (s *fakeShell) CoreName() string { return "TEST" }
 func (s *fakeShell) Start(context.Context) error {
 	s.started = true
@@ -174,11 +177,13 @@ func TestEngineLifecycleAndValidation(t *testing.T) {
 	fpga := newFakeFPGA()
 	shell := &fakeShell{}
 	eng, err := New(Config{
-		FPGA:             fpga,
-		OpenShell:        func(context.Context) (ShellSession, error) { return shell, nil },
-		BuildOverlay:     func() ([]byte, error) { return []byte("DTBO"), nil },
-		ReadFile:         func(string) ([]byte, error) { return []byte{1, 2, 3, 4}, nil },
-		ReadTransmitter:  func(context.Context) (*Transmitter, error) { return &Transmitter{HotPlug: true, RxSense: true, PLLLock: true, VIC: 16}, nil },
+		FPGA:         fpga,
+		OpenShell:    func(context.Context) (ShellSession, error) { return shell, nil },
+		BuildOverlay: func() ([]byte, error) { return []byte("DTBO"), nil },
+		ReadFile:     func(string) ([]byte, error) { return []byte{1, 2, 3, 4}, nil },
+		ReadTransmitter: func(context.Context) (*Transmitter, error) {
+			return &Transmitter{HotPlug: true, RxSense: true, PLLLock: true, VIC: 16}, nil
+		},
 		RuntimeInstanceID: "0123456789abcdef0123456789abcdef",
 	})
 	if err != nil {

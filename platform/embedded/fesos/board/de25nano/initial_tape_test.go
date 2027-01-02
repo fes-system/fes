@@ -16,6 +16,7 @@ import (
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/internal/tapetest"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 )
 
 type tapeCPUFixture struct {
@@ -198,6 +199,11 @@ func (c *tapeC64Fixture) WithDreamcastBatch(uint64, func(computer.IO) error) err
 	return nil
 }
 
+func (c *tapeC64Fixture) WithScanoutBatch(uint64, func(scanout.SessionScanoutIO) error) error {
+	c.calls = append(c.calls, "scanout")
+	return nil
+}
+
 func (c *tapeC64Fixture) WithMenuCSRBatch(uint64, func(func(uint32) (uint32, error), func(uint32, uint32) error) error) error {
 	c.calls = append(c.calls, "menu")
 	return nil
@@ -245,10 +251,13 @@ func TestInitialTapeKeepsBothC64LiveApertures(t *testing.T) {
 	if err := live.WithSessionDisplayBatch(0x20010300, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := live.WithScanoutBatch(0x20000000+uint64(cg.FesDe25ScanoutPeripheralOffset), nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := menu.WithMenuCSRBatch(0x20000000, nil); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(base.calls) != "[picker media snapshot media_info core_v2_media session_display menu]" {
+	if fmt.Sprint(base.calls) != "[picker media snapshot media_info core_v2_media session_display scanout menu]" {
 		t.Fatal(base.calls)
 	}
 

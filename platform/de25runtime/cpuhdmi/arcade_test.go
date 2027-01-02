@@ -8,7 +8,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 // Each side has a unique colour. A mirror, a reversed turn, and reusing a
@@ -100,15 +100,59 @@ func TestArcadePackedSnapshot(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		bytes[(i/3)*16+(i%3)*3] = byte(i + 1)
 	}
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]), uintptr(len(bytes)))
-	defer smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]))
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]), uintptr(len(bytes)))
+	defer kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]))
 	var picture arcadePicture
 	if !picture.snapshot(uintptr(unsafe.Pointer(&src[0])), 4, 3, 2, FormatBGR888) {
 		t.Fatal("snapshot failed")
 	}
-	defer smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&picture.output[0]))
+	defer kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&picture.output[0]))
 	clear(src[:])
 	if !picture.orient(3, 2, 3, FormatBGR888, nil) || !slices.Equal(picture.output, []uint32{3, 6, 2, 5, 1, 4}) {
 		t.Fatalf("counterclockwise packed picture after reuse: %v", picture.output)
+	}
+}
+
+func TestPackedArcadeRotation(t *testing.T) {
+	for _, width := range []int{3, 4, 383, 384} {
+		height := 5
+		if width == 384 {
+			height = 224
+		}
+		stride := (width+1)/2 + 1
+		data := make([]uint32, stride*height)
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
+				data[y*stride+x/2] |= uint32(uint16((y*width+x)*37)) << ((x & 1) * 16)
+			}
+		}
+		ptr := unsafe.Pointer(&data[0])
+		kernels.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(data))*4)
+		ref := make([]uint32, width*height)
+		if !decodeStridedCapture(uintptr(ptr), uint64(stride), FormatRGB565, width, height, nil, ref) {
+			t.Fatal("decode")
+		}
+		var pic arcadePicture
+		for _, turn := range []uint8{2, 3, 4} {
+			if !pic.snapshot(uintptr(ptr), uint64(stride), width, height, FormatRGB565) || !pic.orient(width, height, turn, FormatRGB565, nil) {
+				t.Fatal("orient")
+			}
+			for y := 0; y < height; y++ {
+				for x := 0; x < width; x++ {
+					dst := x*height + height - 1 - y
+					if turn == 3 {
+						dst = (width-1-x)*height + y
+					}
+					if turn == 4 {
+						dst = width*height - 1 - (y*width + x)
+					}
+					if ref[y*width+x] != pic.output[dst] {
+						t.Fatalf("width=%d turn=%d x=%d y=%d", width, turn, x, y)
+					}
+				}
+			}
+		}
+		pic.close()
+		kernels.UnregisterCpuHdmiHostBuffer(ptr)
 	}
 }

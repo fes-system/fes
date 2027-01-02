@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	"golang.org/x/sys/unix"
 )
 
@@ -76,9 +77,11 @@ func TestUAPIStructLayoutsAndIoctls(t *testing.T) {
 }
 
 type fakeOps struct {
+	polls     []Info
 	stat      StatInfo
 	nextFD    int
 	idleErr   error
+	modeErr   error
 	infoErr   error
 	reapErr   error
 	revokeErr error
@@ -130,6 +133,11 @@ func (f *fakeOps) Ioctl(_ int, req uintptr, arg unsafe.Pointer) (uintptr, error)
 		info.Height = 720
 		return 0, nil
 	case IoctlPoll:
+		if len(f.polls) > 0 {
+			*(*Info)(arg) = f.polls[0]
+			f.polls = f.polls[1:]
+			return 0, nil
+		}
 		info := (*Info)(arg)
 		info.DisplayedSequence = 9
 		return 0, nil
@@ -145,6 +153,9 @@ func (f *fakeOps) Ioctl(_ int, req uintptr, arg unsafe.Pointer) (uintptr, error)
 		r.Flags = RetirementValid
 		return 0, nil
 	case IoctlMode:
+		if f.modeErr != nil {
+			return 0, f.modeErr
+		}
 		m := (*Mode)(arg)
 		m.ActiveHz = m.RefreshHz
 		return 0, nil
@@ -337,5 +348,109 @@ func TestOwnerGrantAndWindowLifecycle(t *testing.T) {
 	}
 	if err := owner.Close(); err != nil {
 		t.Fatalf("second owner.Close: %v", err)
+	}
+}
+
+type retiringOps struct {
+	fakeOps
+	drains     int
+	idleChecks int
+}
+
+func (f *retiringOps) Ioctl(fd int, req uintptr, arg unsafe.Pointer) (uintptr, error) {
+	switch req {
+	case IoctlOwnerReap:
+		f.drains++
+		if len(f.closed) != 0 {
+			return 0, unix.EBADF
+		}
+		if f.drains == 1 {
+			return 0, unix.EAGAIN
+		}
+	case IoctlOwnerIdle:
+		f.idleChecks++
+		if len(f.closed) != 1 || f.unmapped != 1 {
+			return 0, unix.EINVAL
+		}
+		if f.idleChecks == 1 {
+			return 0, unix.EBUSY
+		}
+	}
+	return f.fakeOps.Ioctl(fd, req, arg)
+}
+
+func TestMenuRetiresOwnerBeforeOverlayRemoval(t *testing.T) {
+	ops := &retiringOps{}
+	ops.stat = StatInfo{Mode: unix.S_IFCHR | 0o600}
+	owner, err := OpenOwnerWithOps("", ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := owner.AllocGrant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = grant.Map(4096); err != nil {
+		t.Fatal(err)
+	}
+	menu := &Menu{owner: owner, grant: grant}
+	if err = menu.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ops.drains != 2 || ops.idleChecks != 2 || len(ops.closed) != 2 {
+		t.Fatalf("drains=%d idle checks=%d closed=%v", ops.drains, ops.idleChecks, ops.closed)
+	}
+}
+
+func TestArcadeFixedRefresh(t *testing.T) {
+	ops := &fakeOps{modeErr: unix.EOPNOTSUPP}
+	g := &Grant{ops: ops, fd: 7}
+	if hz, err := g.arcadeRefresh(1); hz != 60 || err != nil {
+		t.Fatalf("fixed raster: %d %v", hz, err)
+	}
+	ops.modeErr = unix.EIO
+	if _, err := g.arcadeRefresh(1); !errors.Is(err, unix.EIO) {
+		t.Fatalf("mode error: %v", err)
+	}
+}
+
+func TestWaitBackSlotAcrossVBlank(t *testing.T) {
+	ops := &fakeOps{polls: []Info{{State: StatePending, BackSlot: NoSlot}, {BackSlot: 1}, {State: StateRevoked, BackSlot: NoSlot}}}
+	g := &Grant{ops: ops, fd: 7}
+	if slot, err := g.waitBackSlot(1); err != nil || slot != 1 {
+		t.Fatalf("expected released slot: %v %v", slot, err)
+	}
+	if _, err := g.waitBackSlot(1); err == nil {
+		t.Fatal("revoked slot accepted")
+	}
+}
+
+func TestDisplayReadbackUsesLatchedSlot(t *testing.T) {
+	slots := make([]byte, cpuhdmi.ScanoutSlotCount*cpuhdmi.ScanoutSlotBytes)
+	copy(slots[cpuhdmi.ScanoutSlotBytes:], []byte{3, 2, 1, 255})
+	info := Info{DisplayedSequence: 12, DisplayedSlot: 1}
+	for _, crop := range []bool{false, true} {
+		f := copyDisplayed(slots, info, crop)
+		// The worker can reuse this slot immediately after the snapshot.
+		slots[cpuhdmi.ScanoutSlotBytes] = 0
+		rgb := f.rgb24()
+		slots[cpuhdmi.ScanoutSlotBytes] = 3
+		if f.err != nil || f.seq != 12 || len(rgb) != 1280*720*3 {
+			t.Fatal(f.err)
+		}
+		x := 0
+		if crop {
+			x = 160
+			if rgb[0] != 0 {
+				t.Fatal("missing pillarbox")
+			}
+		}
+		if string(rgb[x*3:x*3+3]) != "\x01\x02\x03" {
+			t.Fatal("wrong front slot or channel order")
+		}
+	}
+	info.State = StatePending
+	if copyDisplayed(slots, info, false).err == nil {
+		t.Fatal("pending frame accepted")
 	}
 }

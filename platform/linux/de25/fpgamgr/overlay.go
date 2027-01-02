@@ -23,7 +23,7 @@ const (
 
 const (
 	// DefaultFirmwareName is the staged RBF filename referenced by full overlays.
-	DefaultFirmwareName = "fes-runtime-core.rbf"
+	DefaultFirmwareName = "fes-go-runtime-core.rbf"
 	// DefaultPersonaFirmwareName is the staged RBF filename referenced by persona overlays.
 	DefaultPersonaFirmwareName = "fes-runtime-persona.rbf"
 

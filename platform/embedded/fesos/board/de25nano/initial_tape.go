@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 )
 
 // This private wrapper is selected only by the matched board startup. Its
@@ -39,6 +40,7 @@ type c64LiveBatcher interface {
 	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
 	WithMisterShellBatch(uint64, func(computer.IO) error) error
 	WithDreamcastBatch(uint64, func(computer.IO) error) error
+	WithScanoutBatch(uint64, func(scanout.SessionScanoutIO) error) error
 }
 
 type menuCSRBatcher interface {

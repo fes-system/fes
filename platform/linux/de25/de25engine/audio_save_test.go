@@ -136,12 +136,12 @@ func TestCaptureAudioOverUnixSocketWithSealedMemfd(t *testing.T) {
 		t.Fatalf("ParseUnixRights: fds=%v err=%v", fds, err)
 	}
 	fd := fds[0]
-	defer func() { _ = unix.Close(fd) }()
 	seals, err := unix.FcntlInt(uintptr(fd), unix.F_GET_SEALS, 0)
 	if err != nil || seals&sealedMemfdSeals != sealedMemfdSeals {
 		t.Fatalf("memfd seals = %#x err=%v, want %#x", seals, err, sealedMemfdSeals)
 	}
 	f := os.NewFile(uintptr(fd), "audio-memfd")
+	defer f.Close()
 	gotPCM, err := io.ReadAll(f)
 	if err != nil || !bytes.Equal(gotPCM, pcm) {
 		t.Fatalf("memfd PCM mismatch: len=%d err=%v", len(gotPCM), err)

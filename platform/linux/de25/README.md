@@ -30,3 +30,16 @@ GOWORK=off GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./...
 ```
 
 Stage 2b Milestone 1 wires the feature-flagged runtime engine and Unix-socket wrapper behind `FES_DE25_GO_RUNTIME=1` while preserving the acyclic DAG; Stage 3 embeds `de25engine.Engine` in-process and deletes DE25-only C++.
+
+## DE25 arcade scanout
+
+The ARM64 Go daemon starts the shared CPU-HDMI worker after an arcade
+stream has supplied its display turn. The Linux scanout adapter owns the
+capture window and DMA grants, reads the live raster rate and submits the
+output slots. The worker rotates the captured game before scaling and CRT
+filtering. Protocol-2 session overlays are composited in HDMI coordinates.
+The UI maps a staging window with two slots. Each commit snapshots its
+slot before presentation so the UI can safely reuse its buffers.
+
+This path is part of the feature-flagged Go runtime. The production Linux
+cutover still requires the Stage 2 qualifications in ADR 0019.

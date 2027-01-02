@@ -7,7 +7,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 var (
@@ -63,11 +63,11 @@ const (
 
 	ScanoutSlotCount = 2
 	ScanoutSlotBytes = 4 << 20
-	OutWidth         = smp.CpuHdmiOutWidth
-	OutHeight        = smp.CpuHdmiOutHeight
-	PictureLeft      = smp.CpuHdmiPictureLeft
-	PictureWidth     = smp.CpuHdmiPictureWidth
-	PictureHeight    = smp.CpuHdmiPictureHeight
+	OutWidth         = kernels.CpuHdmiOutWidth
+	OutHeight        = kernels.CpuHdmiOutHeight
+	PictureLeft      = kernels.CpuHdmiPictureLeft
+	PictureWidth     = kernels.CpuHdmiPictureWidth
+	PictureHeight    = kernels.CpuHdmiPictureHeight
 )
 
 type ScaleMode uint8
@@ -403,6 +403,8 @@ type Status struct {
 	HardwareRasterBeacon   bool       `json:"hardware_raster_beacon"`
 	PollUS                 uint32     `json:"poll_us"`
 	SourceWidth            uint32     `json:"source_width"`
+	DeinterlacedEven       uint64     `json:"deinterlaced_even,omitempty"`
+	DeinterlacedOdd        uint64     `json:"deinterlaced_odd,omitempty"`
 	SourceHeight           uint32     `json:"source_height"`
 	WallNS                 uint64     `json:"wall_ns"`
 	FramesPresented        uint64     `json:"frames_presented"`
@@ -430,6 +432,9 @@ type Status struct {
 
 // ScanoutInfo summarizes one session scanout commit or poll result.
 type ScanoutInfo struct {
+	// WaitDisplayed, when non-nil, fences an accepted flip. Only a
+	// successful wait confirms the returned sequence is on screen.
+	WaitDisplayed     func() (uint32, error)
 	DisplayedSequence uint32
 	Underflows        uint32
 	CleanUS           uint32

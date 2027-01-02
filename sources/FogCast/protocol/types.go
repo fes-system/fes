@@ -222,3 +222,22 @@ type Status struct {
 	// QuietJob names the performance test that has paused the kit's streams.
 	QuietJob string `json:"quiet_job,omitempty"`
 }
+
+// ValidPadAction reports whether the Protocol 2 guide can represent a
+// logical button and its printable action name.
+func ValidPadAction(key, label string) bool {
+	switch key {
+	case "a", "b", "x", "y", "l", "r", "start", "select":
+	default:
+		return false
+	}
+	if len(label) == 0 || len(label) > 32 {
+		return false
+	}
+	for _, c := range label {
+		if c < 32 || c > 126 {
+			return false
+		}
+	}
+	return true
+}

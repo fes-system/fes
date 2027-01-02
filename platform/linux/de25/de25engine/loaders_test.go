@@ -209,3 +209,61 @@ func TestReadRegularFileBounded(t *testing.T) {
 		t.Fatalf("fifo err = %v want errNotRegularFile", err)
 	}
 }
+
+type arcadePlane struct {
+	shell *fakeShell
+	testPlane
+	turns int
+}
+
+func (p *arcadePlane) RefreshTurn() { p.turns++ }
+
+func TestArcadeStartsUnderGrantAndKeepsDisplayAcrossMedia(t *testing.T) {
+	ctx := context.Background()
+	rbf := []byte{1, 2, 3, 4}
+	pkg := testMiSTerInspection(t, rbf)
+	pkg.Descriptor.Core.ID = "mister.jtcps1"
+	pkg.Descriptor.Interfaces = append(pkg.Descriptor.Interfaces, corepackage.Interface{ID: "fes.arcade.rotation", Major: 1, Required: true})
+	shell := &fakeShell{}
+	plane := &arcadePlane{shell: shell}
+	eng, err := New(Config{
+		FPGA:           newFakeFPGA(),
+		BuildOverlay:   func() ([]byte, error) { return []byte("DTBO"), nil },
+		OpenShell:      func(context.Context) (ShellSession, error) { return shell, nil },
+		InspectPackage: func(string) (corepackage.Inspection, error) { return pkg, nil },
+		ReadFile:       func(string) ([]byte, error) { return rbf, nil },
+		StartArcadeDisplay: func(ctx context.Context, s ShellSession) (ArcadeSession, error) {
+			if shell.started {
+				t.Fatal("RUN asserted before capture grant")
+			}
+			return plane, s.Start(ctx)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	r := eng.LoadCore(ctx, Request{PackagePath: "/pkgs/arcade", PackageID: pkg.PackageID})
+	if !r.OK || !shell.started || eng.arcadeDisplay != plane {
+		t.Fatalf("arcade startup: %+v", r.Error)
+	}
+	epoch := eng.displayEpoch
+	for range 2 {
+		if err := eng.loadMediaBytesLocked(ctx, pkg.Descriptor.Core.ID, append([]byte(mistershell.ArcadeMagic), make([]byte, 24)...), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plane.turns != 2 || eng.arcadeDisplay != plane || eng.displayEpoch != epoch {
+		t.Fatal("media must update rotation in the existing display session")
+	}
+	if stop := eng.Stop(ctx); !stop.OK || !shell.quiesced {
+		t.Fatalf("arcade stop: %+v", stop.Error)
+	}
+}
+
+func (p *arcadePlane) Close() error {
+	if p.shell.quiesced {
+		return errors.New("shell stopped before display")
+	}
+	return p.shell.Quiesce(context.Background())
+}

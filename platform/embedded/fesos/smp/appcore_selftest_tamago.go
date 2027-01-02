@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/sources/software/appcore"
 )
@@ -647,7 +648,7 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 	runtime.KeepAlive(scanRaw0)
 	runtime.KeepAlive(scanRaw1)
 	runtime.KeepAlive(ovBuf)
-	wantBlend := compositeOverlayPixelScalar(0x00102030, 0x80800000)
+	wantBlend := kernels.CompositeOverlayPixelScalar(0x00102030, 0x80800000)
 	off165 := (CpuHdmiOutWidth + CpuHdmiPictureLeft + 5) * 3
 	if cropAllowed != 0 || cropRejectRC != -22 || okRC != 0 || vpAfter10 != 0 || errRaw10 != nil || errDisp10 != nil ||
 		raw10.RGB24[0] != 0x10 || raw10.RGB24[1] != 0x20 || raw10.RGB24[2] != 0x30 ||

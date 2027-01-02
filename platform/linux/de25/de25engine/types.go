@@ -8,6 +8,8 @@ package de25engine
 import (
 	"context"
 	"encoding/json"
+	"github.com/fes-system/fes/platform/linux/de25/scanout"
+	"image"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -53,10 +55,12 @@ type ABI struct {
 
 // Capabilities matches misterruntime.Protocol2Capabilities.
 type Capabilities struct {
-	ProgrammingProfiles []string                   `json:"programming_profiles"`
-	ABIs                []ABI                      `json:"abis"`
-	ActiveInterfaces    []Interface                `json:"active_interfaces"`
-	MediaUnits          []protocol.MediaUnitStatus `json:"media_units,omitempty"`
+	MediaStream         *protocol.MediaStreamCapability `json:"media_stream,omitempty"`
+	PadActions          map[string]string               `json:"pad_actions,omitempty"`
+	ProgrammingProfiles []string                        `json:"programming_profiles"`
+	ABIs                []ABI                           `json:"abis"`
+	ActiveInterfaces    []Interface                     `json:"active_interfaces"`
+	MediaUnits          []protocol.MediaUnitStatus      `json:"media_units,omitempty"`
 }
 
 // AudioCapture matches Protocol-2 audio_capture metadata on the wire.
@@ -101,6 +105,7 @@ type Transmitter struct {
 
 // MenuDisplayLive matches misterruntime.Protocol2MenuDisplayLive.
 type MenuDisplayLive struct {
+	ScanoutFrame      string       `json:"scanout_frame,omitempty"`
 	Enabled           bool         `json:"enabled"`
 	Faulted           bool         `json:"faulted"`
 	Quiesced          bool         `json:"quiesced"`
@@ -112,6 +117,11 @@ type MenuDisplayLive struct {
 
 // MenuDisplay matches misterruntime.Protocol2MenuDisplay.
 type MenuDisplay struct {
+	Focus          string `json:"focus,omitempty"`
+	Session        bool   `json:"session,omitempty"`
+	CoreGeneration uint64 `json:"core_generation,omitempty"`
+	Picture        []int  `json:"picture,omitempty"`
+
 	Available         bool             `json:"available"`
 	PackageID         *string          `json:"package_id"`
 	Generation        uint64           `json:"generation"`
@@ -186,9 +196,12 @@ type Response struct {
 type MenuFrameReply struct {
 	Generation        uint64  `json:"generation"`
 	Slot              *int    `json:"slot,omitempty"`
+	Format            string  `json:"format,omitempty"`
+	Slots             int     `json:"slots,omitempty"`
+	SlotBytes         int     `json:"slot_bytes,omitempty"`
 	Preparation       uint64  `json:"preparation,omitempty"`
 	DisplayedSequence *uint64 `json:"displayed_sequence,omitempty"`
-	Underflows        uint64  `json:"underflows,omitempty"`
+	Underflows        uint64  `json:"underflows"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -292,6 +305,7 @@ type FPGABackend interface {
 
 // ShellSession abstracts an active fes.mister-shell session (satisfied by *mistershell.Driver).
 type ShellSession interface {
+	PadActions() map[string]string
 	CoreName() string
 	Start(ctx context.Context) error
 	WaitVideoReady(ctx context.Context) error
@@ -595,18 +609,25 @@ type OverlayBuilder func() ([]byte, error)
 
 // Config configures a DE25 runtime Engine instance.
 type Config struct {
-	FPGA              FPGABackend
-	OpenShell         ShellOpener
-	ReadTransmitter   TransmitterReader
-	BuildOverlay      OverlayBuilder
-	OverlayName       string
-	FirmwareName      string
-	MaxFirmwareBytes  int
-	SkipBoardCheck    bool
-	ReadFile          func(path string) ([]byte, error)
-	InspectPackage    func(dir string) (corepackage.Inspection, error)
-	Now               func() time.Time
-	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
+	StartMenu         func(context.Context) (IdleDisplay, error)
+	MenuPath          string
+	MenuID            string
+	BuildShellOverlay func(corepackage.Descriptor) ([]byte, error)
+
+	// StartArcadeDisplay owns the shell Start call, after granting capture memory.
+	StartArcadeDisplay func(context.Context, ShellSession) (ArcadeSession, error)
+	FPGA               FPGABackend
+	OpenShell          ShellOpener
+	ReadTransmitter    TransmitterReader
+	BuildOverlay       OverlayBuilder
+	OverlayName        string
+	FirmwareName       string
+	MaxFirmwareBytes   int
+	SkipBoardCheck     bool
+	ReadFile           func(path string) ([]byte, error)
+	InspectPackage     func(dir string) (corepackage.Inspection, error)
+	Now                func() time.Time
+	RuntimeInstanceID  string // optional 32-char non-zero lowercase hex for tests
 	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
 	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
 	// AudioTap provides live 48 kHz stereo s16le capture for Protocol-2 capture_audio.
@@ -645,3 +666,23 @@ type Config struct {
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
 var _ ShellSession = (*mistershell.Driver)(nil)
+
+// ArcadeDisplay consumes premultiplied BGRA frames in HDMI coordinates.
+// Submit takes ownership of the supplied pixels until the next update.
+type IdleDisplay interface {
+	ArcadeDisplay
+	ScanoutState() (scanout.Info, error)
+}
+
+type ArcadeDisplay interface {
+	Close() error
+	Picture() image.Rectangle
+	Submit(context.Context, []byte) error
+}
+
+// ArcadeSession owns shell RUN. Close stops the presenter, quiesces the
+// shell and only then releases the capture and scanout grants.
+type ArcadeSession interface {
+	ArcadeDisplay
+	RefreshTurn()
+}

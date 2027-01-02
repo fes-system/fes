@@ -15,6 +15,7 @@ import (
 )
 
 type mediaService struct {
+	stream bool
 	fakeService
 	calls        int
 	replaceCalls int
@@ -23,6 +24,7 @@ type mediaService struct {
 
 func (s *mediaService) LoadDevelopmentMedia(_ context.Context, n int64, r io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, error) {
 	s.calls++
+	s.stream = b.Stream
 	return s.status, s.err
 }
 func (s *mediaService) ReplaceLiveMedia(_ context.Context, _ uint8, _, _ string, _ protocol.DevelopmentMediaBinding) (protocol.Status, error) {
@@ -89,5 +91,36 @@ func TestDevelopmentMediaHostSessionBindingPreservesInput(t *testing.T) {
 	}
 	if after := serve(t, handler, http.MethodGet, "/api/v1/session"); strings.Contains(after.Body.String(), `"media_name"`) {
 		t.Fatalf("development-media replacement retained the live filename: %s", after.Body)
+	}
+}
+
+func TestDevelopmentStreamBindingAndBounds(t *testing.T) {
+	service := &mediaService{fakeService: fakeService{status: protocol.Status{State: protocol.StateActive, Development: true}, sessionTarget: "dev"}}
+	handler := hostapi.New(service)
+	var session struct{ ID string }
+	if err := json.Unmarshal(serve(t, handler, http.MethodGet, "/api/v1/session").Body.Bytes(), &session); err != nil || session.ID == "" {
+		t.Fatal("missing session")
+	}
+	for _, tc := range []struct {
+		suffix, id string
+		size       int64
+		ok         bool
+	}{
+		{"", session.ID, 16385, false}, {"-stream", "stale", 16385, false}, {"-stream", session.ID, protocol.MaxMediaStreamBytes + 1, false}, {"-stream", session.ID, 16385, true},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/session/development-media"+tc.suffix, strings.NewReader(strings.Repeat("x", 16385)))
+		r.Host = "127.0.0.1"
+		r.ContentLength = tc.size
+		r.Header.Set("Content-Type", "application/octet-stream")
+		r.Header.Set(protocol.HostSessionIDHeader, tc.id)
+		protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Target: "dev"}.SetHeaders(r.Header)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if (w.Code == http.StatusOK) != tc.ok {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+	}
+	if service.calls != 1 || !service.stream {
+		t.Fatal("expected only the explicitly bound stream")
 	}
 }
