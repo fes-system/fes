@@ -286,7 +286,22 @@ def fetch(relative):
     return subprocess.check_output(["ssh", "-oBatchMode=yes", FARM, "cat", STORE + "/" + relative])
 
 
-def stage_hil_check(head, policy_head, hil, root):
+# Cores whose kit check reads files of the core itself: a font, a test disk.
+CORE_FILE_CHECKS = {"fes.pcxt-dos", "fes.pc386", "fes.pcp5"}
+
+
+def stage_native_tree(native, output):
+    """The tree a native family's package was built from, for checks that read the core's own files."""
+    # Imported here so that it comes from the frozen checkout: at load time REPO's
+    # clone, which may be at another revision, is still first on the path.
+    import native_core
+    record = native_core.assemble(REPO, native["repo"], native["commit"], output)
+    if (record["fes_ref"], record["assembled_commit"]) != (native["fes_ref"], native["assembled"]):
+        raise ValueError("assembled family tree differs from the request")
+    return output
+
+
+def stage_hil_check(head, policy_head, hil, root, native=False):
     if not hil["check"]:
         return None
     pc386_check = "scripts/powerboat/nightly-pc386-smoke.py"
@@ -305,9 +320,11 @@ def stage_hil_check(head, policy_head, hil, root):
         return checker
     if hil["check"] != "scripts/pcxt_dos_hil_acceptance.py":
         raise ValueError("no capture adapter for registered HIL check " + hil["check"])
-    # Run the checker with the CGA font lock and bytes from the same main tree.
+    # Run the checker with the CGA font lock and bytes of the packaged core. For
+    # a native family's package they are in its own tree (stage_native_tree).
     firmware = "sources/misteross/cores/fes-pcxt/firmware/"
-    for name in (hil["check"], firmware + "hardware-dos.json", firmware + "cga-font-8x8.bin"):
+    fonts = () if native else (firmware + "hardware-dos.json", firmware + "cga-font-8x8.bin")
+    for name in (hil["check"], *fonts):
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         revision = policy_head if name == hil["check"] else head
@@ -387,7 +404,8 @@ def accept(binding):
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
     folder = BASE / "runs" / binding
     folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "lock").open("a") as lock:
+    with (folder / "lock").open("a") as lock, \
+            tempfile.TemporaryDirectory(dir=folder, prefix="core-") as core_files:
         fcntl.flock(lock, fcntl.LOCK_EX)
         report = folder / "pass.json"
         if report.exists():
@@ -448,7 +466,8 @@ def accept(binding):
         (build / "build.result").write_text(line)
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
-        checker = stage_hil_check(kit_head, policy_head, req["hil"], run / "checker")
+        tree = stage_native_tree(native, Path(core_files) / "tree") if native and core in CORE_FILE_CHECKS else None
+        checker = stage_hil_check(kit_head, policy_head, req["hil"], run / "checker", bool(native))
         client = None
         if board == "de10-nano" and core == "fes.pc386":
             subprocess.run([sys.executable, checker, "--preflight"], check=True, timeout=120)
@@ -466,7 +485,9 @@ def accept(binding):
             raise ValueError("no kit for this cell")
         deadline = time.monotonic() + wait_seconds
         base_env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=kit_head,
-                        FES_NIGHTLY_CORE=core)
+                        FES_NIGHTLY_CORE=core, FES_NIGHTLY_PACKAGE_REVISION=native["assembled"] if native else kit_head)
+        if tree:
+            base_env["FES_NIGHTLY_CORE_TREE"] = str(tree)
         if checker:
             base_env.update(C_SERIES="6:8", FES_NIGHTLY_CHECKER=str(checker))
 

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'sources/misteross')]
 from package_acceptance_isolated import PrivateTarget, _minimal_config
 from scripts import core_package
-from scripts import pc386_wfw_kit_acceptance as hw
+from scripts import kit as hw
 
 STATUS = Path.home() / 'kit-status'
 LOCKS = Path.home() / 'fes-hil/locks'

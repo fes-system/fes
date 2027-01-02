@@ -958,7 +958,8 @@ class Smoke:
         return evidence
 
     def _ensure_boot_floppy(self):
-        repo_root = Path(__file__).resolve().parents[1]
+        # A native family's tree, when the nightly kit worker names one.
+        repo_root = Path(os.environ.get("FES_NIGHTLY_CORE_TREE", Path(__file__).resolve().parents[1]))
         boot_src = repo_root / "sources/misteross/build/sim/fes-pc386/freedos-floppy.img"
         if not boot_src.is_file():
             subprocess.run([sys.executable, str(repo_root / "sources/misteross/scripts/build_pc386_freedos_image.py"),

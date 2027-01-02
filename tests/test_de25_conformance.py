@@ -941,7 +941,7 @@ class Fixtures(unittest.TestCase):
                 image.parent.mkdir(parents=True, exist_ok=True)
                 image.write_bytes(b"disk")
             return subprocess.CompletedProcess(cmd, 0)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(conf, "MISTEROSS", Path(tmp)), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(conf, "CORE_MISTEROSS", Path(tmp)), \
                 mock.patch.object(conf.subprocess, "run", run):
             self.assertEqual(conf.pc386_freedos(), b"disk")
         (build, build_kw), *copies = commands

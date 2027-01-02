@@ -239,8 +239,10 @@ cores from its assembled tree:
   and keeps the tree in the qualification store. `fes_ref` must be on the
   nightly main.
 - The family's recipes come from that tree's registry. A core that fes main
-  also builds is refused, and so is a family recipe with its own HIL check
-  (not supported yet).
+  also builds is refused.
+- A family recipe's `hil_check` names a check in fes, which runs at the nightly
+  main. A check that needs files of the core, such as its font or test disk,
+  reads them from the family's assembled tree (`FES_NIGHTLY_CORE_TREE`).
 - The cell is prepared by the tree's own `scripts/core_dev.py`, so the
   producers at `fes_ref` build it. The package records the family repository
   and the assembled commit. The assembled commit can be reproduced exactly
@@ -453,7 +455,7 @@ non-empty, one `native-simulation (<simulation>, <target>)` job per
 full target. Each job assembles the family at its pin and runs
 `make -C <assembled>/sources/misteross <target>`. Qualification then
 builds the family's cores from the assembled tree. `fes_ref` must be
-on the nightly main. A family recipe with its own HIL check is refused.
+on the nightly main. A family recipe's HIL check must exist on fes main.
 A core that fes main also builds is refused. If `native-plan` fails,
 the families are missing from the receipt and their cells are held
 back.

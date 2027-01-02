@@ -24,6 +24,17 @@ RENEW_RETRY = 3
 HEADER = 'X-FogCast-Kit-Lease'
 GET_PATHS = frozenset(('/v1/kit/lease', '/v1/health', '/v1/status'))
 ERROR_CODE = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
+# Powerboat's capture devices and FogCast target names for the test kits.
+KITS = {
+    'A': {'target': 'dev', 'video': '/dev/v4l/by-id/fes-shadowcast-hil', 'capture_profile': 'default'},
+    'B': {'target': 'kit2', 'video': '/dev/v4l/by-id/fes-4kpro-hil', 'capture_profile': 'default'},
+    'D25': {
+        'target': 'de25',
+        'video': '/dev/v4l/by-id/fes-ms2109-hil',
+        'status_file': 'kit-status/de25-TRWU8J8G-STATUS.md',
+        'capture_profile': 'ms2109',
+    },
+}
 
 
 class KitError(Exception):
@@ -129,6 +140,16 @@ class Client:
                 raise KitError('RBF must be a regular file between 1 byte and 32 MiB')
             return self.request('/v1/development/rbf', token=token,
                                 stream=source, size=info.st_size, timeout=LOAD_TIMEOUT)
+
+
+def target_client(config, target):
+    """The kit's agent client from the FogCast host config's target entry."""
+    with Path(config).open('rb') as stream:
+        data = tomllib.load(stream)
+    found = [entry for entry in data.get('targets', []) if entry.get('name') == target]
+    if len(found) != 1:
+        raise KitError(f'{config} has {len(found)} targets named {target}')
+    return Client(found[0].get('address', ''), found[0].get('agent', ''))
 
 
 class Session:
