@@ -108,6 +108,10 @@ type ProgramBackend struct {
 	gamesPlaces     GamesPlacesProvider
 	smbPlaces       []string
 	smbPlaceStates  []hostclient.GamesPlace
+	hiddenSaveMu    sync.Mutex
+	hiddenGames     map[string]map[string]bool
+	hiddenGamesSave func(context.Context, []byte) error
+	hiddenCRCCache  map[string]uint32
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -609,6 +613,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)
 		}
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/library/hidden-games/") {
+		return b.handleHiddenGame(r)
 	}
 	if r.Method == http.MethodPut && path == "/api/v1/kit/dev-mode" {
 		return b.handleDevMode(r)
