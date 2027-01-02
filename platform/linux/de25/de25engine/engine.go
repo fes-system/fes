@@ -234,6 +234,16 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.EjectMedia(ctx, req)
 	case "save_media":
 		return e.SaveMedia(ctx, req)
+	case "load_composed_core":
+		return e.LoadComposedCore(ctx, req)
+	case "load_rom_core", "load_rom_library_core", "load_rom_composed_core":
+		return e.LoadROMCore(ctx, req)
+	case "load_initialized_core", "load_initialized_library_core", "load_initialized_composed_core":
+		return e.LoadInitializedCore(ctx, req)
+	case "load_library_core":
+		return e.LoadLibraryCore(ctx, req)
+	case "insert_library_media":
+		return e.InsertLibraryMedia(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}

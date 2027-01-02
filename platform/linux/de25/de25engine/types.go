@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -194,8 +195,29 @@ type Request struct {
 	ID                 uint      `json:"id,omitempty"`
 	Value              uint      `json:"value,omitempty"`
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
-	Unit               uint8     `json:"unit,omitempty"`
-	Source             string    `json:"source,omitempty"`
+	Unit               uint8           `json:"unit,omitempty"`
+	Source             string          `json:"source,omitempty"`
+	Composition        json.RawMessage `json:"composition,omitempty"`
+	Expansions         json.RawMessage `json:"expansions,omitempty"`
+	ExpansionPath      string          `json:"expansion_path,omitempty"`
+	PayloadPath        string          `json:"payload_path,omitempty"`
+	Parts              json.RawMessage `json:"parts,omitempty"`
+	ProgrammedPath     string          `json:"programmed_path,omitempty"`
+	ProgrammedSHA256   string          `json:"programmed_sha256,omitempty"`
+	FirmwarePath       string          `json:"firmware_path,omitempty"`
+	ROMLink            json.RawMessage `json:"rom_link,omitempty"`
+	ROMLinks           json.RawMessage `json:"rom_links,omitempty"`
+	InitialMedia       json.RawMessage `json:"initial_media,omitempty"`
+	DataRoot           string          `json:"data_root,omitempty"`
+	GameID             string          `json:"game_id,omitempty"`
+	ATADisk            json.RawMessage `json:"ata_disk,omitempty"`
+	Floppies           json.RawMessage `json:"floppies,omitempty"`
+	CDImage            json.RawMessage `json:"cd_image,omitempty"`
+	MIDI               json.RawMessage `json:"midi,omitempty"`
+	Serial             json.RawMessage `json:"serial,omitempty"`
+	Net                json.RawMessage `json:"net,omitempty"`
+	BaseMediaID        string          `json:"base_media_id,omitempty"`
+	WriteProtected     *bool           `json:"write_protected,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -236,6 +258,45 @@ type AudioCapturer interface {
 	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
 }
 
+// AdvancedLoaderRequest carries validated payloads for the 9 M13 loader/media RPCs.
+type AdvancedLoaderRequest struct {
+	Operation          string
+	PackagePath        string
+	PackageID          string
+	ExpectedPackageID  string
+	ExpectedGeneration uint64
+	Path               string
+	Size               uint32
+	Unit               uint8
+	BaseMediaID        string
+	WriteProtected     bool
+	DataRoot           string
+	GameID             string
+	FirmwarePath       string
+	ProgrammedPath     string
+	ProgrammedSHA256   string
+	ExpansionPath      string
+	PayloadPath        string
+	Composition        json.RawMessage
+	Expansions         json.RawMessage
+	Parts              json.RawMessage
+	ROMLink            json.RawMessage
+	ROMLinks           json.RawMessage
+	InitialMedia       json.RawMessage
+	ATADisk            json.RawMessage
+	Floppies           json.RawMessage
+	CDImage            json.RawMessage
+	MIDI               json.RawMessage
+	Serial             json.RawMessage
+	Net                json.RawMessage
+}
+
+// AdvancedLoaderBackend backs load_composed_core, load_rom_*, load_initialized_*,
+// load_library_core, and insert_library_media (ADR 0019 Stage 2b M13).
+type AdvancedLoaderBackend interface {
+	HandleAdvancedLoad(ctx context.Context, req AdvancedLoaderRequest) *ErrorPayload
+}
+
 // FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
 type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
@@ -274,6 +335,8 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// AdvancedLoaders backs composed, ROM, initialized, and library loader RPCs.
+	AdvancedLoaders AdvancedLoaderBackend
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
