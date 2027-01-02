@@ -58,15 +58,19 @@ static int dc_memeq_cstr(const uint8_t *p, const char *s, uint32_t n) {
     return 1;
 }
 
-int dc_is_bios_image(const uint8_t *buf, uint32_t size) {
-    if (!buf || size != 0x00200000u) {
+int dc_is_bios_header(const uint8_t *hdr, uint32_t hdr_len, uint32_t total_size) {
+    if (!hdr || total_size != 0x00200000u || hdr_len < 0x7C0u) {
         return 0;
     }
     /* Dreamcast retail BIOS images carry "SEGA SEGAKATANA" at +0x7B0. */
-    if (dc_memeq_cstr(buf + 0x7B0u, "SEGA SEGAKATANA", 15u)) {
+    if (dc_memeq_cstr(hdr + 0x7B0u, "SEGA SEGAKATANA", 15u)) {
         return 1;
     }
     return 0;
+}
+
+int dc_is_bios_image(const uint8_t *buf, uint32_t size) {
+    return dc_is_bios_header(buf, size, size);
 }
 
 /* ------------------------------------------------------------------ */

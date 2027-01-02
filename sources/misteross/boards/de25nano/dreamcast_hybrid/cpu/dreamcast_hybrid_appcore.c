@@ -212,6 +212,7 @@ static uint8_t         *g_aica_ram;
 static uint8_t         *g_flash_ptr;
 static uint32_t         g_bios_bytes;
 static uint32_t         g_sd_bios_bytes;
+static uint32_t         g_bios_from_unit0;
 static uint32_t         g_flash_bytes;
 static uint32_t         g_live_bytes;
 static uint32_t         g_live_entry;
@@ -446,16 +447,54 @@ static void hyb_handle_pvr_dma(volatile uint32_t *mmio) {
         g_periph.pvr_dma_regs[6] = 0u;
         return;
     }
-    uint32_t dst_off = g_periph.pvr_dma_regs[1] & 0x007FFFE0u;
-    uint32_t len     = g_periph.pvr_dma_regs[2] & 0x007FFFE0u;
-    uint32_t dir     = g_periph.pvr_dma_regs[3] & 1u;
-    uint32_t src_off = g_sar2 & 0x00FFFFE0u;
-    for (uint32_t pos = 0u; pos < len && (src_off + pos + 4u) <= HYB_RAM_SIZE; pos += 4u) {
-        if (dir == 0u) {
-            hyb_vram_write32(dst_off + pos, read_u32_le(g_ram_ptr + src_off + pos), 0);
-        } else {
-            write_u32_le(g_ram_ptr + src_off + pos, hyb_vram_read32(dst_off + pos, 0));
+    /* Match fes_dreamcast_pvr_dma.sv: PDSTAP = reg[0], PDSTAR = reg[1], PDLEN = reg[2], PDDIR = reg[3]. */
+    uint32_t pvr_addr = g_periph.pvr_dma_regs[0] & 0x1FFFFFE0u;
+    uint32_t ram_addr = g_periph.pvr_dma_regs[1] & 0x1FFFFFE0u;
+    uint32_t len      = g_periph.pvr_dma_regs[2] & 0x00FFFFE0u;
+    uint32_t dir      = g_periph.pvr_dma_regs[3] & 1u; /* 0: RAM->PVR, 1: PVR->RAM */
+
+    if ((ram_addr >> 26) != 3u) {
+        g_periph.pvr_dma_regs[6] = 0u;
+        return;
+    }
+    uint32_t ram_off = ram_addr & 0x00FFFFE0u;
+    uint32_t area    = (pvr_addr >> 24) & 0x1Fu;
+
+    if ((pvr_addr & 0x1FFFF000u) == 0x005F9000u) {
+        if (!mmio) {
+            g_periph.pvr_dma_regs[6] = 0u;
+            return;
         }
+        uint32_t pal_off = pvr_addr & 0xFFFu;
+        for (uint32_t pos = 0u;
+             pos < len && (pal_off + pos + 4u) <= 0x1000u && (ram_off + pos + 4u) <= HYB_RAM_SIZE;
+             pos += 4u) {
+            uint32_t paddr = 0xA0000000u | (pvr_addr + pos);
+            if (dir == 0u) {
+                bus_raw_write32(mmio, paddr, read_u32_le(g_ram_ptr + ram_off + pos));
+            } else {
+                write_u32_le(g_ram_ptr + ram_off + pos, bus_raw_read32(mmio, paddr));
+            }
+        }
+    } else if ((pvr_addr >> 26) == 1u || area == 0x11u || area == 0x13u) {
+        int il = (area == 0x04u) ? 1 :
+                 (area == 0x05u) ? 0 :
+                 (area == 0x11u) ? ((g_lmmode0 & 1u) == 0u) :
+                 (area == 0x13u) ? ((g_lmmode1 & 1u) == 0u) :
+                                   ((pvr_addr & 0x01000000u) == 0u);
+        uint32_t vram_off = pvr_addr & 0x007FFFE0u;
+        for (uint32_t pos = 0u;
+             pos < len && (vram_off + pos + 4u) <= 0x00800000u && (ram_off + pos + 4u) <= HYB_RAM_SIZE;
+             pos += 4u) {
+            if (dir == 0u) {
+                hyb_vram_write32(vram_off + pos, read_u32_le(g_ram_ptr + ram_off + pos), il);
+            } else {
+                write_u32_le(g_ram_ptr + ram_off + pos, hyb_vram_read32(vram_off + pos, il));
+            }
+        }
+    } else {
+        g_periph.pvr_dma_regs[6] = 0u;
+        return;
     }
     g_periph.pvr_dma_regs[6] = 0u;
     hyb_pulse_holly_event(mmio, 1u << 11); /* ASIC_EVT_PVR_VRAM_DMA */
@@ -1482,7 +1521,7 @@ static void init_breakout_holly(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
     sh4_reset(&g_cpu);
     g_cpu.ram = g_ram_ptr;
     g_cpu.ram_size = HYB_RAM_SIZE;
-    g_cpu.bios = g_bios_ptr;
+    g_cpu.bios = (g_bios_bytes == HYB_BIOS_SIZE) ? g_bios_ptr : 0;
     g_cpu.bios_size = g_bios_bytes;
     g_cpu.coherent = (fes_sh4_coherent_t *)ctx->coherent_mem;
     g_cpu.read_cb = bus_read_cb;
@@ -1594,16 +1633,44 @@ static void hyb_start_bios_mode(const fes_routine_ctx_t *ctx, dc_hyb_state_t *st
     hyb_log(ctx, bmsg, (uint32_t)(bp - bmsg));
 }
 
-static void hyb_start_live_media(const fes_routine_ctx_t *ctx, dc_hyb_state_t *st, uint32_t probe_sig, uint32_t probe_sz) {
-    sh4_jit_flush(&g_jit);
-    if (probe_sz == HYB_BIOS_SIZE) {
-        uint32_t n = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_LIVE, g_bios_ptr, HYB_BIOS_SIZE);
-        if (n == HYB_BIOS_SIZE && dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) {
-            g_live_bytes = HYB_BIOS_SIZE;
-            hyb_start_bios_mode(ctx, st, probe_sig, "unit0");
-            return;
+static void hyb_restore_sd_bios(const fes_routine_ctx_t *ctx) {
+    if (!g_bios_from_unit0) {
+        return;
+    }
+    g_bios_from_unit0 = 0u;
+    if (g_sd_bios_bytes == HYB_BIOS_SIZE) {
+        uint32_t n = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_BIOS, g_bios_ptr, HYB_BIOS_SIZE);
+        g_bios_bytes = (n == HYB_BIOS_SIZE && dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) ? HYB_BIOS_SIZE : 0u;
+        g_sd_bios_bytes = g_bios_bytes;
+    } else {
+        g_bios_bytes = 0u;
+        for (uint32_t i = 0u; i < 4096u; ++i) {
+            g_bios_ptr[i] = 0u;
         }
     }
+}
+
+static void hyb_start_live_media(const fes_routine_ctx_t *ctx, dc_hyb_state_t *st, uint32_t probe_sig, uint32_t probe_sz) {
+    sh4_jit_flush(&g_jit);
+    if (probe_sz == HYB_BIOS_SIZE && ctx->shared_mem &&
+        ctx->shared_bytes >= (uint64_t)HYB_MEDIA_BOUNCE_OFF + HYB_MEDIA_BOUNCE_SIZE) {
+        uint32_t got = 0u;
+        int rc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, 0u, HYB_MEDIA_BOUNCE_SIZE, &got);
+        const uint8_t *bounce = (const uint8_t *)ctx->shared_mem + HYB_MEDIA_BOUNCE_OFF;
+        if (rc == 0 && got == HYB_MEDIA_BOUNCE_SIZE && dc_is_bios_header(bounce, got, probe_sz)) {
+            uint32_t n = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_LIVE, g_bios_ptr, HYB_BIOS_SIZE);
+            if (n == HYB_BIOS_SIZE && dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) {
+                g_bios_from_unit0 = 1u;
+                g_live_bytes = HYB_BIOS_SIZE;
+                hyb_start_bios_mode(ctx, st, probe_sig, "unit0");
+                return;
+            }
+            /* Unexpected partial read or mismatch after header probe: restore unit-1 BIOS. */
+            g_bios_from_unit0 = 1u;
+            hyb_restore_sd_bios(ctx);
+        }
+    }
+    hyb_restore_sd_bios(ctx);
     g_live_active = 1u;
     g_bios_mode = 0u;
     g_tex_cache_dirty = 0u;
@@ -1628,7 +1695,7 @@ static void hyb_start_live_media(const fes_routine_ctx_t *ctx, dc_hyb_state_t *s
     sh4_reset(&g_cpu);
     g_cpu.ram = g_ram_ptr;
     g_cpu.ram_size = HYB_RAM_SIZE;
-    g_cpu.bios = g_bios_ptr;
+    g_cpu.bios = (g_bios_bytes == HYB_BIOS_SIZE) ? g_bios_ptr : 0;
     g_cpu.bios_size = g_bios_bytes;
     g_cpu.coherent = (fes_sh4_coherent_t *)ctx->coherent_mem;
     g_cpu.read_cb = bus_read_cb;
@@ -1669,7 +1736,11 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
     hyb_trigger_sfx(440u, 12000u);
 
     /* Probe MediaRing units 1 (dc_boot.bin), 2 (dc_flash.bin), 0 (live BIOS/homebrew). */
+    g_bios_from_unit0 = 0u;
     g_sd_bios_bytes = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_BIOS, g_bios_ptr, HYB_BIOS_SIZE);
+    if (g_sd_bios_bytes != HYB_BIOS_SIZE || !dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) {
+        g_sd_bios_bytes = 0u;
+    }
     g_bios_bytes    = g_sd_bios_bytes;
     g_flash_bytes   = hyb_media_load_all(ctx, HYB_MEDIA_UNIT_FLASH, g_flash_ptr, HYB_FLASH_SIZE);
     if (g_flash_bytes != HYB_FLASH_SIZE) {
@@ -1721,7 +1792,9 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
                     g_live_bytes = 0u;
                     g_live_sig = 0u;
                     live_frames = 0u;
-                    if (g_sd_bios_bytes == HYB_BIOS_SIZE && dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) {
+                    hyb_restore_sd_bios(ctx);
+                    if (g_sd_bios_bytes == HYB_BIOS_SIZE && g_bios_bytes == HYB_BIOS_SIZE &&
+                        dc_is_bios_image(g_bios_ptr, HYB_BIOS_SIZE)) {
                         hyb_start_bios_mode(ctx, st, 0u, "unit1");
                     } else {
                         g_live_active = 0u;

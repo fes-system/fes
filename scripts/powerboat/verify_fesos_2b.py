@@ -289,8 +289,44 @@ def _paeth_predictor(a: int, b: int, c: int) -> int:
     return c
 
 
-def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | None:
-    """Decode a non-interlaced PNG using stdlib only and return (last_row_rgb24, w, h)."""
+def _row_to_rgb24(row: bytes, width: int, color_type: int, bit_depth: int, plte: bytes) -> bytes | None:
+    out = bytearray(width * 3)
+    if color_type == 2:
+        out[:] = row[: width * 3]
+    elif color_type == 6:
+        for x in range(width):
+            out[x * 3] = row[x * 4]
+            out[x * 3 + 1] = row[x * 4 + 1]
+            out[x * 3 + 2] = row[x * 4 + 2]
+    elif color_type == 3:
+        mask = (1 << bit_depth) - 1
+        ppb = 8 // bit_depth
+        n_entries = len(plte) // 3
+        for x in range(width):
+            byte_val = row[x // ppb]
+            shift = 8 - bit_depth * ((x % ppb) + 1)
+            idx = (byte_val >> shift) & mask
+            if idx >= n_entries:
+                return None
+            out[x * 3] = plte[idx * 3]
+            out[x * 3 + 1] = plte[idx * 3 + 1]
+            out[x * 3 + 2] = plte[idx * 3 + 2]
+    elif color_type == 0:
+        for x in range(width):
+            v = row[x]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    elif color_type == 4:
+        for x in range(width):
+            v = row[x * 2]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    return bytes(out)
+
+
+def _decode_png_info(png_bytes: bytes) -> tuple[int, int, int, int, bytes, bytes, int, int] | None:
     if not png_bytes or len(png_bytes) < 33 or png_bytes[:8] != PNG_SIGNATURE:
         return None
     pos = 8
@@ -348,71 +384,89 @@ def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | Non
     stride = row_bytes + 1
     if len(raw) < height * stride:
         return None
+    return width, height, bit_depth, color_type, plte, raw, row_bytes, bpp
 
+
+def _unfilter_png_row(src: bytes, prev: bytearray, cur: bytearray, ftype: int, row_bytes: int, bpp: int) -> bool:
+    if ftype == 0:
+        cur[:] = src
+    elif ftype == 1:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + left) & 0xFF
+    elif ftype == 2:
+        for i in range(row_bytes):
+            cur[i] = (src[i] + prev[i]) & 0xFF
+    elif ftype == 3:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+    elif ftype == 4:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            up_left = prev[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+    else:
+        return False
+    return True
+
+
+def summarize_png_visible_display(png_bytes: bytes) -> dict | None:
+    """Hash and count unique colors in visible non-footer rows (0..height-2) of a PNG."""
+    info = _decode_png_info(png_bytes)
+    if info is None:
+        return None
+    width, height, bit_depth, color_type, plte, raw, row_bytes, bpp = info
+    if height < 2:
+        return None
+    stride = row_bytes + 1
+    x0, x1 = (160, 1120) if width == 1280 else (0, width)
+    prev = bytearray(row_bytes)
+    cur = bytearray(row_bytes)
+    h = hashlib.sha256()
+    colors: set[bytes] = set()
+    for y in range(height - 1):
+        off = y * stride
+        if not _unfilter_png_row(raw[off + 1 : off + stride], prev, cur, raw[off], row_bytes, bpp):
+            return None
+        rgb = _row_to_rgb24(cur, width, color_type, bit_depth, plte)
+        if rgb is None:
+            return None
+        region = rgb[x0 * 3 : x1 * 3]
+        h.update(region)
+        if len(colors) < 64:
+            for i in range(0, len(region), 3):
+                colors.add(region[i : i + 3])
+                if len(colors) >= 64:
+                    break
+        prev, cur = cur, prev
+    return {
+        "visible_sha256": h.hexdigest(),
+        "unique_colors": len(colors),
+        "width": width,
+        "height": height,
+    }
+
+
+def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | None:
+    """Decode a non-interlaced PNG using stdlib only and return (last_row_rgb24, w, h)."""
+    info = _decode_png_info(png_bytes)
+    if info is None:
+        return None
+    width, height, bit_depth, color_type, plte, raw, row_bytes, bpp = info
+    stride = row_bytes + 1
     prev = bytearray(row_bytes)
     cur = bytearray(row_bytes)
     for y in range(height):
         off = y * stride
-        ftype = raw[off]
-        src = raw[off + 1 : off + stride]
-        if ftype == 0:
-            cur[:] = src
-        elif ftype == 1:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + left) & 0xFF
-        elif ftype == 2:
-            for i in range(row_bytes):
-                cur[i] = (src[i] + prev[i]) & 0xFF
-        elif ftype == 3:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
-        elif ftype == 4:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                up = prev[i]
-                up_left = prev[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + _paeth_predictor(left, up, up_left)) & 0xFF
-        else:
+        if not _unfilter_png_row(raw[off + 1 : off + stride], prev, cur, raw[off], row_bytes, bpp):
             return None
         prev, cur = cur, prev
-
-    last = prev
-    out = bytearray(width * 3)
-    if color_type == 2:
-        out[:] = last[: width * 3]
-    elif color_type == 6:
-        for x in range(width):
-            out[x * 3] = last[x * 4]
-            out[x * 3 + 1] = last[x * 4 + 1]
-            out[x * 3 + 2] = last[x * 4 + 2]
-    elif color_type == 3:
-        mask = (1 << bit_depth) - 1
-        ppb = 8 // bit_depth
-        n_entries = len(plte) // 3
-        for x in range(width):
-            byte_val = last[x // ppb]
-            shift = 8 - bit_depth * ((x % ppb) + 1)
-            idx = (byte_val >> shift) & mask
-            if idx >= n_entries:
-                return None
-            out[x * 3] = plte[idx * 3]
-            out[x * 3 + 1] = plte[idx * 3 + 1]
-            out[x * 3 + 2] = plte[idx * 3 + 2]
-    elif color_type == 0:
-        for x in range(width):
-            v = last[x]
-            out[x * 3] = v
-            out[x * 3 + 1] = v
-            out[x * 3 + 2] = v
-    elif color_type == 4:
-        for x in range(width):
-            v = last[x * 2]
-            out[x * 3] = v
-            out[x * 3 + 1] = v
-            out[x * 3 + 2] = v
-    return bytes(out), width, height
+    out = _row_to_rgb24(prev, width, color_type, bit_depth, plte)
+    if out is None:
+        return None
+    return out, width, height
 
 
 def _decode_dc_hybrid_footer_row(row_rgb: bytes, w: int, h: int) -> dict | None:
@@ -2148,6 +2202,7 @@ class Runner:
 
                     bios_deadline = time.time() + 90.0
                     bios_m1 = None
+                    bios_vis1 = None
                     bios_png1 = b""
                     while time.time() < bios_deadline:
                         try:
@@ -2166,15 +2221,19 @@ class Runner:
                                 and dec_b.get("live_loads", 0) >= 1
                                 and dec_b.get("live_frames", 0) >= 8
                             ):
-                                bios_m1 = dec_b
-                                bios_png1 = raw_bd
-                                (self.D / "dreamcast-hybrid-bios-swirl.png").write_bytes(bios_png1)
-                                break
+                                vis_b = summarize_png_visible_display(raw_bd)
+                                if vis_b is not None and vis_b["unique_colors"] >= 4:
+                                    bios_m1 = dec_b
+                                    bios_vis1 = vis_b
+                                    bios_png1 = raw_bd
+                                    (self.D / "dreamcast-hybrid-bios-swirl.png").write_bytes(bios_png1)
+                                    break
                         time.sleep(0.75)
 
                     bios_m2 = None
+                    bios_vis2 = None
                     bios_png2 = b""
-                    if bios_m1 is not None:
+                    if bios_m1 is not None and bios_vis1 is not None:
                         time.sleep(6.5)
                         menu_deadline = time.time() + 20.0
                         while time.time() < menu_deadline:
@@ -2188,18 +2247,27 @@ class Runner:
                             if st_bd2 == 200 and raw_bd2[:8] == PNG_SIGNATURE:
                                 dec_b2 = decode_dc_hybrid_footer_png(raw_bd2)
                                 if dec_b2 is not None and dec_b2.get("live_frames", 0) > bios_m1.get("live_frames", 0):
-                                    bios_m2 = dec_b2
-                                    bios_png2 = raw_bd2
-                                    (self.D / "dreamcast-hybrid-bios-menu.png").write_bytes(bios_png2)
-                                    break
+                                    vis_b2 = summarize_png_visible_display(raw_bd2)
+                                    if (
+                                        vis_b2 is not None
+                                        and vis_b2["unique_colors"] >= 4
+                                        and vis_b2["visible_sha256"] != bios_vis1["visible_sha256"]
+                                    ):
+                                        bios_m2 = dec_b2
+                                        bios_vis2 = vis_b2
+                                        bios_png2 = raw_bd2
+                                        (self.D / "dreamcast-hybrid-bios-menu.png").write_bytes(bios_png2)
+                                        break
                             time.sleep(0.75)
 
-                    assert bios_m1 is not None, "dreamcast-hybrid BIOS 640x480 swirl footer never observed"
-                    assert bios_m2 is not None and bios_m2.get("live_frames", 0) > bios_m1.get("live_frames", 0), (
-                        f"dreamcast-hybrid BIOS did not advance past swirl: m1={bios_m1} m2={bios_m2}"
+                    assert bios_m1 is not None and bios_vis1 is not None, (
+                        "dreamcast-hybrid BIOS visible 640x480 swirl frame never observed"
                     )
-                    assert bios_png1 and bios_png2 and bios_png1 != bios_png2, (
-                        "dreamcast-hybrid BIOS swirl and menu PNGs are identical"
+                    assert bios_m2 is not None and bios_vis2 is not None and bios_m2.get("live_frames", 0) > bios_m1.get("live_frames", 0), (
+                        f"dreamcast-hybrid BIOS did not visibly advance past swirl: m1={bios_m1} m2={bios_m2}"
+                    )
+                    assert bios_vis1["visible_sha256"] != bios_vis2["visible_sha256"], (
+                        "dreamcast-hybrid BIOS visible display rows 0..718 did not change between swirl and menu"
                     )
                     expected_kos_loads = int(bios_m2["live_loads"]) + 1
                     bios_result = {
@@ -2210,6 +2278,10 @@ class Runner:
                         "live_loads": bios_m2["live_loads"],
                         "live_frames_swirl": bios_m1["live_frames"],
                         "live_frames_menu": bios_m2["live_frames"],
+                        "visible_sha256_swirl": bios_vis1["visible_sha256"],
+                        "visible_sha256_menu": bios_vis2["visible_sha256"],
+                        "unique_colors_swirl": bios_vis1["unique_colors"],
+                        "unique_colors_menu": bios_vis2["unique_colors"],
                     }
 
                 gen_script = (

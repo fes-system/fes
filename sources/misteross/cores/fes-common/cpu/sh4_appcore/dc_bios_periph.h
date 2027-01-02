@@ -195,6 +195,9 @@ void dc_maple_handle_dma(dc_bios_periph_t *p,
                          uint8_t ltrig,
                          uint8_t rtrig);
 
+/* Utility: returns 1 if a prefix buffer matches a 2 MiB Sega Dreamcast BIOS ROM header. */
+int dc_is_bios_header(const uint8_t *hdr, uint32_t hdr_len, uint32_t total_size);
+
 /* Utility: returns 1 if buffer matches a 2 MiB Sega Dreamcast BIOS ROM image. */
 int dc_is_bios_image(const uint8_t *buf, uint32_t size);
 

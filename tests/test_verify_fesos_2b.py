@@ -1596,9 +1596,15 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 footer[p0 + 1] = (val >> 16) & 0xFF
                 footer[p1] = (val >> 8) & 0xFF
                 footer[p1 + 2] = val & 0xFF
-            top = bytes([marker & 0xFF]) + bytes(w * 3 - 1)
+            top = bytearray(w * 3)
+            # Populate visible non-footer center pixels (x in 160..1119) with >= 4 distinct colors.
+            for c_i in range(4):
+                px = (160 + c_i) * 3
+                top[px] = (marker * 37 + c_i * 51) & 0xFF
+                top[px + 1] = (marker * 13 + c_i * 67) & 0xFF
+                top[px + 2] = (marker * 7 + c_i * 89) & 0xFF
             raw = bytearray()
-            raw.extend(b"\x00" + top)
+            raw.extend(b"\x00" + bytes(top))
             for _ in range(h - 2):
                 raw.extend(b"\x00" + bytes(w * 3))
             raw.extend(b"\x00" + bytes(footer))
@@ -1610,13 +1616,14 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             )
 
         frame_seq = [
-            _make_footer_png(320, 240, 0, 0, 6, 1),   # Breakout f1
-            _make_footer_png(320, 240, 0, 0, 12, 2),  # Breakout f2
-            _make_footer_png(640, 480, 1, 10, 12, 3), # BIOS swirl
-            _make_footer_png(640, 480, 1, 24, 12, 4), # BIOS menu
-            _make_footer_png(640, 480, 2, 4, 12, 5),  # KOS f1
-            _make_footer_png(640, 480, 2, 9, 12, 6),  # KOS f2
-            _make_footer_png(320, 240, 2, 0, 14, 7),  # Post-eject Breakout
+            _make_footer_png(320, 240, 0, 0, 6, 1),    # Breakout f1
+            _make_footer_png(320, 240, 0, 0, 12, 2),   # Breakout f2
+            _make_footer_png(640, 480, 1, 10, 12, 3),  # BIOS swirl (visible marker=3)
+            _make_footer_png(640, 480, 1, 18, 12, 3),  # Footer-only advance (same visible marker=3 -> must skip!)
+            _make_footer_png(640, 480, 1, 24, 12, 4),  # Genuine BIOS menu (visible marker=4)
+            _make_footer_png(640, 480, 2, 4, 12, 5),   # KOS f1
+            _make_footer_png(640, 480, 2, 9, 12, 6),   # KOS f2
+            _make_footer_png(320, 240, 2, 0, 14, 7),   # Post-eject Breakout
         ]
         frame_idx = {"i": 0}
         inserted = []
@@ -1744,6 +1751,9 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                     self.assertEqual(bb["live_loads"], 1)
                     self.assertEqual(bb["live_frames_swirl"], 10)
                     self.assertEqual(bb["live_frames_menu"], 24)
+                    self.assertNotEqual(bb["visible_sha256_swirl"], bb["visible_sha256_menu"])
+                    self.assertGreaterEqual(bb["unique_colors_swirl"], 4)
+                    self.assertGreaterEqual(bb["unique_colors_menu"], 4)
                     kd = m["kos_demo"]
                     self.assertEqual(kd["live_loads"], 2)
                     self.assertEqual(kd["live_frames_f1"], 4)

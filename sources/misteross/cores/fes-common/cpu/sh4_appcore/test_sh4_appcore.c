@@ -1008,6 +1008,16 @@ static void test_real_dc_bios_boot(uint8_t *ram) {
     size_t nread = fread(bios, 1u, SH4_BIOS_SIZE, f);
     fclose(f);
     CHECK(nread == SH4_BIOS_SIZE);
+    CHECK(dc_is_bios_header(bios, 4096u, SH4_BIOS_SIZE) == 1);
+    CHECK(dc_is_bios_header(bios, 0x7B0u, SH4_BIOS_SIZE) == 0);
+    CHECK(dc_is_bios_header(bios, 4096u, SH4_BIOS_SIZE - 1u) == 0);
+    CHECK(dc_is_bios_header((const uint8_t *)"\x7f" "ELF", 4u, SH4_BIOS_SIZE) == 0);
+    {
+        uint8_t fake_hdr[4096];
+        memset(fake_hdr, 0, sizeof(fake_hdr));
+        memcpy(fake_hdr, "\x7f" "ELF", 4u);
+        CHECK(dc_is_bios_header(fake_hdr, sizeof(fake_hdr), SH4_BIOS_SIZE) == 0);
+    }
     CHECK(dc_is_bios_image(bios, SH4_BIOS_SIZE) == 1);
     dc_flash_seed_default(flash);
 
