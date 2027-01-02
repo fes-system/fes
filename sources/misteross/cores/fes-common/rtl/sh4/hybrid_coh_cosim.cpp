@@ -114,6 +114,7 @@ struct CohRig {
 
     // 128-bit Avalon-MM HPS-window responder state.
     bool     win_rd_pending = false;
+    bool     win_wr_resp_pending = false;
     uint32_t win_rd_addr = 0;
 
     // Holly telemetry.
@@ -219,6 +220,8 @@ struct CohRig {
         ext_read_pending = false;
 
         dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = win_wr_resp_pending ? 1 : 0;
+        win_wr_resp_pending = false;
         if (win_rd_pending) {
             uint32_t voff = (win_rd_addr - kWinGrantBase) & (static_cast<uint32_t>(vram.size()) - 16u);
             for (int w = 0; w < 4; ++w) {
@@ -292,6 +295,7 @@ struct CohRig {
                 }
                 ++win_write_count;
             }
+            win_wr_resp_pending = true;
         }
         if (win_rd_hs) {
             win_rd_pending = true;

@@ -21,6 +21,8 @@ struct Rig {
     bool rd_pending = false;
     int  rd_delay = 0;
     uint32_t rd_addr = 0;
+    int  wr_resp_queue = 0;
+    int  wr_resp_delay = 0;
     int  wait_stall = 0;
     uint64_t ticks = 0;
     int  retire_pulses = 0;
@@ -42,6 +44,7 @@ struct Rig {
         dut.win_waitrequest = 0;
         for (int w = 0; w < 4; ++w) dut.win_readdata[w] = 0;
         dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = 0;
         for (int i = 0; i < 4; ++i) tick();
         dut.reset = 0;
         dut.grant_valid = 1;
@@ -51,8 +54,18 @@ struct Rig {
 
     void tick() {
         dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = 0;
         dut.win_waitrequest = (wait_stall > 0) ? 1 : 0;
         if (wait_stall > 0) --wait_stall;
+        if (wr_resp_queue > 0) {
+            if (wr_resp_delay == 0) {
+                dut.win_writeresponsevalid = 1;
+                --wr_resp_queue;
+                wr_resp_delay = 1;
+            } else {
+                --wr_resp_delay;
+            }
+        }
 
         if (rd_pending) {
             if (rd_delay == 0) {
@@ -111,6 +124,8 @@ struct Rig {
                     mem[off + b] = static_cast<uint8_t>((wdata[b / 4] >> ((b % 4) * 8)) & 0xFFu);
                 }
             }
+            if (wr_resp_queue == 0) wr_resp_delay = 2;
+            ++wr_resp_queue;
         }
         if (do_rd) {
             assert(addr >= kGrantBase && addr < kGrantBase + kVramBytes);
@@ -195,15 +210,37 @@ int main(int argc, char **argv) {
     rig.pvr_write(0x0A800100u, 0x01020304u, 0xFu);
     assert(rig.pvr_read(0x0A000100u) == 0x01020304u);
 
-    // 5. 256-bit texture line read (bank 0x08).
-    for (uint32_t w = 0; w < 8u; ++w) {
-        rig.pvr_write(0x0A002000u + w * 4u, 0x70000000u + w * 0x1111u, 0xFu);
+    // 5. 256-bit interleaved texture line read (0x04xxxxxx <-> linear 0x05xxxxxx banks).
+    for (uint32_t i = 0; i < 4u; ++i) {
+        // Bank 0 (even words 0,2,4,6) at linear 0x001000 + i*4.
+        rig.pvr_write(0x0A001000u + i * 4u, 0x70000000u + (i * 2u) * 0x1111u, 0xFu);
+        // Bank 1 (odd words 1,3,5,7) at linear 0x401000 + i*4.
+        rig.pvr_write(0x0A401000u + i * 4u, 0x70000000u + (i * 2u + 1u) * 0x1111u, 0xFu);
     }
-    uint32_t tval = rig.pvr_read(0x0400200Cu); // bank 6'h08 << 23 | 0x200C (word 3)
+    uint32_t tval = rig.pvr_read(0x0400200Cu); // bank 6'h08 << 23 | 0x200C (word 3 = bank 1 word 1)
     assert(tval == (0x70000000u + 3u * 0x1111u));
     for (uint32_t w = 0; w < 8u; ++w) {
         assert(rig.dut.texture_line[w] == (0x70000000u + w * 0x1111u));
     }
+    // Check linear <-> interleaved equivalence (0x05000004 <-> 0x04000008, 0x05400000 <-> 0x04000004).
+    rig.pvr_write(0x0A000004u, 0x12345678u, 0xFu);
+    rig.pvr_write(0x0A400000u, 0x9ABCDEF0u, 0xFu);
+    assert(rig.pvr_read(0x04000008u) == 0x12345678u);
+    assert(rig.pvr_read(0x04000004u) == 0x9ABCDEF0u);
+
+    // Wait for delayed write responses to finish and confirm drained transitions 0 -> 1.
+    while (rig.wr_resp_queue > 0) {
+        rig.tick();
+    }
+    for (int i = 0; i < 4; ++i) rig.tick();
+    assert(rig.dut.drained == 1);
+
+    // Confirm a pending scalar write holds drained == 0 until win_writeresponsevalid arrives.
+    rig.pvr_write(0x0A000200u, 0xCAFE0001u, 0xFu);
+    assert(rig.dut.drained == 0);
+    while (rig.wr_resp_queue > 0) rig.tick();
+    for (int i = 0; i < 4; ++i) rig.tick();
+    assert(rig.dut.drained == 1);
 
     // 6. Framebuffer tile-row write spanning 2 beats (unaligned start, trimmed edge bytes).
     for (int b = 0; b < 4; ++b) {
@@ -241,6 +278,8 @@ int main(int argc, char **argv) {
     assert(rig.mem[0x00200016u] == 0xEEu); // untouched after end
 
     // 7. core_hold / !grant_valid drain safety.
+    while (rig.wr_resp_queue > 0) rig.tick();
+    for (int i = 0; i < 4; ++i) rig.tick();
     rig.dut.core_hold = 1;
     rig.dut.pvr_mem_valid = 1;
     rig.dut.pvr_mem_write = 0;
