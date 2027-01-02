@@ -13,7 +13,7 @@ import experimental_cores as experimental
 
 NES = "https://github.com/fes-system/NES_MiSTer"
 OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
-HOUR = experimental.RETRY_SECONDS
+TIMER = Path(__file__).resolve().parents[1] / "scripts/powerboat/systemd/fes-experimental-cores.timer"
 
 
 def target(core="fes.pcxt-dos", commit=NEW, repo="", pinned=OLD):
@@ -21,18 +21,23 @@ def target(core="fes.pcxt-dos", commit=NEW, repo="", pinned=OLD):
     return experimental.Target(recipe, commit, pinned, repo)
 
 
+def recipe_of(core):
+    return experimental.core_ownership.recipe_digest(target(core).recipe)
+
+
 class WantedTest(unittest.TestCase):
-    def wanted(self, target, cell=None, nightly=None, now=0):
-        return experimental.wanted(target, cell or {}, nightly, now)
+    def wanted(self, target, cell=None, nightly=None):
+        return experimental.wanted(target, cell or {}, nightly)
 
     def test_a_repository_core_builds_when_its_branch_moves(self):
         port = target("mister.nes", repo=NES)
-        built = dict(repo=NES, commit=NEW)
+        built = dict(repo=NES, commit=NEW, recipe=recipe_of("mister.nes"))
         self.assertTrue(self.wanted(port))
         self.assertFalse(self.wanted(port, dict(built=built)))
         self.assertTrue(self.wanted(replace(port, commit=NEWER), dict(built=built)))
         # The family left fes for a repository of its own.
         self.assertTrue(self.wanted(port, dict(built=dict(repo="", commit=NEW))))
+        self.assertTrue(self.wanted(port, dict(built=dict(built, recipe="another"))))
 
     def test_nightly_already_has_this_commit(self):
         port = target("mister.nes", repo=NES)
@@ -52,25 +57,49 @@ class WantedTest(unittest.TestCase):
             self.assertTrue(self.wanted(core, dict(built=dict(repo="", commit=NEWER, recipe="another"))))
             self.assertTrue(self.wanted(core, nightly={}))
 
-    def test_a_failed_commit_is_tried_three_times_an_hour_apart(self):
+    def test_an_unchanged_success_is_not_built_again(self):
         port = target("mister.nes", repo=NES)
+        built = dict(repo=NES, commit=NEW, recipe=recipe_of("mister.nes"))
+        self.assertFalse(self.wanted(port, dict(built=built)))
 
-        def tried(count, at=0):
-            return dict(tried=dict(repo=NES, commit=NEW, count=count, at=at))
-        self.assertFalse(self.wanted(port, tried(1), now=HOUR - 1))
-        self.assertTrue(self.wanted(port, tried(1), now=HOUR))
-        self.assertFalse(self.wanted(port, tried(3), now=100 * HOUR))
-        # A new commit starts again at once.
-        self.assertTrue(self.wanted(replace(port, commit=NEWER), tried(3)))
+    def test_a_failed_commit_is_not_tried_again_until_the_inputs_change(self):
+        port = target("mister.nes", repo=NES)
+        failed = dict(tried=dict(repo=NES, commit=NEW, count=1, at=0, transient=False,
+                                 recipe=recipe_of("mister.nes")))
+        self.assertFalse(self.wanted(port, failed))
+        self.assertFalse(self.wanted(port, dict(tried=dict(failed["tried"], count=3))))
+        # A new commit, or a changed recipe, starts again.
+        self.assertTrue(self.wanted(replace(port, commit=NEWER), failed))
+        self.assertTrue(self.wanted(port, dict(tried=dict(failed["tried"], recipe="another"))))
+
+    def test_a_transient_failure_may_be_tried_once_more(self):
+        port = target("mister.nes", repo=NES)
+        tried = dict(repo=NES, commit=NEW, count=1, at=0, transient=True, recipe=recipe_of("mister.nes"))
+        self.assertTrue(self.wanted(port, dict(tried=tried)))
+        self.assertFalse(self.wanted(port, dict(tried=dict(tried, count=2))))
 
 
-class SpareSlotsTest(unittest.TestCase):
-    def test_one_free_slot_is_left(self):
-        for fits, spare in (((1, 2), 2), ((1, 0), 0), ((0, 0), 0)):
-            # A free slot on a host that can't take the build doesn't count.
-            answer = dict(probes=[dict(free=3, fits=count) for count in fits] + [dict(free=1), dict(error="unreachable")])
-            with patch.object(experimental.subprocess, "check_output", return_value=json.dumps(answer)):
-                self.assertEqual(experimental.spare_slots(), spare)
+class TransientTest(unittest.TestCase):
+    def test_infrastructure_faults_are_transient_and_core_failures_are_not(self):
+        self.assertTrue(experimental.is_transient(TimeoutError("queue wait")))
+        self.assertTrue(experimental.is_transient(ConnectionError("connection refused")))
+        self.assertTrue(experimental.is_transient(subprocess.TimeoutExpired("ssh", 30)))
+        self.assertTrue(experimental.is_transient(subprocess.CalledProcessError(255, "ssh")))
+        self.assertTrue(experimental.is_transient(OSError(28, "No space left on device")))
+        self.assertTrue(experimental.is_transient(ValueError("fes-hetzner: 12.0 GiB free, under 30")))
+        self.assertFalse(experimental.is_transient(ValueError("timing not met")))
+        self.assertFalse(experimental.is_transient(ValueError("seal check failed")))
+        self.assertFalse(experimental.is_transient(
+            ValueError("timing not met; build log /tmp/x.log connection refused")))
+        self.assertFalse(experimental.is_transient(ValueError("producer selected a different core or revision")))
+
+
+class TimerTest(unittest.TestCase):
+    def test_the_timer_is_a_fixed_daily_schedule(self):
+        text = TIMER.read_text()
+        self.assertIn("OnCalendar=*-*-* 00,06,12,18:00:00", text)
+        self.assertNotIn("OnUnitInactiveSec", text)
+        self.assertNotIn("3min", text)
 
 
 class HeadRegistryTest(unittest.TestCase):
@@ -109,16 +138,21 @@ class RunTest(unittest.TestCase):
         self.found = {}
         self.unread = set()
         self.broken = set()  # Cores that don't build.
+        self.transient = set()  # Cores that fail with a transient error until they leave this set.
         self.unpublishable = set()  # Packages the publisher refuses.
         self.live, self.gone, self.down = None, [], False
         self.official = {}
-        self.spare = 9  # Quartus slots the job may take without filling the pool.
+        self.builds = []
 
         def targets(home, sha, registry, commits, unread):
             (home / "assemblies").mkdir(exist_ok=True)
             return dict(self.found), self.unread
 
-        def build_checked(sha, recipe, root, log, seconds, native, pin):
+        def build_checked(sha, recipe, root, log, seconds, native, pin, label=None):
+            self.builds.append(recipe.core_id)
+            self.assertEqual(label, "experimental-" + recipe.core_id)
+            if recipe.core_id in self.transient:
+                raise ConnectionError("connection refused")
             if recipe.core_id in self.broken:
                 raise ValueError("timing not met")
             root.mkdir()
@@ -147,7 +181,6 @@ class RunTest(unittest.TestCase):
         for owner, name, value in (
                 (experimental, "targets", targets), (experimental, "head_registry", lambda path: ({}, set())),
                 (experimental, "say", lambda *words: None),
-                (experimental, "spare_slots", lambda: self.spare),
                 (experimental, "candidate_arguments",
                  lambda path, provenance, **kwargs: provenance.update(json.loads(path.read_text()))),
                 (experimental, "catalog_row",
@@ -164,6 +197,7 @@ class RunTest(unittest.TestCase):
         self.found[core] = replace(target(core, commit, NES + core), port=True)
 
     def run_once(self, **kwargs):
+        kwargs.setdefault("force", True)
         feed = experimental.Feed(self.home, "key", "certificate", "root", "host")
         experimental.run(self.home, feed, **kwargs)
         return feed.state["cells"]
@@ -175,6 +209,7 @@ class RunTest(unittest.TestCase):
         cells = self.run_once()
         self.assertEqual(self.live, {"mister.nes": NEW})
         self.assertEqual(cells["mister.gba"]["tried"]["count"], 1)
+        self.assertFalse(cells["mister.gba"]["tried"]["transient"])
         # A core that stops building keeps its last build in the feed.
         self.source("mister.nes", NEWER)
         self.source("mister.gba", NEWER)
@@ -182,6 +217,69 @@ class RunTest(unittest.TestCase):
         self.run_once()
         self.assertEqual(self.live, {"mister.nes": NEW, "mister.gba": NEWER})
         self.assertEqual(len(list((self.home / "builds").iterdir())), 2)
+
+    def test_a_pass_builds_every_moved_core(self):
+        for core in ("mister.gba", "mister.nes", "mister.snes"):
+            self.source(core)
+        self.run_once(jobs=2)
+        self.assertEqual(set(self.live), {"mister.gba", "mister.nes", "mister.snes"})
+        self.assertEqual(sorted(self.builds), ["mister.gba", "mister.nes", "mister.snes"])
+
+    def test_an_unchanged_core_is_skipped_on_the_next_pass(self):
+        self.source("mister.nes")
+        self.run_once()
+        self.builds.clear()
+        with patch.object(experimental, "build", side_effect=AssertionError("built again")):
+            self.run_once()
+        self.assertEqual(self.builds, [])
+        self.assertEqual(self.live, {"mister.nes": NEW})
+
+    def test_a_failed_commit_is_recorded_and_not_retried(self):
+        self.source("mister.nes")
+        self.broken.add("mister.nes")
+        cells = self.run_once()
+        self.assertEqual(cells["mister.nes"]["tried"]["count"], 1)
+        self.builds.clear()
+        self.broken.clear()
+        cells = self.run_once()
+        self.assertEqual(self.builds, [])
+        self.assertIsNone(self.live)
+        self.assertEqual(cells["mister.nes"]["tried"]["count"], 1)
+        cells = self.run_once(retry=["mister.nes"])
+        self.assertEqual(self.live, {"mister.nes": NEW})
+
+    def test_a_transient_failure_is_retried_once_then_recorded(self):
+        self.source("mister.nes")
+        self.transient.add("mister.nes")
+        cells = self.run_once()
+        self.assertEqual(self.builds, ["mister.nes", "mister.nes"])
+        self.assertEqual(cells["mister.nes"]["tried"]["count"], 2)
+        self.assertTrue(cells["mister.nes"]["tried"]["transient"])
+        self.builds.clear()
+        cells = self.run_once()
+        self.assertEqual(self.builds, [])
+        self.assertEqual(cells["mister.nes"]["tried"]["count"], 2)
+
+    def test_a_transient_failure_that_clears_on_retry_is_published(self):
+        self.source("mister.nes")
+        attempts = {"n": 0}
+
+        def build_checked(sha, recipe, root, log, seconds, native, pin, label=None):
+            attempts["n"] += 1
+            self.builds.append(recipe.core_id)
+            if attempts["n"] == 1:
+                raise ConnectionError("connection refused")
+            root.mkdir()
+            commit = self.found[recipe.core_id].commit
+            (root / "prepared.json").write_text(json.dumps(dict(package_id=recipe.core_id + commit[0])))
+            (root / "core.fcore").write_text(commit)
+            (root / "core.fcore").chmod(0o444)
+
+        with patch.object(experimental.nq, "build_checked", build_checked):
+            cells = self.run_once()
+        self.assertEqual(self.live, {"mister.nes": NEW})
+        self.assertNotIn("tried", cells["mister.nes"])
+        self.assertEqual(attempts["n"], 2)
 
     def test_a_replaced_build_is_deleted(self):
         self.source("mister.nes")
@@ -215,45 +313,37 @@ class RunTest(unittest.TestCase):
     def test_a_fresh_push_goes_before_the_first_round(self):
         for core in ("mister.gba", "mister.nes", "mister.snes"):
             self.source(core)
-        self.run_once(jobs=2)
-        self.assertEqual(set(self.live), {"mister.gba", "mister.nes"})
-        self.source("mister.gba", NEWER)
-        self.run_once(jobs=1)
-        self.assertEqual(self.live, {"mister.gba": NEWER, "mister.nes": NEW})
-        self.run_once(jobs=1)
-        self.assertEqual(set(self.live), {"mister.gba", "mister.nes", "mister.snes"})
+        started = []
+        real_build = experimental.build
 
-    def test_a_failed_commit_waits_behind_the_first_round(self):
-        for core in ("mister.gba", "mister.nes"):
-            self.source(core)
-        self.broken.add("mister.gba")
-        self.run_once(jobs=1)
-        self.broken.clear()
-        with patch.object(experimental, "RETRY_SECONDS", 0):
-            self.run_once(jobs=1)
-            self.assertEqual(set(self.live), {"mister.nes"})
-            self.run_once(jobs=1)
-        self.assertEqual(set(self.live), {"mister.gba", "mister.nes"})
+        def track(home, sha, target, row):
+            started.append(target.core)
+            return real_build(home, sha, target, row)
 
-    def test_only_a_fresh_push_takes_the_last_free_slot(self):
-        for core in ("mister.gba", "mister.nes", "mister.snes"):
-            self.source(core)
-        self.spare = 0
-        self.run_once()
-        self.assertIsNone(self.live)
+        with patch.object(experimental, "build", side_effect=track):
+            self.run_once(jobs=1)
+        self.assertEqual(started[0], "mister.gba")
         self.source("mister.snes", NEWER)
-        self.run_once()
-        self.assertEqual(self.live, {"mister.snes": NEWER})
-        self.spare = 1
-        self.run_once()
-        self.assertEqual(set(self.live), {"mister.gba", "mister.snes"})
+        started.clear()
+        with patch.object(experimental, "build", side_effect=track):
+            self.run_once(jobs=1)
+        self.assertEqual(started, ["mister.snes"])
 
     def test_new_cores_take_turns_by_repository(self):
+        started = []
+        real_build = experimental.build
+
+        def track(home, sha, target, row):
+            started.append(target.core)
+            return real_build(home, sha, target, row)
+
         for core in ("fes.amiga", "fes.amiga-600", "fes.amiga-cd32"):
             self.found[core] = replace(target(core, NEW, "https://github.com/fes-system/fes-amiga"), port=True)
         self.source("mister.nes")
-        self.run_once(jobs=2)
-        self.assertEqual(set(self.live), {"fes.amiga", "mister.nes"})
+        with patch.object(experimental, "build", side_effect=track):
+            self.run_once(jobs=2)
+        self.assertEqual(started[:2], ["fes.amiga", "mister.nes"])
+        self.assertEqual(set(self.live), {"fes.amiga", "fes.amiga-600", "fes.amiga-cd32", "mister.nes"})
 
     def test_a_core_leaves_the_feed_only_when_it_is_no_longer_listed(self):
         self.source("mister.nes")
@@ -280,6 +370,17 @@ class RunTest(unittest.TestCase):
                 patch.object(experimental.catalog, "family_options", side_effect=ValueError("offline")):
             self.run_once()
         self.assertEqual(self.live, {"mister.nes": NEWER, "fes.amiga": NEW})
+
+    def test_a_pass_inside_the_minimum_gap_does_not_build(self):
+        self.source("mister.nes")
+        self.run_once()
+        self.source("mister.nes", NEWER)
+        feed = experimental.Feed(self.home, "key", "certificate", "root", "host")
+        experimental.run(self.home, feed, force=False)
+        self.assertEqual(self.live, {"mister.nes": NEW})
+        experimental.run(self.home, experimental.Feed(self.home, "key", "certificate", "root", "host"),
+                         force=True)
+        self.assertEqual(self.live, {"mister.nes": NEWER})
 
 
 if __name__ == "__main__":

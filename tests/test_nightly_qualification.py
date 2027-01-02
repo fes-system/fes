@@ -90,6 +90,7 @@ class RemoteBuildTest(unittest.TestCase):
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
+        self.assertEqual(options[options.index("--label") + 1], "nightly-fes.pcxt-dos")
         self.assertIn("core_dev.py prepare --board de25-nano --core fes.pcxt-dos --output '{run}/package'", script)
         # Keep the authenticated toolchain and downloads shared.
         run = "/data/projects/fes-quartus/runs/one"
@@ -194,7 +195,7 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None, label=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]
