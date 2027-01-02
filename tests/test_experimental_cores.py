@@ -92,6 +92,15 @@ class TransientTest(unittest.TestCase):
         self.assertFalse(experimental.is_transient(
             ValueError("timing not met; build log /tmp/x.log connection refused")))
         self.assertFalse(experimental.is_transient(ValueError("producer selected a different core or revision")))
+        wrapped = ValueError("build ended with 255; build log /tmp/nes.log")
+        wrapped.returncode = 255
+        self.assertTrue(experimental.is_transient(wrapped))
+        self.assertTrue(experimental.is_transient(
+            ValueError("build ended with 255; build log /tmp/nes.log")))
+        self.assertTrue(experimental.is_transient(
+            ValueError("build ended with 76; build log /tmp/nes.log")))
+        self.assertFalse(experimental.is_transient(
+            ValueError("build ended with 1; build log /tmp/nes.log")))
 
 
 class TimerTest(unittest.TestCase):
@@ -259,6 +268,21 @@ class RunTest(unittest.TestCase):
         cells = self.run_once()
         self.assertEqual(self.builds, [])
         self.assertEqual(cells["mister.nes"]["tried"]["count"], 2)
+
+    def test_a_wrapped_ssh_failure_is_retried_once(self):
+        self.source("mister.nes")
+
+        def build_checked(sha, recipe, root, log, seconds, native, pin, label=None):
+            self.builds.append(recipe.core_id)
+            error = ValueError("build ended with 255; build log " + str(log))
+            error.returncode = 255
+            raise error
+
+        with patch.object(experimental.nq, "build_checked", build_checked):
+            cells = self.run_once()
+        self.assertEqual(self.builds, ["mister.nes", "mister.nes"])
+        self.assertEqual(cells["mister.nes"]["tried"]["count"], 2)
+        self.assertTrue(cells["mister.nes"]["tried"]["transient"])
 
     def test_a_transient_failure_that_clears_on_retry_is_published(self):
         self.source("mister.nes")

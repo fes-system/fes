@@ -177,9 +177,14 @@ def is_transient(error):
         return True
     if isinstance(error, subprocess.CalledProcessError) and error.returncode in (255, 76):
         return True
+    # build_package wraps a remote nonzero exit as ValueError and keeps returncode.
+    if getattr(error, "returncode", None) in (255, 76):
+        return True
     text = error_text(error).lower()
     if any(marker in text for marker in PERMANENT_MARKERS):
         return False
+    if text in ("build ended with 255", "build ended with 76"):
+        return True
     if isinstance(error, OSError) and getattr(error, "errno", None) in {28, 11, 110, 101, 104, 111, 113}:
         return True
     return any(marker in text for marker in TRANSIENT_MARKERS)

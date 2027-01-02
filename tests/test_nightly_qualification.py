@@ -67,8 +67,14 @@ class BuildLogTest(unittest.TestCase):
         self.assertIn("line 5\n", self.log.read_text())
 
     def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
-        with self.assertRaisesRegex(ValueError, "build ended with 3"):
+        with self.assertRaisesRegex(ValueError, "build ended with 3") as raised:
             self.build("sys.exit(3)\n")
+        self.assertEqual(raised.exception.returncode, 3)
+
+    def test_ssh_style_exit_keeps_the_return_code(self):
+        with self.assertRaisesRegex(ValueError, "build ended with 255") as raised:
+            self.build("sys.exit(255)\n")
+        self.assertEqual(raised.exception.returncode, 255)
 
 
 class RemoteBuildTest(unittest.TestCase):

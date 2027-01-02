@@ -563,7 +563,11 @@ def build_package(sha, recipe, output, log, seconds, native=None, pin=None, labe
         print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
         failure = output / "failure.json"
         reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
-        raise ValueError(f"{reason}; build log {log}")
+        error = ValueError(f"{reason}; build log {log}")
+        # Keep the subprocess status so a caller can tell an SSH or queue
+        # failure (255, 76) from a producer result after this wrap.
+        error.returncode = result.returncode
+        raise error
     return read(output / "prepared.json")
 
 
