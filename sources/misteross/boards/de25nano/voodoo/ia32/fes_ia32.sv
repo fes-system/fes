@@ -311,6 +311,19 @@ module fes_ia32 (
         .rhs(test_zero ? forwarded : memory_first ? other_value : forwarded),
         .count(5'd0),.flags(6'd0),.result(fast_result),.next_flags(fast_flags)
     );
+    // A byte comparison needs only the selected byte and the flags.
+    // Keep the dword carry chain independent of byte and high-register selection.
+    wire [7:0] hit_byte = line[8*probed[4:0] +: 8];
+    wire [7:0] other_byte = u.src_mem ? left[7:0] : right[7:0];
+    wire [5:0] byte_flags;
+    /* verilator lint_off PINCONNECTEMPTY */
+    fes_ia32_alu byte_compare (
+        .op(u.op == TEST ? TEST : CMP), .width(BYTE),
+        .lhs({24'd0,u.dst_mem ? hit_byte : other_byte}),
+        .rhs({24'd0,u.dst_mem ? other_byte : hit_byte}),
+        .count(5'd0), .flags(6'd0), .result(), .next_flags(byte_flags)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
     // Check the containing dword conservatively for narrow writes.
     // The timer is aligned, but a text boundary need not be.
     // Code, the timer and the BAR still use the checked slow path.
@@ -468,7 +481,7 @@ module fes_ia32 (
                         retire = 1;
                     end
                 end
-                IMUL, IMUL3: next = PRODUCT;
+                IMUL, IMUL3, IMUL_WIDE: next = PRODUCT;
                 DIV, IDIV: begin div_start = 1; next = DIVIDE; end
                 JCC, JMP: begin jump = u.op == JMP || condition; retire = 1; end
                 // Use the registered load to break the cache-to-fetch
@@ -532,6 +545,8 @@ module fes_ia32 (
                 fp_valid = 1;
                 if (fp_invalid) error = 7;
                 else if (fp_ready) retire = 1;
+            end else if (u.op == IMUL || u.op == IMUL3 || u.op == IMUL_WIDE) begin
+                next = PRODUCT;
             end else if (moving && !second_use) begin
                 // A paired miss or misaligned load retries with the
                 // registered checked word. Never issue the MOV alone.
@@ -544,6 +559,11 @@ module fes_ia32 (
                 write_reg = 1;
                 retire = 1;
             end
+        end
+        if (consume && u.width == BYTE && memory_compare) begin
+            set_flags = 1;
+            new_flags = byte_flags;
+            retire = 1;
         end
         if ((consume && direct && (memory_math || memory_compare || second_use)) ||
             (state == EXECUTE && second_use)) begin
@@ -614,8 +634,11 @@ module fes_ia32 (
             post_data <= wdata[31:0]; bar_addr <= address[23:0];
             branch_addr <= dest;
         end
-        mul_a <= $signed(u.op == IMUL3 ? right : left);
-        mul_b <= $signed(u.op == IMUL3 ? u.literal : right);
+        // The r/m32 operand always feeds the same multiplier input.
+        // On a miss, wait for the checked return including both halves
+        // of a split read. Only PRODUCT can commit the captured inputs.
+        mul_a <= $signed(u.op == IMUL3 ? u.literal : gpr[u.rd]);
+        mul_b <= $signed(u.src_mem ? fetched_word[31:0] : gpr[u.rs]);
 
         changed <= 0;
         if (start) begin
@@ -642,6 +665,7 @@ module fes_ia32 (
                     POP,POP_SEG: put_reg(4, esp + 4);
                     LEAVE: put_reg(4, ebp + 4);
                     RET: put_reg(4, esp + 4 + u.literal);
+                    IMUL_WIDE: put_reg(2,product[63:32]);
                     DIV, IDIV: begin put_reg(0, quotient); put_reg(2, remainder); end
                     XCHG: put_reg(u.rs, left);
                     default: ;
@@ -672,6 +696,7 @@ module fes_ia32 (
         if (consume) assert (state == ISSUE && valid && address == probed &&
                             probed[31:25] == 0 && probed[24:0] != clock_addr &&
                             ({27'd0,probed[4:0]} + (32'd1 << size)) <= 32 && !bar_read);
+        if (consume && u.width == BYTE) assert (hit_byte == rdata[7:0]);
         if (consume && direct) assert (hit_value == rdata[31:0]);
         if (retire && second_use)
             assert (u.op == MOV && u.src_mem && !u.dst_mem && !u.immediate &&

@@ -559,9 +559,11 @@ No instruction stream, branch trace or future draws go into the checkpoint.
 The diagnostic accepts flat, unpaged code, data and stack segments with a
 shared data selector, forward string operations and an empty x87 stack at
 entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
-string and x87 subset used by the measured loops. IMUL registers both
-operands and writes the low half of the signed product plus CF and OF
-on the following cycle. The [integer divider](ia32/fes_ia32_divide.sv)
+string and x87 subset used by the measured loops. Dword IMUL captures the r/m operand directly on a checked cache hit
+or a completed load, including the final part of a split read. The
+other input is the register or immediate. The following cycle writes
+the low product and sets CF and OF. The one-operand form takes EAX as
+input and writes both halves to EDX:EAX. The [integer divider](ia32/fes_ia32_divide.sv)
 skips leading zero groups and resolves three quotient bits per clock.
 It needs at most eleven radix-eight steps. A double-width dividend
 that would overflow an unsigned result faults before the first step.
@@ -676,7 +678,9 @@ uses that path.
 Aligned dword hits feed ADD and SUB with a register destination and
 CMP or TEST with a memory operand at issue. A fixed-width ALU reads
 the selected dword of the cache line in parallel with the tag check.
-Only a validated hit can commit that result.
+Byte CMP and TEST also compute flags in parallel with the tag check,
+using the addressed byte and the decoded immediate or byte register.
+Only a validated hit can commit either result.
 
 A dword MOV load with a signed 12-bit displacement can share its slot
 with a two-byte register ADD or SUB that updates the loaded register,

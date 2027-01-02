@@ -213,6 +213,9 @@ module fes_ia32_decode (
                     0: begin d.op = TEST; d.immediate = 1; nbytes = count; end
                     2: d.op = INV;
                     3: d.op = NEG;
+                    5: if (op[0] && !word_op) begin
+                        d.op = IMUL_WIDE; d.rd = 0; d.rs = rm; d.src_mem = m; d.dst_mem = 0;
+                    end
                     6,7: if (op[0] && !word_op) begin
                         d.op = group[0] ? IDIV : DIV; d.rs = rm; d.src_mem = m; d.dst_mem = 0;
                     end
