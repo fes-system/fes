@@ -219,7 +219,8 @@ type Config struct {
 	MenuID            string
 	BuildShellOverlay func(corepackage.Descriptor) ([]byte, error)
 
-	StartArcadeDisplay func(context.Context, ShellSession) (ArcadeDisplay, error)
+	// StartArcadeDisplay owns the shell Start call, after granting capture memory.
+	StartArcadeDisplay func(context.Context, ShellSession) (ArcadeSession, error)
 	FPGA               FPGABackend
 	OpenShell          ShellOpener
 	ReadTransmitter    TransmitterReader
@@ -250,4 +251,9 @@ type ArcadeDisplay interface {
 	Close() error
 	Picture() image.Rectangle
 	Submit(context.Context, []byte) error
+}
+
+type ArcadeSession interface {
+	ArcadeDisplay
+	RefreshTurn()
 }

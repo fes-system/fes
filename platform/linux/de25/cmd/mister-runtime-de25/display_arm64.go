@@ -13,7 +13,7 @@ import (
 	"os"
 )
 
-func startArcadeDisplay(ctx context.Context, shell de25engine.ShellSession) (de25engine.ArcadeDisplay, error) {
+func startArcadeDisplay(ctx context.Context, shell de25engine.ShellSession) (de25engine.ArcadeSession, error) {
 	driver, ok := shell.(*mistershell.Driver)
 	if !ok {
 		return nil, errors.New("arcade display requires a MiSTer shell driver")

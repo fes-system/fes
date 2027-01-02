@@ -140,6 +140,7 @@ func (b *presenter) WriteFence()                    { b.window.Barrier() }
 
 // Session owns both DMA grants for the lifetime of an arcade game.
 type Session struct {
+	driver       *mistershell.Driver
 	enabledPlane *mistershell.Display
 	pixels       []byte
 	owner        *Owner
@@ -153,7 +154,7 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{owner: owner}
+	s := &Session{owner: owner, driver: d}
 	started := false
 	defer func() {
 		if !started {
@@ -177,6 +178,11 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	}
 	if err = s.window.Map(int(info.Span)); err != nil {
 		return nil, err
+	}
+	// fes_de25_window_reset_hold releases the machine only if the
+	// grant is valid while RUN is still low and the ports are drained.
+	if err = d.Start(ctx); err != nil {
+		return nil, fmt.Errorf("start granted shell: %w", err)
 	}
 	enabled, err := computer.EnableDisplayPlane(ctx, d.Display())
 	if err != nil {
@@ -250,3 +256,7 @@ func (s *Session) Submit(ctx context.Context, pixels []byte) error {
 	s.pixels = pixels
 	return nil
 }
+
+// RefreshTurn picks up the game-specific MRA orientation without cycling
+// the capture grant or resetting the running machine.
+func (s *Session) RefreshTurn() { s.worker.SetArcadeTurn(s.driver.DisplayTurn()) }

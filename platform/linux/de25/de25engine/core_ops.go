@@ -250,7 +250,14 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) (result Response) {
 			return e.rollbackLocked("core_mismatch", fmt.Sprintf("open MiSTer shell: %v", err), "identity")
 		}
 		if shell != nil {
-			if err := shell.Start(ctx); err != nil {
+			if e.cfg.StartArcadeDisplay != nil && protocol.DeclaresArcadeRotation(insp.Descriptor) {
+				display, err := e.cfg.StartArcadeDisplay(ctx, shell)
+				if err != nil {
+					_ = shell.Quiesce(ctx)
+					return e.rollbackLocked("io_failed", fmt.Sprintf("start arcade: %v", err), "video")
+				}
+				e.bindDisplayLocked(display)
+			} else if err := shell.Start(ctx); err != nil {
 				_ = shell.Quiesce(ctx)
 				return e.rollbackLocked("io_failed", fmt.Sprintf("start MiSTer shell: %v", err), "lifecycle")
 			}
@@ -372,9 +379,6 @@ func mediaSizeLimit(coreID string) int64 {
 func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data []byte, ext string) *ErrorPayload {
 	switch {
 	case mistershell.IsArcadeStream(data):
-		if err := e.closeDisplayLocked(); err != nil {
-			return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "video"}
-		}
 		if err := e.shell.LoadArcade(ctx, data, nil); err != nil {
 			return &ErrorPayload{
 				Code:    "io_failed",
@@ -382,12 +386,8 @@ func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data [
 				Phase:   "media_data",
 			}
 		}
-		if e.cfg.StartArcadeDisplay != nil {
-			display, err := e.cfg.StartArcadeDisplay(ctx, e.shell)
-			if err != nil {
-				return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "video"}
-			}
-			e.bindDisplayLocked(display)
+		if display, ok := e.arcadeDisplay.(ArcadeSession); ok {
+			display.RefreshTurn()
 		}
 		return nil
 	case coreID == mistershell.NeoGeoCoreID:
