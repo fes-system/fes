@@ -768,9 +768,9 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_pc386_firmware.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/build_pc386_freedos_image.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/pc386_quartus.py': {'pc386'},
-            'scripts/yosys_netlist.py': {'pc386'},
+            'scripts/yosys_netlist.py': {'pc386', 'i386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
-            'cores/fes-common/rtl/i386/toolchain.lock': {'pc386'},
+            'cores/fes-common/rtl/i386/toolchain.lock': {'pc386', 'i386'},
             'cores/fes-common/rtl/m68000/m68000.sv': {'m68000'},
             'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
@@ -823,22 +823,28 @@ class AffectedTests(unittest.TestCase):
                 self.assertTrue(result['lanes']['parent'])
 
     def test_i386_software_inputs_do_not_select_core_simulations(self):
-        for path in ('cores/fes-common/sim/i386/bochs_oracle.cpp', 'cores/fes-common/sim/i386/divergences.toml',
-                     'cores/fes-common/sim/i386/bochs/instrument.h', 'cores/fes-common/sim/i386/frontend_tb.cpp',
-                     'cores/fes-common/sim/i386/spike/spike_ag.sv', 'cores/fes-common/sim/i386/lockstep_tb.cpp',
-                     'scripts/audit_fes_i386_case.py', 'scripts/fes_i386_oracle.py', 'scripts/test_fes_i386_vectors.py',
-                     'scripts/test_fes_i386_test386.py', 'scripts/test_fes_i386_frontend.py',
-                     'scripts/test_fes_i386_lockstep.py', 'scripts/test_fes_i386_latency.py',
+        for path in ('cores/fes-common/sim/i386/frontend_tb.cpp', 'cores/fes-common/sim/i386/spike/spike_ag.sv',
+                     'cores/fes-common/sim/i386/spike/spike_x87.sv', 'scripts/audit_fes_i386_case.py',
+                     'scripts/test_fes_i386_test386.py', 'scripts/test_fes_i386_latency.py',
                      'scripts/quartus_fes_i386.py', 'scripts/quartus_x87_spike.py',
-                     'cores/fes-common/sim/i386/spike/spike_x87.sv',
-                     'scripts/benchmark_fes_i386.py', 'scripts/fes_i386_ucode.py', 'scripts/i386_verilator.py',
-                     'scripts/fes_i486_oracle.py', 'scripts/fes_i486_cases.py', 'scripts/test_fes_i486_lockstep.py',
-                     'cores/fes-common/sim/i386/i486_tb.cpp', 'cores/fes-common/sim/i386/i486-expected-stops.txt'):
+                     'scripts/benchmark_fes_i386.py', 'scripts/fes_i386_ucode.py'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
                 self.assertEqual(result['cores'], [])
                 self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
                                  {'parent', 'fpga'})
+        for path in ('cores/fes-common/sim/i386/bochs_oracle.cpp', 'cores/fes-common/sim/i386/divergences.toml',
+                     'cores/fes-common/sim/i386/bochs/instrument.h', 'cores/fes-common/sim/i386/lockstep_tb.cpp',
+                     'cores/fes-common/sim/i386/i486_tb.cpp', 'cores/fes-common/sim/i386/i486-expected-stops.txt',
+                     'cores/fes-common/sim/i386/new_bench.cpp', 'cores/fes-common/sim/i386/biu_dma_tb.cpp',
+                     'cores/fes-common/sim/i386/x87_built_tb.cpp', 'scripts/sim_fes_i386.py', 'scripts/i386_verilator.py',
+                     'scripts/fes_i386_oracle.py', 'scripts/test_fes_i386_vectors.py',
+                     'scripts/test_fes_i386_frontend.py', 'scripts/test_fes_i386_lockstep.py',
+                     'scripts/fes_i486_oracle.py', 'scripts/fes_i486_cases.py', 'scripts/test_fes_i486_lockstep.py'):
+            with self.subTest(path=path):
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['i386'])
+        # The lockstep bench and the oracle include the machines' DDR model.
+        self.assertIn('i386', graph(['sources/misteross/cores/fes-pc386/sim/pc386_ddr_model.h'])['cores'])
         # The rule is the i386 directory only: a new shared RTL unit still fails broad.
         self.assertEqual(set(plan(['sources/misteross/cores/fes-common/rtl/fes_i386.sv'])['cores']), set(CORES))
 
@@ -917,29 +923,30 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
     def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
         # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
         i386 = 'sources/misteross/cores/fes-common/rtl/i386/'
-        x87_core = {'pc386', 'pcp5', 'de25-x87'}
+        x87_core = {'pc386', 'pcp5', 'de25-x87', 'i386'}
         inputs = {
-            'fes_i386_pkg.sv': {'pc386', 'pcp5'},
-            'fes_i386_tlb.sv': {'pc386', 'pcp5'},
+            'fes_i386_pkg.sv': {'pc386', 'pcp5', 'i386'},
+            'fes_i386_tlb.sv': {'pc386', 'pcp5', 'i386'},
             **{f'fes_x87_{name}.sv': x87_core for name in (
-                'pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans',
+                'pkg', 'fast', 'slow', 'core', 'trans_pkg', 'trans_rom', 'trans',
             )},
+            'fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'fes_x87_pipe.sv': {'pc386', 'de25-x87'},
         }
         for path, cores in inputs.items():
             with self.subTest(path=path):
                 self.assertEqual(set(graph([i386 + path])['cores']), cores)
 
-    def test_i386_rtl_selects_pc386_consumer(self):
+    def test_i386_rtl_selects_its_bench_and_pc386(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/cores/fes-common/rtl/i386/' + path])
-                self.assertEqual(result['cores'], ['pc386'])
+                self.assertEqual(set(result['cores']), {'i386', 'pc386'})
                 self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
                                  {'parent', 'fpga'})
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-pc286/rtl/pc286_cpu.sv'])
-        self.assertEqual(set(mixed['cores']), {'pc286', 'pc386'})
+        self.assertEqual(set(mixed['cores']), {'i386', 'pc286', 'pc386'})
 
     def test_pc286_package_and_shared_at_dependencies(self):
         for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
@@ -1035,6 +1042,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 # Its runtime inputs are the declared capture set (routed by
                 # de25_combined_proof_source, tested below), and
                 # test_de25nano_reference_computer.py checks its RTL inputs.
+                continue
+            if core == 'i386':
+                # Its suites build their paths in Python; the rules for them
+                # are test_i386_software_inputs_* and test_i386_rtl_*.
                 continue
             targets = ['sim-fes-' + core]
             recipe = subprocess.check_output(
@@ -1405,7 +1416,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_shared_unit_a_bench_compiles_selects_the_bench(self):
         self.assertEqual(self.cores('cores/fes-common/rtl/z80/fes_z80_engine.sv'), ['z80'])
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
-        self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87', 'i386'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_round.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
@@ -1454,14 +1466,17 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'fast68k': ['cores/fes-common/sim/fast68k/Makefile'],
                    'arm': ['cores/fes-common/sim/arm/Makefile'],
-                   'floppy': ['cores/fes-common/sim/floppy/Makefile']}
+                   'floppy': ['cores/fes-common/sim/floppy/Makefile'],
+                   'i386': ['scripts/test_fes_i386_lockstep.py', 'scripts/yosys_netlist.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])
             for path in paths:
                 with self.subTest(bench=bench, path=path):
                     self.assertTrue((root / path).is_file())
-                    self.assertIn(PurePosixPath(path).name, text)
+                    # yosys_netlist.py lists the i386 CPU's files by stem.
+                    name = PurePosixPath(path)
+                    self.assertTrue(name.name in text or f"'{name.stem}'" in text)
                     self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
 
     def test_reason_names_the_cores_the_nightly_covers(self):
