@@ -106,6 +106,26 @@ BASES = (
      'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
                1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
                2: re.escape(SYS), 3: re.escape(PIXEL), 4: re.escape('Asynchronous transfer')}},
+    {'rule': 'CDC-50002', 'name': 'appcore-audio-held-sample', 'count': 16, 'minimum': 0,
+     'sdc': ('set_max_skew 10.000 -from $app_audio_sample -to $app_audio_latched',
+             'set_max_delay 10.000 -from $app_audio_sample -to $app_audio_latched'),
+     'qualifier': ('Appcore 48 kHz PCM audio held sample bundle (clk_sys 100 MHz -> machine_clk 52.224 MHz): '
+                   'audio_hold_sample[15:0] is updated only on FIFO pop strictly before audio_hold_toggle flips '
+                   'and held steady across the 2-FF appcore_audio_toggle_sync handshake. '
+                   'dreamcast-hybrid-clocks.sdc bounds net, data, skew and max delay to 10.000 ns.'),
+     'match': {0: nodes(re.escape('soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|') +
+                        r'audio_hold_sample\[\d+\]'),
+               1: nodes(E + r'appcore_audio_latched\[\d+\]'),
+               2: re.escape(SYS), 3: re.escape(MACHINE), 4: re.escape('Asynchronous transfer')}},
+    {'rule': 'CDC-50002', 'name': 'appcore-audio-toggle-sync', 'count': 1, 'minimum': 0,
+     'sdc': ('set_false_path -from $app_audio_tog_launch -to $app_audio_tog_d',),
+     'qualifier': ('Appcore 48 kHz PCM audio 1-bit toggle crossing (clk_sys 100 MHz -> machine_clk 52.224 MHz): '
+                   'audio_hold_toggle is synchronized through the 2-FF SYNCHRONIZER_IDENTIFICATION '
+                   'FORCED_IF_ASYNCHRONOUS chain appcore_audio_toggle_sync[1:0] with set_false_path to '
+                   'appcore_audio_toggle_sync[0]|d in dreamcast-hybrid-clocks.sdc.'),
+     'match': {0: nodes(re.escape('soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|audio_hold_toggle')),
+               1: nodes(E + r'appcore_audio_toggle_sync\[0\]'),
+               2: re.escape(SYS), 3: re.escape(MACHINE), 4: re.escape('Asynchronous transfer')}},
     {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FAULT,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),
