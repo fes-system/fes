@@ -19,6 +19,7 @@ type mockModel3HW struct {
 	mu           sync.Mutex
 	addr         uint32
 	step15OK     bool
+	dsbOK        bool
 	corruptRead  bool
 	bridgeStatus uint32
 	status       uint32
@@ -32,6 +33,7 @@ type mockModel3HW struct {
 func newMockModel3HW(step15OK bool) *mockModel3HW {
 	return &mockModel3HW{
 		step15OK:     step15OK,
+		dsbOK:        true,
 		bridgeStatus: cg.FesDe25Model3LoaderBridgeStatusMemoryReady | cg.FesDe25Model3LoaderBridgeStatusExecHold,
 		status:       cg.FesDe25Model3LoaderStatusMemoryReady,
 		regs:         map[uint32]uint32{},
@@ -106,10 +108,12 @@ func (m *mockModel3HW) Write32(off, val uint32) error {
 					m.clearStatus = cg.FesDe25Model3LoaderClearStatusDone
 				}
 			case cg.FesDe25Model3LoaderCfgOffset:
-				if m.step15OK {
-					m.cfg = val
-				} else {
-					m.cfg = val &^ cg.FesDe25Model3LoaderCfgStep15
+				m.cfg = val
+				if !m.step15OK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgStep15
+				}
+				if !m.dsbOK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgDsb2
 				}
 			case cg.FesDe25Model3LoaderEepCtrlOffset:
 				if val&0x80000000 != 0 {
@@ -221,19 +225,31 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 		{"vrom64", func(h *model3.Header) {
 			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))})
 		}, "64 MiB VROM"},
-		{"dsb2_prg", func(h *model3.Header) {
+		{"dsb2_prg_step10", func(h *model3.Header) {
+			h.Stepping = model3.Stepping10
 			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2PrgOffset, ByteLen: uint32(len(payload))})
 		}, "DSB2 MPEG"},
-		{"dsb2_mpeg", func(h *model3.Header) {
+		{"dsb2_mpeg_step10", func(h *model3.Header) {
+			h.Stepping = model3.Stepping10
 			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(payload))})
+		}, "DSB2 MPEG"},
+		{"dsb2_mpeg_32m", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: model3.BankBDsb2MpegMaxSize})
 		}, "DSB2 MPEG"},
 	} {
 		badHdr := hdr
 		tc.mod(&badHdr)
 		var badImg []byte
-		if tc.name == "vrom64" || tc.name == "dsb2_prg" || tc.name == "dsb2_mpeg" {
+		if tc.name == "vrom64" || tc.name == "dsb2_prg_step10" || tc.name == "dsb2_mpeg_step10" {
 			extra := append(append([]byte(nil), payload...), payload...)
 			badImg = buildTestImage(badHdr, extra)
+		} else if tc.name == "dsb2_mpeg_32m" {
+			// ValidateHeader rejects before reading the full payload; avoid allocating 32 MiB.
+			badImg = append([]byte(nil), payload...)
+			if err := ValidateHeader(badHdr); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s ValidateHeader got %v, want substring %q", tc.name, err, tc.want)
+			}
+			continue
 		} else {
 			badImg = buildTestImage(badHdr, payload)
 		}
@@ -321,5 +337,54 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 	}
 	if savedOut.EEPROM[7] != 0x7777 || binary.LittleEndian.Uint32(savedOut.BackupRAM[4:8]) != 0xCAFEBABE {
 		t.Fatalf("StopAndSave captured wrong values: eep7=%#x bram4=%#x", savedOut.EEPROM[7], binary.LittleEndian.Uint32(savedOut.BackupRAM[4:8]))
+	}
+}
+
+func TestLoaderStep15DSB1(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	prg := make([]byte, 4096)
+	mpeg := make([]byte, 4096)
+	for i := range prg {
+		prg[i] = byte(i*3 + 1)
+		mpeg[i] = byte(i*5 + 2)
+	}
+	hdr := model3.Header{
+		Version:   model3.Version,
+		InputMode: model3.InputModeVehicleShift4,
+		Stepping:  model3.Stepping15,
+		InitSysP1: model3.VehicleShift4InitSysP1,
+		InitSysB1: model3.DefaultSysB1,
+		InitAdcLo: model3.VehicleInitAdcLo,
+		InitAdcHi: model3.DefaultAdcHi,
+		Regions: []model3.Region{
+			{BankBOffset: model3.BankBDsb2PrgOffset, ByteLen: uint32(len(prg))},
+			{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(mpeg))},
+		},
+	}
+	img := buildTestImage(hdr, append(append([]byte(nil), prg...), mpeg...))
+
+	// Reject cleanly if the loaded core does not latch CfgDsb2.
+	hwNoDsb := newMockModel3HW(true)
+	hwNoDsb.dsbOK = false
+	if err := New(hwNoDsb.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err == nil || !strings.Contains(err.Error(), "DSB1 MPEG") {
+		t.Fatalf("expected DSB1 rejection, got %v", err)
+	}
+
+	// Stage both DSB1 spans and latch CfgStep15 | CfgDsb2.
+	hw := newMockModel3HW(true)
+	if err := New(hw.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err != nil {
+		t.Fatalf("LoadImage DSB1: %v", err)
+	}
+	wantCfg := cg.FesDe25Model3LoaderCfgStep15 | cg.FesDe25Model3LoaderCfgDsb2
+	if hw.cfg != wantCfg {
+		t.Fatalf("cfg = %#x, want %#x", hw.cfg, wantCfg)
+	}
+	if got := hw.bank[model3.BankBDsb2PrgOffset]; got != binary.LittleEndian.Uint32(prg[:4]) {
+		t.Fatalf("DSB1 prg word0 = %#x, want %#x", got, binary.LittleEndian.Uint32(prg[:4]))
+	}
+	if got := hw.bank[model3.BankBDsb2MpegOffset]; got != binary.LittleEndian.Uint32(mpeg[:4]) {
+		t.Fatalf("DSB1 mpeg word0 = %#x, want %#x", got, binary.LittleEndian.Uint32(mpeg[:4]))
 	}
 }

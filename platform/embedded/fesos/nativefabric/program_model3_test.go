@@ -349,8 +349,8 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 			InitSysP1: model3.VF3InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
 			Regions: []model3.Region{{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))}},
 		}},
-		{"step15-dsb2-mpeg", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeVehicleShift4, Stepping: model3.Stepping15,
+		{"step10-dsb2-mpeg", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeVehicleShift4, Stepping: model3.Stepping10,
 			InitSysP1: model3.VehicleShift4InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.VehicleInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
 			Regions: []model3.Region{{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(payload))}},
 		}},

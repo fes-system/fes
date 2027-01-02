@@ -111,7 +111,7 @@ func (l *Loader) regWrite(regOffset, value uint32) error {
 func (l *Loader) bankRead32(addr uint32) (uint32, error) {
 	var val uint32
 	err := l.batch(func(bus IO) error {
-		if err := bus.Write32(cg.FesDe25Model3LoaderAddrOffset, addr&0x0FFFFFFC); err != nil {
+		if err := bus.Write32(cg.FesDe25Model3LoaderAddrOffset, addr&0x2FFFFFFC); err != nil {
 			return err
 		}
 		v, err := bus.Read32(cg.FesDe25Model3LoaderDataNoincOffset)
@@ -278,6 +278,8 @@ func (l *Loader) writeSpan(ctx context.Context, dstAddr uint32, img io.ReaderAt,
 // ValidateHeader checks that a parsed FESM3R1 stream uses only the Step 1.0/1.5
 // unencrypted modes currently implemented by the bare-metal FesOS Model 3 loader
 // (full Step 2.0/2.1, AnalogGun, and 315-5881 parity is tracked in #1715 / #1667).
+// Step 1.5 DSB1 Z80 MPEG audio (program at 0x06280000 and single-bank <= 16 MiB
+// MPEG ROM at 0x22000000) is supported; Step 1.0 DSB or 32 MiB DSB2 streams are rejected.
 func ValidateHeader(hdr model3.Header) error {
 	if hdr.Stepping != model3.Stepping10 && hdr.Stepping != model3.Stepping15 {
 		return fmt.Errorf("model3loader: unsupported Model 3 stepping %d on FesOS", hdr.Stepping)
@@ -288,15 +290,30 @@ func ValidateHeader(hdr model3.Header) error {
 	if hdr.InputMode > model3.InputModeVehicleShiftUpDown {
 		return fmt.Errorf("model3loader: unsupported Model 3 input mode %d on FesOS", hdr.InputMode)
 	}
-	for _, r := range hdr.Regions {
-		if r.BankBOffset == cg.FesDe25Model3LoaderBankBDsb2PrgOffset ||
-			r.MirrorOffset == cg.FesDe25Model3LoaderBankBDsb2PrgOffset ||
-			r.BankBOffset >= cg.FesDe25Model3LoaderBankBDsb2MpegOffset ||
-			r.MirrorOffset >= cg.FesDe25Model3LoaderBankBDsb2MpegOffset {
-			return errors.New("model3loader: DSB2 MPEG Model 3 streams are not supported on FesOS")
+	dsb1BankEnd := uint64(cg.FesDe25Model3LoaderBankBDsb2MpegOffset) + uint64(model3.BankBDsb2MpegBankSize)
+	checkSpan := func(base, byteLen uint32) error {
+		end := uint64(base) + uint64(byteLen)
+		isDsbPrg := base == cg.FesDe25Model3LoaderBankBDsb2PrgOffset
+		isDsbMpeg := base >= cg.FesDe25Model3LoaderBankBDsb2MpegOffset && end <= uint64(cg.FesDe25Model3LoaderBankBDsb2MpegOffset)+uint64(cg.FesDe25Model3LoaderBankBDsb2MpegBytes)
+		if isDsbPrg || isDsbMpeg {
+			if hdr.Stepping != model3.Stepping15 || (isDsbMpeg && end > dsb1BankEnd) {
+				return errors.New("model3loader: DSB2 MPEG Model 3 streams are not supported on FesOS")
+			}
+			return nil
 		}
-		if r.BankBOffset >= cg.FesDe25Model3LoaderBankBBytes || r.MirrorOffset >= cg.FesDe25Model3LoaderBankBBytes {
+		if base >= cg.FesDe25Model3LoaderBankBBytes {
 			return errors.New("model3loader: 64 MiB VROM Model 3 streams are not supported on FesOS")
+		}
+		return nil
+	}
+	for _, r := range hdr.Regions {
+		if err := checkSpan(r.BankBOffset, r.ByteLen); err != nil {
+			return err
+		}
+		if r.MirrorOffset != 0 {
+			if err := checkSpan(r.MirrorOffset, r.ByteLen); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -380,20 +397,42 @@ func (l *Loader) LoadImage(ctx context.Context, hdr model3.Header, img io.Reader
 		time.Sleep(pollSleep)
 	}
 
-	// Configure stepping before clearing RAM.
+	// Configure stepping and DSB1 MPEG audio before clearing RAM.
 	var cfg uint32
 	if hdr.Stepping == model3.Stepping15 {
-		cfg = cg.FesDe25Model3LoaderCfgStep15
+		cfg |= cg.FesDe25Model3LoaderCfgStep15
+	}
+	dsbMpegBase := uint64(cg.FesDe25Model3LoaderBankBDsb2MpegOffset)
+	dsbMpegEnd := dsbMpegBase + uint64(cg.FesDe25Model3LoaderBankBDsb2MpegBytes)
+	needsDsb := false
+	inspectDsb := func(base, byteLen uint32) {
+		end := uint64(base) + uint64(byteLen)
+		if base == cg.FesDe25Model3LoaderBankBDsb2PrgOffset || (base >= uint32(dsbMpegBase) && end <= dsbMpegEnd) {
+			needsDsb = true
+		}
+	}
+	for _, r := range hdr.Regions {
+		inspectDsb(r.BankBOffset, r.ByteLen)
+		if r.MirrorOffset != 0 {
+			inspectDsb(r.MirrorOffset, r.ByteLen)
+		}
+	}
+	if needsDsb {
+		cfg |= cg.FesDe25Model3LoaderCfgDsb2
 	}
 	if err := l.regWrite(cg.FesDe25Model3LoaderCfgOffset, cfg); err != nil {
 		return err
 	}
-	if hdr.Stepping == model3.Stepping15 {
+	if cfg != 0 {
 		cfgRB, err := l.regRead(cg.FesDe25Model3LoaderCfgOffset)
 		if err != nil {
 			return err
 		}
-		if cfgRB&cg.FesDe25Model3LoaderCfgStep15 == 0 {
+		if cfgRB&cfg != cfg {
+			missing := cfg &^ cfgRB
+			if missing&cg.FesDe25Model3LoaderCfgDsb2 != 0 {
+				return errors.New("model3loader: loaded Model 3 core does not support DSB1 MPEG audio")
+			}
 			return errors.New("model3loader: loaded Model 3 core does not support Step 1.5")
 		}
 	}
