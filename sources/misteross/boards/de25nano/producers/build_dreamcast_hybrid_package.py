@@ -39,6 +39,10 @@ CPU_CONFIG = {
     'fpga_coupling': {
         'mmio_aperture': 'core-64k',
         'coherent_bytes': 262144,
+        'hps_window_slice': {
+            'offset': 0x02000000,
+            'bytes': 8 * 1024 * 1024,
+        },
     },
 }
 
@@ -63,7 +67,10 @@ MACHINE = Machine(
         'cores/fes-common/cpu/sh4_appcore/sh4_jit_arm64.c',
         'boards/de25nano/dreamcast_hybrid/cpu/dreamcast_hybrid_appcore.c',
     ),
-    appcore_include_dirs=('cores/fes-common/cpu/sh4_appcore',),
+    appcore_include_dirs=(
+        'cores/fes-common/cpu/sh4_appcore',
+        'boards/de25nano/dreamcast_hybrid/cpu',
+    ),
     interfaces=(
         ('fes.video.scanout', 1, 0),
         ('fes.video.overlay', 1, 0),

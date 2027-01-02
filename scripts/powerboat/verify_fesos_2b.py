@@ -1816,7 +1816,7 @@ class Runner:
                     return None
                 row = 719 * w * 3
                 words = []
-                for k in range(12):
+                for k in range(16):
                     p0 = row + (k * 2) * 3
                     p1 = row + (k * 2 + 1) * 3
                     w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
@@ -1836,9 +1836,13 @@ class Runner:
                     "ta_words": words[9],
                     "ta_csum_got": f"0x{words[10]:08x}",
                     "pres_frames": words[11],
+                    "game_frames": words[12],
+                    "game_score": words[13],
+                    "game_bricks": words[14],
+                    "vram_direct_ok": words[15],
                 }
 
-            deadline = time.time() + 15.0
+            deadline = time.time() + 30.0
             metrics = None
             last_status = 0
             last_hdrs = {}
@@ -1860,10 +1864,13 @@ class Runner:
                     decoded = _decode_dc_hybrid_footer(raw_df, dw, dh)
                     if decoded is not None:
                         metrics = decoded
-                        if decoded["status"] in (2, 3):
+                        if decoded["status"] == 3:
+                            break
+                        if decoded["status"] == 2 and (decoded["game_frames"] >= 5 or time.time() > deadline - 10.0):
                             break
                 time.sleep(0.25)
 
+            png1 = b""
             st_dp, _, raw_dp = self.http_req(
                 base_url,
                 tok,
@@ -1872,7 +1879,45 @@ class Runner:
                 timeout=15.0,
             )
             if st_dp == 200 and raw_dp[:8] == PNG_SIGNATURE:
+                png1 = raw_dp
                 (self.D / "dreamcast-hybrid-fesos.png").write_bytes(raw_dp)
+
+            # Capture a second live gameplay frame after ~1.5s + Right arrow press (HID 0x4F).
+            metrics2 = metrics
+            png2 = b""
+            if metrics is not None and metrics.get("game_frames", 0) > 0:
+                try:
+                    self.http_req(
+                        base_url, tok, "POST", "/v1/development/input",
+                        body=json.dumps({"action": "press", "usage": 0x4F}).encode(),
+                        headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                    )
+                except Exception:
+                    pass
+                time.sleep(1.5)
+                try:
+                    self.http_req(
+                        base_url, tok, "POST", "/v1/development/input",
+                        body=json.dumps({"action": "reset"}).encode(),
+                        headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                    )
+                except Exception:
+                    pass
+                st_d2, hdrs_d2, raw_d2 = self.http_req(
+                    base_url, tok, "GET", "/v1/display/frame?source=display&format=raw", timeout=10.0,
+                )
+                if st_d2 == 200:
+                    dw2 = int(hdrs_d2.get("x-fes-frame-width", "0"))
+                    dh2 = int(hdrs_d2.get("x-fes-frame-height", "0"))
+                    dec2 = _decode_dc_hybrid_footer(raw_d2, dw2, dh2)
+                    if dec2 is not None:
+                        metrics2 = dec2
+                st_p2, _, raw_p2 = self.http_req(
+                    base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=15.0,
+                )
+                if st_p2 == 200 and raw_p2[:8] == PNG_SIGNATURE:
+                    png2 = raw_p2
+                    (self.D / "dreamcast-hybrid-fesos-f2.png").write_bytes(raw_p2)
 
             st_ds, _, raw_ds = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
             assert st_ds == 200 and json.loads(raw_ds).get("state") == "idle", f"dreamcast-hybrid stop failed: {st_ds} {raw_ds[:300]!r}"
@@ -1888,6 +1933,13 @@ class Runner:
             assert metrics["sq_ok"] == 1, f"dreamcast-hybrid sq check failed: {metrics}"
             assert metrics["ta_words"] in (465, 512), f"dreamcast-hybrid ta_words mismatch: {metrics}"
             assert metrics["err_code"] == 0, f"dreamcast-hybrid err_code != 0: {metrics}"
+            if metrics.get("game_frames", 0) > 0:
+                assert metrics2 is not None and metrics2["game_frames"] > metrics["game_frames"], (
+                    f"dreamcast-hybrid game did not advance: f1={metrics} f2={metrics2}"
+                )
+                assert metrics["vram_direct_ok"] == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
+                assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
+                metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
             assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
             res["checks"]["dreamcast_hybrid"] = {
                 "package_id": dh_pkg_id,

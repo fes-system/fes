@@ -1,15 +1,27 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * fes.dreamcast-hybrid: DE25 Format-6 silicon bring-up core (ADR 0020).
+ * fes.dreamcast-hybrid: DE25 Format-6 Hybrid Dreamcast SH-4 AppCore (ADR 0020).
  *
- * Exercises all three pillars of the Hybrid Dreamcast SH-4 AppCore on real
- * Agilex 5 + Cortex-A76 silicon:
- *   1. AArch64 W^X dual-alias JIT executing SH-4 integer ALU + NEON FTRV blocks.
- *   2. Real SH7091 TMU0 -> INTC -> fes_sh4_sq_dma -> ACE5-Lite WriteUnique
- *      doorbell waking Cortex-A76 perf0 via LDAXR+WFE.
- *   3. Autonomous Tier-B coherent L3 Store Queue ring draining 64 x 32-byte
- *      bursts (2048 B) into the FPGA TA checksum sink via ACE5-Lite ReadOnce.
+ * Milestone 4 + 5:
+ *   1. Startup self-test (preserved invariants):
+ *      - AArch64 W^X dual-alias JIT executing SH-4 ALU + NEON FTRV blocks.
+ *      - Real SH7091 TMU0 -> INTC -> ACE5-Lite WriteUnique doorbell wake.
+ *      - Coherent L3 Store Queue DMA + real Holly STARTRENDER (465 px triangle).
+ *   2. Playable 3D Dreamcast SH-4 game ("Holly Breakout 3D"):
+ *      - Runs g_dc_breakout_sh4_code (SH-4 machine code) on perf0 with live
+ *        USB gamepad/keyboard input via virtual Maple register 0xA05F6C80 and
+ *        smooth attract-mode AI when idle.
+ *      - Transforms every vertex with real SH-4 `FTRV XMTRX, FV0` (NEON JIT).
+ *      - Streams real Dreamcast opaque Gouraud triangle-strip packets through
+ *        SH-4 Store Queue (0xE0000000 + PREF @R4) -> Tier-B coherent L3 DMA
+ *        -> real FPGA fes_holly_ta + fes_holly_bin -> 8 MiB HPS LPDDR4 VRAM.
+ *      - Kicks double-buffered 320x240 RGB565 STARTRENDER frames (80 tiles).
+ *      - perf1 reads the completed framebuffer directly from ctx->hps_window_mem
+ *        (Normal-NC alias of the exact same 8 MiB VRAM at +0x0200_0000) and
+ *        integer-scales 3x (960x720) centered on 1280x720 HDMI with the
+ *        lossless row-719 telemetry footer.
  */
+#include "dc_breakout_sh4.h"
 #include "fes_appcore.h"
 #include "fes_sh4_bridge.h"
 #include "sh4_jit_arm64.h"
@@ -65,6 +77,16 @@
 #define PVR_TA_NEXT_OPB_I 0xA05F8164u
 #define PVR_VRAM_P2_BASE  0xA5000000u
 
+#define MAPLE_PAD_PHYS    0x005F6C80u
+#define GAME_REGION_BASE  0x00080000u
+#define GAME_OL_BASE      0x00000000u
+#define GAME_ISP_BASE     0x00100000u
+#define GAME_SENTINEL_OFF 0x00280000u
+#define GAME_SENTINEL_VAL 0xA55A1234u
+#define GAME_TILES_X      10u
+#define GAME_TILES_Y      8u
+#define GAME_OPB_STRIDE   32u
+
 typedef struct dc_hyb_state {
     uint32_t magic;
     uint32_t status;
@@ -86,12 +108,22 @@ typedef struct dc_hyb_state {
     uint64_t sq_drain_ns;
     uint32_t pres_frames;
     uint32_t _pad;
+    /* Milestone 5 gameplay fields (appended to preserve M4 layout). */
+    uint32_t front_fb_idx;
+    uint32_t game_frames;
+    uint32_t game_score;
+    uint32_t game_bricks;
+    uint32_t game_paddle_x;
+    uint32_t game_ball_x;
+    uint32_t game_ball_y;
+    uint32_t vram_direct_ok;
 } dc_hyb_state_t;
 
 static sh4_state_t   g_cpu;
 static sh4_jit_ctx_t g_jit;
-static uint8_t       g_guest_ram[4096];
+static uint8_t       g_guest_ram[65536];
 static uint32_t      g_done_once;
+static uint32_t      g_maple_pad;
 static uint32_t      g_diag_cst0, g_diag_t64, g_diag_reg, g_diag2_b0;
 static uint32_t      g_diag_rows, g_diag_hits, g_diag_rds, g_diag_hstat;
 
@@ -182,6 +214,9 @@ static int bus_wait_idle(volatile uint32_t *mmio) {
 }
 
 static uint32_t bus_read_cb(void *user, uint32_t phys_addr, uint32_t size) {
+    if ((phys_addr & 0x00FFFFFFu) == MAPLE_PAD_PHYS) {
+        return g_maple_pad;
+    }
     hyb_bus_t *b = (hyb_bus_t *)user;
     if (!b || !b->mmio || !bus_wait_idle(b->mmio)) {
         return 0u;
@@ -209,6 +244,10 @@ static void bus_write_cb(void *user, uint32_t phys_addr, uint32_t val, uint32_t 
     b->mmio[FES_SH4_MMIO_WDATA / 4u] = val;
     b->mmio[FES_SH4_MMIO_CTRL / 4u]  = FES_SH4_MMIO_CTRL_GO | FES_SH4_MMIO_CTRL_WRITE | sz_bits;
     (void)bus_wait_idle(b->mmio);
+    /* Allow fes_holly_bin OPB head initialization writes to settle after TA_LIST_INIT. */
+    if ((phys_addr & 0x00FFFFFFu) == (PVR_TA_LIST_INIT & 0x00FFFFFFu)) {
+        for (volatile uint32_t d = 0u; d < 4000u; ++d) { }
+    }
 }
 
 static void bus_sq_flush_cb(void *user, uint32_t dst_addr, const uint32_t words[8]) {
@@ -222,12 +261,77 @@ static void bus_sq_flush_cb(void *user, uint32_t dst_addr, const uint32_t words[
 #if defined(__aarch64__)
     __asm__ volatile("dsb sy" ::: "memory");
 #endif
-    b->mmio[FES_SH4_MMIO_COH_KICK / 4u] = __atomic_load_n(&b->coh->sq_head, __ATOMIC_ACQUIRE);
+    uint32_t head = __atomic_load_n(&b->coh->sq_head, __ATOMIC_ACQUIRE);
+    b->mmio[FES_SH4_MMIO_COH_KICK / 4u] = head;
+    /* Backpressure when the coherent L3 SQ ring is nearly full so high-polygon
+     * frames (e.g. Holly Breakout 3D ~200 bursts/frame) never drop packets. */
+    for (uint32_t spins = 0u; spins < 262144u; ++spins) {
+        uint32_t tail = __atomic_load_n(&b->coh->sq_tail, __ATOMIC_ACQUIRE);
+        if ((head - tail) < (FES_SH4_SQ_RING_CAPACITY - 4u)) {
+            break;
+        }
+        b->mmio[FES_SH4_MMIO_COH_KICK / 4u] = head;
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#endif
+    }
 }
 
 static void emit_u16(uint8_t *ram, uint32_t off, uint16_t op) {
     ram[off]      = (uint8_t)(op & 0xFFu);
     ram[off + 1u] = (uint8_t)((op >> 8) & 0xFFu);
+}
+
+static uint32_t read_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void write_u32_le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint32_t sample_maple_pad(const fes_routine_ctx_t *ctx) {
+    static uint32_t sticky_human = 0u;
+    if (!ctx || !ctx->host || !ctx->host->input) {
+        return 0u;
+    }
+    const fes_input_snapshot_t *in = ctx->host->input;
+    uint32_t buttons = 0u;
+    int16_t ax = 0;
+    uint8_t kbd[8];
+    for (int retry = 0; retry < 4; ++retry) {
+        uint64_t s1 = __atomic_load_n(&in->seq, __ATOMIC_ACQUIRE);
+        if (s1 & 1u) continue;
+        buttons = in->pad_buttons[0];
+        ax = in->pad_axes[0][0];
+        for (int i = 0; i < 8; ++i) kbd[i] = in->kbd_hid[i];
+        uint64_t s2 = __atomic_load_n(&in->seq, __ATOMIC_ACQUIRE);
+        if (s1 == s2) break;
+    }
+    uint32_t pad = 0u;
+    /* Gamepad D-pad / analog X / A button. */
+    if (ax < -8000) pad |= 1u;
+    if (ax >  8000) pad |= 2u;
+    if (buttons & (1u << 14)) pad |= 1u; /* generic D-pad left */
+    if (buttons & (1u << 15)) pad |= 2u; /* generic D-pad right */
+    if (buttons & (1u << 2))  pad |= 4u; /* reset / re-serve */
+    /* Keyboard HID usages: Left=0x50, Right=0x4F, A=0x04, D=0x07, R=0x15, G=0x0A, Space=0x2C. */
+    for (int i = 2; i < 8; ++i) {
+        uint8_t k = kbd[i];
+        if (k == 0x50u || k == 0x04u) pad |= 1u;
+        if (k == 0x4Fu || k == 0x07u) pad |= 2u;
+        if (k == 0x15u)               pad |= 4u;
+    }
+    if (pad != 0u) {
+        sticky_human = 1u;
+    }
+    if (sticky_human) {
+        pad |= 8u; /* human active */
+    }
+    return pad;
 }
 
 static int hyb_init(fes_routine_ctx_t *ctx) {
@@ -252,6 +356,15 @@ static int hyb_init(fes_routine_ctx_t *ctx) {
         st->ta_csum_exp = 0u;
         st->sq_drain_ns = 0u;
         st->pres_frames = 0u;
+        st->_pad = 0u;
+        st->front_fb_idx = 0u;
+        st->game_frames = 0u;
+        st->game_score = 0u;
+        st->game_bricks = 40u;
+        st->game_paddle_x = 133u;
+        st->game_ball_x = 156u;
+        st->game_ball_y = 150u;
+        st->vram_direct_ok = 0u;
     }
     return 0;
 }
@@ -408,14 +521,11 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         out->err_code = 30u;
         return 0;
     }
-
-    /* Require HPS LPDDR4 VRAM window grant (bit 30 of HOLLY_STAT). */
     if ((g_diag_hstat & (1u << 30)) == 0u) {
         out->err_code = 32u;
         return 0;
     }
 
-    /* Release Holly soft reset and initialize TA. */
     bus_write_cb(&g_bus, PVR_SOFTRESET, 0u, 4u);
     bus_write_cb(&g_bus, PVR_TA_OL_BASE, 0x00000000u, 4u);
     bus_write_cb(&g_bus, PVR_TA_ISP_BASE, 0x00080000u, 4u);
@@ -426,7 +536,6 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     bus_write_cb(&g_bus, PVR_TA_NEXT_OPB_I, 0x00000000u, 4u);
     bus_write_cb(&g_bus, PVR_TA_LIST_INIT, 0x80000000u, 4u);
 
-    /* Configure SH-4 state for Store Queue PREF -> coherent L3 ring -> real Holly TA. */
     sh4_reset(&g_cpu);
     g_cpu.ram = g_guest_ram;
     g_cpu.ram_size = sizeof(g_guest_ram);
@@ -460,10 +569,8 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         (void)sh4_step_one(&g_cpu);
     }
 
-    /* Interlock on SQ DMA drain via PVR_ID read. */
     (void)bus_read_cb(&g_bus, PVR_ID, 4u);
 
-    /* Clear 32x32 framebuffer tile at VRAM 0x0020_0000. */
     const uint32_t fb_base     = 0x00200000u;
     const uint32_t region_base = 0x00040000u;
     const uint32_t opb_base    = 0x00040100u;
@@ -474,7 +581,6 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
         }
     }
 
-    /* Seed 5-word Region Array entry (tile 0,0) + OPB + ISP/TSP triangle into HPS LPDDR4 VRAM. */
     bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x00u, 0xA0000000u, 4u);
     bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x04u, opb_base, 4u);
     bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + region_base + 0x08u, 0x80000000u, 4u);
@@ -500,7 +606,6 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x34u, sh4_f32_to_u32(1.0f), 4u);
     bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + isp_base + 0x38u, 0xFF0000FFu, 4u);
 
-    /* Configure Holly framebuffer targeting 640x480 RGB565 at 0x0020_0000 and kick STARTRENDER. */
     bus_write_cb(&g_bus, PVR_PARAM_BASE, 0x00000000u, 4u);
     bus_write_cb(&g_bus, PVR_REGION_BASE, region_base, 4u);
     bus_write_cb(&g_bus, PVR_FB_W_CTRL, 0x00000001u, 4u);
@@ -533,7 +638,6 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     g_diag_rds   = mmio[FES_SH4_MMIO_VRAM_RDS / 4u] - rds0;
     g_diag_hstat = hstat;
 
-    /* Read back the 32x32 RGB565 tile from HPS LPDDR4 VRAM and store in shared_mem for perf1. */
     uint16_t *tile = (ctx->shared_mem && ctx->shared_bytes >= DC_HYB_TILE_OFFSET + 2048u)
                      ? (uint16_t *)((uint8_t *)ctx->shared_mem + DC_HYB_TILE_OFFSET) : 0;
     uint32_t nz_px = 0u;
@@ -577,15 +681,165 @@ static int run_sq_ring_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     return 1;
 }
 
+static void init_breakout_holly(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
+    /* Confirm ctx->hps_window_mem aliases fes_holly_vram_window's 8 MiB LPDDR4 VRAM. */
+    uint32_t direct_ok = 0u;
+    if (ctx->hps_window_mem && ctx->hps_window_bytes >= (uint64_t)GAME_SENTINEL_OFF + 4u) {
+        bus_write_cb(&g_bus, PVR_VRAM_P2_BASE + GAME_SENTINEL_OFF, GAME_SENTINEL_VAL, 4u);
+        (void)bus_read_cb(&g_bus, PVR_ID, 4u);
+        volatile uint32_t *wptr = (volatile uint32_t *)((uint8_t *)ctx->hps_window_mem + GAME_SENTINEL_OFF);
+        if (*wptr == GAME_SENTINEL_VAL) {
+            direct_ok = 1u;
+        }
+    }
+    __atomic_store_n(&st->vram_direct_ok, direct_ok, __ATOMIC_RELEASE);
+
+    /* Build static 80-tile Region Array (320x240 = 10x8 tiles) pointing to TA_OL_BASE + tile * 32. */
+    for (uint32_t ty = 0u; ty < GAME_TILES_Y; ++ty) {
+        for (uint32_t tx = 0u; tx < GAME_TILES_X; ++tx) {
+            uint32_t idx = ty * GAME_TILES_X + tx;
+            uint32_t addr = PVR_VRAM_P2_BASE + GAME_REGION_BASE + idx * 20u;
+            uint32_t last = (ty == GAME_TILES_Y - 1u && tx == GAME_TILES_X - 1u) ? 0x80000000u : 0u;
+            bus_write_cb(&g_bus, addr + 0x00u, last | 0x20000000u | (ty << 8) | (tx << 2), 4u);
+            bus_write_cb(&g_bus, addr + 0x04u, GAME_OL_BASE + idx * GAME_OPB_STRIDE, 4u);
+            bus_write_cb(&g_bus, addr + 0x08u, 0x80000000u, 4u);
+            bus_write_cb(&g_bus, addr + 0x0Cu, 0x80000000u, 4u);
+            bus_write_cb(&g_bus, addr + 0x10u, 0x80000000u, 4u);
+        }
+    }
+
+    /* Configure Holly TA & 320x240 RGB565 scanout renderer. */
+    bus_write_cb(&g_bus, PVR_SOFTRESET, 0u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_OL_BASE, GAME_OL_BASE, 4u);
+    bus_write_cb(&g_bus, PVR_TA_ISP_BASE, GAME_ISP_BASE, 4u);
+    bus_write_cb(&g_bus, PVR_TA_OL_LIMIT, 0x0007FFFFu, 4u);
+    bus_write_cb(&g_bus, PVR_TA_ISP_LIMIT, 0x001FFFFFu, 4u);
+    bus_write_cb(&g_bus, PVR_TA_TILE_CLIP, ((GAME_TILES_Y - 1u) << 16) | (GAME_TILES_X - 1u), 4u);
+    bus_write_cb(&g_bus, PVR_TA_ALLOC_CTRL, 0x00000001u, 4u);
+    bus_write_cb(&g_bus, PVR_TA_NEXT_OPB_I, 0x00001000u, 4u);
+    bus_write_cb(&g_bus, PVR_PARAM_BASE, GAME_ISP_BASE, 4u);
+    bus_write_cb(&g_bus, PVR_REGION_BASE, GAME_REGION_BASE, 4u);
+    bus_write_cb(&g_bus, PVR_FB_W_CTRL, 0x00000001u, 4u);
+    bus_write_cb(&g_bus, PVR_FB_W_LINESTR, 80u, 4u); /* 320 * 2 / 8 */
+    bus_write_cb(&g_bus, PVR_FB_X_CLIP, (319u << 16) | 0u, 4u);
+    bus_write_cb(&g_bus, PVR_FB_Y_CLIP, (239u << 16) | 0u, 4u);
+    bus_write_cb(&g_bus, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f), 4u);
+    bus_write_cb(&g_bus, PVR_ISP_BACKGND_T, 0x00000000u, 4u);
+
+    /* Load SH-4 game code into guest RAM and prepare CPU state + 3D XMTRX. */
+    for (uint32_t i = 0u; i < 0x1000u; ++i) {
+        g_guest_ram[i] = 0u;
+    }
+    for (uint32_t i = 0u; i < DC_BREAKOUT_CODE_SIZE; ++i) {
+        g_guest_ram[(DC_BREAKOUT_GAME_BASE & 0xFFFFu) + i] = g_dc_breakout_sh4_code[i];
+    }
+
+    sh4_reset(&g_cpu);
+    g_cpu.ram = g_guest_ram;
+    g_cpu.ram_size = sizeof(g_guest_ram);
+    g_cpu.coherent = (fes_sh4_coherent_t *)ctx->coherent_mem;
+    g_cpu.read_cb = bus_read_cb;
+    g_cpu.write_cb = bus_write_cb;
+    g_cpu.sq_flush_cb = bus_sq_flush_cb;
+    g_cpu.bus_user = &g_bus;
+    sh4_set_sr(&g_cpu, SH4_SR_MD);
+    sh4_write32(&g_cpu, SH4_MMIO_QACR0, 0x10u);
+    sh4_write32(&g_cpu, SH4_MMIO_QACR1, 0x10u);
+
+    /* Identity XMTRX with slight 3D scale (0.98) + centering offset (3.2, 2.4). */
+    for (int i = 0; i < 16; ++i) g_cpu.xf[i] = 0u;
+    g_cpu.xf[0]  = sh4_f32_to_u32(1.0f);
+    g_cpu.xf[5]  = sh4_f32_to_u32(1.0f);
+    g_cpu.xf[10] = sh4_f32_to_u32(1.0f);
+    g_cpu.xf[15] = sh4_f32_to_u32(1.0f);
+}
+
+static void log_game_status(const fes_routine_ctx_t *ctx, const dc_hyb_state_t *st, const char *tag) {
+    char msg[240];
+    char *p = msg;
+    p = app_str(p, tag);
+    p = app_str(p, " frames=");  p = app_u64(p, st->game_frames);
+    p = app_str(p, " score=");   p = app_u64(p, st->game_score);
+    p = app_str(p, " bricks=");  p = app_u64(p, st->game_bricks);
+    p = app_str(p, " paddle=");  p = app_u64(p, st->game_paddle_x);
+    p = app_str(p, " ball=");    p = app_u64(p, st->game_ball_x);
+    *p++ = ',';                  p = app_u64(p, st->game_ball_y);
+    p = app_str(p, " vram_ok="); p = app_u64(p, st->vram_direct_ok);
+    *p++ = '\n';
+    hyb_log(ctx, msg, (uint32_t)(p - msg));
+}
+
+static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
+    volatile uint32_t *mmio = ctx->mmio_core;
+    const uint32_t sbase = DC_BREAKOUT_STATE_ADDR & 0xFFFFu;
+    uint32_t frame_num = 0u;
+    init_breakout_holly(ctx, st);
+
+    while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
+        const uint32_t fb_idx = frame_num & 1u;
+        g_maple_pad = sample_maple_pad(ctx);
+        write_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_FB_IDX, fb_idx);
+
+        const uint32_t done0 = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u] & 0x3FFFFFFFu;
+
+        /* Execute one full SH-4 game frame (ending at PR=0x8C00FFFC). */
+        g_cpu.pc = DC_BREAKOUT_ENTRY_PC;
+        g_cpu.pr = 0x8C00FFFCu;
+        g_cpu.r[15] = 0x8C00FE00u;
+        g_cpu.in_delay_slot = 0u;
+        int ok = 0;
+        for (uint32_t steps = 0u; steps < 200000u; ++steps) {
+            int rc = sh4_step_one(&g_cpu);
+            if (rc != SH4_STEP_OK) {
+                break;
+            }
+            if (g_cpu.pc == 0x8C00FFFCu) {
+                ok = 1;
+                break;
+            }
+        }
+        if (!ok) {
+            log_game_status(ctx, st, "DC_HYBRID_GAME HALT");
+            break;
+        }
+
+        /* Wait for Holly ISP/TSP to finish rendering all 80 tiles into HPS LPDDR4 VRAM. */
+        uint32_t hstat = 0u;
+        for (uint32_t i = 0u; i < 4000000u; ++i) {
+            if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+                return;
+            }
+            hstat = mmio[FES_SH4_MMIO_HOLLY_STAT / 4u];
+            if ((hstat & 0x3FFFFFFFu) != done0) {
+                break;
+            }
+        }
+
+        ++frame_num;
+        __atomic_store_n(&st->front_fb_idx, fb_idx, __ATOMIC_RELEASE);
+        st->game_score    = read_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_SCORE);
+        st->game_bricks   = read_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_BRICKS_LEFT);
+        st->game_paddle_x = read_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_PADDLE_X);
+        st->game_ball_x   = read_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_BALL_X);
+        st->game_ball_y   = read_u32_le(g_guest_ram + sbase + DC_BREAKOUT_OFF_BALL_Y);
+        __atomic_store_n(&st->game_frames, frame_num, __ATOMIC_RELEASE);
+
+        if (frame_num == 1u || frame_num == 60u || (frame_num % 300u) == 0u) {
+            log_game_status(ctx, st, "DC_HYBRID_GAME RUN");
+        }
+    }
+    log_game_status(ctx, st, "DC_HYBRID_GAME STOP");
+}
+
 static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
     dc_hyb_state_t *st = hyb_shared_state(ctx);
     if (!ctx || !st) {
         return;
     }
+    int ok = 1;
     if (!g_done_once) {
         g_done_once = 1u;
         __atomic_store_n(&st->status, DC_HYB_STATUS_RUN, __ATOMIC_RELEASE);
-        int ok = 1;
         ok = run_jit_check(ctx, st) && ok;
         ok = run_irq_doorbell_check(ctx, st) && ok;
         ok = run_sq_ring_check(ctx, st) && ok;
@@ -621,6 +875,10 @@ static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
         hyb_log(ctx, msg, (uint32_t)(p - msg));
     }
 
+    if (ok && st->sq_ok) {
+        run_breakout_loop(ctx, st);
+    }
+
     while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
 #if defined(__aarch64__)
         __asm__ volatile("yield" ::: "memory");
@@ -641,28 +899,60 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
         uint32_t *fb = (uint32_t *)ctx->scanout_slots[slot & 1u];
         if (fb) {
             uint32_t status = st ? __atomic_load_n(&st->status, __ATOMIC_ACQUIRE) : DC_HYB_STATUS_IDLE;
-            uint32_t bg = (status == DC_HYB_STATUS_PASS) ? 0xFF0B3D1Eu :
-                          (status == DC_HYB_STATUS_FAIL) ? 0xFF4A0E0Eu : 0xFF0F2547u;
-            for (uint32_t i = 0u; i < 1280u * 720u; ++i) {
-                fb[i] = bg;
-            }
-            /* Render the real Holly-rasterized 32x32 RGB565 triangle scaled 8x (256x256) in center. */
-            if (status == DC_HYB_STATUS_PASS && ctx->shared_mem &&
-                ctx->shared_bytes >= DC_HYB_TILE_OFFSET + 2048u) {
-                const uint16_t *tile = (const uint16_t *)((const uint8_t *)ctx->shared_mem + DC_HYB_TILE_OFFSET);
-                const uint32_t ox = (1280u - 256u) / 2u;
-                const uint32_t oy = (720u - 256u) / 2u;
-                for (uint32_t ty = 0u; ty < 32u; ++ty) {
-                    for (uint32_t tx = 0u; tx < 32u; ++tx) {
-                        uint16_t c = tile[ty * 32u + tx];
-                        if (c == 0u) continue;
+            uint32_t gframes = st ? __atomic_load_n(&st->game_frames, __ATOMIC_ACQUIRE) : 0u;
+            uint32_t vram_ok = st ? __atomic_load_n(&st->vram_direct_ok, __ATOMIC_ACQUIRE) : 0u;
+
+            if (status == DC_HYB_STATUS_PASS && gframes > 0u && vram_ok && ctx->hps_window_mem &&
+                ctx->hps_window_bytes >= (uint64_t)DC_BREAKOUT_FB1_BASE + 320u * 240u * 2u) {
+                /* Live 3x integer-scaled 320x240 -> 960x720 centered in 1280x720 midnight bezel. */
+                uint32_t idx = __atomic_load_n(&st->front_fb_idx, __ATOMIC_ACQUIRE) & 1u;
+                uint32_t voff = idx ? DC_BREAKOUT_FB1_BASE : DC_BREAKOUT_FB0_BASE;
+                const uint16_t *src = (const uint16_t *)((const uint8_t *)ctx->hps_window_mem + voff);
+                const uint32_t bezel = 0xFF060C18u;
+                for (uint32_t y = 0u; y < 240u; ++y) {
+                    const uint16_t *srow = src + y * 320u;
+                    uint32_t *d0 = fb + (y * 3u + 0u) * 1280u;
+                    uint32_t *d1 = fb + (y * 3u + 1u) * 1280u;
+                    uint32_t *d2 = fb + (y * 3u + 2u) * 1280u;
+                    for (uint32_t x = 0u; x < 160u; ++x) {
+                        d0[x] = bezel; d1[x] = bezel; d2[x] = bezel;
+                        d0[1120u + x] = bezel; d1[1120u + x] = bezel; d2[1120u + x] = bezel;
+                    }
+                    for (uint32_t x = 0u; x < 320u; ++x) {
+                        uint16_t c = srow[x];
                         uint32_t r = ((c >> 11) & 0x1Fu) * 255u / 31u;
                         uint32_t g = ((c >> 5)  & 0x3Fu) * 255u / 63u;
                         uint32_t b =  (c        & 0x1Fu) * 255u / 31u;
                         uint32_t argb = 0xFF000000u | (r << 16) | (g << 8) | b;
-                        for (uint32_t sy = 0u; sy < 8u; ++sy) {
-                            uint32_t *rowp = fb + (oy + ty * 8u + sy) * 1280u + ox + tx * 8u;
-                            for (uint32_t sx = 0u; sx < 8u; ++sx) rowp[sx] = argb;
+                        uint32_t dx = 160u + x * 3u;
+                        d0[dx] = argb; d0[dx + 1u] = argb; d0[dx + 2u] = argb;
+                        d1[dx] = argb; d1[dx + 1u] = argb; d1[dx + 2u] = argb;
+                        d2[dx] = argb; d2[dx + 1u] = argb; d2[dx + 2u] = argb;
+                    }
+                }
+            } else {
+                uint32_t bg = (status == DC_HYB_STATUS_PASS) ? 0xFF0B3D1Eu :
+                              (status == DC_HYB_STATUS_FAIL) ? 0xFF4A0E0Eu : 0xFF0F2547u;
+                for (uint32_t i = 0u; i < 1280u * 720u; ++i) {
+                    fb[i] = bg;
+                }
+                if (status == DC_HYB_STATUS_PASS && ctx->shared_mem &&
+                    ctx->shared_bytes >= DC_HYB_TILE_OFFSET + 2048u) {
+                    const uint16_t *tile = (const uint16_t *)((const uint8_t *)ctx->shared_mem + DC_HYB_TILE_OFFSET);
+                    const uint32_t ox = (1280u - 256u) / 2u;
+                    const uint32_t oy = (720u - 256u) / 2u;
+                    for (uint32_t ty = 0u; ty < 32u; ++ty) {
+                        for (uint32_t tx = 0u; tx < 32u; ++tx) {
+                            uint16_t c = tile[ty * 32u + tx];
+                            if (c == 0u) continue;
+                            uint32_t r = ((c >> 11) & 0x1Fu) * 255u / 31u;
+                            uint32_t g = ((c >> 5)  & 0x3Fu) * 255u / 63u;
+                            uint32_t b =  (c        & 0x1Fu) * 255u / 31u;
+                            uint32_t argb = 0xFF000000u | (r << 16) | (g << 8) | b;
+                            for (uint32_t sy = 0u; sy < 8u; ++sy) {
+                                uint32_t *rowp = fb + (oy + ty * 8u + sy) * 1280u + ox + tx * 8u;
+                                for (uint32_t sx = 0u; sx < 8u; ++sx) rowp[sx] = argb;
+                            }
                         }
                     }
                 }
@@ -670,10 +960,9 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
             if (st) {
                 st->pres_frames += 1u;
             }
-            /* Lossless 12-word (24-pixel) machine-readable telemetry footer at row 719,
-             * pixels 0..23 (matching appcore_bench.c's RGB pixel encoding). */
+            /* Lossless 16-word (32-pixel) telemetry footer at row 719 (words 0..11 match M4). */
             {
-                const uint32_t words[12] = {
+                const uint32_t words[16] = {
                     DC_HYB_STATE_MAGIC,
                     status,
                     st ? st->jit_ok : 0u,
@@ -686,9 +975,13 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
                     st ? st->ta_words : 0u,
                     st ? st->ta_csum_got : 0u,
                     st ? st->pres_frames : 0u,
+                    gframes,
+                    st ? st->game_score : 0u,
+                    st ? st->game_bricks : 0u,
+                    vram_ok,
                 };
                 uint32_t *footer = fb + 719u * 1280u;
-                for (uint32_t k = 0u; k < 12u; ++k) {
+                for (uint32_t k = 0u; k < 16u; ++k) {
                     const uint32_t w = words[k];
                     footer[k * 2u]      = 0xFF000000u | (((w >> 24) & 0xFFu) << 16) | (((w >> 16) & 0xFFu) << 8);
                     footer[k * 2u + 1u] = 0xFF000000u | (((w >> 8)  & 0xFFu) << 16) |  (w & 0xFFu);

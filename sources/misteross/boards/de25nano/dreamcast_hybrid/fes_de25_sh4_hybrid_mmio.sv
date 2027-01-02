@@ -247,7 +247,7 @@ module fes_de25_sh4_hybrid_mmio (
     );
 
     fes_holly_vram_window #(
-        .VRAM_OFFSET(32'h0000_0000)
+        .VRAM_OFFSET(32'h0200_0000)
     ) u_vram_win (
         .clk                   (clk),
         .reset                 (reset),
