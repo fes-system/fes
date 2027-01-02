@@ -75,7 +75,7 @@ overloaded host. So:
    - Each run staged a game drive, launched each title from its manifest
      line with the manifest's keys, and grabbed HDMI every 6 seconds.
    - Each run then read the CPU status ring
-     ([`pc386_cpu_status.py`](../../../sources/misteross/scripts/pc386_cpu_status.py)):
+     ([`pc386_cpu_status.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/pc386_cpu_status.py)):
      one snapshot plus a 3-second sample.
    - The classification comes from the frames and the ring:
      - a steady vector 0Dh is a ring-3 DPMI or V86 monitor trapping #GP,

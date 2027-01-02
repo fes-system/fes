@@ -171,7 +171,7 @@ run as part of this image. The clean, development, verification and media paths
 reuse the same closed package set. Install `fes.pong`, `fes.zx81`
 and other systems independently through the [core catalog](core-packages.md).
 Individual packages use their core's registered producer: on DE10, Quartus Lite
-for the ZX81 family, `fes.pcxt-dos` and `fes.pc386`, and HIP/nextpnr otherwise;
+for the ZX81 family, and HIP/nextpnr otherwise;
 on DE25, Quartus Pro 26.3 for its six registered recipes (`fes.menu`,
 `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`); other
 Quartus recipes are explicit oracles. The resolver does not yet choose between
@@ -251,7 +251,7 @@ Verilator nor a development snapshot is substituted automatically. CI caches the
 installation by host architecture and bootstrap-script digest. One preparation
 job restores or builds it and shares the installation with the selected
 simulation jobs, so a cold cache does not compile Verilator separately for every
-core. PC/XT's full simulation tier runs 8 jobs. Its smoke tier runs 6 jobs. The
+core. The
 [affected-check guide](test-changed.md#selection-and-coverage)
 describes CI job selection. To reproduce it
 locally, install Git, a C++ compiler, Make, Autoconf, Bison, Flex, help2man and the

@@ -78,10 +78,10 @@ The storage lane connects conventional RAM and a reset-only 64 KiB firmware
 loader through the existing addon SDRAM controller. Its diagnostic loads and
 boots the 8088 display ROM through physical SDRAM commands, including a warm
 reboot without firmware reload; other fixtures retain independent storage models. See the
-[CPU import](../../cores/fes-pcxt/vendor/mcl86/README.md) for provenance and limits.
+[CPU import](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/vendor/mcl86/README.md) for provenance and limits.
 The shared `fes.fabric.pcxt-isa` 1.0 constants are generated from mister-packages;
 its [wire contract](../../../mister-packages/docs/pcxt-isa.md) defines handshakes,
-reset and side-effect ordering. The [core README](../../cores/fes-pcxt/README.md)
+reset and side-effect ordering. The [core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md)
 lists coverage and limitations.
 
 The assembled machine exposes keyboard cable and font signals alongside the
@@ -155,7 +155,7 @@ the board50 pad constraints and explicit harmonic/FF-clear reference timing,
 with the cohort search budget fixed at zero. Timing failures remain fatal.
 A separately merged source/deassertion-validated FF reference confirms the
 unchanged model limits; physical reset qualification remains open. The
-[core guide](../../cores/fes-pcxt/README.md#experimental-cpu100--board50-diagnostic)
+[core guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#experimental-cpu100--board50-diagnostic)
 describes the regression and remaining physical gates. No accepted package or
 hardware status follows from this profile.
 
@@ -274,7 +274,7 @@ holds motherboard reset through initialization and the last loader DONE. Warm
 reset drains issued operations, suppresses stale CPU responses and preserves
 physical refresh; cold reset restarts initialization. Board capture registers,
 PLL phases, pads and routed setup/hold remain unqualified. See the
-[storage interface and tests](../../cores/fes-pcxt/README.md#sdram-storage).
+[storage interface and tests](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#sdram-storage).
 
 Local PIC (`20–3F`, A0),
 PIT (`40–5F`, A1:0) and PPI (`60–7F`, A1:0) decode ignores A15:10. INTA selects
@@ -386,7 +386,7 @@ with 4 KiB mirrors and `3B0–3BF` decode: 80×25 text with 9×14 cells, monochr
 attributes/underline, ninth-column continuation, blink, cursor and raster status.
 Its printer interface is not implemented. Neither card generates IRQ/DRQ.
 Both use a separately supplied normalized font ROM; no IBM glyph ROM is bundled.
-See the [core README](../../cores/fes-pcxt/README.md#isa-display-cards) for the exact
+See the [core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#isa-display-cards) for the exact
 ports, font layout, primary references and simulation coverage.
 
 At 100 MHz the independent guest streams use fractional master-dot enables:
@@ -433,7 +433,7 @@ CGA brown correction and MDA normal/bright luminance are applied before the
 shared effect. CGA stores four bits/pixel; MDA stores two, preserving its three
 levels. Both elaborated profiles reserve three 64 KiB banks. The diagnostic board shell
 selects one output profile; the two-output machine simulation is not a
-whole-device resource qualification. See the [core README](../../cores/fes-pcxt/README.md#shared-directscanlines-output)
+whole-device resource qualification. See the [core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#shared-directscanlines-output)
 for exact control/reset semantics, focused suites and diagnostic synthesis.
 
 Physical containment and exact-shell Direct/Scanlines parts still require a
@@ -461,7 +461,7 @@ does not start a seed search. The
 receipt binds that seed and all generated ROM/facts bytes. The producer preserves `gpu-run`'s ROCr
 lease mask while removing only an identical redundant HIP mask; route settings
 and visibility are recorded in the diagnostic receipt.
-The [board diagnostic guide](../../cores/fes-pcxt/README.md#assembled-board-diagnostic)
+The [board diagnostic guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#assembled-board-diagnostic)
 defines the firmware, clock/capture choices, profiles and test coverage.
 The existing Coleco/ST physical layouts are not admitted as PC/XT layouts.
 The inline output changes neither linker/runtime policies nor the shared
@@ -662,7 +662,7 @@ lease. Factory-image selection and exact-image acceptance are later FES decision
 
 ## FES PC/AT 286
 
-The [PC286 core](../../cores/fes-pc286/README.md) has two
+The [PC286 core](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md) has two
 separate simulation paths. The first-party core supplies its own 80286
 address/fetch, bus, instruction decode and execution logic. The 12 MHz SPK286
 speaker control remains available without sharing CPU execution with it.
@@ -690,7 +690,7 @@ The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
 PUSHA, POPA, SGDT and SIDT can chain words on the last Tc. HOLD may
 separate words and the sequencer retains the next address until admission.
-The [experimental protected entry](../../cores/fes-pc286/README.md#experimental-protected-mode-entry)
+The [experimental protected entry](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#experimental-protected-mode-entry)
 uses the same three-word bus sequence for LGDT, GDT and LDT descriptor reads.
 It validates the selector against the full eight-byte slot before any read.
 The execution unit checks the descriptor and waits for any accessed-bit
@@ -720,7 +720,7 @@ issuing either operand. A fault preserves the prefix IP and the indices
 and count of the next element. Taken near branches check CS.limit before
 changing CX or SP. LAR, LSL, VERR and VERW use a separate read-only
 descriptor lookup that reports visibility in ZF without filling caches.
-The [FreeDOS protected guest](../../cores/fes-pc286/sim/pm286.S) exercises
+The [FreeDOS protected guest](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/sim/pm286.S) exercises
 the transition through normal DOS program loading in the native bench.
 
 For event delivery the execution unit reuses the table sequencer
@@ -740,10 +740,10 @@ low. HLT drives A1 high. Neither cycle needs READY. The standalone
 processor waits for reset after shutdown. With protected mode enabled,
 the native AT wrapper resets the processor at the end of that cycle,
 leaving the clock divider, RAM and devices running. The experimental
-[BIOS return path](../../cores/fes-pc286/sim/bootstrap.S) checks CMOS
+[BIOS return path](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/sim/bootstrap.S) checks CMOS
 register 0Fh before using the stack. For 09h it clears the byte, loads
 SP and SS from the pointer at 0040:0067, restores DS, ES and the PUSHA
-frame, then executes IRET. The [reset test](../../cores/fes-pc286/sim/native_shutdown_tb.sv)
+frame, then executes IRET. The [reset test](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/sim/native_shutdown_tb.sv)
 uses the AT bus and the assembled ROM.
 
 LLDT and LTR cache GDT system descriptors. LTR waits for its busy-bit
@@ -776,7 +776,7 @@ LDT and segment caches. A bad incoming selector faults in the new task.
 A task gate can handle that fault even before SS is usable. A fault with
 an error code pushes it on the incoming task’s stack before redirect.
 
-The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
+The [DOS instruction tests](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O
 sequence emitted by ESC with an empty 287 socket.
 Maskable INTR is accepted at instruction boundaries, with the STI and
@@ -796,7 +796,7 @@ XCHG retain the bus. The CPU can dispatch queued instructions during
 the grant. HLDA falls one clock after sampling release and a new Ts
 can follow one clock later. The scheduled CPU updates HLDA at the
 same guest edge, using the previous committed state. See the
-[refresh phase tests](../../cores/fes-pc286/README.md#refresh-phase-and-calibration).
+[refresh phase tests](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#refresh-phase-and-calibration).
 Physical pin tri-state and explicit LOCK prefixes remain open.
 Refill and dispatch alignment are working hypotheses calibrated to cold-start
 captures. The immediate AL path uses three clocks in a running stream and
@@ -841,7 +841,7 @@ motherboard suppresses normal I/O strobes for that slot and routes the
 strobe to the PIC. The dedicated `pc286_neat_io` sequences the two BCLKs
 per SYSCLK, wait fields and command delay. `pc286_neat_refresh` requests
 HOLD from PIT1 and drives port B bit 4 on the refresh grant. The
-[board profile](../../cores/fes-pc286/README.md#at-bus-and-refresh)
+[board profile](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#at-bus-and-refresh)
 documents the C&T register subset. The PC386 decoder and devices are
 unchanged. The fabric bench runs a guest through PIT IRQ0 and IRET,
 reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
@@ -852,7 +852,7 @@ same board. The drive 80h variant reads CMOS type 47 geometry, executes
 the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
 the guest BIOS keyboard ring.
 
-In the [protected AT simulation](../../cores/fes-pc286/README.md#protected-at-system-simulation),
+In the [protected AT simulation](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#protected-at-system-simulation),
 `pc286_system` passes `PROTECTED_ENTRY` through the machine to the bus and
 motherboard. The bus enables CPU-only reset on shutdown. The motherboard
 decodes the shared floppy controller at 3F2h, 3F4h, 3F5h and 3F7h and routes
@@ -870,7 +870,7 @@ the machine status and global table saved by a 286 XMS manager. SIDT
 reports the default interrupt table. PE remains clear. Fetch byte lanes follow
 the physical address even when the code base is odd. A segment reload
 restores the ordinary paragraph base. The supported descriptor types and
-timing assumptions are documented in the [core guide](../../cores/fes-pc286/README.md#vga-keyboard-and-speaker-through-the-native-at-bus).
+timing assumptions are documented in the [core guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#vga-keyboard-and-speaker-through-the-native-at-bus).
 
 `pc286_vga` steers A0000h through BFFFFh into the VGA
 memory FIFO. A1 selects the half dword and the CPU lanes select bytes.
@@ -892,7 +892,7 @@ use port 2 with the CPU in reset. Speaker duty is accumulated over each
 4 MiB guest RAM and 2 MiB of VGA storage before the first CPU tick, then
 initializes the VGA option ROM and boots drive 80h. The fixed 12 MHz
 profile has no machine settings. The ATA disk uses the per-game media
-save path. The [producer](../../scripts/build_fes_pc286_quartus.py)
+save path. The [producer](https://github.com/fes-system/fes-pc/blob/main/scripts/build_fes_pc286_quartus.py)
 binds firmware hashes and a nonzero design ID, checks the scheduled
 CPU against RTL and requires two matching timed builds. General DMA
 arbitration, NMI and protected mode remain open.

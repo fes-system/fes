@@ -37,15 +37,15 @@ meets the exit of phase M2 in the
   `99bfd3bb5c`, whose RTL is the same. This record is committed later on the
   branch; the commits between change only tests, runner plumbing (a
   `benches` suite), the affected-tests planner and docs. (FES base `8bfd4ecc13`). The
-  machine is in [`cores/fes-pc386/`](../../../sources/misteross/cores/fes-pc386/README.md).
+  machine is in [`cores/fes-pc386/`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md).
 - Firmware and disk as in the [M1 record](../2026-10-26-pc386-m1-freedos-boot/summary.md):
   `pc386-bios.bin` `8caa3f2f…`, `pc386-vgabios.bin` `69401dc8…`, the FreeDOS
   1.4 image `b9d36549…`.
-- The VGA test disk: [`sim/vga_test.asm`](../../../sources/misteross/cores/fes-pc386/sim/vga_test.asm)
+- The VGA test disk: [`sim/vga_test.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/vga_test.asm)
   assembled by NASM 2.16.03 into a 1 MiB image.
 - Reference: Bochs `30cfd566` (`REL_3_1_FINAL`), its `iodev/display/vgacore.cc`
   and `gui/gui.cc` compiled from the oracle's configured checkout behind
-  [`sim/vga_reference.cpp`](../../../sources/misteross/cores/fes-pc386/sim/vga_reference.cpp).
+  [`sim/vga_reference.cpp`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/vga_reference.cpp).
 - Verilator 5.032; model C++ at `-O3`. 100 MHz system clock, 74.25 MHz pixel
   clock; DDR ports 1 and 2 are the seeded
   [port model](../../../sources/misteross/cores/fes-pc386/sim/pc386_ddr_model.h)
@@ -99,7 +99,7 @@ And `text` at 720p:
 
 ## Trace replay against Bochs's VGA
 
-[`vga_replay_tb`](../../../sources/misteross/cores/fes-pc386/sim/vga_replay_tb.cpp)
+[`vga_replay_tb`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/vga_replay_tb.cpp)
 replays a run's VGA trace (every VGA port access and every A0000h-BFFFFh
 dword, at the clock it reached the machine) into the RTL VGA behind the
 machine's I/O decoder, with the same DDR port timing, and into Bochs's VGA in
@@ -130,7 +130,7 @@ a split kept the line above's panning, and the presenter's fetch limit let a
 row overwrite one still in use.
 
 Frames not compared are counted by name, each a
-[listed divergence](../../../sources/misteross/cores/fes-pc386/sim/vga_divergences.toml):
+[listed divergence](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/vga_divergences.toml):
 the text frames before the VGA BIOS programs the CRTC, which Bochs draws as a
 default 80 × 25 screen (about 10,000 tiny frames the zeroed CRTC produces in
 the first milliseconds), and text frames with blinking characters on where the
@@ -209,16 +209,16 @@ and the screen comes from the scanout.
 
 Part of the vga suite; also in `tests/test_pc386_machine.py`.
 
-- [`presenter_tb`](../../../sources/misteross/cores/fes-pc386/sim/presenter_tb.cpp):
+- [`presenter_tb`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/presenter_tb.cpp):
   test cards of 720 × 400, 640 × 400, 320 × 400, 640 × 480, 320 × 200,
   360 × 480, 800 × 600 and 640 × 350 each scale exactly as the
-  [model](../../../sources/misteross/cores/fes-pc386/sim/pc386_presenter_model.h);
+  [model](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/pc386_presenter_model.h);
   a buffer switch shows the new buffer; and a stream of distinct frames,
   written a line every 31.8 us into the buffer the capture writer would pick
   and published at 70 Hz, gives 720p frames that are each exactly one
   published frame, never a mix (6 frames, 5 distinct). This is the triple
   buffering's handoff, measured on a moving picture.
-- [`plane_tb`](../../../sources/misteross/cores/fes-pc386/sim/plane_tb.cpp):
+- [`plane_tb`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/plane_tb.cpp):
   the shared `fes_display_plane` behind `pc386_plane_bridge` and
   `pc386_port2`, beside the presenter and random 16-beat capture bursts
   (3,279,152 beats written). The plane locks to the presenter's raster,

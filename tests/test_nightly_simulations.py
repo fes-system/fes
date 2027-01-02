@@ -7,9 +7,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.long_simulations import LONG_SIMULATIONS, LongSimulation
-from scripts.nightly_simulations import (PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, fetch_long_runs,
-                                         long_results, merge_runs)
+from scripts.nightly_simulations import PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, merge_runs
 from unittest import mock
 import io
 import json
@@ -26,58 +24,13 @@ def jobs(conclusion='success', **overrides):
     return rows
 
 
-class LongResultsTest(unittest.TestCase):
-    """The newest main run that simulated these inputs decides."""
-
-    def results(self, *runs, changed=()):
-        table = {str(n): run for n, run in enumerate(runs)}
-        def jobs_of(run):
-            return [dict(name=f'long-simulation ({name}, {target})', conclusion=conclusion)
-                    for name, conclusion in table[run['head_sha']].items() for target in LONG_SIMULATIONS[name].targets]
-        return long_results([dict(head_sha=sha) for sha in table], jobs_of,
-                            lambda name, sha: (name, sha) not in changed)
-
-    def test_the_newest_run_decides(self):
-        self.assertEqual(self.results({'pcxt-com': 'success'}, {'pcxt-com': 'failure'}), {'pcxt-com': 'success'})
-        self.assertEqual(self.results({'pcxt-com': 'failure'}, {'pcxt-com': 'success'}), {'pcxt-com': 'failure'})
-        # A run that planned other simulations says nothing about this one.
-        self.assertEqual(self.results({}, {'pcxt-com': 'success'}), {'pcxt-com': 'success'})
-
-    def test_other_inputs_missing_and_unfinished_runs_do_not_pass(self):
-        self.assertEqual(self.results(), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
-        self.assertEqual(self.results({'pcxt-com': 'success'}, changed={('pcxt-com', '0')}), {'pcxt-com': 'failure'})
-        self.assertEqual(self.results(dict.fromkeys(LONG_SIMULATIONS)), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
-
-    def test_every_target_of_a_simulation_must_pass(self):
-        table = {'pair': LongSimulation(('sim-a', 'sim-b'), ())}
-        rows = [dict(name='long-simulation (pair, sim-a)', conclusion='success')]
-        with mock.patch.dict(LONG_SIMULATIONS, table, clear=True):
-            self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['pair'], 'failure')
-            rows.append(dict(name='long-simulation (pair, sim-b)', conclusion='success'))
-            self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['pair'], 'success')
-
-    def test_a_long_simulation_holds_back_only_its_own_cores(self):
-        for name, cores in (('pcxt-com', {'fes.pcxt-dos'}),):
-            receipt = dict(families=dict(family_results(jobs()), **dict.fromkeys(LONG_SIMULATIONS, 'success')))
-            receipt['families'][name] = 'failure'
-            self.assertEqual({core for board in recipes.BOARDS
-                              for core, recipe in recipes.load_recipes(board=board).items()
-                              if nightly.simulation_blocker(receipt, recipe)}, cores)
-
-    def test_runs_are_read_page_by_page_until_a_short_one(self):
-        pages = [[dict(id=n) for n in range(50)], [dict(id=50)]]
-        with mock.patch('urllib.request.urlopen', side_effect=lambda *a, **k: io.BytesIO(
-                json.dumps(dict(workflow_runs=pages.pop(0))).encode())):
-            self.assertEqual([run['id'] for run in fetch_long_runs('https://api.example', 't')], list(range(51)))
-
-
 class FamilyResultsTest(unittest.TestCase):
     def test_every_family_passes_only_when_all_its_targets_pass(self):
         self.assertEqual(set(family_results(jobs()).values()), {'success'})
-        failed = f'regression / fpga-simulation (pc386, {TARGETS["pc386"][1]})'
+        failed = f'regression / fpga-simulation (sdram, {TARGETS["sdram"][-1]})'
         results = family_results(jobs(**{failed: 'failure'}))
-        self.assertEqual(results['pc386'], 'failure')
-        self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
+        self.assertEqual(results['sdram'], 'failure')
+        self.assertEqual({k for k, v in results.items() if v != 'success'}, {'sdram'})
 
     def test_github_keeps_every_job_name_whole(self):
         # GitHub cuts a job name after 100 characters; a cut name matches no target, so it reads as a failure.
@@ -87,8 +40,7 @@ class FamilyResultsTest(unittest.TestCase):
 
     def test_a_failed_reference_computer_proof_holds_back_no_core(self):
         proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
-        receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),
-                                     **dict.fromkeys(LONG_SIMULATIONS, 'success')))
+        receipt = dict(families=family_results(jobs(**{proof: 'failure'})))
         held = {(board, core) for board in recipes.BOARDS
                 for core, recipe in recipes.load_recipes(board=board).items()
                 if nightly.simulation_blocker(receipt, recipe)}
@@ -99,11 +51,11 @@ class FamilyResultsTest(unittest.TestCase):
         native = [dict(family='demo', repo='https://github.com/fes-system/fes-demo', commit='c' * 40,
                        simulation='demo', target='sim-fes-demo')]
         own = [dict(name='native-simulation (demo, sim-fes-demo)', conclusion='success'),
-               dict(name=f'fpga-simulation (pc386, {TARGETS["pc386"][0]})', conclusion='failure')]
+               dict(name=f'fpga-simulation (sdram, {TARGETS["sdram"][0]})', conclusion='failure')]
         merged = merge_runs(own, jobs() + [dict(name='native-simulation (demo, sim-fes-demo)', conclusion='failure')])
         results = family_results(merged, native)
         self.assertEqual(set(results.values()), {'success'})
-        self.assertEqual(family_results(merge_runs(own, []), native)['pc386'], 'failure')
+        self.assertEqual(family_results(merge_runs(own, []), native)['sdram'], 'failure')
 
     def test_pinned_family_simulations_are_reported_from_their_planned_jobs(self):
         native = [dict(family='demo', repo='https://github.com/fes-system/fes-demo', commit='c' * 40,

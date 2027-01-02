@@ -258,9 +258,8 @@ tiers (`scripts/ci_simulations.py`). Pull requests and the merge queue run the
 smoke tier; the nightly regression and manual runs run the full tier. Pushes to
 `main` run no core simulations (`affected.py --no-simulations`): the pull
 request ran the changed core's smoke tier, and nightly qualification produces a
-core only after its full families pass. The smoke matrix reduces coverage for
-PC/XT (6 of 8 jobs) and PC/386 (3 of 10). Other families use identical target
-sets in both tiers. The full tier preserves the cases and compiler flags in the
+core only after its full families pass. Every family here runs identical target
+sets in both tiers today. The full tier preserves the cases and compiler flags in the
 local aggregate commands. Each job has isolated build output; the matrix runs
 at most eight jobs concurrently.
 

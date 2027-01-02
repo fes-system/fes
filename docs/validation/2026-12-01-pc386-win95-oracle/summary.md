@@ -45,7 +45,7 @@ Two things in the install differ from the WfW drive's recipe:
   question: pc386 runs at a 486's speed.
 
 The manifest entry is `[drives.win95-osr2]` in
-[`game-drives.toml`](../../../sources/misteross/cores/fes-pc386/sim/game-drives.toml),
+[`game-drives.toml`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/game-drives.toml),
 with one title, `win95`, launched with `win|`. It was imported into a private
 store with `build_pc386_game_drive.py --import`.
 

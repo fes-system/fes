@@ -51,7 +51,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
-| `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](../../sources/misteross/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
+| `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
 | `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/FogCast/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |

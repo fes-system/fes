@@ -27,7 +27,7 @@ holds the drive's SHA-256, its recipe, the checks and their records.
 
 `wfw-msdos` is a 260/16/63 (128 MiB) hard-disk image: MS-DOS 6.22 and WfW 3.11
 in 386 enhanced mode, 32-bit disk access on and a permanent swap file. It is an
-**image drive** in the [drive manifest](../cores/fes-pc386/sim/game-drives.toml):
+**image drive** in the [drive manifest](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/game-drives.toml):
 a user-supplied installed system pinned by its SHA-256, not built by the drive
 builder.
 
@@ -104,7 +104,7 @@ python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl
   the `C:\>` prompt (`machine_tb --rtl-at-prompt`). `win` is typed there.
 - `machine_tb` writes the captured frame every 0.25 simulated seconds
   (`--frame-every`). The suite reads each with
-  [`scripts/pc386_wfw.py`](../scripts/pc386_wfw.py) as it appears.
+  [`scripts/pc386_wfw.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/pc386_wfw.py) as it appears.
 - Two frames in a row showing Program Manager with its Main group window end
   the run (`machine_tb --stop-file`).
 - **Pass:** Program Manager was seen, the run ended there, and the RTL ran all
@@ -142,7 +142,7 @@ oracle runs, where each clock has too little RTL work to split: about 7.4 agains
 
 ## Kit acceptance
 
-[`scripts/pc386_wfw_kit_acceptance.py`](../scripts/pc386_wfw_kit_acceptance.py)
+[`scripts/pc386_wfw_kit_acceptance.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/pc386_wfw_kit_acceptance.py)
 runs a sealed package on a kit and judges four goals from HDMI grabs and the
 disk:
 

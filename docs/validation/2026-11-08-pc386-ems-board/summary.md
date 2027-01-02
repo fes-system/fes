@@ -31,7 +31,7 @@ default entry carry the driver, gated by CMOS.
 
 ## What was built
 
-- **Board** ([`pc386_ems.sv`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_ems.sv)):
+- **Board** ([`pc386_ems.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_ems.sv)):
   the Lo-tech 2MB EMS Board's register interface, jumpers fixed at E000h and
   260h, with the hkzlab 4 MB board's 8-bit page numbers. Four write-only page
   registers (FFh at machine reset: unmapped), the frame as uncached MMIO
@@ -39,7 +39,7 @@ default entry carry the driver, gated by CMOS.
   `0x01400000` (4 MiB reserved), single beats on port 2 between capture and
   the shell's aux master. The 8237's memory cycles in the frame go to the
   board too, as on an AT. The machine mirrors it into CMOS 63h-65h.
-- **Driver** ([`fesems.asm`](../../../sources/misteross/cores/fes-pc386/sim/fesems.asm)),
+- **Driver** ([`fesems.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/fesems.asm)),
   `FESEMS.SYS`, MIT, NASM, about 4.1 KiB resident: LIM 4.0 40h-48h, 4Bh-54h,
   57h-5Dh (5Bh with register set 0 only); 49h, 4Ah, 55h and 56h answer 84h
   and name themselves on port E9h.

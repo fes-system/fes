@@ -29,7 +29,7 @@ gate held there is no square wave. No kit has run the fix yet.
   (`69401dc8…`) is unchanged. Main's BIOS `47a982a5…` was rebuilt from a clean
   checkout of main for the before run.
 - **Test program.** `SPKTEST.COM` `9cd3827fb1d14e9b…`, from
-  [`cores/fes-pc386/sim/speaker_test.asm`](../../../sources/misteross/cores/fes-pc386/sim/speaker_test.asm)
+  [`cores/fes-pc386/sim/speaker_test.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/speaker_test.asm)
   with the test386 runner's NASM 2.16.03, on a copy of the FreeDOS boot image.
 - **Tools.** Verilator 5.032 on Powerboat.
 
@@ -98,7 +98,7 @@ show whether they turn into the notes.
 ## The BIOS change
 
 POST's change is in `rombios.c`, right after counter 1, marked `FES 2026-11-03`
-([firmware README](../../../sources/misteross/cores/fes-pc386/firmware/README.md#local-changes)):
+([firmware README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md#local-changes)):
 
 ```
 mov al, #0xb6   ; counter 2, LSB then MSB, mode 3, binary
@@ -119,7 +119,7 @@ of POST, as with counter 1, and the PIT keeps its state through a CPU reset.
 
 ## The check: SPKTEST.COM
 
-[`cores/fes-pc386/sim/speaker_test.asm`](../../../sources/misteross/cores/fes-pc386/sim/speaker_test.asm)
+[`cores/fes-pc386/sim/speaker_test.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/speaker_test.asm)
 runs at the FreeDOS prompt in the new `speaker` suite (`make
 sim-fes-pc386-speaker`, in CI's pc386 full tier beside `wait`):
 

@@ -25,15 +25,15 @@ so it needs no seal.
 
 ## Profile hook
 
-[`cpu_profile.h`](../../../sources/misteross/cores/fes-pc386/sim/cpu_profile.h)
+[`cpu_profile.h`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/cpu_profile.h)
 puts every system clock the RTL runs into one cause, and each retirement's
 clocks into its instruction class. It reads D's issue and wait terms through
-[`cpu_profile.vlt`](../../../sources/misteross/cores/fes-pc386/sim/cpu_profile.vlt)
+[`cpu_profile.vlt`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/cpu_profile.vlt)
 (`public_flat_rd`), so the CPU's RTL is unchanged.
-[`pc386_cpu_profile.py`](../../../sources/misteross/scripts/pc386_cpu_profile.py)
+[`pc386_cpu_profile.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/pc386_cpu_profile.py)
 reports a window: clocks by cause, redirects by branch class, instruction
 classes and the hottest sites. The pc386 README's
-[CPU profile](../../../sources/misteross/cores/fes-pc386/README.md#cpu-profile)
+[CPU profile](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#cpu-profile)
 section gives the flags.
 
 These are the changes from the scratch
@@ -80,7 +80,7 @@ class. The two runs compare as follows
 
 `sim_fes_pc386.py --suite cpu-profile` (`make sim-fes-pc386-cpu-profile`, in CI's
 pc386 full tier) boots FreeDOS on the oracle and types CPUPROF.COM
-([`cpu_profile_test.asm`](../../../sources/misteross/cores/fes-pc386/sim/cpu_profile_test.asm)).
+([`cpu_profile_test.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/cpu_profile_test.asm)).
 The RTL takes over at its fourth page flip and runs 20 ms. The suite fails
 in any of these cases:
 - a clock is unsorted;

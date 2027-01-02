@@ -137,18 +137,6 @@ other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
 is kept.
 
-Simulations of over an hour do not run in the nightly or on pull requests.
-Each runs once on GitHub's machines, when a change to its inputs lands on main
-(`.github/workflows/long-simulations.yml`, `scripts/long_simulations.py`), and
-the receipt reports the newest run with the inputs of tonight's SHA:
-
-| Simulation | Holds back |
-| --- | --- |
-| `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
-
-A result that is missing, unfinished or failed holds its cells back. Rerun the
-failed job, or start the workflow by hand on main.
-
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
 Each preparation gets a private package cache. A pull request can have the
 same design inputs as main but a different recorded revision. The build host

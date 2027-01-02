@@ -73,7 +73,7 @@ As in the x87 runs, the package ships with the `i386dx+387` identity off.
 
 ## Tests
 
-- **[`M/tests/test_pc386_design_v2_record.py`](../../../sources/misteross/tests/test_pc386_design_v2_record.py)** runs the real `create_build_record` on a synthetic checkout, with one edit per case. These are the D14 record's counterexamples. Each assertion message states its claim.
+- **[`M/tests/test_pc386_design_v2_record.py`](https://github.com/fes-system/fes-pc/blob/main/tests/test_pc386_design_v2_record.py)** runs the real `create_build_record` on a synthetic checkout, with one edit per case. These are the D14 record's counterexamples. Each assertion message states its claim.
   - The record is design-v2, binds `rom_hex`, and has an evidence identity.
   - E1–E4 (`lockstep_tb.cpp`, `bochs_oracle.cpp`, `test_fes_i386_lockstep.py`, `pc386_run_lockstep.py`) keep the design ID and move the evidence and record IDs.
   - D1–D3 (CPU RTL, `yosys_netlist.py`, the pin QSF) move the design ID.
@@ -83,7 +83,7 @@ As in the x87 runs, the package ships with the `i386dx+387` identity off.
   - The migration moves the cache key and BUILD_ID.
   - #1951's v1 record still validates, `bb736910…`.
 - **The tests catch the defects they are about.** Reverting the producer's policy argument fails E1–E4 and R1. Reverting `rom_hex` makes every record refused.
-- **[`M/tests/test_pc386_seal_evidence.py`](../../../sources/misteross/tests/test_pc386_seal_evidence.py)**:
+- **[`M/tests/test_pc386_seal_evidence.py`](https://github.com/fes-system/fes-pc/blob/main/tests/test_pc386_seal_evidence.py)**:
   - The sealed-entry fixture is native design-v2.
   - The real resolver's cache entry is under `design-v2/`.
   - `HistoricalDesignV1Tests` validates a pre-S4 v1 entry, and shows that the producer never selects it.

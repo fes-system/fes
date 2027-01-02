@@ -99,7 +99,7 @@ falls back to Quartus.
 | `fes.pcxt-dos` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.media.pcxt-floppy` 1.0, `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0, `fes.pcxt.machine` 1.0, `fes.keyboard.hid` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0 | — | IBM PC/XT FreeDOS machine (GLaBIOS XT/5160, 8088, CGA/MDA/Hercules HGC Direct 720p with monochrome phosphor tints via `fes.pcxt.machine`, PC speaker, writable 360 KiB floppy in SDRAM). DE10 tier 1 (v2 release scope); built by `build_fes_pcxt_quartus.py` (`cores/fes-pcxt/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #2097). Separate DE25 Quartus Pro 26.3 recipe (`#2069`). See [PC/XT development packages](#pcxt-development-packages). |
 | `fes.pc286` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60`, `fes.keyboard.events`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display`, `fes.fabric.video.display-plane`, `fes.media.ata-disk` at 1.0 | — | Experimental DE10 real-mode AT with FES AT/286 BIOS, FES VGA/286 option ROM and PC speaker. See [PC286](#pcat-286-cpu-development). |
 | `fes.pc386` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.events` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.mouse.relative` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0, `fes.media.ata-disk` 1.0, `fes.persistence.words` 1.0, `fes.rtc.wall-clock` 1.0, `fes.pc386.machine` 1.0 | — | 386 AT machine (`fes_i386_cpu`, Bochs BIOS + LGPL VGABios, cycle-exact VGA at 720p + display plane, OPL2, Sound Blaster 2.0, PS/2 keyboard/mouse, up to 128 MiB ATA hard disk on DE10; on DE25, default `486dx` at `125.33 MHz` with `x87`, VBE LFB, up to 2 GiB demand-paged ATA with BIOS CMOS `39h` LBA/LARGE translation via `fes.fabric.de25-ata-paged` 1.0, ATAPI CD-ROM, A:/B: AT floppy drives via `fes.media.pc-floppy` 1.0, SB16/OPL3/MPU-401 GM using bundled `TimGM6mb.sf2`, and `gameport=auto/on/off`; `486sx` remains available as an explicit `--model 486sx` build). DE10 tier 1 (v2 release scope, promoted 20–21 Nov with documented timing exceptions); built by `build_pc386_product.py` (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #1984 S4). Separate DE25 Quartus Pro 26.3 recipe registered (`#2368`), defaulting to `486dx`; the exact-main `3f0965af` `486sx` package passed Kit D25 hardware acceptance ([2026-11-30 re-acceptance](validation/2026-11-30-de25-pc386-reacceptance/summary.md); [smoke receipt](validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json)). `486dx` (`125.33 MHz`) holds a reference 11-game + benchmark baseline on DE25 (live gamepad `gameport=auto` verification pending). See [pc386 machine, phases M1 to M5](#pc386-machine-phases-m1-to-m5). |
-| `fes.pcp5` | 0.1.0 | Package-only | `fes.computer` 1.1 | pc386 machine interfaces plus `fes.fabric.de25-ata-paged` 1.0 and optional `fes.capture.pc386-native` 1.0 | — | DE25-only Pentium-class PC. Format-2 package: lean AT motherboard, P5 U/V integer pipes, x87, L1 caches and paging, BIOS and VGA BIOS linked in the netlist, memory in a `fes.fabric.de25-hps-window`. Registered Quartus Pro 26.3 recipe `boards/de25nano/producers/build_pcp5_package.py` (`boards/de25nano/quartus.lock`). Experimental; listed in the nightly catalog as PC Pentium. See the [PCP5 README](../sources/misteross/cores/fes-pcp5/README.md). |
+| `fes.pcp5` | 0.1.0 | Package-only | `fes.computer` 1.1 | pc386 machine interfaces plus `fes.fabric.de25-ata-paged` 1.0 and optional `fes.capture.pc386-native` 1.0 | — | DE25-only Pentium-class PC. Format-2 package: lean AT motherboard, P5 U/V integer pipes, x87, L1 caches and paging, BIOS and VGA BIOS linked in the netlist, memory in a `fes.fabric.de25-hps-window`. Registered Quartus Pro 26.3 recipe `boards/de25nano/producers/build_pcp5_package.py` (`boards/de25nano/quartus.lock`). Experimental; listed in the nightly catalog as PC Pentium. See the [PCP5 README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcp5/README.md). |
 | splash / idle | sealed file | Board firmware | none | none | — | `sources/misteross/sealed/fes-splash.rbf`, pinned by image policy for splash and Stop-idle. 720p60 HDMI. No MiSTer user-io: nothing answers Probe `0x0014` or HPS framebuffer `0x002f`. |
 
 `fes.media.blob` 1.0 is 1–16384 bytes. `fes.media.blob-stream` 1.0 is a
@@ -429,35 +429,35 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 (archive issue 2097), and a DE25-Nano Quartus Pro
 26.3 recipe is also registered
 (archive issue 2069). See the
-[PC/XT diagnostic guide](../sources/misteross/cores/fes-pcxt/README.md#assembled-board-diagnostic).
+[PC/XT diagnostic guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#assembled-board-diagnostic).
 
 ## PC/AT 286 CPU development
 
 **Maintenance mode.** Keep PC286 in nightly qualification and fix reported
-bugs and regressions. Use the [Windows 3.11 and OS/2 1.30 regression](../sources/misteross/cores/fes-pc286/README.md#automated-windows-and-os2-regression)
+bugs and regressions. Use the [Windows 3.11 and OS/2 1.30 regression](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#automated-windows-and-os2-regression)
 when the private disks are available. Further timing changes need new
 hardware evidence for the differences below. Package status stays experimental.
 
-The [PC286 core](../sources/misteross/cores/fes-pc286/README.md)
+The [PC286 core](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md)
 has a first-party CPU with experimental DE10 protected mode and a separate SPK286 control. The
 default tests match 1,340 selected Harris captures. The [six wider
-replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
+replays](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
 match 354,355 of 355,113, including all 91 port 61h records and the
 three byte IDIV overflow results. All 758 remaining differences include
 an extra idle clock. One also differs on I/O write data.
-The [divide-error replay](../sources/misteross/cores/fes-pc286/README.md#divide-error-entry)
+The [divide-error replay](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#divide-error-entry)
 matches 10,046 of 10,065 exception traces, including AAM with radix
 zero and segment overrides.
 The other 19 differ by one extra idle clock.
-The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
+The [12 MHz NEAT model](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#at-bus-and-refresh)
 with one RAM wait falls inside the published ranges for three of four
-[TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
+[TOPBENCH instruction streams](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
 The opcode mix takes 264.50 µs against a whole-microsecond range of
 264–337 µs. Effective addressing takes 4.4% less time than the fastest
 submission.
 Warm timing, protection and remaining opcodes are open.
 
-The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
+The [native AT tests](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
 boot FreeDOS from the pinned floppy and a partitioned FAT16 drive through
 ATA. Both read a file in response to a command entered through the 8042
 and IRQ1. The integrated fixture checks VGA pixels, PIT2, keyboard input,
@@ -467,16 +467,16 @@ The first-party CPU created a character through the Ultima VI launcher
 in the diagnostic fixture. The 12 MHz NEAT simulation loaded that save
 from FreeDOS with XMS, reached the opening battle and played Iolo's lute.
 A separate in-game save reloaded on a fresh boot. The [speaker and port
-61h measurements](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
+61h measurements](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#native-at-results)
 give 851.20 and 506.63 Hz for keys 6 and 1. The game counted 17,598
 calibration iterations and selected 17 delay iterations. Median port
 timing was 22 guest clocks from read to write and 568 between writes.
-The [DOS probes](../sources/misteross/cores/fes-pc286/README.md#standalone-dos-probes)
+The [DOS probes](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#standalone-dos-probes)
 exercise stack frames, the BIOS tick, XMS transfers and the speaker
 gate pattern and calibration without game files.
 A physical 12 MHz lute comparison remains open.
 
-The [DE10 system diagnostic](../sources/misteross/cores/fes-pc286/README.md#de10-system-diagnostic)
+The [DE10 system diagnostic](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#de10-system-diagnostic)
 passed simulation with the GP mailbox, all three DDR ports, 720p display,
 speaker PCM and disk write and readback. The scheduled CPU runs one
 guest transition between 12 MHz enables. The diagnostic fit with
@@ -484,7 +484,7 @@ guest transition between 12 MHz enables. The diagnostic fit with
 with +0.517 ns worst setup and +0.079 ns worst hold. External I/O timing
 and comparison with a physical 12 MHz AT remain open.
 
-The [experimental DE10 package](../sources/misteross/cores/fes-pc286/README.md#using-the-experimental-de10-core)
+The [experimental DE10 package](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#using-the-experimental-de10-core)
 uses the first-party CPU and a fixed 12 MHz profile. Run
 `make -C sources/misteross pc286-dos-disk` for a local bootable ATA
 image. The package requires a host and kit bundle that admit ATA saves
@@ -508,7 +508,7 @@ VGA, its capture to DDR port 2, the 720p presenter and the display plane on
 port 2 show the VGA BIOS text, mode 13h and mode Y pictures at 720p in
 simulation, and the VGA trace replay matches Bochs's VGA
 (`make sim-fes-pc386-vga`); `make synth-fes-pc386` gives the machine-only
-synthesis figures. See the [pc386 README](../sources/misteross/cores/fes-pc386/README.md),
+synthesis figures. See the [pc386 README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md),
 the [M1 record](validation/2026-10-26-pc386-m1-freedos-boot/summary.md) and the
 [M2 record](validation/2026-10-26-pc386-m2-vga/summary.md) and the
 [M3 audio record](validation/2026-10-26-pc386-m3-audio/summary.md); the

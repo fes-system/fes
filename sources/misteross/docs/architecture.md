@@ -40,5 +40,5 @@ This index keeps high-level entrypoints concise and links to topic files under [
 | Z80, Pong & Sinclair cores | [architecture/cores-z80.md](architecture/cores-z80.md) | Pong, ZX81, ZX Spectrum |
 | C64 & Atari ST cores | [architecture/cores-6502-68k.md](architecture/cores-6502-68k.md) | Commodore 64, Atari 520ST |
 | IBM PC/XT & PC/AT 286 cores | [architecture/cores-x86.md](architecture/cores-x86.md) | PC/XT, PC/AT 286 CPU slice |
-| DE25 Pentium-class PC (experimental) | [P5 architecture and simulation](../cores/fes-pcp5/README.md) | U/V integer pairing, independently scheduled x87, lean AT motherboard, Pentium oracle and DOS Quake workload |
+| DE25 Pentium-class PC (experimental) | [P5 architecture and simulation](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcp5/README.md) | U/V integer pairing, independently scheduled x87, lean AT motherboard, Pentium oracle and DOS Quake workload |
 | Packages, ownership & menu | [architecture/packages-and-menu.md](architecture/packages-and-menu.md) | Shared native kit client, core package boundary, FPGA producer/RTL ownership, native menu display |

@@ -48,7 +48,7 @@ At Kit A's 39.8 fps, each 1% of DOOM's clocks is about 0.4 fps.
 `machine_tb --cpu-profile` now charges each clock in `refill`,
 `refill_l1i`, `fe_l1i` and `fe_empty` to why Q did not issue an
 instruction two clocks earlier
-([`cpu_profile.h`](../../../sources/misteross/cores/fes-pc386/sim/cpu_profile.h),
+([`cpu_profile.h`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/cpu_profile.h),
 "Front-end split"). Q's issue loads its output register on one edge, and
 DC loads from that register on the next. So D is empty at clock t only if
 Q, with room in its output register, issued nothing at t − 2, or a

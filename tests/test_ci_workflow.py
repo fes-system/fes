@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 from scripts.affected import CORES, plan
-from scripts.long_simulations import LONG_SIMULATIONS
 from scripts.parent_tests import parent_partitions
 from scripts.ci_simulations import simulation_matrix, tier_for_event
 
@@ -34,8 +33,8 @@ def workflow_events(path):
 class ParentWorkflowTests(unittest.TestCase):
     def test_simulation_tier_docs_match_workflow_events_and_matrix(self):
         repository = Path(__file__).resolve().parents[1]
-        smoke = simulation_matrix(['pcxt'], 'smoke')['include']
-        full = simulation_matrix(['pcxt'], 'full')['include']
+        smoke = simulation_matrix(['sdram'], 'smoke')['include']
+        full = simulation_matrix(['sdram'], 'full')['include']
         check_workflow = repository / '.github/workflows/check.yml'
         nightly_workflow = repository / '.github/workflows/nightly.yml'
         check_events = workflow_events(check_workflow)
@@ -69,47 +68,6 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertNotIn('weekly/manual', (repository / 'scripts/test_policy.py').read_text())
         self.assertNotIn('weekly/manual', (repository / 'scripts/host_tests.py').read_text())
 
-    def test_pcxt_system_delay_docs_match_simulator(self):
-        repository = Path(__file__).resolve().parents[1]
-        readme = ' '.join((repository / 'sources/misteross/cores/fes-pcxt/README.md').read_text().split())
-        simulator = (repository / 'sources/misteross/scripts/sim_fes_pcxt.py').read_text()
-        delay_selection = re.search(r"\(2,\) if suite in \(([^)]*)\)", ' '.join(simulator.split()))
-        self.assertIsNotNone(delay_selection)
-        for suite in ('system', 'system-mda', 'system-board50', 'system-board50-mda'):
-            self.assertIn(repr(suite), delay_selection.group(1))
-        self.assertIn('the strictest SDRAM mask delay (2)', readme)
-        self.assertIn('each runs at DQM delay 2', readme)
-
-    def test_pc_image_simulations_install_mtools_on_their_runner(self):
-        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
-        step = workflow.split('      - name: Install PC image tools\n', 1)[1].split(
-            '      - name: Simulate selected core scenarios\n', 1)[0]
-        condition = ' '.join(step.split('if: >-', 1)[1].split('run:', 1)[0].split())
-        self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc286-native' "
-                                   "|| matrix.target == 'sim-fes-pc286-fes-vga' "
-                                    "|| matrix.target == 'sim-fes-pc386-fesenv' "
-                                    "|| matrix.target == 'sim-fes-pc386-mem' "
-                                    "|| matrix.target == 'sim-fes-pc386-a20' || matrix.target == 'sim-fes-pc386-c2xx' "
-                                    "|| matrix.target == 'sim-fes-pc386-wait' || matrix.target == 'sim-fes-pc386-scroll' "
-                                    "|| matrix.target == 'sim-fes-pc386-speaker' || "
-                                    "matrix.target == 'sim-fes-pc386-cpu-profile'")
-        self.assertIn('sudo apt-get update && sudo apt-get install -y mtools', step)
-
-    def test_pc386_full_tier_mem_target_boots_and_checks_games_image(self):
-        root = Path(__file__).resolve().parents[1]
-        result = subprocess.run(['make', '-n', '-C', str(root / 'sources/misteross'), 'sim-fes-pc386-mem'],
-                                capture_output=True, text=True, check=True)
-        command = ' '.join(result.stdout.split())
-        for required in ('--suite boot', '--image games', '--cpu oracle', "--type 'mem|'",
-                         "--expect 'Largest executable program size'", '--limit-seconds 10', '--download'):
-            with self.subTest(required=required):
-                self.assertIn(required, command)
-
-    def test_pcxt_fixture_test_has_image_tools(self):
-        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
-        producer = workflow.split('  fpga-producer:\n', 1)[1].split('  simulation-tools:\n', 1)[0]
-        self.assertIn('sudo apt-get install -y binutils mtools', producer)
-
     def test_embedded_models_have_fat_and_rtl_tools_on_parent_runner(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
         parent = workflow.split('  parent-tests:\n', 1)[1].split('  consistency:\n', 1)[0]
@@ -125,7 +83,7 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('mformat -V', step)
         self.assertIn('verilator" --version', step)
 
-    def test_nightly_reports_failures_and_runs_no_long_simulation(self):
+    def test_nightly_reports_failures(self):
         path = Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml'
         nightly = path.read_text()
         report = nightly.split('  report:\n', 1)[1]
@@ -134,25 +92,6 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn("needs.regression.result == 'failure'", report)
         # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
         self.assertNotIn('lane:lander', report)
-        long = {target for simulation in LONG_SIMULATIONS.values() for target in simulation.targets}
-        for tier in ('smoke', 'full'):
-            self.assertFalse(long & {target for row in simulation_matrix(list(CORES), tier)['include']
-                                     for target in row['target'].split()})
-        for target in long:
-            self.assertNotIn(target, nightly)
-
-    def test_long_simulations_run_on_main_when_their_inputs_change(self):
-        path = Path(__file__).resolve().parents[1] / '.github/workflows/long-simulations.yml'
-        workflow = path.read_text()
-        self.assertEqual(workflow_events(path), {'push', 'workflow_dispatch'})
-        self.assertIn('branches: [main]\n', workflow)
-        listed = set(re.findall(r"^      - '([^']+)'$", workflow, re.M))
-        wanted = {path + '**' if path.endswith('/') else path
-                  for simulation in LONG_SIMULATIONS.values() for path in simulation.paths}
-        self.assertEqual(listed, wanted | {'!**/*.md', '.github/workflows/long-simulations.yml'})
-        self.assertIn('name: long-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', workflow)
-        # Farm machines are for builds.
-        self.assertNotIn('self-hosted', workflow)
 
     def test_fes_nightly_leaves_qualification_to_the_distribution(self):
         # ADR 0015: fes-system/fes-distribution qualifies the pinned cores and

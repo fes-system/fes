@@ -3,7 +3,7 @@
 Pinned from [PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer/tree/af4f8a98ae562af0e3f9b86cc3a59673f999d0f6/rtl/KFPC-XT/HDL/KF8259)
 under the retained MIT license. `source.json` records original paths and hashes.
 The PC/XT motherboard and the pc386 AT core supply synchronous bus strobes.
-Simulation coverage is described in the [PC/XT README](../../../fes-pcxt/README.md);
+Simulation coverage is described in the [PC/XT README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md);
 importing this implementation does not qualify all chip modes or silicon timing.
 
 Local compatibility change: package function calls use explicit qualification

@@ -38,7 +38,7 @@ output. The pc386 seal's netlist program runs `proc -norom`, so Yosys writes the
 In #2037's DE25 fit they were 196.8 (exp) and 107.9 (log-sine) of the OPL2's 881.5 ALMs.
 
 They are now one initialised 512-entry array, `opl2_phase_rom` (in
-[`phase_generator.sv`](../../../sources/misteross/cores/fes-pc386/vendor/opl2_fpga/phase_generator.sv)),
+[`phase_generator.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/vendor/opl2_fpga/phase_generator.sv)),
 read through two registered ports: log-sine at 000h–0FFh, exp at 100h–1FFh. Values, the one-clock
 latency and the power-on outputs (0) are upstream's. The two table files are deleted, and the
 vendor README and `source.json` record the change.

@@ -109,7 +109,7 @@ for the new bytes.
 
 ## PC/XT CPU and ISA fabric development
 
-`make sim-fes-pcxt` runs the [PC/XT transaction fabric](../cores/fes-pcxt/README.md)
+`make sim-fes-pcxt` runs the [PC/XT transaction fabric](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md)
 through eight portable registered slot boundaries with diagnostic cards in slots
 1 and 8. It tests wait-state side effects, memory and I/O decode, interrupt and
 DMA wiring, conflict rejection, a lost commit acknowledgement, and reset during

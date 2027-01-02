@@ -1,6 +1,5 @@
 name: FES nightly regression
-# Every core's full simulation suite (and every other lane) on main, nightly,
-# except the simulations of over an hour (long-simulations.yml).
+# Every core's full simulation suite (and every other lane) on main, nightly.
 # Pull requests run smoke sims for affected cores and pushes to main run none;
 # this is the only scheduled run of the full suite. The distribution
 # repository's nightly (fes-system/fes-distribution, ADR 0015) reads this

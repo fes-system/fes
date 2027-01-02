@@ -86,7 +86,7 @@ seal, and the record says below why a rerun is owed once #1335 lands.
 `build_pc386_freedos_image.py` now has two profiles. `boot` is the existing
 simulation fixture, byte for byte. `games` adds HIMEMX 3.38, CuteMouse 2.1b4 and
 MEM 1.12, from their FreeDOS 1.4 package commits, in `C:\FDOS\BIN`, with
-`FESENV.COM` ([`fesenv.asm`](../../../sources/misteross/cores/fes-pc386/sim/fesenv.asm)):
+`FESENV.COM` ([`fesenv.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/fesenv.asm)):
 
 ```
 FDCONFIG.SYS                                   AUTOEXEC.BAT

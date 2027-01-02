@@ -4,7 +4,7 @@ On 2 December 2026, the registered DE10 `fes.pc386` package from
 `28d1f7797775bae954559b80c26f04cbaf210cb0` booted FreeDOS and ran Wolfenstein 3D.
 The operator took a 320×400 native VGA screenshot and recorded 12 seconds of
 gameplay and PCM through the HPS while the existing presenter drove HDMI. The
-[pc386 guide](../../sources/misteross/cores/fes-pc386/README.md#native-capture-on-de10)
+[pc386 guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#native-capture-on-de10)
 has the capture commands.
 
 | Kit B measurement | Scalar ARM reads | Aligned eight-word reads |

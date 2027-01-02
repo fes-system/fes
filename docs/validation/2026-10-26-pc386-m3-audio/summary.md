@@ -18,10 +18,10 @@ result, package or kit is involved.
 
 - misteross on PR branch `deano/pc386-m3-audio`
   ([#1147](https://github.com/DeanoC/fes/pull/1147)), on FES `8bfd4ecc13`.
-  The audio is in [`cores/fes-pc386/`](../../../sources/misteross/cores/fes-pc386/README.md#audio).
-- [opl2_fpga MiSTer port](../../../sources/misteross/cores/fes-pc386/vendor/opl2_fpga/README.md)
+  The audio is in [`cores/fes-pc386/`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#audio).
+- [opl2_fpga MiSTer port](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/vendor/opl2_fpga/README.md)
   `451e5b0b` (LGPL-3.0) with eleven changed files; reference
-  [Nuked-OPL3](../../../sources/misteross/cores/fes-pc386/vendor/nuked-opl3/README.md)
+  [Nuked-OPL3](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/vendor/nuked-opl3/README.md)
   `765ec962`, default build, OPL2 mode.
 - Behavioural reference for the DSP: DOSBox-X `src/hardware/sblaster.cpp`
   (master, read 2026-10-26).
@@ -43,7 +43,7 @@ released before it.
 | Random seed 1: all nine channels keyed, then bursts to every register class | 19,995 | 19,995 | 19,991 | 213 |
 | Random seed 2 | 19,995 | 19,995 | 19,990 | 227 |
 | Random seed 3 | 19,995 | 19,995 | 19,991 | 224 |
-| SOUND.COM's port writes captured from the machine ([fixture](../../../sources/misteross/cores/fes-pc386/sim/fixtures/sound-opl2.log)) | 98,134 | 98,134 | 83,656 | 125 |
+| SOUND.COM's port writes captured from the machine ([fixture](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/fixtures/sound-opl2.log)) | 98,134 | 98,134 | 83,656 | 125 |
 
 Writes land at random points in the sample, so some arrive during the
 72-clock computation and wait in the wrapper's queue. The machine runs below
@@ -92,7 +92,7 @@ port added.
 
 [`sound-report.json`](sound-report.json): `python3 scripts/sim_fes_pc386.py --suite sound`.
 FreeDOS boots as in M1, `sound` is typed at the prompt and
-[SOUND.COM](../../../sources/misteross/cores/fes-pc386/sim/sound.asm) does
+[SOUND.COM](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/sound.asm) does
 what games do at start-up. It printed `ADLIB OK`, `SB DSP 2.01`, `SB IRQS 6`
 and `SOUND DONE`, and the prompt returned at 6.87 simulated seconds.
 

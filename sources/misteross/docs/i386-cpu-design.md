@@ -1330,7 +1330,7 @@ updates hold the L2's DMA port between their read and their write.
   machine design (archive DeanoC/fes#1077)'s decision.
 - Why DDR: the RAM tester scanned the whole window on all three ports on Kit
   A, and the Spectrum cores load tapes from DDR on both kits. FES has no
-  qualified SDRAM pad timing; the [PC/XT notes](../cores/fes-pcxt/README.md)
+  qualified SDRAM pad timing; the [PC/XT notes](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md)
   list it as open. Port 0 measured about 1,570 MB/s at 100 MHz (about
   1,250 MB/s at 80 MHz, 980–1,020 MB/s at the historical #1115 route's
   62.6–64.8 MHz, and 1,090–1,170 MB/s at the current 69.43–74.40 MHz

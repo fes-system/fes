@@ -48,8 +48,8 @@ the older machine API can have a different stored value.
 ## Adding controls to a native core
 
 Keep the declaration in the core source at `fes/options.json`. See the
-[386](../sources/misteross/cores/fes-pc386/fes/options.json) and
-[XT](../sources/misteross/cores/fes-pcxt/fes/options.json) files. A complete
+[386](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/fes/options.json) and
+[XT](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/fes/options.json) files. A complete
 single-control declaration looks like this.
 
 ```json

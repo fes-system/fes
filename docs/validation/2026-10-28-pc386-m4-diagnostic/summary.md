@@ -40,8 +40,8 @@ including the new `copy` program and the checks the reviews found missing
 ## Inputs
 
 - FES branch `deano/interesting-yalow-d6a1e4`, on main `463783281c`. The
-  shell is [`cores/fes-pc386/`](../../../sources/misteross/cores/fes-pc386/README.md#m4-diagnostic-shell).
-- Toolchain: [`cores/fes-pc386/toolchain.lock`](../../../sources/misteross/cores/fes-pc386/toolchain.lock):
+  shell is [`cores/fes-pc386/`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#m4-diagnostic-shell).
+- Toolchain: [`cores/fes-pc386/toolchain.lock`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/toolchain.lock):
   Yosys `1f7d0273` (DeanoC/yosys#68 on the i386 lock's `238eac9a`; the lock
   has since moved to main's `0a7927bf`), nextpnr
   `bd7a1c0d`, Mistral `8fcc4cb4`, HIP router. Verilator 5.032 for the benches.
@@ -97,7 +97,7 @@ write the same results file.
 The M3 audio had only been simulated. The locked Yosys could not read five
 SystemVerilog forms the opl2_fpga import uses, nor one form in the mixer. The
 import now carries local changes that keep the same registers, values and
-widths ([its README](../../../sources/misteross/cores/fes-pc386/vendor/opl2_fpga/README.md)).
+widths ([its README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/vendor/opl2_fpga/README.md)).
 The opl2 suite (sample-exact against Nuked-OPL3), the audio suite and
 `tests/test_pc386_machine.py` pass on them. Each form has a DeanoC/yosys
 issue with a repro on `238eac9a`:
@@ -461,7 +461,7 @@ traced. They found these, fixed in `0c2407d6e0`:
   takes it. The old fence withdrew a refused read when hold rose.
 - Observe words 1, 2 and 4 (presenter and plane underflows, 720p frames)
   count in `pixel_clk` and were sampled raw in the system clock.
-  [`pc386_snapshot`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_snapshot.sv)
+  [`pc386_snapshot`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_snapshot.sv)
   now carries all three across whole with a toggle handshake. The Quartus
   SDC makes the two PLLs asynchronous; the parked nextpnr lane has no clock
   groups.

@@ -23,13 +23,9 @@ if str(ROOT) not in sys.path:
 from scripts.affected import CORES, CORE_DIRECTORIES, DE25_BOARD_OWNERS, MODULE_ROOTS  # noqa: E402
 
 MISTEROSS = ROOT / MODULE_ROOTS['fpga']
-# File-name tokens and the families they name. Shared peripherals name every
-# PC family that instantiates them; z80 and fes-common suites stay shared.
+# File-name tokens and the families they name; z80, i386 and fes-common suites stay shared.
 NAME_TOKENS = {
-    'pc286': ('pc286',), 'pc386': ('pc386',), 'i386': ('pc386',), 'i486': ('pc386',), 'dev86': ('pc286', 'pc386'),
-    'x87': ('de25-x87', 'pc386'), 'pcxt': ('pcxt',), 'pcp5': ('pcp5',),
-    'kf8253': ('pcxt', 'pc286', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc286', 'pc386', 'pcp5'),
-    'dma8237': ('pcxt', 'pc386', 'pcp5'),
+    'x87': ('de25-x87',),
     'menu': ('menu',), 'pong': ('pong',),
     'ramtest': ('ramtest', 'de25-ramtest'), 'dreamcast': ('sh4',), 'sdram': ('sdram',),
 }

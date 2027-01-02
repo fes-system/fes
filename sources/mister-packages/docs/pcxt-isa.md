@@ -106,7 +106,7 @@ side effect. The motherboard arbiter cancels pending CPU/DMA requests on
 reset; it does not roll back already committed device or memory operations.
 
 DMA here defines only the peripheral byte handshake. The
-[misteross motherboard](../../misteross/cores/fes-pcxt/README.md) now supplies
+[misteross motherboard](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md) now supplies
 an 8237A-subset master which arbitrates ownership, performs the memory half
 and advances address/count once the full byte completes. Final-byte TC is
 prepared before peripheral commit and remains stable for that transaction.

@@ -69,5 +69,5 @@ TCP and relay runs. Both runs used the same OS image and sealed FPGA package.
 - Source-rate reader SHA-256 `640680d6f998a4612d4274799c703ab56eff754f4e787507dcb494bfab684d8b`.
 - TCP test adapter SHA-256 `0420db34606fb0a2776549f041f3ad957fe4d1e4333450b7ab93f6795ab453ac`.
 - TCP relay test adapter SHA-256 `2444527ffd5d21d194a9b61e55a5058e09ab738b3c5aaecd5290678b80e99353`.
-- The [core guide](../../sources/misteross/cores/fes-pc386/README.md#native-capture-on-de10)
+- The [core guide](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#native-capture-on-de10)
   describes the capture and profiling switches.

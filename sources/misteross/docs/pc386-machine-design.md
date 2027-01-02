@@ -2,7 +2,7 @@
 
 **Status:** Design decisions settled on 2026-10-25 ([decisions](#decisions)).
 Phases M1 and M2 exist as RTL and simulation in
-[`cores/fes-pc386/`](../cores/fes-pc386/README.md): the AT core boots the
+[`cores/fes-pc386/`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md): the AT core boots the
 Bochs BIOS and FreeDOS to a prompt with the Bochs oracle as CPU
 ([M1 record](../../../docs/validation/2026-10-26-pc386-m1-freedos-boot/summary.md)),
 and the VGA, its capture, the 720p presenter and the plane on DDR port 2 show
@@ -102,7 +102,7 @@ flowchart LR
 
 ### What carries over from the PC/XT
 
-The [PC/XT development core](../cores/fes-pcxt/README.md) has a motherboard
+The [PC/XT development core](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md) has a motherboard
 slice and a virtual ISA backplane. pc386 reuses its imports and its DMA
 controller, not its bus.
 
@@ -110,8 +110,8 @@ controller, not its bus.
 | --- | --- | --- |
 | KF8259 (MIT import) | Master at 20h and slave at A0h in cascade, slave INT on master IR2 | None to the import. New wrapper: the CPU's INTA request runs both acknowledge cycles inside the machine and returns the vector; the slave supplies it for IR2. |
 | KF8253 (MIT import) | 8254 at 40h | Add the 8254 read-back command (control word bits 7:6 = 11) and the status byte as a recorded local change, with an equivalence test of the unchanged paths, as the existing counter change has. Channel 0 drives IRQ0, channel 1 the refresh toggle on port 61h bit 4, channel 2 the speaker. |
-| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. Controller 2 instantiates the same module inside [`pc386_at_core.sv`](../cores/fes-pc386/rtl/pc386_at_core.sv) with `WORD_ADDRESS = 1` and serves 16-bit SB16 transfers on channel 5 through a word-splitting bridge onto the 8-bit DMA bus (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
-| [`pcxt_speaker.sv`](../cores/fes-pcxt/rtl/pcxt_speaker.sv) | PC speaker source in the mixer | Its 48 kHz window becomes a rational enable of the sealed clock instead of fixed 100 MHz constants. |
+| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. Controller 2 instantiates the same module inside [`pc386_at_core.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_at_core.sv) with `WORD_ADDRESS = 1` and serves 16-bit SB16 transfers on channel 5 through a word-splitting bridge onto the 8-bit DMA bus (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
+| [`pcxt_speaker.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/rtl/pcxt_speaker.sv) | PC speaker source in the mixer | Its 48 kHz window becomes a rational enable of the sealed clock instead of fixed 100 MHz constants. |
 | KF8255 PPI | Not used | The AT has no 8255. Port 61h is a small register (below). |
 | XT keyboard transport | Not used | The 8042 replaces it. |
 | CGA and MDA cards | Not used | The VGA and its BIOS cover the CGA text and graphics modes. |
@@ -163,7 +163,7 @@ else goes to DDR port 0 at window offset `0x04000000 + physical`. The ROM
 ranges are read-only, so their lines are never dirty and never written back.
 The CPU maps the reset alias onto F0000h itself, so its fills there name
 F0000h-FFFFFh. The ROM M10K sits in front of port 0 and answers the L1s'
-reads of the two ROM ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_rom.sv), M5);
+reads of the two ROM ranges itself ([`pc386_rom`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_rom.sv), M5);
 `machine_tb` serves them from the ROM images at those window offsets
 ([first memory slice](validation/2026-10-28-i386-memory-path.md)).
 
@@ -206,7 +206,7 @@ conventional memory free, and FreeCOM's environment in upper memory, where
 Ultima VII's memory check needs it. A second menu entry, `DOS=HIGH,UMB`,
 leaves 622K for programs such as Falcon 3.0, but not for Ultima VII (#1526).
 The games-image MEM simulation enforces Serpent Isle's 573K plus 1,024 bytes of
-headroom, and Frontier's 594,000 bytes. See the [games image profile](../cores/fes-pc386/README.md) for its
+headroom, and Frontier's 594,000 bytes. See the [games image profile](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md) for its
 MEM count. Real AT clones with shadow-capable chipsets offered the same.
 
 Guest RAM is 16 MiB, the AT's DMA reach. The CPU design allows up to 64 MiB;
@@ -244,7 +244,7 @@ rising edge of PIT channel 1's output, bit 5 PIT channel 2's output, and bits
 6–7 zero (no NMI sources). The Bochs BIOS's INT 15h AH=86h wait counts bit 4
 changes as 15 µs each. POST programs channel 1 as an AT BIOS does, mode 2 with
 count 18, so bit 4 changes every 15.09 µs
-([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
+([firmware](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md#local-changes),
 archive DeanoC/fes#1150).
 
 **NMI.** No device raises NMI before the x87 milestone. The mask bit is stored.
@@ -268,7 +268,7 @@ and channel 5 is the Sound Blaster 16's 16-bit channel. No other device uses DMA
 
 Controller 2 (channels 4–7) instantiates a full `fes_dma8237` with
 `ADDRESS_BITS = 24`, `AT_PAGES = 1`, `REFRESH = 0`, and `WORD_ADDRESS = 1` inside
-[`pc386_at_core.sv`](../cores/fes-pc386/rtl/pc386_at_core.sv), paired with AT
+[`pc386_at_core.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_at_core.sv), paired with AT
 page registers (`8Fh` ch4, `8Bh` ch5, `89h` ch6, `8Ah` ch7). Channel 4 provides
 the cascade link; channels 5–7 perform 16-bit word-addressed DMA (`128 KiB` page
 aligned), arbitrated alongside controller 1 and transferred over the existing
@@ -526,7 +526,7 @@ already neutralises the keyboard when the launcher takes focus
 ([session display](../../mister-packages/docs/session-display.md)).
 
 **As built** (`pc386_key_events` in
-[`pc386_kbc.sv`](../cores/fes-pc386/rtl/pc386_kbc.sv), inside the 8042 ahead
+[`pc386_kbc.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_kbc.sv), inside the 8042 ahead
 of its PS/2 keyboard; `pc386_key_port` beside it answers the mailbox):
 
 - The machine first took `fes.keyboard.hid`'s nine rows, and held, settled
@@ -537,7 +537,7 @@ of its PS/2 keyboard; `pc386_key_port` beside it answers the mailbox):
   read at the event's key code: usages 00h–7Fh and the eight modifiers
   E0h–E7h. The unit bench checks every entry against Linux's HID and AT
   keyboard tables
-  ([`hid_set2_reference.py`](../cores/fes-pc386/sim/hid_set2_reference.py)),
+  ([`hid_set2_reference.py`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/hid_set2_reference.py)),
   which agree on every standard key; for F13–F24 Linux's AT driver uses other
   codes, and Microsoft's are taken. A key code with no set 2 code (the HID
   error codes, Execute to Find at 74h–7Eh, and everything else) and Pause's
@@ -621,7 +621,7 @@ The aux device accumulates them and reports standard 3-byte PS/2 packets.
   guest. A real 8042 has the same window. As production BIOSes do, the
   locked BIOS now runs each call with the keyboard interface disabled (ADh)
   and enables it again (AEh) as it returns
-  ([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
+  ([firmware](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md#local-changes),
   archive DeanoC/fes#1330). A key pressed meanwhile
   waits in the keyboard's FIFO.
 
@@ -631,7 +631,7 @@ The aux device accumulates them and reports standard 3-byte PS/2 packets.
   92h bit 1 are clear. At power-on the output port has bit 1 set, so A20 is on
   and the reset fetch reaches the `FFFF0000` alias directly.
 - **The OS starts with A20 off,** as on an AT. POST clears both controls
-  before INT 19h ([firmware](../cores/fes-pc386/firmware/README.md#local-changes)):
+  before INT 19h ([firmware](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md#local-changes)):
   - the 8042 through D0h, then D1h with bit 1 clear and bit 0 set;
   - port 92h bit 1.
 
@@ -937,7 +937,7 @@ bytes are `FVC1` for video or `FAC1` for PCM, followed by two 16-bit dimensions,
 a 64-bit sequence and a 64-bit timestamp in nanoseconds. Video carries tightly
 packed BGRX rows. PCM uses a sample count and a zero second dimension, followed
 by signed 16-bit mono samples at 48 kHz. Each track advances independently on
-the common clock. See the [operator commands](../cores/fes-pc386/README.md#native-capture-on-de10).
+the common clock. See the [operator commands](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#native-capture-on-de10).
 
 ### Modes the acceptance games need
 
@@ -1056,7 +1056,7 @@ counts, as an AT BIOS's POST beep leaves it: a low gate drives the output high,
 a rising gate reloads with the output still high, and a held gate gives the
 count's square wave. The 8254's power-on mode is undefined, and KF8253 resets
 to mode 0 with MSB-only counts, so POST programs channel 2 as an AT does
-([firmware](../cores/fes-pc386/firmware/README.md#local-changes),
+([firmware](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md#local-changes),
 archive DeanoC/fes#1457).
 
 ### OPL2
@@ -1093,8 +1093,8 @@ Verification compares the imported core sample-for-sample with Nuked-OPL3 in
 OPL2 mode on register-write logs captured from the three games in the
 simulated machine, before any resampling.
 
-**As built in M3** ([`pc386_opl2.sv`](../cores/fes-pc386/rtl/pc386_opl2.sv),
-[import README](../cores/fes-pc386/vendor/opl2_fpga/README.md)). The import is
+**As built in M3** ([`pc386_opl2.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_opl2.sv),
+[import README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/vendor/opl2_fpga/README.md)). The import is
 the MiSTer port of opl2_fpga, which has a flat source tree and explicit port
 connections; only its synthesis core is vendored, and the wrapper owns the
 status register and both timers. Upstream was not sample-exact: its envelope
@@ -1512,7 +1512,7 @@ entry loses conventional memory. They do: on the oracle bench, entry 1 keeps
 594,256 bytes free with 12K of upper memory used, and entry 3, the same with
 the driver, keeps 594,256 with 16K used. The games-image MEM simulation keeps
 enforcing Frontier's 594,000 bytes
-([games image](../cores/fes-pc386/README.md)).
+([games image](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md)).
 
 ### Backing store
 
@@ -1558,7 +1558,7 @@ waste 64 KiB of upper memory.
 
 **Decision: FES writes its own LIM 4.0 driver, `FESEMS.SYS`, under the MIT
 licence, in NASM; the games-image builder assembles it from
-[`sim/fesems.asm`](../cores/fes-pc386/sim/fesems.asm).** No open-licensed
+[`sim/fesems.asm`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/fesems.asm).** No open-licensed
 driver for this interface was found. LTEMM, Lo-tech's driver, is Alex
 Tsourikov's 1988 driver (BSD 3-Clause) patched for this board, and the patched
 version is under the Standard Lo-tech Licence, which is not an open-source
@@ -1576,7 +1576,7 @@ its defaults (E000h, 260h, pages from 0).
   reports the page count.
 - Functions: the ones the four titles call, found with the oracle bench's INT
   trace, plus the LIM 3.2 set that every EMS program may assume
-  ([function list](../cores/fes-pc386/README.md#ems-driver)). An unsupported
+  ([function list](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#ems-driver)). An unsupported
   function returns 84h and writes `FESEMS: function <AX>` to port E9h, so a
   bench run names it.
 
@@ -1682,7 +1682,7 @@ Alternatives not taken, kept as later options:
 | INT 09h, 74h | Keyboard (set 1, translated) and PS/2 mouse IRQ handlers | Present |
 | A20 | HIMEM's 8042 D1 and port 92h methods; unreal mode in Ultima VII | Hardware ([A20](#a20-and-cpu-reset)) |
 
-Local patches, as made in M1 ([firmware](../cores/fes-pc386/firmware/README.md)):
+Local patches, as made in M1 ([firmware](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/README.md)):
 INT 16h AH=03h; the PCI BIOS, APM and PnP options off (the legacy build leaves
 `BX_PCIBIOS` on, and its probe of CF8h/CFCh would only find FFh), which also
 needs the PAM-register call in POST built only with the PCI BIOS. The boot
@@ -1952,7 +1952,7 @@ machine never answers, as while it is held in reset. Until M0 the shell serves t
 image into the window directly; the disk round trip with the runtime waits for
 the M0 contracts.
 
-**M5 as built** ([README](../cores/fes-pc386/README.md#m5-system)): slice 1
+**M5 as built** ([README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md#m5-system)): slice 1
 puts `fes_i386_cpu` with its L1s and bus interface on port 0 in place of the
 M4 bus master, which leaves the tree with its ring, port fence, kit tool and
 nextpnr producer. Until the CPU has an L2, the firmware ROM answers the L1s'

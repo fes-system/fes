@@ -14,7 +14,7 @@ package or kit is involved. It meets the exit of phase M1 in the
 
 - misteross tree as on the PR branch after the first review round (on FES base
   `28d4bd2e9f`); the boot result is identical to the first run at `4315c9befb`.
-  The AT core is in [`cores/fes-pc386/`](../../../sources/misteross/cores/fes-pc386/README.md).
+  The AT core is in [`cores/fes-pc386/`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md).
 - Firmware from `scripts/build_pc386_firmware.py`, matching `firmware.lock`:
   `pc386-bios.bin` (Bochs `rombios.c` at `REL_3_1_FINAL`, legacy build, PCI
   BIOS, APM and PnP off, INT 16h AH=03h added) SHA-256 `8caa3f2f…01eeda`;

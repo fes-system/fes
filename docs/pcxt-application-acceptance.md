@@ -38,7 +38,7 @@ queue lock before each input and capture. It will not attach input itself.
 
 The COM image can be built from the pinned FreeDOS base. The game image needs
 the separately obtained executable described in the
-[PC/XT core README](../sources/misteross/cores/fes-pcxt/README.md#dos-application-acceptance);
+[PC/XT core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md#dos-application-acceptance);
 the game is not downloaded or redistributed by FES. From `sources/misteross`:
 
 ```sh

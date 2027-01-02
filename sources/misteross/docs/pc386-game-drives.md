@@ -7,8 +7,8 @@ per-run scratch tree. They now name a prebuilt drive by path, SHA-256 or name.
 The drives hold commercial games and the DOS Benchmark Pack. **They never enter
 the repository, a PR, an issue or an upload.** The repository holds only:
 
-- the builder, [`scripts/build_pc386_game_drive.py`](../scripts/build_pc386_game_drive.py);
-- the manifest, [`cores/fes-pc386/sim/game-drives.toml`](../cores/fes-pc386/sim/game-drives.toml): titles, source paths, SHA-256s, launch commands and keys;
+- the builder, [`scripts/build_pc386_game_drive.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/build_pc386_game_drive.py);
+- the manifest, [`cores/fes-pc386/sim/game-drives.toml`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/game-drives.toml): titles, source paths, SHA-256s, launch commands and keys;
 - this page.
 
 ## Where the drives live
@@ -36,7 +36,7 @@ against the manifest's SHA-256 before it copies anything.
 ## The drives
 
 Each drive is the FreeDOS games image of
-[`build_pc386_freedos_image.py --profile games`](../scripts/build_pc386_freedos_image.py):
+[`build_pc386_freedos_image.py --profile games`](https://github.com/fes-system/fes-pc/blob/main/scripts/build_pc386_freedos_image.py):
 
 - HIMEMX, UMBM, CuteMouse with MOUSEDEF, FESENV for `BLASTER`, and MEM;
 - `FDCONFIG.SYS` and `AUTOEXEC.BAT` unchanged;
@@ -73,7 +73,7 @@ lists every title with its bucket and result.
 
 The games image's `FDCONFIG.SYS` has four entries. It takes entry 1 after
 3 seconds, so runners that press nothing at boot get it
-([games image](../cores/fes-pc386/README.md)):
+([games image](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md)):
 
 | Entry | Setup | Conventional memory free | For |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ nor returning to the DOS prompt counts as a pass without that evidence.
 ## Instruction census
 
 `--instruction-census` runs `machine_tb --census`
-([`census.h`](../cores/fes-pc386/sim/census.h)) on the oracle. Each line of
+([`census.h`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/census.h)) on the oracle. Each line of
 `census.txt` is `<key> <count> <first CS:EIP>`, sorted by key; totals have
 `-` for the site. Two runs of the same drive and keys write the same file, so
 records diff line by line. Phase 5's slices

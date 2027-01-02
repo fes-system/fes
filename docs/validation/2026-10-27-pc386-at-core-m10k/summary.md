@@ -31,7 +31,7 @@ dirty-map checks now cover two map words, and the benches pass. This is a
 
 ## What changed
 
-- **ATA sector buffer** ([`pc386_ata.sv`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_ata.sv)):
+- **ATA sector buffer** ([`pc386_ata.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_ata.sv)):
   a 128 × 64 `pc386_ram`, 2 M10K. The data port reads the word at the guest's
   pointer, re-read every clock. The pointer moves only at a device cycle's
   access, at least 36 clocks apart, so the sampled word is the one the
@@ -49,7 +49,7 @@ dirty-map checks now cover two map words, and the benches pass. This is a
   over a map read that met a write, which M10K leaves undefined. A mark
   therefore reaches `dirty_word` four clocks after the store goes idle, where
   the flip-flop map showed it at once.
-- **CMOS** ([`pc386_rtc.sv`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_rtc.sv)):
+- **CMOS** ([`pc386_rtc.sv`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_rtc.sv)):
   64 pairs × 16 bits with byte enables, 1 M10K. 71h reads the pair at the
   index, re-read every clock. The checksum reads one pair ahead, and 2Eh–2Fh
   is written as one pair. `busy` therefore falls on the same clock as before,

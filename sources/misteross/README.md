@@ -86,19 +86,19 @@ the runtime PC floppy media path, host HID keyboard input and PC speaker audio.
 Host simulations do not qualify hardware. `make build-fes-pcxt-dos CACHE_ROOT=/absolute/toolchain-cache` builds the
 normal Quartus DOS package, with authenticated tool/source identity,
 three timing seeds and an independent byte-identical rebuild under
-`build/fes-pcxt-quartus/`. The [core README](cores/fes-pcxt/README.md) describes
+`build/fes-pcxt-quartus/`. The [core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/README.md) describes
 tool selection and the separate advisory nextpnr diagnostic. Exact-package DOS acceptance is recorded in [core status](../../docs/core-status.md);
 a fresh seal needs its own hardware check. The diagnostic ROM, raw board builds
 and offline capture checkers remain development tools. External
 SDRAM/HDMI timing, whole-board qualification, physically linkable ISA sockets
 and BIOS/DOS/game compatibility remain open.
 
-The standalone [PC/AT 286 CPU slice](cores/fes-pc286/README.md) replays
+The standalone [PC/AT 286 CPU slice](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md) replays
 silicon bus traces against first-party CPU RTL and retains a separate SPK286
 speaker control. `make sim-fes-pc286` runs both. `make build-fes-pc286`
 builds the experimental DE10 protected-mode package and `make pc286-dos-disk`
 creates a local FreeDOS disk. The opt-in
-[protected AT system test](cores/fes-pc286/README.md#protected-at-system-simulation)
+[protected AT system test](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc286/README.md#protected-at-system-simulation)
 runs the complete DE10 system in Verilator with the native CPU. Whole-machine
 timing remains provisional.
 
@@ -112,11 +112,11 @@ relative-mouse packet and replays its VGA trace; `make sim-fes-pc386-vga`
 checks the marked VGA modes; and `make sim-fes-pc386-sound` runs the audio
 start-up exercise. `make sim-fes-pc386-scroll` assembles and runs SCROLLT.COM
 against the FreeDOS BIOS on the Bochs oracle CPU. See the
-[core README](cores/fes-pc386/README.md).
+[core README](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/README.md).
 
 The DE25 486SX, 486DX and Pentium host simulators also accept
 `--fes-bios probe` or `--fes-bios boot` for the experimental
-[FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/README.md).
+[FES AT and Super VGA BIOS](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/fes_at/README.md).
 The 64 KiB system and 32 KiB VGA/VESA ROMs build with NASM and Python 3.
 The pc386 `vga`, `vbe` and `wfw` machine suites select the pair with
 `--fes-bios` on the 486 with DISPI.
@@ -172,7 +172,7 @@ ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` flo
 96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`); see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
-The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
+The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](https://github.com/fes-system/fes-pc/tree/main/cores/fes-pc386/firmware/fes_at)
 by default.
 `build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
 as a format 2 package of the same form.

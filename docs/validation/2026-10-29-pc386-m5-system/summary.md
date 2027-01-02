@@ -73,7 +73,7 @@ M5 work.
 
 - Quartus Prime Lite 17.0.2. The netlist comes from the pc386 lock's Yosys
   `0a7927bf`, DeanoC/yosys#68's squash merge on Yosys main
-  ([`toolchain.lock`](../../../sources/misteross/cores/fes-pc386/toolchain.lock)).
+  ([`toolchain.lock`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/toolchain.lock)).
   The two earlier fits below used its predecessor, `1f7d0273`, #68's head.
   Verilator 5.032 for the benches.
 - The locked Bochs BIOS and LGPL VGABios (`firmware.lock`: BIOS `8caa3f2f…`,
@@ -151,7 +151,7 @@ the VGA trace replay matches Bochs.
 
 ## What slice 1 builds
 
-- **[`pc386_system`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_system.sv):**
+- **[`pc386_system`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_system.sv):**
   the machine and its audio from M4, with `fes_i386_cpu` on port 0.
   - The CPU's I/O and INTA cross a small handshake: one cycle at a time, the
     acknowledge a clock after the machine's done, IN data cut to size.
@@ -160,7 +160,7 @@ the VGA trace replay matches Bochs.
   - The attribute map and reset state are `machine_tb`'s and Bochs's.
   - An 8042 or port 92h reset holds the CPU at least 4 clocks and until its
     memory is idle.
-- **[`pc386_rom`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_rom.sv):**
+- **[`pc386_rom`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/rtl/pc386_rom.sv):**
   96 KiB of M10K in front of port 0. It answers the L1s' reads of
   C0000h-C7FFFh and F0000h-FFFFFh in command order, until the CPU has an L2
   and its memory router.
@@ -173,7 +173,7 @@ the VGA trace replay matches Bochs.
     bytes to a 4 KiB ring.
   - The ATA image moves to port 2, as the design's table has it, as the
     arbiter's lowest-priority master.
-- **[`system_tb`](../../../sources/misteross/cores/fes-pc386/sim/system_tb.cpp)
+- **[`system_tb`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/sim/system_tb.cpp)
   and [`pc386-host`](https://github.com/DeanoC/fes/blob/c97eee0b6f/sources/misteross/cores/fes-pc386/host/main.go):**
   the same host in simulation and on a kit.
 - **Sealer.** [`build_fes_pc386_quartus.py`](https://github.com/DeanoC/fes/blob/c97eee0b6f/sources/misteross/scripts/build_fes_pc386_quartus.py)
