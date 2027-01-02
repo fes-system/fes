@@ -12,11 +12,26 @@ Related: [GTM plan](de10-first-release-gtm.md),
 
 ## v1 first-release decisions
 
-Deano chose the v1 scope on 1 November 2026: four families on DE10-Nano.
-On 26 December 2026 the board changed: v1 leads with the DE25-Nano, and the
-DE10-Nano is the lite option
-([forward plan](forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option)).
-The family list and the decisions below still stand.
+Deano chose an initial DE10-only v1 scope on 1 November 2026 (four home-computer
+families). On 26 December 2026 the primary board changed to the DE25-Nano with
+the DE10-Nano as the lite option, and on 2 January 2027 Deano replaced fixed
+per-release core lists with evergreen channel quality bars
+([ADR 0021](../adr/0021-channel-quality-bars.md) and the
+[v1 roadmap in the forward plan](forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option)):
+
+- **`Stable`:** Works ~98% like the real machine across a wide range of games and
+  applications (feels very much like the real thing) *and* includes finished
+  living-room polish: proper icons, clean BIOS/media prompts, working in-play
+  Menu/loading/surround overlays, and consistent button maps & pad-matched
+  legends (no guessing Coin, Start or Pause).
+- **`Nightly`:** Works like the real machine on a sampling of games and
+  applications, while broader testing or full `Stable` UX/control polish is still
+  in progress.
+- **`Experimental`:** No promises — work in progress.
+
+The Tenfoot UX, controller, folder, and firmware first-run decisions below still
+stand; the historical 1 November core bullets below are preserved only as provenance
+for the [firmware licensing record](v1-firmware-licensing.md).
 
 The [firmware licensing record](v1-firmware-licensing.md) links here as the
 v1 first-release decisions.
