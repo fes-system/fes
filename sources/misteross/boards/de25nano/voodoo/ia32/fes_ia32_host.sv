@@ -137,7 +137,7 @@ module fes_ia32_host #(
                 packet <= 13;
                 saved <= {bar_addr,bar_data};
                 sample <= {pc,next_b,next_a,writes+32'd1,blocked,bus,fp,misses,decodes,
-                           instructions+32'd1,elapsed+32'd1,19'd0,number+13'd1};
+                           instructions+(retire_pair ? 32'd2 : 32'd1),elapsed+32'd1,19'd0,number+13'd1};
             end
         end
         if (stage == START) begin

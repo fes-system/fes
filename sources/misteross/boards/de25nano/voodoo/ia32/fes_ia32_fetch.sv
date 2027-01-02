@@ -6,10 +6,10 @@ module fes_ia32_fetch (
     input logic clk, reset, sweep,
     input logic [12:0] sweep_index,
     input logic jump, accept, issuing,
-    input logic [15:0] following,
+    input logic [23:0] following,
     input logic [24:0] code_limit,
     input logic [5:0] flags,
-    output logic second_move, second_branch,
+    output logic second_add, second_move, second_branch,
     output logic [2:0] move_src, move_dst,
     input logic [31:0] target, return_pc,
     output logic valid,
@@ -84,6 +84,19 @@ module fes_ia32_fetch (
     wire fuse_move = room && decoded.op == MOV && decoded.width == DWORD && !decoded.dst_mem &&
                      (following[7:0] == 8'h89 || following[7:0] == 8'h8b) &&
                      &following[15:14] && independent && single_data[31:18] == {14{single_data[17]}};
+    // Memory MOV consumes the old address and store data before
+    // writeback. Allow post-increment, but never read or overwrite
+    // a load result (AH..BH alias EAX..EBX).
+    wire increment = following[7:3] == 5'b01000;
+    wire add_byte = following[7:0] == 8'h83 && following[15:11] == 5'b11000;
+    wire [2:0] counter = increment ? following[2:0] : following[10:8];
+    wire [2:0] load_reg = decoded.width == BYTE ? {1'b0,decoded.rd[1:0]} : decoded.rd;
+    wire [3:0] step = increment ? 4'd1 : 4'd3;
+    wire fuse_add = decoded.op == MOV && !decoded.immediate &&
+                    (decoded.dst_mem || (decoded.src_mem && load_reg != counter)) &&
+                    decoded.disp[31:12] == {20{decoded.disp[11]}} &&
+                    (increment || add_byte) && decoded.len <= 4'd12 - step &&
+                    pc + {28'd0,decoded.len} + {28'd0,step} <= {7'd0,code_limit};
     function automatic compact_t pack_op(input decoded_t x, input logic other);
         logic conditional;
         compact_t c;
@@ -112,6 +125,14 @@ module fes_ia32_fetch (
         if (fuse_branch) c.data[23:8] = {relative_target[11:0],following[3:0]};
         if (fuse_move) c.data[23:18] = {dst,src};
         if (!sweep && (fuse_branch || fuse_move)) c.len = x.len + 4'd2;
+        // Format 2 already carries a signed displacement and a
+        // literal. A non-immediate MOV leaves that literal free.
+        if (fuse_add) begin
+            c.format = 2;
+            c.word_dest = 1;
+            c.data = {x.disp[11:0],counter,increment,increment ? 8'd1 : following[23:16]};
+            if (!sweep) c.len = x.len + step;
+        end
         return c;
     endfunction
     function automatic extension_t extension(input compact_t c);
@@ -121,7 +142,7 @@ module fes_ia32_fetch (
         decoded_t x;
         logic repeated;
         if (c.word_dest && comparison(c.op)) c.data[23:8] = {16{c.data[7]}};
-        if (c.word_dest && c.op == MOV) c.data[23:18] = {6{c.data[17]}};
+        if (c.word_dest && c.op == MOV && c.format != 2) c.data[23:18] = {6{c.data[17]}};
         repeated = (c.op == MOVS || c.op == STOS) && c.format == 1;
         x = {c.op,c.width,c.len,c.word_dest,c.rs,c.rd,c.rs,
              c.src_mem,c.dst_mem,c.immediate,c.word_dest,repeated,
@@ -260,7 +281,8 @@ module fes_ia32_fetch (
         end
         if (pop) begin
             second_branch <= folded;
-            second_move <= selected.word_dest && selected.op == MOV;
+            second_move <= selected.word_dest && selected.op == MOV && selected.format != 2;
+            second_add <= selected.word_dest && selected.op == MOV && selected.format == 2;
             {move_dst,move_src} <= selected.data[23:18];
             pair_taken <= taken;
             pair_cc <= selected.data[11:8];
@@ -321,6 +343,13 @@ module fes_ia32_fetch (
         if (fuse_branch || fuse_move) begin
             assert (x.len == decoded.len + 4'd2 && !wide);
             x.len = decoded.len;
+        end
+        if (fuse_add) begin
+            assert (!fuse_move && !wide && !pair && x.len == decoded.len + step);
+            assert (!x.immediate && x.literal[11:8] == {counter,increment});
+            assert (x.literal[7:0] == (increment ? 8'd1 : following[23:16]));
+            x.len = decoded.len;
+            x.literal = 0;
         end
         assert (x == decoded);
     end

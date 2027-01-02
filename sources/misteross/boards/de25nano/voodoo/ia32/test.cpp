@@ -81,6 +81,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         if (fault == 0 && posts == expected.size()) {
             check(!u.running && !u.request && !u.posted && !u.retire && !u.fault,
                   "executed beyond final accepted post");
+            if (expected_pairs >= 0) check(pairs == expected_pairs, "pair across final post");
             if (++stopped == 32) return;
         }
         decodes += !u.reset && u.fetched;
@@ -408,6 +409,21 @@ static void issue_pairs() {
     auto run = [](Bytes code, int pairs, std::vector<Write> writes = {}, Word trap = 2) {
         test(code, trap, writes, 0x202, false, 0, 0, 0, false, pairs);
     };
+    // Store uses the old pointer, then the load uses the new one.
+    // ADD -2 restores EBX and sets carry. INC must preserve carry.
+    run({0xbb,0,0,8,0, 0xb8,7,0,0,0, 0x66,0x89,0x03, 0x83,0xc3,2,
+         0x8b,0x53,0xfe, 0x83,0xc3,0xfe, 0x8a,0x03, 0x43,
+         0x72,2, 0x0f,0x0b, 0x89,0x15,4,0,0,0xd0, 0x89,0x1d,8,0,0,0xd0, 0x0f,0x0b},
+        3, {{4,7},{8,0x80001}});
+    // A load into AH or EAX conflicts with an EAX update.
+    run({0x8a,0x24,0x24, 0x40, 0x8b,0x04,0x24, 0x83,0xc0,2,
+         0xa3,4,0,0,0xd0, 0x0f,0x0b}, 0, {{4,2}});
+    // Overflow, negative sign and low-byte parity on the second slot.
+    run({0xb9,0xff,0xff,0xff,0x7f, 0x8b,0x04,0x24, 0x41,
+         0x70,2, 0x0f,0x0b, 0x78,2, 0x0f,0x0b, 0x7a,2, 0x0f,0x0b, 0x0f,0x0b}, 1);
+    run({0xb8,0,0,0,4, 0x8b,0x08, 0x40}, 0, {}, 3);
+    run({0x8b,0x04,0x24, 0x83,0xc3}, 0);
+    run({0xbb,4,0,0,0xd0, 0x89,0x03, 0x43}, 0, {{4,0}}, 0);
     // Two copies with independent sources, then a short taken branch
     // over a trap and a not-taken TEST. Use the committed flags again.
     run({0xb8,7,0,0,0, 0xbb,9,0,0,0, 0x90, 0x89,0xc1, 0x8b,0xd3,

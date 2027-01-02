@@ -89,12 +89,23 @@ module fes_ia32 (
             cache_op.literal = pc + {28'd0,entry_op.len} + entry_op.literal;
     end
     logic [63:0] loaded;
-    logic [15:0] following;
+    logic [23:0] following;
     logic [2:0] move_src, move_dst;
-    logic second_move, second_branch;
-    assign retire_pair = retire && (second_move || second_branch);
+    logic second_add, second_move, second_branch;
+    // Keep MOV's operand/address path unchanged. Reuse the second
+    // write port for an immediate add, preserving CF on INC.
+    wire [2:0] counter = u.literal[11:9];
+    wire [31:0] augend = gpr[counter];
+    wire [31:0] delta = {{24{u.literal[7]}},u.literal[7:0]};
+    wire [32:0] sum = {1'b0,augend} + {1'b0,delta};
+    wire [5:0] sum_flags = {~(augend[31] ^ delta[31]) & (sum[31] ^ augend[31]),
+                            sum[31], ~|sum[31:0], sum[4] ^ augend[4] ^ delta[4],
+                            ~^sum[7:0], u.literal[8] ? flags[0] : sum[32]};
+    // A final swap ends execution exactly at the posted store.
+    wire commit_add = second_add && !(posted && stop_after_post);
+    assign retire_pair = retire && (second_move || second_branch || commit_add);
     fes_ia32_fetch fetch (
-        .following,.code_limit(text_hi),.flags,.second_move,.second_branch,.move_src,.move_dst,
+        .following,.code_limit(text_hi),.flags,.second_add,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
         .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
@@ -582,7 +593,9 @@ module fes_ia32 (
             if (retire) begin
                 // The second destination uses the same scoreboard as
                 // the first. Neither updates on a load fault or stall.
-                if (second_move) put_reg(move_dst, gpr[move_src]);
+                if (second_move || commit_add)
+                    put_reg(second_add ? counter : move_dst, second_add ? sum[31:0] : gpr[move_src]);
+                if (commit_add) flags <= sum_flags;
                 if (set_flags) flags <= new_flags;
                 if (u.op == CLI || u.op == STI) interrupts <= u.op == STI;
                 if (load_seg) begin

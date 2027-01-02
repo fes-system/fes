@@ -5,7 +5,7 @@ module fes_ia32_decode (
     input logic clk, reset, start,
     input logic [95:0] bytes,
     output logic done,
-    output logic [15:0] following,
+    output logic [23:0] following,
     output fes_ia32_pkg::decoded_t result
 );
     import fes_ia32_pkg::*;
@@ -259,7 +259,7 @@ module fes_ia32_decode (
         // Fill checks both the window length and the executable boundary.
         if (pipe[2]) begin
             result <= packed_op;
-            following <= 16'(bytes >> {packed_op.len,3'b0});
+            following <= 24'(bytes >> {packed_op.len,3'b0});
         end
     end
 endmodule
