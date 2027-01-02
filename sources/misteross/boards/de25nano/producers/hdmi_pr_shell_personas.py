@@ -138,8 +138,11 @@ def _discover_personas():
 
 
 _MODULES, _MODULE_PATHS, PERSONAS, PERSONA_ORDER, PERSONA_SHELL_FILES = _discover_personas()
+# Slot parts that only personas instantiate, whichever families are in the tree:
+# a shell built without the PC family must have the static identity its personas join.
+PERSONA_SLOT_PARTS = ('fes_pr_computer_mailbox.v', 'fes_pr_firmware_upload.v', 'fes_pr_window_capture_arbiter.v')
 PERSONA_ONLY_PATHS = frozenset(
-    f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
+    f'{SHELL_DIR}/{name}' for names in (PERSONA_SLOT_PARTS, *PERSONA_SHELL_FILES.values()) for name in names
 )
 
 # Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT say so
