@@ -7,6 +7,8 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,7 +24,39 @@ import (
 	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/platform/linux/de25/i2cdev"
 	"github.com/fes-system/fes/platform/linux/de25/mmio"
+	"github.com/fes-system/fes/sources/software/edid"
 )
+
+type edidDevice interface {
+	Status(ctx context.Context) (adv7513.LinkStatus, error)
+	ReadEDID(ctx context.Context) (*edid.EDID, []byte, error)
+}
+
+var _ edidDevice = (*adv7513.Device)(nil)
+
+func readDisplayEDID(ctx context.Context, dev edidDevice) (de25engine.DisplayEDID, error) {
+	st, err := dev.Status(ctx)
+	if err != nil {
+		return de25engine.DisplayEDID{}, err
+	}
+	if !st.HPD {
+		return de25engine.DisplayEDID{Result: "none"}, nil
+	}
+	_, raw, err := dev.ReadEDID(ctx)
+	if err != nil {
+		if errors.Is(err, adv7513.ErrTimeout) {
+			return de25engine.DisplayEDID{Result: "no_acknowledge"}, nil
+		}
+		return de25engine.DisplayEDID{}, err
+	}
+	if len(raw) == 0 {
+		return de25engine.DisplayEDID{Result: "no_acknowledge"}, nil
+	}
+	return de25engine.DisplayEDID{
+		Result:  "complete",
+		EDIDHex: hex.EncodeToString(raw),
+	}, nil
+}
 
 func main() {
 	socketPath := flag.String("socket", "/run/mister-runtime.sock", "Unix socket path for Protocol-2 control")
@@ -64,6 +98,21 @@ func main() {
 		}, nil
 	}
 
+	edidReader := func(edidCtx context.Context) (de25engine.DisplayEDID, error) {
+		boundedCtx, cancel := context.WithTimeout(edidCtx, 2*time.Second)
+		defer cancel()
+		bus, _, _, err := i2cdev.OpenFirst(boundedCtx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
+		if err != nil {
+			return de25engine.DisplayEDID{}, err
+		}
+		defer func() { _ = bus.Close() }()
+		dev, err := adv7513.New(bus, adv7513.Config{})
+		if err != nil {
+			return de25engine.DisplayEDID{}, err
+		}
+		return readDisplayEDID(boundedCtx, dev)
+	}
+
 	eng, err := de25engine.New(de25engine.Config{
 		FPGA: fpga,
 		BuildOverlay: func() ([]byte, error) {
@@ -79,6 +128,7 @@ func main() {
 			return mistershell.Open(openCtx, shellIO, limits, 12)
 		},
 		ReadTransmitter: txReader,
+		ReadEDID:        edidReader,
 		SkipBoardCheck:  *skipBoard,
 	})
 	if err != nil {
