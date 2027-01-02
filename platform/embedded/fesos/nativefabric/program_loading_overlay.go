@@ -2,6 +2,7 @@
 package nativefabric
 
 import (
+	"context"
 	stdimage "image"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
@@ -75,10 +76,17 @@ func (p *programService) keepLoadingPicture(desc corepackage.Descriptor) {
 }
 
 // showLoadingPicture publishes the saved loading box once for the first media
-// stream after a core load. It never holds cpuHdmi.mu across the transfer.
-func (s *ProgramService) showLoadingPicture() bool {
+// stream after a core load, starting the CPU HDMI worker first if the core
+// launch has not started it yet (MiSTer-shell cores normally defer starting
+// CPU HDMI until Tenfoot runs after LoadDevelopmentMedia returns). It never
+// holds cpuHdmi.mu or operation across the media transfer, and never fails a
+// launch.
+func (s *ProgramService) showLoadingPicture(ctx context.Context) bool {
 	if s == nil || s.state == nil {
 		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	p := s.state
 	p.loadingMu.Lock()
@@ -88,10 +96,57 @@ func (s *ProgramService) showLoadingPicture() bool {
 	if pic == nil {
 		return false
 	}
+
+	p.cpuHdmi.mu.Lock()
+	w := p.cpuHdmi.worker
+	if w != nil && w.Status().State == "running" {
+		if p.cpuHdmi.hasOverlay {
+			p.cpuHdmi.mu.Unlock()
+			return false
+		}
+		err := p.presentOverlayLocked(pic, stdimage.Rectangle{})
+		if err == nil {
+			p.cpuHdmi.loadingOverlayShown = true
+		}
+		p.cpuHdmi.mu.Unlock()
+		return err == nil
+	}
+	p.cpuHdmi.mu.Unlock()
+
+	// Lock order matches CpuHdmi("start"): operation before cpuHdmi.mu.
+	if !p.operation.TryLock() {
+		return false
+	}
+	defer p.operation.Unlock()
+
+	view := s.Status()
+	if view.State != ProgramRunning {
+		return false
+	}
+	p.sessionDisplay.mu.Lock()
+	hasDirect := p.sessionDisplay.direct != nil
+	p.sessionDisplay.mu.Unlock()
+	if hasDirect {
+		return false
+	}
+
 	p.cpuHdmi.mu.Lock()
 	defer p.cpuHdmi.mu.Unlock()
-	w := p.cpuHdmi.worker
-	if w == nil || w.Status().State != "running" || p.cpuHdmi.hasOverlay {
+	w = p.cpuHdmi.worker
+	if w == nil || w.Status().State != "running" {
+		cfg := cpuhdmi.DefaultConfig()
+		if p.cpuHdmi.hasLastConfig {
+			cfg = p.cpuHdmi.lastConfig
+		}
+		if err := p.startCpuHdmiLocked(ctx, view, false, cfg); err != nil {
+			return false
+		}
+		w = p.cpuHdmi.worker
+		if w == nil || w.Status().State != "running" {
+			return false
+		}
+	}
+	if p.cpuHdmi.hasOverlay {
 		return false
 	}
 	if err := p.presentOverlayLocked(pic, stdimage.Rectangle{}); err != nil {

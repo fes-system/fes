@@ -94,7 +94,7 @@ func TestLoadingPictureLifecycleAndTakeover(t *testing.T) {
 	p.keepLoadingPicture(testLoadingDesc(true, true))
 
 	// First call publishes the overlay.
-	if !svc.showLoadingPicture() {
+	if !svc.showLoadingPicture(ctx) {
 		t.Fatal("expected showLoadingPicture to return true")
 	}
 	if !p.cpuHdmi.hasOverlay || !p.cpuHdmi.loadingOverlayShown {
@@ -102,7 +102,7 @@ func TestLoadingPictureLifecycleAndTakeover(t *testing.T) {
 			p.cpuHdmi.hasOverlay, p.cpuHdmi.loadingOverlayShown)
 	}
 	// Second call is a no-op (only first stream gets the loading box).
-	if svc.showLoadingPicture() {
+	if svc.showLoadingPicture(ctx) {
 		t.Fatal("expected second showLoadingPicture to return false")
 	}
 
@@ -124,7 +124,7 @@ func TestLoadingPictureLifecycleAndTakeover(t *testing.T) {
 	// If a real session-display overlay takes over, hideLoadingPicture must preserve it.
 	p.recordLoadingMenuFrame(makeSolidMenuFrame(20, 40, 60, 0xff))
 	p.keepLoadingPicture(testLoadingDesc(true, true))
-	if !svc.showLoadingPicture() {
+	if !svc.showLoadingPicture(ctx) {
 		t.Fatal("expected second cycle showLoadingPicture to return true")
 	}
 	p.sessionDisplay.state = protocol.SessionDisplayShown
@@ -138,5 +138,41 @@ func TestLoadingPictureLifecycleAndTakeover(t *testing.T) {
 	svc.hideLoadingPicture()
 	if !p.cpuHdmi.hasOverlay {
 		t.Fatal("hideLoadingPicture cleared a real Tenfoot session-display overlay")
+	}
+}
+
+func TestShowLoadingPictureStartsStoppedCpuHdmiWorker(t *testing.T) {
+	ctx := context.Background()
+	opened := 0
+	p := &programService{
+		view: ProgramServiceStatus{State: ProgramRunning},
+		cpuHdmiBackendOpen: func(_ context.Context, _ *programService, _ ProgramServiceStatus) (cpuhdmi.Backend, error) {
+			opened++
+			return newTestCaptureBackend(t), nil
+		},
+	}
+	svc := &ProgramService{state: p}
+	p.recordLoadingMenuFrame(makeSolidMenuFrame(30, 50, 70, 0x80))
+	p.keepLoadingPicture(testLoadingDesc(true, true))
+
+	if !svc.showLoadingPicture(ctx) {
+		t.Fatal("expected showLoadingPicture to start CPU HDMI worker and publish loading overlay")
+	}
+	defer func() {
+		if p.cpuHdmi.worker != nil {
+			_ = p.cpuHdmi.worker.Stop(ctx)
+		}
+	}()
+	if opened != 1 || p.cpuHdmi.worker == nil || p.cpuHdmi.worker.Status().State != "running" {
+		t.Fatalf("expected worker started once, opened=%d worker=%v", opened, p.cpuHdmi.worker)
+	}
+	if !p.cpuHdmi.hasOverlay || !p.cpuHdmi.loadingOverlayShown {
+		t.Fatalf("expected loading overlay active, has=%v loading=%v",
+			p.cpuHdmi.hasOverlay, p.cpuHdmi.loadingOverlayShown)
+	}
+	svc.hideLoadingPicture()
+	if p.cpuHdmi.hasOverlay || p.cpuHdmi.loadingOverlayShown {
+		t.Fatalf("expected loading overlay cleared, has=%v loading=%v",
+			p.cpuHdmi.hasOverlay, p.cpuHdmi.loadingOverlayShown)
 	}
 }
