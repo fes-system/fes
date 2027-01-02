@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
 // Each side has a unique colour. A mirror, a reversed turn, and reusing a
@@ -87,4 +90,25 @@ func TestArcadeTurnSurvivesSlotReuseDuringScale(t *testing.T) {
 		pixels[2] = 0xff0000
 	})
 	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 25 }, "rotated snapshot after capture slot reuse")
+}
+
+// A 3-pixel packed row ends in a partial word. The core can recycle
+// the whole padded slot as soon as the worker accepts the snapshot.
+func TestArcadePackedSnapshot(t *testing.T) {
+	var src [8]uint32
+	bytes := unsafe.Slice((*byte)(unsafe.Pointer(&src[0])), len(src)*4)
+	for i := 0; i < 6; i++ {
+		bytes[(i/3)*16+(i%3)*3] = byte(i + 1)
+	}
+	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]), uintptr(len(bytes)))
+	defer smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&src[0]))
+	var picture arcadePicture
+	if !picture.snapshot(uintptr(unsafe.Pointer(&src[0])), 4, 3, 2, FormatBGR888) {
+		t.Fatal("snapshot failed")
+	}
+	defer smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&picture.output[0]))
+	clear(src[:])
+	if !picture.orient(3, 2, 3, FormatBGR888, nil) || !slices.Equal(picture.output, []uint32{3, 6, 2, 5, 1, 4}) {
+		t.Fatalf("counterclockwise packed picture after reuse: %v", picture.output)
+	}
 }

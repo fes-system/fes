@@ -22,18 +22,44 @@ type arcadePicture struct {
 	width, height int
 }
 
-func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, format CaptureFormat, palette *[256]uint32) bool {
+// Copy the active words in bulk from the non-cacheable FPGA window. Reading
+// BGR888 one byte at a time can take longer than the producer keeps a slot.
+// The output scratch is free until we have decoded this snapshot.
+func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, format CaptureFormat) bool {
 	if width < 1 || height < 1 || width > smp.CpuHdmiMaxSrcWidth || height > smp.CpuHdmiMaxSrcHeight {
 		return false
 	}
-	n := width * height
-	if cap(p.input) < n {
-		p.input = make([]uint32, n)
+	rowWords := width
+	switch format {
+	case FormatBGR888:
+		rowWords = (width*3 + 3) / 4
+	case FormatRGB565:
+		rowWords = (width + 1) / 2
+	case FormatIndex8:
+		rowWords = (width + 3) / 4
+	case FormatBGRX8888:
+	default:
+		return false
 	}
-	return decodeStridedCapture(src, stride, format, width, height, palette, p.input[:n])
+	if src == 0 || uint64(rowWords) > stride {
+		return false
+	}
+	n := width * height
+	if cap(p.output) < n {
+		p.output = make([]uint32, n)
+		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
+	}
+	for y := 0; y < height; y++ {
+		addr := uint64(src) + uint64(y)*stride*4
+		row := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(addr)), rowWords)
+		copy(p.output[y*rowWords:(y+1)*rowWords], row)
+	}
+	p.source = uintptr(unsafe.Pointer(&p.output[0]))
+	p.stride = uint64(rowWords)
+	return true
 }
 
-func (p *arcadePicture) orient(width, height int, turn uint8) bool {
+func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureFormat, palette *[256]uint32) bool {
 	w, h := width, height
 	if turn != 4 {
 		w, h = height, width
@@ -42,9 +68,11 @@ func (p *arcadePicture) orient(width, height int, turn uint8) bool {
 		return false
 	}
 	n := width * height
-	if cap(p.output) < n {
-		p.output = make([]uint32, n)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
+	if cap(p.input) < n {
+		p.input = make([]uint32, n)
+	}
+	if !decodeStridedCapture(p.source, p.stride, format, width, height, palette, p.input[:n]) {
+		return false
 	}
 	// A complete output row is contiguous even for quarter turns.
 	for y := 0; y < h; y++ {
@@ -61,7 +89,6 @@ func (p *arcadePicture) orient(width, height int, turn uint8) bool {
 			index += step
 		}
 	}
-	p.source = uintptr(unsafe.Pointer(&p.output[0]))
 	p.stride, p.width, p.height = uint64(w), w, h
 	return true
 }

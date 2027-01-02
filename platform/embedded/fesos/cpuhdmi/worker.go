@@ -999,14 +999,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		rotated := rotation > 1 && !direct
 		if rotated {
-			if !arcade.snapshot(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal) {
+			if !arcade.snapshot(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt) {
 				failureMessage = "cpuhdmi: invalid arcade capture"
 				break
 			}
 			if w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
-			if !arcade.orient(scaleW, scaleH, rotation) {
+			if !arcade.orient(scaleW, scaleH, rotation, scaleFmt, scalePal) {
 				failureMessage = "cpuhdmi: invalid arcade picture"
 				break
 			}
