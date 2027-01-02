@@ -73,8 +73,9 @@ class StampTests(unittest.TestCase):
                 if command[0].endswith("quartus_asm") and assemble:
                     artifact.write_bytes(BUILD_ID.encode())
                     (reports / "golden_top.asm.rpt").write_text("assembled")
-            fake = SimpleNamespace(PROJECT=hps.PROJECT, digest=hps.digest, run_logged=run_logged)
-            board.stamp_build_id(SPEC, directory, fake, Path("/q/bin/quartus_sh"), artifact)
+            fake = SimpleNamespace(PROJECT=hps.PROJECT, digest=hps.digest, run_logged=run_logged,
+                                   compile_project=lambda *_: artifact)
+            self.assertEqual(board.compile_project(SPEC, directory, fake, Path("/q/bin/quartus_sh")), artifact)
             record = json.loads((directory / "build.json").read_text())
             self.assertEqual(record["sha256"], hps.digest(artifact))
         return calls, record
@@ -96,6 +97,12 @@ class StampTests(unittest.TestCase):
 
     def test_other_machines_keep_their_id_in_logic(self):
         self.assertIsNone(board.build_id_rom(SimpleNamespace()))
+
+    def test_every_p5_fit_gets_its_id(self):
+        # The P5 diagnostics fit through fit_shell.py, not compile_board().
+        source = (DE25 / "pcp5/fit_shell.py").read_text()
+        self.assertIn("pc.board.compile_project(pc, directory, hps, tool)", source)
+        self.assertNotIn("hps.compile_project(", source)
 
 
 if __name__ == "__main__":

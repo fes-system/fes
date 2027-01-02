@@ -972,6 +972,14 @@ def generate(spec, output, scanout, combined, hps, display, tool, version):
     path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
 
 
+def compile_project(spec, directory, hps, tool):
+    """Fit one generated machine project and give the result its build ID."""
+    artifact = hps.compile_project(directory, tool)
+    if build_id_rom(spec):
+        stamp_build_id(spec, directory, hps, tool, artifact)
+    return artifact
+
+
 def stamp_build_id(spec, directory, hps, tool, artifact):
     """Put the machine's build ID in its fitted design's memories, without another fit."""
     rom = build_id_rom(spec)
@@ -1004,10 +1012,8 @@ def compile_board(spec, output, scanout, hps, display, tool):
             raise ValueError("machine source/topology changed after generation")
     check()
     with quartus_lease():
-        artifact = hps.compile_project(directory, tool)
+        artifact = compile_project(spec, directory, hps, tool)
         check()
-        if build_id_rom(spec):
-            stamp_build_id(spec, directory, hps, tool, artifact)
         artifacts = hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
     record = {"format": 1, "classification": "unadmitted-HPS-first-standard-computer",
               "inputs_sha256": hps.digest(directory / "inputs.json"),
