@@ -225,13 +225,14 @@ func TestLookupSet(t *testing.T) {
 		"von2", "von2a", "von2o", "von254g", "skichamp", "magtruck",
 		"srally2", "srally2dx", "srally2p", "srally2pa",
 		"daytona2", "dayto2pe", "swtrilgy", "swtrilgya", "swtrilgyp", "spikeout", "spikeofe",
+		"dirtdvls", "dirtdvlsu", "dirtdvlsau", "dirtdvlsj", "dirtdvlsg",
 	} {
 		if LookupSet(name) == nil {
 			t.Errorf("LookupSet(%q) = nil", name)
 		}
 	}
-	if LookupSet("dirtdvls.zip") != nil {
-		t.Error("expected dirtdvls.zip to be unsupported")
+	if LookupSet("unknown_model3.zip") != nil {
+		t.Error("expected unknown_model3.zip to be unsupported")
 	}
 	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0 || s.InputMode != InputModeSoccer {
 		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 unencrypted Soccer", s)
@@ -263,7 +264,7 @@ func TestLookupSet(t *testing.T) {
 		t.Fatalf("MergedClones(scud.zip) = %+v", scudClones)
 	}
 	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || !HasMergedClones("scud.zip") ||
-		!HasMergedClones("daytona2.zip") || !HasMergedClones("swtrilgy.zip") {
+		!HasMergedClones("daytona2.zip") || !HasMergedClones("swtrilgy.zip") || !HasMergedClones("dirtdvls.zip") {
 		t.Fatal("unexpected HasMergedClones results")
 	}
 	for _, name := range []string{"vs215", "vs215o", "vs29815", "vs29915"} {
@@ -296,6 +297,7 @@ func TestLookupSet(t *testing.T) {
 		"eca":      {"ecaj", "ecap", "ecau"},
 		"harley":   {"harleya"},
 		"von2":     {"von254g", "von2a", "von2o"},
+		"dirtdvls": {"dirtdvlsau", "dirtdvlsg", "dirtdvlsj", "dirtdvlsu"},
 	} {
 		clones := MergedClones(parent)
 		if len(clones) != len(want) {
@@ -1024,6 +1026,59 @@ func TestModel3RemainingDSB2Sets(t *testing.T) {
 			if got != p.Value {
 				t.Fatalf("%s patch @ 0x%x = 0x%08x, want 0x%08x", tc.setName, p.Offset, got, p.Value)
 			}
+		}
+	}
+}
+
+func TestModel3DirtDevils3ChipSamples(t *testing.T) {
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/dirtdvls.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	for _, name := range []string{"dirtdvls", "dirtdvlsu", "dirtdvlsau", "dirtdvlsj", "dirtdvlsg"} {
+		s := LookupSet(name)
+		if s == nil {
+			t.Fatalf("LookupSet(%q) returned nil", name)
+		}
+		if s.Stepping != Stepping21 || s.EncryptionKey != 0x29290f17 || s.InputMode != InputModeVehicleShiftUpDown || s.InitSysP1 != VehicleShiftUpDownInitSysP1 {
+			t.Fatalf("%s metadata mismatch: %+v", name, s)
+		}
+		if len(s.Patches) != 2 || s.Patches[0] != (CromPatch{Offset: 0x000830, Value: 0x7C051800}) || s.Patches[1] != (CromPatch{Offset: 0x700A28, Value: 0x7C083800}) {
+			t.Fatalf("%s patches mismatch: %+v", name, s.Patches)
+		}
+		if !s.HasAllROMs(&zr.Reader) {
+			t.Fatalf("%s missing ROMs in %s", name, romPath)
+		}
+	}
+	built, err := LookupSet("dirtdvls").BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("dirtdvls BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("dirtdvls ParseHeader: %v", err)
+	}
+	if len(hdr.Regions) != 6 {
+		t.Fatalf("dirtdvls regions = %d, want 6", len(hdr.Regions))
+	}
+	for _, want := range []CromPatch{{Offset: 0x000830, Value: 0x7C051800}, {Offset: 0x700A28, Value: 0x7C083800}} {
+		if got := binary.BigEndian.Uint32(built.Sections[0][want.Offset : want.Offset+4]); got != want.Value {
+			t.Fatalf("dirtdvls fixed_crom[0x%x] = 0x%08x, want 0x%08x", want.Offset, got, want.Value)
+		}
+	}
+	sndReg := hdr.Regions[4]
+	if sndReg.BankBOffset != BankBSoundSamplesOffset || sndReg.ByteLen != BankBSoundSamplesMaxSize || sndReg.MirrorOffset != 0 {
+		t.Fatalf("dirtdvls sound samples region = %+v, want 16 MiB unmirrored at 0x%x", sndReg, BankBSoundSamplesOffset)
+	}
+	// Verify the 4th 4 MiB sound sample slot is zero-padded.
+	for i, b := range built.Sections[4][12<<20 : 16<<20] {
+		if b != 0 {
+			t.Fatalf("dirtdvls sound sample pad byte at 0x%x = 0x%02x, want 0", (12<<20)+i, b)
 		}
 	}
 }
