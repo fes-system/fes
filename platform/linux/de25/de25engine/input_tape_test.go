@@ -97,6 +97,9 @@ func TestM9InputRPCs(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", RuntimeInstance: inst, PackageID: pkg, Matrix: ptrU64(zx81KeyboardMatrixMax + 1)}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("oversize matrix = %+v", resp)
 	}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", RuntimeInstance: inst, PackageID: pkg, ExpectedGeneration: 0, Matrix: ptrU64(0x1234)}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("zero gen set_keyboard = %+v", resp)
+	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", RuntimeInstance: inst, PackageID: pkg, ExpectedGeneration: 99, Matrix: ptrU64(0x1234)}); resp.OK || resp.Error.Code != "stale_revision" {
 		t.Fatalf("stale gen = %+v", resp)
 	}
@@ -105,6 +108,9 @@ func TestM9InputRPCs(t *testing.T) {
 	}
 
 	// send_mouse_relative validation and happy path.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "send_mouse_relative", PackageID: pkg, ExpectedGeneration: 0, DX: ptrI64(1), DY: ptrI64(1)}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("zero gen mouse = %+v", resp)
+	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "send_mouse_relative", PackageID: pkg, DX: ptrI64(32768), DY: ptrI64(0)}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("bad mouse dx = %+v", resp)
 	}
@@ -119,19 +125,22 @@ func TestM9InputRPCs(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_nds_touch", RuntimeInstance: inst, PackageID: pkg, X: ptrI64(1280), Y: ptrI64(0), Down: ptrBool(true)}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("bad nds x = %+v", resp)
 	}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_nds_touch", RuntimeInstance: inst, PackageID: pkg, ExpectedGeneration: 0, X: ptrI64(1), Y: ptrI64(1), Down: ptrBool(true)}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("zero gen nds touch = %+v", resp)
+	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_nds_touch", RuntimeInstance: inst, PackageID: pkg, ExpectedGeneration: 3, X: ptrI64(640), Y: ptrI64(360), Down: ptrBool(true)}); !resp.OK || !nds.got || nds.x != 640 || nds.y != 360 || !nds.down {
 		t.Fatalf("valid set_nds_touch = %+v nds=%+v", resp, nds)
 	}
 
 	// Inactive backends return unsupported_interface.
 	bare, inst2, pkg2 := newM9TestEngine(t, nil, nil, nil)
-	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", RuntimeInstance: inst2, PackageID: pkg2, Matrix: ptrU64(0)}); resp.OK || resp.Error.Code != "unsupported_interface" {
+	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", RuntimeInstance: inst2, PackageID: pkg2, ExpectedGeneration: 3, Matrix: ptrU64(0)}); resp.OK || resp.Error.Code != "unsupported_interface" {
 		t.Fatalf("bare set_keyboard = %+v", resp)
 	}
-	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "send_mouse_relative", PackageID: pkg2, DX: ptrI64(1), DY: ptrI64(1)}); resp.OK || resp.Error.Code != "unsupported_interface" {
+	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "send_mouse_relative", PackageID: pkg2, ExpectedGeneration: 3, DX: ptrI64(1), DY: ptrI64(1)}); resp.OK || resp.Error.Code != "unsupported_interface" {
 		t.Fatalf("bare mouse = %+v", resp)
 	}
-	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "set_nds_touch", RuntimeInstance: inst2, PackageID: pkg2, X: ptrI64(1), Y: ptrI64(1), Down: ptrBool(false)}); resp.OK || resp.Error.Code != "unsupported_interface" {
+	if resp := bare.Handle(ctx, Request{Protocol: 2, Operation: "set_nds_touch", RuntimeInstance: inst2, PackageID: pkg2, ExpectedGeneration: 3, X: ptrI64(1), Y: ptrI64(1), Down: ptrBool(false)}); resp.OK || resp.Error.Code != "unsupported_interface" {
 		t.Fatalf("bare nds touch = %+v", resp)
 	}
 }
@@ -170,6 +179,9 @@ func TestM9ZX81TapeRPCs(t *testing.T) {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(goodDir, "program.p")
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "capture_zx81_tape", ExpectedPackageID: pkg, ExpectedGeneration: 0, Path: outPath}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("zero gen capture = %+v", resp)
+	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "capture_zx81_tape", ExpectedPackageID: pkg, ExpectedGeneration: 3, Path: outPath}); !resp.OK {
 		t.Fatalf("valid capture failed: %+v", resp)
 	}
@@ -182,7 +194,10 @@ func TestM9ZX81TapeRPCs(t *testing.T) {
 		t.Fatalf("duplicate capture = %+v", resp)
 	}
 
-	// Acknowledge happy path and stale check.
+	// Acknowledge happy path and zero/stale check.
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "acknowledge_zx81_tape", ExpectedPackageID: pkg, ExpectedGeneration: 0}); resp.OK || resp.Error.Code != "stale_revision" {
+		t.Fatalf("zero gen ack = %+v", resp)
+	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "acknowledge_zx81_tape", ExpectedPackageID: pkg, ExpectedGeneration: 99}); resp.OK || resp.Error.Code != "stale_revision" {
 		t.Fatalf("stale ack = %+v", resp)
 	}

@@ -64,7 +64,7 @@ func (e *Engine) SetKeyboard(ctx context.Context, req Request) Response {
 	if req.PackageID != "" && e.activePackage.PackageID != req.PackageID {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "package mismatch", Phase: "input"})
 	}
-	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+	if req.ExpectedGeneration == 0 || req.ExpectedGeneration != e.generation {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "generation mismatch", Phase: "input"})
 	}
 	if e.cfg.ComputerInput == nil {
@@ -87,7 +87,7 @@ func (e *Engine) SendMouseRelative(ctx context.Context, req Request) Response {
 	if e.state != "running_development" || e.activePackage == nil || e.cfg.ComputerInput == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "FES computer is not active", Phase: "input"})
 	}
-	if e.activePackage.PackageID != req.PackageID || (req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation) {
+	if e.activePackage.PackageID != req.PackageID || req.ExpectedGeneration == 0 || req.ExpectedGeneration != e.generation {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "mouse binding mismatch", Phase: "input"})
 	}
 	if err := e.cfg.ComputerInput.SendMouseRelative(ctx, int16(*req.DX), int16(*req.DY), uint8(req.Buttons)); err != nil {
@@ -110,7 +110,7 @@ func (e *Engine) SetNDSTouch(ctx context.Context, req Request) Response {
 	if e.state != "running_development" || e.activePackage == nil || e.cfg.NDSTouch == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "DS stylus is inactive", Phase: "input"})
 	}
-	if e.activePackage.PackageID != req.PackageID || (req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation) {
+	if e.activePackage.PackageID != req.PackageID || req.ExpectedGeneration == 0 || req.ExpectedGeneration != e.generation {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "stylus binding mismatch", Phase: "input"})
 	}
 	if err := e.cfg.NDSTouch.SetTouch(ctx, uint16(*req.X), uint16(*req.Y), *req.Down); err != nil {
@@ -191,7 +191,7 @@ func (e *Engine) CaptureZX81Tape(ctx context.Context, req Request) Response {
 	if e.state != "running_development" || e.activePackage == nil || e.cfg.ZX81Tape == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "ZX81 tape save is inactive", Phase: "request"})
 	}
-	if e.activePackage.PackageID != req.ExpectedPackageID || (req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation) {
+	if e.activePackage.PackageID != req.ExpectedPackageID || req.ExpectedGeneration == 0 || req.ExpectedGeneration != e.generation {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "ZX81 tape capture binding mismatch", Phase: "request"})
 	}
 	parent, err := validateZX81CaptureDir(req.Path)
@@ -218,7 +218,7 @@ func (e *Engine) AcknowledgeZX81Tape(ctx context.Context, req Request) Response 
 	if e.state != "running_development" || e.activePackage == nil || e.cfg.ZX81Tape == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "ZX81 tape save is inactive", Phase: "request"})
 	}
-	if e.activePackage.PackageID != req.ExpectedPackageID || (req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation) {
+	if e.activePackage.PackageID != req.ExpectedPackageID || req.ExpectedGeneration == 0 || req.ExpectedGeneration != e.generation {
 		return e.snapshotLocked(&ErrorPayload{Code: "stale_revision", Message: "ZX81 tape acknowledge binding mismatch", Phase: "request"})
 	}
 	if err := e.cfg.ZX81Tape.AcknowledgeZX81Tape(ctx); err != nil {
