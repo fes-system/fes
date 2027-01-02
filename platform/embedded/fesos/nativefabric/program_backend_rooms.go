@@ -414,6 +414,10 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 		// Filter individual entries before grouping variants so a hidden
 		// representative never hides a visible alternate copy and VariantCount
 		// reflects only surviving entries.
+		onlyRecent := f.collection == "recents" || f.collection == "continue" || f.collection == "played"
+		if filterForQuery.coreEntryKind == "" && filterForQuery.byGame && !onlyRecent {
+			filterForQuery.coreEntryKind = "title"
+		}
 		filterForQuery.byGame = false
 		filterForQuery.applySort = false
 		entryByID = make(map[string]ProgramEntry, len(b.entries))

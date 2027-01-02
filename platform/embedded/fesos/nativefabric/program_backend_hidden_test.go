@@ -205,10 +205,12 @@ func TestHiddenGamesFilteredBeforeGrouping(t *testing.T) {
 	f.r.f.files.files[badPath] = &fstest.MapFile{Data: badData}
 	f.r.f.files.files[goodPath] = &fstest.MapFile{Data: []byte("good")}
 
-	// Same Title + System so grouped=game collapses them into one entry.
+	// Same Title + System so grouped=game collapses them into one entry;
+	// machine entry (no tape/disk) must remain excluded when grouped=game.
 	b := &ProgramBackend{
 		service: f.s,
 		entries: []ProgramEntry{
+			{ID: "amiga-machine", Title: "Amiga 500", System: "amiga"},
 			{ID: "amiga-copy-bad", Title: "Same Game", System: "amiga", Request: packagestore.Request{Tape: packagestore.TapeRequest{Path: badPath, Size: int64(len(badData))}}},
 			{ID: "amiga-copy-good", Title: "Same Game", System: "amiga", Request: packagestore.Request{Tape: packagestore.TapeRequest{Path: goodPath, Size: 4}}},
 		},
