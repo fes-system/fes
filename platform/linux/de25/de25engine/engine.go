@@ -446,6 +446,21 @@ func (e *Engine) RecoverIdle(ctx context.Context) Response {
 		overlay = e.cfg.OverlayName
 	}
 	if overlay != "" {
+		leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+		leaseErr := e.cfg.FPGA.AcquireLease(leaseCtx)
+		leaseCancel()
+		if leaseErr != nil {
+			errPayload := &ErrorPayload{
+				Code:    "idle_failed",
+				Message: fmt.Sprintf("acquire FPGA lease: %v", leaseErr),
+				Phase:   "recovery",
+			}
+			e.state = "reboot_required"
+			e.execution = "none"
+			e.rebootRequired = true
+			e.lastError = errPayload
+			return e.snapshotLocked(errPayload)
+		}
 		if err := e.cfg.FPGA.RemoveOverlay(overlay); err != nil && !errors.Is(err, os.ErrNotExist) && recErr == nil {
 			recErr = fmt.Errorf("remove overlay: %w", err)
 		}

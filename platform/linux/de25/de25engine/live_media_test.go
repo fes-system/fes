@@ -55,14 +55,23 @@ func TestRecoverIdleFromIdleActiveAndFaulted(t *testing.T) {
 	if stopped.OK || stopped.State != "reboot_required" {
 		t.Fatalf("expected reboot_required on failed stop, got %+v", stopped)
 	}
-	// Stop stays latched; RecoverIdle clears it once teardown succeeds.
+	// If the FPGA lease cannot be acquired, RecoverIdle leaves reboot_required latched without removing overlays.
+	fpga.leaseErr = errors.New("lease busy")
+	busyRec := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "recover_idle"})
+	if busyRec.OK || busyRec.State != "reboot_required" || busyRec.Error == nil || busyRec.Error.Code != "idle_failed" {
+		t.Fatalf("recover with busy lease = %+v", busyRec)
+	}
+	fpga.leaseErr = nil
+
+	// Stop stays latched; RecoverIdle reacquires the lease and clears reboot_required once teardown succeeds.
 	stillLatched := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop"})
 	if stillLatched.OK || stillLatched.State != "reboot_required" {
 		t.Fatalf("expected stop to stay latched, got %+v", stillLatched)
 	}
+	fpga.sawLeaseDeadline = false
 	recovered := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "recover_idle"})
-	if !recovered.OK || recovered.State != "idle" || recovered.Error != nil || fpga.leased {
-		t.Fatalf("recover from reboot_required = %+v leased=%v", recovered, fpga.leased)
+	if !recovered.OK || recovered.State != "idle" || recovered.Error != nil || fpga.leased || !fpga.sawLeaseDeadline {
+		t.Fatalf("recover from reboot_required = %+v leased=%v sawDeadline=%v", recovered, fpga.leased, fpga.sawLeaseDeadline)
 	}
 }
 
@@ -122,13 +131,13 @@ func TestClearMediaAndReplaceLiveMedia(t *testing.T) {
 		t.Fatalf("expected missing file error, got %+v", resp)
 	}
 
-	// Valid clear_media stops disc.
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "clear_media", ExpectedPackageID: pkgID, ExpectedGeneration: 3}); !resp.OK || shell.discStops != 1 {
+	// MiSTer shell cores have no core-side eject command, so clear_media returns unsupported_interface without stopping the disc worker.
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "clear_media", ExpectedPackageID: pkgID, ExpectedGeneration: 3}); resp.OK || resp.Error == nil || resp.Error.Code != "unsupported_interface" || shell.discStops != 0 {
 		t.Fatalf("clear_media = %+v discStops=%d", resp, shell.discStops)
 	}
 
 	// Valid replace_live_media stops disc and loads replacement cartridge with inferred extension.
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "replace_live_media", Path: romPath, ExpectedPackageID: pkgID, ExpectedGeneration: 3}); !resp.OK || shell.discStops != 2 || shell.extension != ".smc" || len(shell.cartridge.Game()) != len(romBytes) {
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "replace_live_media", Path: romPath, ExpectedPackageID: pkgID, ExpectedGeneration: 3}); !resp.OK || shell.discStops != 1 || shell.extension != ".smc" || len(shell.cartridge.Game()) != len(romBytes) {
 		t.Fatalf("replace_live_media = %+v discStops=%d ext=%q len=%d", resp, shell.discStops, shell.extension, len(shell.cartridge.Game()))
 	}
 }

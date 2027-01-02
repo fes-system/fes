@@ -472,7 +472,8 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 	return e.snapshotLocked(e.loadMediaBytesLocked(ctx, coreID, data, req.Extension))
 }
 
-// ClearMedia stops any active disc/media backing on the bound MiSTer shell session.
+// ClearMedia validates the active binding and rejects clear_media for MiSTer
+// shell sessions, which have no core-side eject command.
 func (e *Engine) ClearMedia(ctx context.Context, req Request) Response {
 	_ = ctx
 	e.mu.Lock()
@@ -480,15 +481,11 @@ func (e *Engine) ClearMedia(ctx context.Context, req Request) Response {
 	if err := e.checkActiveBindingLocked(req.ExpectedPackageID, req.ExpectedGeneration, "request"); err != nil {
 		return e.snapshotLocked(err)
 	}
-	if e.shell == nil {
-		return e.snapshotLocked(&ErrorPayload{
-			Code:    "unsupported_interface",
-			Message: "active core does not support clear_media",
-			Phase:   "request",
-		})
-	}
-	e.shell.StopDisc()
-	return e.snapshotLocked(nil)
+	return e.snapshotLocked(&ErrorPayload{
+		Code:    "unsupported_interface",
+		Message: "MiSTer shell cores do not support live media eject via clear_media",
+		Phase:   "request",
+	})
 }
 
 // ReplaceLiveMedia validates the active binding, reads a replacement media file,
