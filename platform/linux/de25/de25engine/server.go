@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 // ServeListener serves Protocol-2 line-delimited JSON requests from ln until ctx is cancelled.
@@ -107,6 +109,28 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 	var req Request
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
+		return
+	}
+	if req.Operation == "capture_audio" {
+		resp, payload := engine.CaptureAudio(ctx, req)
+		if resp.OK {
+			if uc, ok := conn.(*net.UnixConn); ok {
+				fd, fdErr := createSealedMemfd("fes-audio-capture", payload)
+				if fdErr != nil {
+					writeResponse(conn, engine.errorResponse("io_failed", fmt.Sprintf("memfd: %v", fdErr), "capture"))
+					return
+				}
+				defer func() { _ = unix.Close(fd) }()
+				data, mErr := json.Marshal(resp)
+				if mErr != nil {
+					return
+				}
+				data = append(data, '\n')
+				_, _, _ = uc.WriteMsgUnix(data, unix.UnixRights(fd), nil)
+				return
+			}
+		}
+		writeResponse(conn, resp)
 		return
 	}
 	writeResponse(conn, engine.Handle(ctx, req))

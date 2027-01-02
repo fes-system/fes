@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/adv7513"
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
@@ -63,6 +64,9 @@ func main() {
 		}, nil
 	}
 
+	tap := audiotap.New(audiotap.Config{})
+	defer tap.Stop()
+
 	eng, err := de25engine.New(de25engine.Config{
 		FPGA: fpga,
 		BuildOverlay: func() ([]byte, error) {
@@ -78,6 +82,7 @@ func main() {
 			return mistershell.Open(openCtx, shellIO, limits, 12)
 		},
 		ReadTransmitter: txReader,
+		AudioTap:        tap,
 		SkipBoardCheck:  *skipBoard,
 	})
 	if err != nil {

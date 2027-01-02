@@ -159,7 +159,8 @@ func (s *fakeShell) SetCoreOption(_ context.Context, id, value uint) ([]protocol
 	}
 	return nil, errors.New("unknown option")
 }
-func (s *fakeShell) ReadUart(int) ([]byte, bool, error) { return nil, false, nil }
+func (s *fakeShell) ReadBackup(context.Context) ([]byte, error) { return []byte("BACKUP"), nil }
+func (s *fakeShell) ReadUart(int) ([]byte, bool, error)         { return nil, false, nil }
 
 func TestEngineLifecycleAndValidation(t *testing.T) {
 	fpga := newFakeFPGA()

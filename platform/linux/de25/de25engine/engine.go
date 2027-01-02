@@ -16,6 +16,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -38,6 +39,7 @@ type Engine struct {
 	activePackage    *ActivePackage
 	activeCore       *string
 	activeInterfaces []Interface
+	mediaUnits       []protocol.MediaUnitStatus
 	shell            ShellSession
 	keyboard         mistershell.Keyboard
 	kbDrainRunning   bool
@@ -135,6 +137,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	if len(e.activeInterfaces) > 0 {
 		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
 	}
+	if len(e.mediaUnits) > 0 {
+		caps.MediaUnits = append([]protocol.MediaUnitStatus(nil), e.mediaUnits...)
+	}
 	resp := Response{
 		RuntimeInstance: &inst,
 		Protocol:        ProtocolVersion,
@@ -209,6 +214,11 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetKeyboardHID(ctx, req)
 	case "set_osd":
 		return e.SetOSD(ctx, req)
+	case "capture_audio":
+		resp, _ := e.CaptureAudio(ctx, req)
+		return resp
+	case "save_media":
+		return e.SaveMedia(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -240,6 +250,7 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		e.activePackage = nil
 		e.activeCore = nil
 		e.activeInterfaces = nil
+		e.mediaUnits = nil
 		e.shell = nil
 		e.resetInputLocked()
 		e.state = "reboot_required"
@@ -353,6 +364,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	e.shell = shell
 	e.resetInputLocked()
 	e.generation++
@@ -397,6 +409,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	if stopErr != nil {
 		errPayload := &ErrorPayload{
 			Code:    "idle_failed",
