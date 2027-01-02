@@ -217,6 +217,33 @@ func TestBIOSPickerNamesTheNetworkShare(t *testing.T) {
 }
 
 // While FES still reads a slow share, a BIOS is not called missing.
+// Back, and "..", at the top folder lead to the list of places, and Back there
+// to the card.
+func TestBIOSPickerLeavesTheTopFolder(t *testing.T) {
+	for _, cmd := range []Command{CmdBack, CmdSelect} {
+		app := biosApp(t, &biosHost{})
+		app.mu.Lock()
+		app.firmwareCard = firmwareCardState{Open: true, FamilyLabel: "N64", CoreIDs: []string{"mister.n64"}}
+		app.openBIOSFilePickerLocked()
+		app.coreLibraryDirLocked("/")
+		app.mu.Unlock()
+		waitSnapshot(t, app, func(s Snapshot) bool {
+			return len(s.CoreLibrary.Rows) > 0 && s.CoreLibrary.Rows[0].Name == ".." && !s.CoreLibrary.Busy
+		})
+		app.mu.Lock()
+		app.coreLibrary.Index = 0
+		app.handleCoreLibraryLocked(cmd)
+		if app.coreLibrary.Path != "" || app.coreLibrary.Busy || app.coreLibrary.Files[0].Kind == firmwarePickerKindParent {
+			t.Errorf("command %v stays in %q", cmd, app.coreLibrary.Path)
+		}
+		app.handleCoreLibraryLocked(CmdBack)
+		if app.coreLibrary.Open {
+			t.Error("Back in the list of places keeps the picker open")
+		}
+		app.mu.Unlock()
+	}
+}
+
 func TestSettingsFirmwareSaysItIsStillLooking(t *testing.T) {
 	host := &biosHost{reading: true}
 	app := biosApp(t, host)

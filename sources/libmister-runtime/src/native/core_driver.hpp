@@ -60,6 +60,7 @@ struct CoreDriverResult {
 class CoreDriver {
 public:
 	virtual ~CoreDriver() {}
+	virtual PadActions GamepadActions() const { return {}; }
 	virtual void BeginSession() {}
  // True only after a selected identity proves the FPGA-owned fixed PCM path.
  virtual bool OwnsAudio() const {return false;}

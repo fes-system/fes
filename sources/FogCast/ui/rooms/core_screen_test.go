@@ -42,7 +42,7 @@ func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Opti
 }
 
 // A settled core screen has its games list, which the last paint stage adds.
-func coreScreenSettled(f Frame) bool { return frameHas(f, "GAMES FOR THE ") && frameHasHit(f, "drive") }
+func coreScreenSettled(f Frame) bool { return frameHas(f, "GAMES FOR THE ") }
 
 func frameHasHit(f Frame, id string) bool {
 	for _, h := range f.Hits {
@@ -77,7 +77,7 @@ func TestCoreScreenConsoleWithoutDisc(t *testing.T) {
 	}}
 	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{machine}}, machine.ID, machine.CoreID, opts)
 	text := frameText(stepUntil(t, r, coreScreenSettled))
-	if !strings.Contains(text, "GD-ROM") || !strings.Contains(text, "Start console") || strings.Contains(text, "Cassette") {
+	if !strings.Contains(text, "Start console") || strings.Contains(text, "Nothing chosen") || strings.Contains(text, "MEDIA") {
 		t.Fatalf("unexpected console labels: %s", text)
 	}
 }
@@ -90,15 +90,14 @@ func TestCoreScreenShowsTheComputerItsDrivesAndItsGames(t *testing.T) {
 		for _, want := range []string{
 			"ZX SPECTRUM\n", "48K\n", "128K/+2\n", "+2A/+3\n", "Pentagon\n",
 			"ZX Spectrum 48K\n", "FES\n", "Ready\n", "Memory\n", "Pad 1 is Kempston,",
-			"MEDIA\n", "Cassette\n", "(loads by itself)\n",
-			"GAMES FOR THE 48K\n", "2 in your library\n", "Attic Rally\n", "Lunar Courier\n", "Start\n",
-			"A Start\n", "Y Menu\n", "LB/RB Model\n", "B Back\n",
+			"GAMES FOR THE 48K\n", "2 in your library\n", "Attic Rally\n", "Lunar Courier\n",
+			"A Start this game\n", "Y Menu\n", "LB/RB Model\n", "B Back\n",
 		} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%dx%d core screen is missing %q:\n%s", size[0], size[1], want, text)
 			}
 		}
-		for _, gone := range []string{"Harbour Mail", "Expansions", "Next system", "Next machine"} {
+		for _, gone := range []string{"Harbour Mail", "Expansions", "Next system", "Next machine", "MEDIA", "IN THE DRIVE NOW", "Nothing chosen"} {
 			if strings.Contains(text, gone) {
 				t.Fatalf("%dx%d core screen shows %q:\n%s", size[0], size[1], gone, text)
 			}
@@ -143,8 +142,7 @@ func TestCoreScreenListsEveryTitleOfALargeLibrary(t *testing.T) {
 	stepUntil(t, r, func(f Frame) bool {
 		return coreScreenSettled(f) && frameHas(f, "2500 in your library") && frameHas(f, "A Library 0000")
 	})
-	// From the model row: the drive, then the list.
-	r.Input("down")
+	// From the model row to the list.
 	r.Input("down")
 	for i := 0; i < 2600; i++ {
 		r.Input("down")
@@ -209,8 +207,8 @@ func TestCoreScreenChoosesNTSCGameFromC64Family(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool {
 		return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE C64 NTSC") && frameHas(f, "NTSC disk")
 	})
-	if frameHas(f, "PAL disk") || !frameHas(f, "Drive 8") {
-		t.Fatalf("NTSC game list or drive: %s", frameText(f))
+	if frameHas(f, "PAL disk") {
+		t.Fatalf("NTSC game list: %s", frameText(f))
 	}
 	r.Activate("game:1")
 	if actions := r.TakeActions(); len(actions) != 1 || actions[0].Kind != ActionLaunch || actions[0].GameID != ntsc.ID {
@@ -235,8 +233,8 @@ func TestCoreScreenChoosesC64CGameFromC64Family(t *testing.T) {
 			f := stepUntil(t, r, func(f Frame) bool {
 				return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE "+strings.ToUpper(tc.model)) && frameHas(f, "C64C disk")
 			})
-			if frameHas(f, "PAL disk") || !frameHas(f, "Drive 8") {
-				t.Fatalf("C64C game list or drive: %s", frameText(f))
+			if frameHas(f, "PAL disk") {
+				t.Fatalf("C64C game list: %s", frameText(f))
 			}
 			r.Activate("game:1")
 			if actions := r.TakeActions(); len(actions) != 1 || actions[0].Kind != ActionLaunch || actions[0].GameID != c64c.ID {
@@ -262,12 +260,14 @@ func TestCoreScreenGameRowStartsItsExactEntry(t *testing.T) {
 	if len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != "lunar" {
 		t.Fatalf("second game launch %+v", acts)
 	}
-	// The drive belongs to the game last chosen in the list.
-	r.Activate("drive")
+	// The menu's media choice belongs to the game last chosen in the list.
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Choose a cassette") || frameHas(f, "Choose a tape") })
+	r.Activate("media:0")
 	acts = r.TakeActions()
 	if len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || acts[0].GameID != "lunar" || acts[0].CoreID != "fes.spectrum" ||
 		acts[0].PackageID != games[2].PackageID || acts[0].ExpectedMediaID != games[2].Media[0].MediaID {
-		t.Fatalf("drive media binding %+v", acts)
+		t.Fatalf("media binding %+v", acts)
 	}
 	r.Activate("game:1")
 	acts = r.TakeActions()
@@ -281,12 +281,12 @@ func TestCoreScreenModelChangeFollowsWithoutActing(t *testing.T) {
 	r := loadCoreScreen(t, &fakeServices{games: games}, "", "fes.spectrum", Options{})
 	stepUntil(t, r, coreScreenSettled)
 	r.TakeFirmwareInfo()
-	// Games, up to the drive and the model, then two models on.
-	for _, cmd := range []string{"up", "up", "right", "right"} {
+	// Games, up to the model, then two models on.
+	for _, cmd := range []string{"up", "right", "right"} {
 		r.Input(cmd)
 	}
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") }))
-	for _, want := range []string{"ZX Spectrum +3\n", "Harbour Mail\n", "Drive A\n", "No drive B", "LB/RB Model\n"} {
+	for _, want := range []string{"ZX Spectrum +3\n", "Harbour Mail\n", "No drive B", "LB/RB Model\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("+3 screen is missing %q:\n%s", want, text)
 		}
@@ -313,26 +313,16 @@ func TestCoreScreenNavigationFollowsTheDesign(t *testing.T) {
 	r := loadCoreScreen(t, &fakeServices{games: spectrumGames()}, "", "fes.spectrum", Options{})
 	stepUntil(t, r, coreScreenSettled)
 	r.TakeFirmwareInfo()
-	// Left from the games reaches Start, and Right returns to the games.
+	// A game starts from its own row, so the panel has nothing to move to.
 	r.Input("left")
-	r.Input("select")
-	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != "attic" {
-		t.Fatalf("Left then Confirm did not start the chosen game: %+v", acts)
-	}
-	r.Input("right")
 	r.Input("down")
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != "lunar" {
-		t.Fatalf("Right did not return to the games: %+v", acts)
+		t.Fatalf("Left left the games: %+v", acts)
 	}
-	// Up from the first game: the drive, then the model row; LB/RB step
-	// models from anywhere.
+	// Up from the first game: the model row; LB/RB step models from
+	// anywhere.
 	r.Input("up")
-	r.Input("up")
-	r.Input("select")
-	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareMedia {
-		t.Fatalf("Up from the first game did not reach the drive: %+v", acts)
-	}
 	r.Input("up")
 	r.Input("right")
 	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE 128K/+2") })
@@ -517,9 +507,10 @@ func TestCoreScreenDoesNotStartOverARunningGame(t *testing.T) {
 	stepUntil(t, r, func(f Frame) bool {
 		return frameHas(f, "Stop the running game before starting another.") || frameHas(f, "Copper Canyon is running.")
 	})
+	// The drive is the running game's, wherever the cursor is.
 	r.Activate("drive")
-	if acts := r.TakeActions(); len(acts) != 0 {
-		t.Fatalf("next-start media changed while another game runs: %+v", acts)
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenTape || acts[0].SessionID != "c64-session" {
+		t.Fatalf("the running game's drive: %+v", acts)
 	}
 }
 
@@ -574,6 +565,10 @@ func TestCoreScreenLibraryErrorStaysVisible(t *testing.T) {
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, context.DeadlineExceeded.Error()) }))
 	if strings.Contains(text, "Lunar Courier") {
 		t.Fatalf("a failed read listed games:\n%s", text)
+	}
+	// The cursor is on the panel's button, which the next press uses.
+	if frameHas(r.Frame(), "A Start this game") || !frameHas(r.Frame(), "A Set up the 48K") {
+		t.Fatalf("the cursor stayed on the empty list:\n%s", text)
 	}
 }
 
@@ -722,8 +717,8 @@ func TestCoreScreenDrawWorkCeilingWithADiskShelf(t *testing.T) {
 	coreScreenDrawWork(t, "fes.atari-st", "")
 }
 
-// The package's disk only reads, which draws the most: the drive tag, an
-// unavailable New disk and its note. Both screen sizes are measured.
+// The running package's disk only reads, which draws the most: the drive tag,
+// Next disk and the note. Both screen sizes are measured.
 func coreScreenDrawWork(t *testing.T, coreID, otherModel string) {
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) { coreScreenDrawWorkAt(t, coreID, otherModel, size[0], size[1]) })
@@ -756,15 +751,17 @@ func coreScreenDrawWorkAt(t *testing.T, coreID, otherModel string, width, height
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
-	check := func(what string) {
+	check := func(what string, shows ...string) {
 		t.Helper()
-		stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Read only") })
+		stepUntil(t, r, func(f Frame) bool {
+			return coreScreenSettled(f) && !slices.ContainsFunc(shows, func(s string) bool { return !frameHas(f, s) })
+		})
 		for i := 0; i < 6; i++ {
 			r.Step(time.Now())
 		}
 		for _, c := range w.calls {
 			if c.kind == "draw" && c.instructions > ceiling {
-				t.Fatalf("%s: a draw ran %d instructions, over %d", what, c.instructions, ceiling)
+				t.Errorf("%s: a draw ran %d instructions, over %d", what, c.instructions, ceiling)
 			}
 		}
 		w.calls = w.calls[:0]
@@ -775,8 +772,12 @@ func coreScreenDrawWorkAt(t *testing.T, coreID, otherModel string, width, height
 	r.Input("left")
 	check("a move to the computer panel")
 	// A session start changes both parts at once.
+	session := c64DiskSession("title-00")
+	session.CorePackage.PackageID = strings.Repeat("a", 64)
+	session.CorePackage.MediaUnits[0].State = protocol.MediaUnitReady
+	host.setHardwareSnapshot(hostclient.HardwareSnapshot{Session: session, Packages: host.snap.Packages})
 	r.SetSessionState("active")
-	check("session start")
+	check("session start", "Read only", "Next disk")
 	if otherModel != "" {
 		r.Activate(otherModel)
 		check("a model change")
@@ -788,7 +789,7 @@ func TestCoreScreenDrawWorkCeilingOnThePcxt(t *testing.T) {
 }
 
 // A PC/XT with no disk of its own starts from the host's FreeDOS disk, and
-// its drive row says so. Your disks opens the PC/XT shelf. The start disk is
+// its row says so. Your disks opens the PC/XT shelf. The start disk is
 // not the title's own, so there is no disk to add after it.
 func TestCoreScreenPcxtStartsFromTheHostsFreeDOSDisk(t *testing.T) {
 	pkg := strings.Repeat("d", 64)
@@ -802,18 +803,11 @@ func TestCoreScreenPcxtStartsFromTheHostsFreeDOSDisk(t *testing.T) {
 		}
 		host.snap.Packages = []hostclient.ComputerPackage{cp}
 		r := loadCoreScreen(t, host, pc.ID, pc.CoreID, Options{})
-		landed := "Nothing chosen"
+		landed := "The computer on its own"
 		if withStart {
 			landed = "FreeDOS boot disk"
 		}
-		frame := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, landed) })
-		text := frameText(frame)
-		if !frameHas(frame, "Drive A") {
-			t.Fatalf("start disk %v:\n%s", withStart, text)
-		}
-		if withStart && (!strings.Contains(text, "for next start") || !strings.Contains(text, "Saves changes\n")) {
-			t.Fatalf("the FreeDOS disk is not shown for next start, saving changes:\n%s", text)
-		}
+		stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, landed) })
 		r.Input("details")
 		menu := frameText(stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Your disks") }))
 		if strings.Contains(menu, "to this game") {
@@ -895,8 +889,12 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 				game.Media = nil
 			}
 			host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
-			// The marker name shows only once the hardware read has landed.
 			host.snap.Machines = []hostclient.HardwareMachine{{GameID: game.ID, MediaName: "Marker media"}}
+			host.snap.Session = c64DiskSession(game.ID)
+			host.snap.Session.CorePackage.PackageID = pkg
+			if !tc.bare {
+				host.snap.Session.CorePackage.MediaUnits[0].State = protocol.MediaUnitReady
+			}
 			if !tc.absent {
 				media := []hostclient.ComputerMediaSaves{}
 				for role, saves := range tc.facts {
@@ -908,8 +906,7 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 				}
 			}
 			r := loadCoreScreen(t, host, "", tc.core, Options{})
-			// The marker, or for an empty drive the note, shows only once
-			// the hardware read has landed.
+			r.SetSessionState("active")
 			landed := "Marker media"
 			if tc.bare {
 				landed = "can't write to them yet."
@@ -947,7 +944,7 @@ func TestCoreScreenShowsADiskSetAndChangesToTheNextDisk(t *testing.T) {
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
 	text := frameText(stepUntil(t, r, coreScreenSettled))
-	for _, want := range []string{"2 disks\n", "(Disk 1 of 2, for next start)\n"} {
+	for _, want := range []string{"2 disks\n", "Copper Canyon\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("stopped set is missing %q:\n%s", want, text)
 		}
@@ -968,6 +965,7 @@ func TestCoreScreenShowsADiskSetAndChangesToTheNextDisk(t *testing.T) {
 	} {
 		host.snap.Session = c64DiskSession(game.ID)
 		host.snap.Session.MediaName = step.inDrive
+		host.snap.Session.CorePackage.MediaUnits[0].State = protocol.MediaUnitReady
 		r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
 		w := &workMeter{}
 		r.work = w
@@ -1004,7 +1002,7 @@ func TestCoreScreenChangesAnAmigaGamesDisks(t *testing.T) {
 	opts := Options{CorePresentations: amigaPresentations}
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, opts)
 	text := frameText(stepUntil(t, r, coreScreenSettled))
-	for _, want := range []string{"2 disks\n", "Disk 1 of 2, for next start"} {
+	for _, want := range []string{"2 disks\n", "Copper Canyon\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("stopped set is missing %q:\n%s", want, text)
 		}
@@ -1058,13 +1056,13 @@ func TestCoreScreenChangesAnAmigaGamesDisks(t *testing.T) {
 }
 
 // A core with no catalog presentation still gets a working system view:
-// named by its core id, with its games, its drive and Start.
+// named by its core id, with its games, which start.
 func TestCoreScreenServesACoreWithNoPresentation(t *testing.T) {
 	game := preparedComputer("bare-game", "Bare Title", "fes.unlisted")
 	game.CoreEntryKind = "title"
 	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{game}}, "", "fes.unlisted", Options{})
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Bare Title") }))
-	for _, want := range []string{"FES.UNLISTED\n", "MEDIA\n", "1 in your library\n", "Start\n"} {
+	for _, want := range []string{"FES.UNLISTED\n", "1 in your library\n", "A Start this game\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("bare core view is missing %q:\n%s", want, text)
 		}
@@ -1096,16 +1094,22 @@ func TestCoreScreenSpectrumPlus3ShowsBothSlotsAndRoutesByUnit(t *testing.T) {
 	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{game}}}
 	r := loadCoreScreen(t, host, game.ID, game.CoreID, Options{})
 	text := frameText(stepUntil(t, r, coreScreenSettled))
-	for _, want := range []string{"tape + 2 disks\n", "COMBO.TZX", "COMBO1.DSK", "Disk 1 of 2, for next start"} {
+	for _, want := range []string{"tape + 2 disks\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("stopped +3 combo missing %q:\n%s", want, text)
 		}
 	}
-	r.Activate("drive")
+	openMenu := func() {
+		r.Input("details")
+		stepUntil(t, r, func(f Frame) bool { return frameHasHit(f, "media:0") && frameHasHit(f, "media:1") })
+	}
+	openMenu()
+	r.Activate("media:0")
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || !acts[0].HasMediaUnit || acts[0].MediaUnit != 0 || acts[0].ExpectedMediaID != tapeID {
 		t.Fatalf("unit 0 open_media = %+v", acts)
 	}
-	r.Activate("drive:1")
+	openMenu()
+	r.Activate("media:1")
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareMedia || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].ExpectedMediaID != disk1ID {
 		t.Fatalf("unit 1 open_media = %+v", acts)
 	}
@@ -1258,7 +1262,7 @@ func TestCoreScreenListsColecoCartridges(t *testing.T) {
 	cart.Media = []hostclient.SlotMedia{{Unit: 0, Role: "cartridge", MediaID: strings.Repeat("5", 64)}}
 	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{cart}}, "", "fes.coleco", Options{})
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Cosmic Crate") }))
-	for _, want := range []string{"Cartridge\n", "cartridge\n", "1 in your library\n", "Start\n"} {
+	for _, want := range []string{"cartridge\n", "1 in your library\n", "A Start this game\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Coleco view is missing %q:\n%s", want, text)
 		}
@@ -1280,7 +1284,7 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
 	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
 	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
-	if !frameHas(f, "Bravo Bay") || !frameHas(f, "Cartridge") || frameHas(f, "Cassette") || frameHas(f, "Can't start yet") {
+	if !frameHas(f, "Bravo Bay") || frameHas(f, "Nothing chosen") || frameHas(f, "Can't start yet") {
 		t.Fatalf("cartridge console view:\n%s", frameText(f))
 	}
 	r.Input("select")
@@ -1289,34 +1293,28 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	}
 }
 
-// A folder game's file is what its drive takes at the start, so the drive
-// row names it and offers no choice that Confirm would not answer.
+// A folder game's file is what its drive takes at the start, so neither the
+// page nor its menu offers a choice.
 func TestCoreScreenOffersNoDiskChoiceForAFolderGame(t *testing.T) {
 	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
 	r := loadCoreScreen(t, svc, "", "fes.zx81", Options{Local: local})
-	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
-	if frameHas(f, "Nothing chosen") {
-		t.Fatalf("the drive does not name the folder game:\n%s", frameText(f))
-	}
-	r.Input("up")
-	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && !frameHas(f, "A Start") })
-	if frameHas(f, "Choose a") {
-		t.Fatalf("the drive offers a choice:\n%s", frameText(f))
-	}
-	r.Input("select")
-	if acts := r.TakeActions(); len(acts) != 0 {
-		t.Fatalf("drive row acted: %+v", acts)
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	r.Input("details")
+	if f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "About the") }); frameHas(f, "Nothing chosen") || frameHas(f, "Choose a") {
+		t.Fatalf("a folder game offers a choice:\n%s", frameText(f))
 	}
 }
 
 // A ZX81 that starts the tapes in its games folder names its drive a
 // cassette, as its catalog row says ("Cassette .p"), not a cartridge.
 func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
-	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}
+	svc := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}}
+	svc.snap.Session = c64DiskSession("zx81-alpha")
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
 	r := loadCoreScreen(t, svc, "", "fes.zx81", Options{Local: local})
-	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	r.SetSessionState("active")
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "IN THE DRIVE NOW") })
 	if !frameHas(f, "Cassette") || frameHas(f, "Cartridge") {
 		t.Fatalf("ZX81 view names its drive wrongly:\n%s", frameText(f))
 	}
@@ -1325,7 +1323,8 @@ func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
 // A Spectrum that starts folder tapes names its empty drive for the tape its
 // catalog row takes (live wording "Tape, snapshot or disk"), not a cartridge.
 func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
-	svc := &fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}
+	svc := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}}
+	svc.snap.Session = c64DiskSession("spectrum-alpha")
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
 	live := func() []corecatalog.CoreV2 {
 		return []corecatalog.CoreV2{{
@@ -1335,7 +1334,8 @@ func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
 		}}
 	}
 	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local, CorePresentations: live})
-	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	r.SetSessionState("active")
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "IN THE DRIVE NOW") })
 	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
 		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
 	}
@@ -1366,14 +1366,16 @@ func TestCoreScreenHeadingKeepsClearOfTheCount(t *testing.T) {
 
 // A PlayStation's games are discs, so its drive is not a cartridge slot.
 func TestCoreScreenNamesADiscMachinesDriveADisc(t *testing.T) {
-	svc := &fakeServices{games: []hostclient.Game{{ID: "psx-alpha", Title: "Alpha Rally", System: "psx", RootOnline: true, State: "available"}}}
+	svc := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{{ID: "psx-alpha", Title: "Alpha Rally", System: "psx", RootOnline: true, State: "available"}}}}
+	svc.snap.Session = c64DiskSession("psx-alpha")
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.psx", PackageID: coreZXID, Cartridge: true}}}
 	live := func() []corecatalog.CoreV2 {
 		return []corecatalog.CoreV2{{CoreID: "mister.psx", FamilyID: "psx", Label: "Sony PlayStation", System: "psx",
 			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sony PlayStation"}}}
 	}
 	r := loadCoreScreen(t, svc, "", "mister.psx", Options{Local: local, CorePresentations: live})
-	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	r.SetSessionState("active")
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "IN THE DRIVE NOW") })
 	if !frameHas(f, "Disc") || frameHas(f, "Cartridge") {
 		t.Fatalf("PlayStation view names its drive wrongly:\n%s", frameText(f))
 	}
@@ -1411,13 +1413,22 @@ func TestCoreScreenListsAndStartsDreamcastDiscs(t *testing.T) {
 			t.Fatalf("the Dreamcast offers to fill its drive:\n%s", frameText(f))
 		}
 	}
+	r.Input("details")
+	if f = stepUntil(t, r, func(f Frame) bool { return frameHas(f, "About the") }); frameHas(f, "Choose a") {
+		t.Fatalf("the Dreamcast's menu offers to fill its drive:\n%s", frameText(f))
+	}
 }
 
-// A PC 386 with nothing set up yet names its drive for the hard disk its
+// A PC 386 with an empty drive names it for the hard disk its
 // catalog row takes ("Hard disk .img"), not a cassette.
 func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
-	r := loadCoreScreen(t, &fakeServices{}, "", "fes.pc386", Options{})
-	f := stepUntil(t, r, coreScreenSettled)
+	pc := preparedComputer("pc386", "PC 386", "fes.pc386")
+	pc.CoreEntryKind = "machine"
+	host := &c64Host{fakeServices: fakeServices{games: []hostclient.Game{pc}}}
+	host.snap.Session = c64DiskSession(pc.ID)
+	r := loadCoreScreen(t, host, pc.ID, pc.CoreID, Options{})
+	r.SetSessionState("active")
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "IN THE DRIVE NOW") })
 	if !frameHas(f, "Hard disk") || frameHas(f, "Cassette") {
 		t.Fatalf("PC 386 view names its drive wrongly:\n%s", frameText(f))
 	}
@@ -1537,7 +1548,7 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 			f := stepUntil(t, r, func(f Frame) bool {
 				return coreScreenSettled(f) && frameHas(f, "Turn on") && frameHas(f, "Ready") && frameHas(f, "Alpha Rally") == (len(tc.games) > 0)
 			})
-			if !frameHas(f, "GAMES FOR THE ZX SPECTRUM") || frameHas(f, "Set up the") || frameHas(f, "Start this game") != (len(tc.games) > 0) {
+			if !frameHas(f, "GAMES FOR THE ZX SPECTRUM") || frameHas(f, "Set up the") || frameHas(f, "A Start this game") != (len(tc.games) > 0) {
 				t.Fatalf("computer page:\n%s", frameText(f))
 			}
 			r.Activate(tc.control)
@@ -1551,10 +1562,8 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 				}
 				return
 			}
-			// The pad reaches it from the list: left to Start, then up.
+			// The pad reaches it from the list.
 			r.Input("left")
-			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Start this game") })
-			r.Input("up")
 			f = stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
 			if !slices.ContainsFunc(f.Ops, func(op Op) bool { return op.Text == "▶" && op.X < 200 }) {
 				t.Fatal("no cursor on Turn on")
@@ -1564,6 +1573,71 @@ func TestCoreScreenTurnsAComputerOnWithoutAGame(t *testing.T) {
 				t.Fatalf("Turn on from the pad = %+v", acts)
 			}
 		})
+	}
+}
+
+// A machine with a hard disk says that it starts without one, and offers to
+// choose it: in setup when nothing is set up, else for the machine's entry.
+func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.amiga-next", FamilyID: "fes.amiga", Label: "Amiga Next", System: "amiga", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".adf"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Model: "Next", Media: "Disk .adf"}}}
+	}
+	core := localcores.Core{CoreID: "fes.amiga-next", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true, HardDisk: true}
+	empty := preparedComputer("next", "Amiga Next", core.CoreID)
+	empty.CoreEntryKind, empty.PackageID, empty.Media = "machine", coreZXID, nil
+	full := empty
+	full.Media = []hostclient.SlotMedia{{Role: "hard-disk", MediaID: strings.Repeat("e", 64), Name: "aros.hdf"}}
+	title := full
+	title.ID, title.Title, title.CoreEntryKind = "next-work", "Work disk", "title"
+	floppy := hostclient.Game{ID: "amiga-alpha", Title: "Alpha Rally", System: "amiga", RootOnline: true, State: "available"}
+	open := func(games ...hostclient.Game) (*Instance, Frame) {
+		t.Helper()
+		svc := &homeServices{fakeServices: fakeServices{games: games}, builtIn: []string{core.CoreID}}
+		r := loadCoreScreen(t, svc, "", core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{core}}, CorePresentations: presented})
+		return r, stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Turn on with no disk") })
+	}
+	for _, tc := range []struct {
+		name  string
+		games []hostclient.Game
+		kind  ActionKind
+	}{
+		{"nothing set up", nil, ActionHardwareSetup},
+		{"an entry with no disk", []hostclient.Game{empty}, ActionHardwareMedia},
+		{"floppy games in its folder", []hostclient.Game{floppy}, ActionHardwareSetup},
+	} {
+		r, f := open(tc.games...)
+		if !frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") != (tc.kind == ActionHardwareMedia) {
+			t.Fatalf("%s:\n%s", tc.name, frameText(f))
+		}
+		r.Activate("hard_disk")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != tc.kind || acts[0].CoreID != core.CoreID {
+			t.Fatalf("%s: Choose a hard disk = %+v", tc.name, acts)
+		}
+		// The pad reaches it above Turn on.
+		r.Input("left")
+		r.Input("down")
+		r.Input("down")
+		stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Turn on") })
+		for i := 0; i < 2 && !frameHas(r.Frame(), "A Choose a hard disk"); i++ {
+			r.Input("up")
+			stepUntil(t, r, coreScreenSettled)
+		}
+		r.Input("select")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != tc.kind {
+			t.Fatalf("%s: from the pad = %+v", tc.name, acts)
+		}
+	}
+	for _, set := range []hostclient.Game{full, title} {
+		r, f := open(set)
+		if frameHas(f, "Choose a hard disk") || frameHas(f, "No hard disk") {
+			t.Fatalf("%s: a machine with its disk still asks for one:\n%s", set.Title, frameText(f))
+		}
+		r.Input("select")
+		if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != set.ID {
+			t.Fatalf("its row = %+v", acts)
+		}
 	}
 }
 
@@ -1594,7 +1668,7 @@ func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {
 	}
 	starts := func(r *Instance, want protocol.KitHostModel) {
 		t.Helper()
-		for control, kind := range map[string]ActionKind{"power": ActionLaunchCore, "start": ActionLaunchCartridge} {
+		for control, kind := range map[string]ActionKind{"power": ActionLaunchCore, "game:1": ActionLaunchCartridge} {
 			r.Activate(control)
 			if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != kind || acts[0].Model != want {
 				t.Fatalf("%s = %+v, want model %+v", control, acts, want)

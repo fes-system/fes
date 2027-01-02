@@ -577,9 +577,9 @@ func TestLargeCoreMediaStaysOutOfTheTemporaryDirectory(t *testing.T) {
 	t.Setenv("TMPDIR", temp)
 	ctx := context.Background()
 	s, _ := mediaTestStore(t)
-	const size = memorySnapshotBytes + 512
+	const size = memorySnapshotBytes + 2048
 	body := &checkedReader{Reader: &patternMediaReader{remaining: size}, check: func() { assertMediaTemps(t, temp, 0) }}
-	media, _, err := s.ImportHardDiskMediaStream(ctx, size, body)
+	media, _, err := s.ImportCdMediaStream(ctx, size, body)
 	if err != nil {
 		t.Fatal(err)
 	}

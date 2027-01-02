@@ -66,8 +66,19 @@ func (c *Coordinator) LoadDevelopmentMedia(parent context.Context, size int64, b
 		stop()
 	}
 	if b.Stream && apiErr == nil {
-		if pkg := c.Status().CorePackage; pkg != nil {
+		status := c.Status()
+		if pkg := status.CorePackage; pkg != nil && b.Matches(status) {
 			c.directMedia = sessiondisplayipc.DirectMedia{PackageID: b.PackageID, Generation: b.Generation, System: sessiondisplayipc.DirectSystem(pkg.CoreID, b.GameID)}
+			// The core's action names may be replaced by the game's button list.
+			// This is presentation metadata; missing labels do not undo a successful load.
+			if source, ok := runtime.(interface {
+				PadActions(context.Context, string, uint64) (map[string]string, bool)
+			}); ok && protocol.MisterShellActive(pkg) {
+				observation, stop := context.WithTimeout(c.operationContext, time.Second)
+				defer stop()
+				pkg.PadActions, _ = source.PadActions(observation, b.PackageID, b.Generation)
+				c.set(status)
+			}
 		}
 	}
 	return c.Status(), apiErr

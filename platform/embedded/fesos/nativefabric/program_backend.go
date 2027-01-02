@@ -104,6 +104,10 @@ type ProgramBackend struct {
 	c64Disks        *ProgramC64DiskSet
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
+	networkShares   NetworkShareProvider
+	gamesPlaces     GamesPlacesProvider
+	smbPlaces       []string
+	smbPlaceStates  []hostclient.GamesPlace
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -424,6 +428,8 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			pkg.PadActions = cps.PadActions
+			pkg.Gamepad = cps.Gamepad
 			for _, iface := range cps.ActiveInterfaces {
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
 					ID:    iface.ID,
@@ -533,6 +539,12 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.storageRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.networkSharesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.gamesPlacesRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {

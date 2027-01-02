@@ -60,6 +60,8 @@ type ShareSession interface {
 type Config struct {
 	DialTCP           DialTCPFunc
 	Resolve           ResolveFunc
+	OpenUDP           func(localPort uint16) (UDPSocket, error)
+	SubnetBroadcast   func() (netip.Addr, bool)
 	BeginBulkTransfer func() func()
 	DialTimeout       time.Duration
 	OpTimeout         time.Duration
@@ -67,6 +69,8 @@ type Config struct {
 	MaxWriteBytes     int64
 	// OpenShare overrides SMB2 dialing in unit tests.
 	OpenShare func(ctx context.Context, cfg ShareConfig, host string, port uint16, shareName string) (ShareSession, error)
+	// ListShares overrides SMB2 share enumeration in unit tests.
+	ListShares func(ctx context.Context, req ListSharesRequest, host string, port uint16) ([]string, error)
 }
 
 // Status reports the active SMB mount state without exposing the plaintext password.

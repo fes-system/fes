@@ -20,7 +20,7 @@ Deano chose the set on 1 November 2026, from the
 | Object | Core and ROM | Image | SHA-256 | Licence |
 | --- | --- | --- | --- | --- |
 | `amstrad-spectrum` | `fes.spectrum` `spectrum-firmware` | 48K ROM, 128K ROMs 0–1, +2A/+3 ROMs 0–3, then 48 KiB blank for the Pentagon; 160 KiB | `bb74294a…f6b1` | Amstrad's 1999 permission |
-| `emutos-192us` | `fes.atari-st` `atari-st-firmware` | EmuTOS 1.4 `etos192us.img`, 192 KiB | `8fbbf8b4…4cfc` | GPL-2.0-only |
+| `emutos-192uk` | `fes.atari-st` `atari-st-firmware` | EmuTOS 1.4 `etos192uk.img`, 192 KiB | `2d6f3f6f…f0f3` | GPL-2.0-only |
 
 The Spectrum image holds the ROMs the
 [2026-10-22 kit check](validation/2026-10-22-spectrum-models-seal.md#kit-a-check)
@@ -36,6 +36,12 @@ binary archive (`LICENSE.txt`) and names the corresponding source,
 §3 needs that tarball to be offered from the same place as the binary, so the
 release page must carry it;
 `scripts/bundled_firmware.py --sources DIR` fetches it.
+
+It is the UK image because that one starts the ST at 50 Hz, as European machines
+did. The US image starts it at 60 Hz, and the copy protection of many European
+games (Rob Northen's Copylock) then waits for 50 Hz for ever, on a white screen.
+The UK image also takes the keyboard to be a British one: Shift+2 types `"`. Users
+who want another layout can choose their own image.
 
 ## The PC/XT FreeDOS disk
 
@@ -104,7 +110,7 @@ per object:
 ```text
 firmware/
   amstrad-spectrum/       manifest.json  spectrum-family.rom
-  emutos-192us/           manifest.json  etos192us.img  LICENSE.txt
+  emutos-192uk/           manifest.json  etos192uk.img  LICENSE.txt
   freedos-xt-360/         manifest.json  freedos-xt-360.img  LICENSE.txt
   timgm6mb/               manifest.json  TimGM6mb.sf2  LICENSE.txt
   …
@@ -276,7 +282,7 @@ Catalog v2 can also list each object as a `firmware` entry ([ADR 0014](adr/0014-
 
 ```toml
 [[firmware]]
-dir = "staged-firmware/emutos-192us"
+dir = "staged-firmware/emutos-192uk"
 ```
 
 `fes-catalog-publish` checks the object as a host does, packs it as one tar (`manifest.json`, the image, any licence text) and lists it. `verify` unpacks each local archive and holds it to its entry. `config/catalog-v2/official.toml` currently has no `[[firmware]]` entries. No channel lists firmware until kits read it; bundled objects stay in kit software until then. FesOS has no catalog firmware store (ADR 0014) and keeps its bundled files until it does.
@@ -326,13 +332,12 @@ That embed is gone: ZX81-family firmware is user-supplied in v1.
 
 ## The first-use card
 
-The system workbench asks tenfoot for a family's firmware card whenever it
-shows a family, including after **Next system**; the Sinclair setup room,
-which the Systems shelf opens for the ZX81 family, asks on opening. Tenfoot shows it
+The system view and the Sinclair setup room ask tenfoot for a family's
+firmware card when they open. Tenfoot shows it
 once per family: **A** (*Continue to …*) records the family in `tenfoot.json`
-under `firmware_info_seen`; **B** closes the card and leaves the workbench
+under `firmware_info_seen`; **B** closes the card and leaves the page
 without recording it, so it shows again next time. **Y Menu › Firmware** on
-the system view, and the workbench's **Firmware** button, reopen it at any
+the system view, and the Sinclair setup's **Firmware** button, reopen it at any
 time.
 
 The card is a retro window like the system view's Y menu: a bevelled panel
@@ -394,6 +399,6 @@ installed on the kit's running image:
 
 1. A Spectrum 48K title with no user ROM boots to the Sinclair copyright
    screen on `amstrad-spectrum`.
-2. An Atari ST title with no user ROM boots EmuTOS 1.4 on `emutos-192us`.
+2. An Atari ST title with no user ROM boots EmuTOS 1.4 on `emutos-192uk`.
 3. The first-use card shows once per family, the Firmware button reopens it,
    and B leaves it unrecorded.

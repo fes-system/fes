@@ -16,7 +16,7 @@ func TestNDSMouseRemovalDuringPlay(t *testing.T) {
 	ctx := ndsInputQueue(a)
 	p := a.nds.pen
 	a.handlePlayHIDScancode(1, "z", 29, true, time.Now())
-	held := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)
+	held := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
 	a.ndsButtonsLocked([]remoteinput.Event{held})
 	r := ndsLCDs(a.screen)
 	if !a.ndsPointer(7, r.Min.X, r.Max.Y-1, true, true) || !p.down || len(p.pending) != 3 {
@@ -29,14 +29,14 @@ func TestNDSMouseRemovalDuringPlay(t *testing.T) {
 	}
 	dispatchSyntheticSDL(a, int(evMouseRemoved), 7)
 	if ctx.Err() != nil || p.down || !slices.Equal(p.pending, []ndsReport{{lift: true}}) ||
-		p.buttons[remoteinput.ButtonA] != ndsKeyboard || p.buttons[remoteinput.ButtonB] != ndsGamepad {
+		p.buttons[remoteinput.ButtonB] != ndsKeyboard || p.buttons[remoteinput.ButtonA] != ndsGamepad {
 		t.Fatal("mouse removal dropped another device's held button or failed to lift", ctx.Err(), p)
 	}
 	p.pending = nil
 	a.handlePlayHIDScancode(1, "z", 29, false, time.Now())
 	held.Action = remoteinput.ActionRelease
 	a.ndsButtonsLocked([]remoteinput.Event{held})
-	if !slices.Equal(p.pending, []ndsReport{{button: remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease)}, {button: held}}) {
+	if !slices.Equal(p.pending, []ndsReport{{button: remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease)}, {button: held}}) {
 		t.Fatal("lost release", p.pending)
 	}
 

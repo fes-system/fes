@@ -27,6 +27,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.requestNativeKeyboardQuarantineLocked(nativeFaultAuthority)
 	}
 	if result.ErrorCode != "" || !same {
+		a.padGuideOpen = false
 		a.retireLocalKeyboardLocked()
 		a.clearSessionReadyLocked()
 	}
@@ -61,6 +62,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.clearStaleDevelopmentLoadLocked()
 	}
 	if a.session.State != "active" && a.stopPhase != "stopping" && !a.retryStopLock {
+		a.padGuideOpen = false
 		a.roomDuringPlay = false
 		a.playHIDHeld = nil
 		a.stopPhase = "idle"

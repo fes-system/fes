@@ -92,6 +92,31 @@ func TestPcFloppyAdf(t *testing.T) {
 	}
 }
 
+// An Amiga's hard disk image may be named .hdf; a PC's is an .img file.
+func TestAmigaHardDiskTakesHDF(t *testing.T) {
+	disk := []corepackage.Interface{{ID: AtaDiskInterface().ID, Major: 1, Required: true}}
+	amiga := append(slices.Clone(disk), corepackage.Interface{ID: PcFloppyInterface().ID, Major: 1, Required: true},
+		corepackage.Interface{ID: PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	for _, c := range []struct {
+		interfaces []corepackage.Interface
+		want       []string
+	}{{disk, []string{".img"}}, {amiga, []string{".img", ".hdf"}}} {
+		found := false
+		for _, capability := range DeclaredCoreMediaCapabilities(corepackage.Descriptor{
+			ABI: corepackage.Contract{ID: ComputerABIID, Major: 1, Minor: 1}, Interfaces: c.interfaces}) {
+			if capability.Role == HardDiskRole {
+				found = true
+				if !slices.Equal(capability.Extensions, c.want) {
+					t.Fatal(capability)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("no hard disk")
+		}
+	}
+}
+
 // With fes.media.pc-floppy-tracks the drives also take an IPF file and the raw
 // tracks made from it. The running drive still reports an ADF's limits.
 func TestPcFloppyTracks(t *testing.T) {

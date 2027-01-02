@@ -1,8 +1,10 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,50 @@ func TestMediaStorageDoesNotReserveWriter(t *testing.T) {
 	defer cancel()
 	if _, err := s.MediaStorage(ctx); err != nil {
 		t.Fatalf("storage read blocked by writer: %v", err)
+	}
+}
+
+// A kit software change copies the whole catalog file, so the pages of a
+// removed disk image must not stay in it. A few free pages do stay.
+func TestRemovingALargeImageShrinksTheCatalogFile(t *testing.T) {
+	ctx := context.Background()
+	s, age := agedMediaStore(t)
+	path := strings.TrimSuffix(s.mediaDirectory, ".media")
+	fileSize := func() int64 {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	kept, _, err := s.ImportCoreMedia(ctx, []byte("kept cartridge"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCoreMediaEntry(ctx, "Kept", "fes.sms", strings.Repeat("a", 64), []SlotMedia{{Unit: 0, Role: "blob", MediaID: kept.MediaID}}); err != nil {
+		t.Fatal(err)
+	}
+	small, _, err := s.ImportCoreMedia(ctx, bytes.Repeat([]byte{1}, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ImportCoreMedia(ctx, bytes.Repeat([]byte{2}, shrinkFreeBytes)); err != nil {
+		t.Fatal(err)
+	}
+	age()
+	result, err := s.RemoveUnusedMediaObject(ctx, small.MediaID)
+	if err != nil || result.Storage.FreeBytes < 1<<20 {
+		t.Fatalf("small removal = %+v, %v", result, err)
+	}
+	result, err = s.RemoveUnusedMedia(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := fileSize(); size > 1<<20 || result.Storage.CatalogBytes != size || result.Storage.FreeBytes != 0 {
+		t.Fatalf("catalog file is %d bytes after removal, storage %+v", size, result.Storage)
+	}
+	if media, data, err := s.CoreMedia(ctx, kept.MediaID); err != nil || string(data) != "kept cartridge" {
+		t.Fatalf("kept media = %+v, %v", media, err)
 	}
 }

@@ -370,7 +370,11 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	if err != nil {
 		return nil, mapCoreMediaError(err)
 	}
-	if media.Size < capability.MinBytes || media.Size > capability.MaxBytes || (capability.Interface == protocol.AtariStFloppyInterface() && !protocol.AdmitAtariStFloppySize(media.Size)) {
+	admitted := media.Size >= capability.MinBytes && media.Size <= capability.MaxBytes
+	if capability.Interface == protocol.AtariStFloppyInterface() {
+		admitted = corepackage.AdmitsAtariStDisk(descriptor, media.Size)
+	}
+	if !admitted {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request",
 			Message: fmt.Sprintf("selected %s media is %d bytes; package contract accepts %d..%d bytes", role, media.Size, capability.MinBytes, capability.MaxBytes)}
 	}

@@ -89,8 +89,10 @@ type SessionCorePackage struct {
 	StaticComposition *expansion.StaticComposition `json:"static_composition,omitempty"`
 	Generation        uint64                       `json:"generation"`
 	Gamepad           bool                         `json:"gamepad"`
-	ABI               SessionCoreABI               `json:"abi"`
-	ActiveInterfaces  []SessionCoreInterface       `json:"active_interfaces"`
+	// PadActions names the loaded core’s actions by logical gamepad control.
+	PadActions       map[string]string      `json:"pad_actions,omitempty"`
+	ABI              SessionCoreABI         `json:"abi"`
+	ActiveInterfaces []SessionCoreInterface `json:"active_interfaces"`
 	// ROMLink is the single ROM linked into this load, such as a cartridge.
 	ROMLink *SessionROMLink `json:"rom_link,omitempty"`
 	// ROMLinks are the two sources of a format-4 load: BIOS, then cartridge.

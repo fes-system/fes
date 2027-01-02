@@ -15,7 +15,6 @@ import (
 )
 
 const hardwareRoomID = "example.hardware"
-const systemRoomID = "example.system"
 
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
@@ -87,6 +86,7 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	a.repeat.Clear()
 	a.hold.Clear()

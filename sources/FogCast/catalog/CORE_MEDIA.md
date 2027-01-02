@@ -102,8 +102,10 @@ deletes, under the writer transaction, every object that nothing references
 (`mediaUnreferenced`, the same rule remote-cache cleanup uses) and that was not
 imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
 that is still being created survive. `RemoveUnusedMediaObject` applies the same
-rule to one object and refuses with `ErrCoreMediaInUse`. SQLite keeps the freed pages for later
-imports; the file does not shrink.
+rule to one object and refuses with `ErrCoreMediaInUse`. SQLite keeps the freed pages for
+later imports. From 32 MiB of free pages on, both removals also shrink the file
+if at most 64 MiB of it is in use, because each change of kit software copies
+the whole file within a fixed time.
 
 Schema 32 moves per-entry media selections out of `core_entries` into
 `core_entry_media` keyed by `(game_id, unit)` and scopes `core_entry_media_set`

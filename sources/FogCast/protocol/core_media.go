@@ -304,7 +304,8 @@ func FolderMedia(descriptor corepackage.Descriptor) []CoreMediaCapability {
 	}
 	if disk != nil {
 		if disk.Interface == AtariStFloppyInterface() {
-			// The host makes the sectors from an IPF file as it imports it.
+			// The host makes the sectors, or the raw tracks, from an IPF file
+			// as it imports it.
 			disk.Extensions = append(slices.Clone(disk.Extensions), ipfExtension)
 		}
 		out = append(out, *disk)

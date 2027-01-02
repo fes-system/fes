@@ -103,10 +103,13 @@ FIRMWARE = (
          members=tuple('spectrum-roms/%s.rom' % name for name in
                        ('48', '128-0', '128-1', 'plus3-0', 'plus3-1', 'plus3-2', 'plus3-3')),
          size=163840, sha256='bb74294adb4d399adb35b17501b1dc00258604bff50c223b23ebb3a3a57bf6b1'),
-    dict(kind='firmware', id='emutos-192us', name='EmuTOS', version='1.4, 192 KiB US image (etos192us.img)',
-         core_id='fes.atari-st', rom_id='atari-st-firmware', file='etos192us.img',
-         archive='emutos-192k', members=('emutos-192k-1.4/etos192us.img',), size=196608,
-         sha256='8fbbf8b44fc3e34281eaf8cda5265510e9af9ccda0e3e409111648060d244cfc',
+    # The UK image, because it starts the ST at 50 Hz. The US image starts it at 60 Hz,
+    # where protected European disks wait for ever: Rob Northen's Copylock loops until
+    # bit 1 of $ff820a says 50 Hz.
+    dict(kind='firmware', id='emutos-192uk', name='EmuTOS', version='1.4, 192 KiB UK image (etos192uk.img)',
+         core_id='fes.atari-st', rom_id='atari-st-firmware', file='etos192uk.img',
+         archive='emutos-192k', members=('emutos-192k-1.4/etos192uk.img',), size=196608,
+         sha256='2d6f3f6f304c9ba340aff8d47ba72b274ae29b8fbe6214138846dada97edf0f3',
          # The Caldera GEM files carry no "or later", so the binary is
          # GPL-2.0-only even though EmuTOS's own files allow later versions.
          licence='GPL-2.0-only', licence_name='GNU General Public License v2',

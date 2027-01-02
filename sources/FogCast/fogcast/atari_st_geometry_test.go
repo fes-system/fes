@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -53,5 +54,24 @@ func TestLiveAtariStGeometryValidatesSizeAndActiveExtension(t *testing.T) {
 			t.Fatal("unnegotiated geometry reached target")
 		}
 		client.statusResult = status("ready")
+	}
+	raw := bytes.Repeat([]byte{0xa5}, int(protocol.TrackImageBytes))
+	original, _, err := store.ImportCoreMediaStream(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := client.inserts
+	if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, original.MediaID, "demo.st", b); err == nil || client.inserts != calls {
+		t.Fatal("raw tracks reached a drive without them")
+	}
+	plain := status
+	status = func(state string) protocol.Status {
+		s := plain(state)
+		s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+		return s
+	}
+	client.statusResult, client.after = status("ready"), status
+	if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, original.MediaID, "demo.st", b); err != nil || !bytes.Equal(client.inserted, raw) {
+		t.Fatal("raw tracks refused", err)
 	}
 }

@@ -73,6 +73,7 @@ HIGHLIGHTS = {
     'sdram': '—',
     'clock': '—',
     'ay': '—',
+    'floppy': '—',
 }
 # Repo path of the core's own doc, or a shared status page when it has none.
 DETAILS = {
@@ -99,6 +100,7 @@ DETAILS = {
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
     'clock': ('sources/misteross/cores/fes-common/rtl/clock/README.md', 'README'),
     'ay': ('sources/misteross/docs/architecture/cores-z80.md', 'Z80 cores'),
+    'floppy': ('sources/misteross/cores/fes-common/rtl/floppy/README.md', 'README'),
 }
 FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 # The ladder, its bars and its tier 1 set are decided in the forward plan.

@@ -677,6 +677,7 @@ func (s *Service) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnap
 					SourceID:           st.source.ID,
 					CoreID:             c.CoreID,
 					System:             c.System,
+					Extensions:         c.MediaProfile.Extensions,
 					FamilyID:           c.FamilyID,
 					Label:              c.Label,
 					Description:        c.Description,

@@ -247,6 +247,18 @@ func TestStageInputRTCAndStopSave(t *testing.T) {
 	if hw.keys != ((1 << 6) | (1 << 8)) {
 		t.Fatalf("keys = %#x want %#x", hw.keys, (1<<6)|(1<<8))
 	}
+	// Pad A, B, X, Y (bottom, right, left, top) -> DS B, A, Y, X.
+	if err := loader.ApplyController(1, 0); err != nil {
+		t.Fatal(err)
+	}
+	for bit, want := range map[int]uint32{4: 1 << 1, 5: 1 << 0, 8: 1 << 11, 9: 1 << 10} {
+		if err := loader.ApplyController(0, 1<<bit); err != nil {
+			t.Fatal(err)
+		}
+		if hw.keys != want {
+			t.Fatalf("pad bit %d: keys = %#x want %#x", bit, hw.keys, want)
+		}
+	}
 	if err := loader.SetTouch(10, 20, true); err != nil {
 		t.Fatal(err)
 	}

@@ -515,7 +515,9 @@ For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
 routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
 The loader holds one snapshot per port for this guest. It combines both
 with the diagnostic keys, keeps the lid and pause bits and writes only
-the Keys register at offset `0x20`. Keyboard HID remains on GP and the
+the Keys register at offset `0x20`. Face buttons go by their place on the
+pad: its A (bottom), B (right), X (left) and Y (top) press the DS's B, A,
+Y and X. Keyboard HID remains on GP and the
 board combines it with the loader input. Taking launcher focus releases
 both pads and lifts the pen. A new guest starts with neutral controls.
 
@@ -2255,6 +2257,18 @@ when CPU HDMI is off. Taking launcher focus and explicitly stopping the
 presenter also lift the pen. A busy response means the client should send
 the latest state again only while the original session still owns input.
 Ordinary GP gamepad and keyboard reports leave the pen unchanged.
+
+### The loading picture
+
+A core that takes its game after it is loaded (`fes.media.blob-stream`) stands
+still meanwhile, 20 s and more with a large cartridge. Before such a core with
+`fes.capture.de25-native` is loaded, the runtime copies the menu's displayed
+frame, which during a launch is its loading box. The first
+`load_media_stream` of that generation shows the copy as the CPU HDMI overlay
+until the game is in. It is a still picture and no menu display: `menu_display`
+stays unavailable, and a client's overlay slots are not written. Without a
+menu frame, without CPU HDMI or under an open overlay, the load goes on as
+before. The FPGA load itself stays black.
 
 ### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
 

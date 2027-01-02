@@ -226,7 +226,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 					} else if initialPcxtDisk(inspection.Descriptor, m) {
 						initial, err = snapshotInitialPcxtDisk(disk.GameID, m)
 					} else {
-						initial, err = snapshotInitialSTDisk(entry.GameID, m)
+						initial, err = snapshotInitialSTDisk(inspection.Descriptor, entry.GameID, m)
 					}
 					closeErr := m.Close()
 					if err = errors.Join(err, closeErr); err != nil {

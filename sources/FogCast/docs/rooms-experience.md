@@ -10,7 +10,7 @@ packs remain supported; see [room authoring](rooms.md) and
 
 Home shows computer-family tiles and, when available, a Recently played row.
 Each family uses plain model names and summarizes its models and readiness;
-opening a family enters its workbench without launching a core. Play on a
+opening a family enters its page without launching a core. Play on a
 recent title starts that title directly. The product wordmark appears once in
 shared chrome; package names, versions, hashes and test labels do not become
 machine headings or default setup titles. Unknown systems retain their
@@ -27,7 +27,7 @@ or session invalidates captured action focus before activation.
 
 Systems lists prepared entries and their editions. Confirm starts the selected
 entry; Set up opens its exact model and entry. An empty shelf offers Add system.
-Related models share a family workbench, including Spectrum 48K/128K/+3/Pentagon
+Related models share a family page, including Spectrum 48K/128K/+3/Pentagon
 and ZX81/ZX80/TS1000/TS1500. Family, model, setup and title edition are separate
 choices; changing navigation does not rewrite any saved binding or running core.
 

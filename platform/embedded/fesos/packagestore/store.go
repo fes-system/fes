@@ -17,6 +17,7 @@ import (
 	"path"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/sources/fpga/expansion"
@@ -414,10 +415,57 @@ func readBoundedInput(ctx context.Context, files fs.FS, path string, limit int64
 	return data, nil
 }
 
+type preloadedFileInfo struct {
+	name string
+	size int64
+}
+
+func (i preloadedFileInfo) Name() string       { return path.Base(i.name) }
+func (i preloadedFileInfo) Size() int64        { return i.size }
+func (i preloadedFileInfo) Mode() fs.FileMode  { return 0o444 }
+func (i preloadedFileInfo) ModTime() time.Time { return time.Time{} }
+func (i preloadedFileInfo) IsDir() bool        { return false }
+func (i preloadedFileInfo) Sys() any           { return nil }
+
+type preloadedFile struct {
+	*bytes.Reader
+	info preloadedFileInfo
+}
+
+func (f *preloadedFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *preloadedFile) Close() error               { return nil }
+
+type preloadedFilesFS struct {
+	preloaded map[string][]byte
+	fallback  fs.FS
+}
+
+func (p preloadedFilesFS) Open(name string) (fs.File, error) {
+	if data, ok := p.preloaded[name]; ok {
+		return &preloadedFile{
+			Reader: bytes.NewReader(data),
+			info:   preloadedFileInfo{name: name, size: int64(len(data))},
+		}, nil
+	}
+	return p.fallback.Open(name)
+}
+
 // Retain validates a package and, where its existing format supports it,
 // links exactly selected ROM/part inputs. Rejected content leaves a healthy
 // active SD lease alone. Device failure retires the store without auto-stop.
-func (s *Store) Retain(ctx context.Context, request Request) (selection *Selection, err error) {
+func (s *Store) Retain(ctx context.Context, request Request) (*Selection, error) {
+	return s.retain(ctx, request, nil)
+}
+
+// RetainWithPreloaded behaves like Retain while satisfying any paths present
+// in preloaded from memory instead of opening them from s.files. This lets
+// callers stage network-backed media (such as /smb0) before pausing Ethernet
+// for hardware containment while preserving full size and digest validation.
+func (s *Store) RetainWithPreloaded(ctx context.Context, request Request, preloaded map[string][]byte) (*Selection, error) {
+	return s.retain(ctx, request, preloaded)
+}
+
+func (s *Store) retain(ctx context.Context, request Request, preloaded map[string][]byte) (selection *Selection, err error) {
 	if s == nil || ctx == nil {
 		return nil, ErrState
 	}
@@ -435,6 +483,10 @@ func (s *Store) Retain(ctx context.Context, request Request) (selection *Selecti
 			err = errors.Join(err, e)
 		}
 	}()
+	files := s.files
+	if len(preloaded) > 0 {
+		files = preloadedFilesFS{preloaded: preloaded, fallback: s.files}
+	}
 	if s.cache != nil {
 		if err = validateRequest(request); err != nil {
 			return nil, err
@@ -457,7 +509,7 @@ func (s *Store) Retain(ctx context.Context, request Request) (selection *Selecti
 				diskMeta:   entry.diskMeta,
 			}, nil
 		}
-		selection, err = retainSelection(ctx, s.files, request)
+		selection, err = retainSelection(ctx, files, request)
 		if err == nil {
 			selection.store = s
 			selection.generation = s.last.Generation
@@ -465,7 +517,7 @@ func (s *Store) Retain(ctx context.Context, request Request) (selection *Selecti
 		}
 		return selection, err
 	}
-	selection, err = retainSelection(ctx, s.files, request)
+	selection, err = retainSelection(ctx, files, request)
 	if err == nil {
 		selection.store = s
 		selection.generation = s.last.Generation

@@ -41,6 +41,7 @@ type Status struct {
 	AdapterName        string         `json:"adapter_name,omitempty"`
 	PairingActive      bool           `json:"pairing_active"`
 	PairingRemainingMS int64          `json:"pairing_remaining_ms"`
+	PairingPasskey     string         `json:"pairing_passkey,omitempty"`
 	ConnectedCount     int            `json:"connected_count"`
 	Devices            []DeviceStatus `json:"devices,omitempty"`
 	// PairedAddress is the last device that paired in the pairing window

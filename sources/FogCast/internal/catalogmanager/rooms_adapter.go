@@ -189,6 +189,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				SourceID:           st.Source.ID,
 				CoreID:             c.CoreID,
 				System:             c.System,
+				Extensions:         c.MediaProfile.Extensions,
 				FamilyID:           c.FamilyID,
 				FamilyLabel:        familyLabel(c),
 				Label:              c.Label,

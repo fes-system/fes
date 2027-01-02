@@ -251,12 +251,19 @@ func (s *smbFS) readDirOn(sess ShareSession, p string) ([]fs.DirEntry, error) {
 }
 
 func (s *smbFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return s.ReadDirContext(context.Background(), name)
+}
+
+func (s *smbFS) ReadDirContext(ctx context.Context, name string) ([]fs.DirEntry, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p, err := normalizeSMBPath(name)
 	if err != nil {
 		return nil, err
 	}
 	var out []fs.DirEntry
-	err = s.withSession(context.Background(), func(sess ShareSession) error {
+	err = s.withSession(ctx, func(sess ShareSession) error {
 		var rErr error
 		out, rErr = s.readDirOn(sess, p)
 		return rErr

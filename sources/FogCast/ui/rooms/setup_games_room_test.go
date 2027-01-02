@@ -485,6 +485,47 @@ func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
 	}
 }
 
+// A disc of PC Engine CD keeps that name, and says whether the PC Engine core
+// that plays it is there: in the catalog to get, or installed.
+func TestSetupGamesKnowsTheCoreThatPlaysADisc(t *testing.T) {
+	pce := corecatalog.CoreV2{CoreID: "mister.fes-pce", System: "pce", FamilyID: "pce", Label: "PC Engine",
+		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".pce", ".sgx"}}, Presentation: &corecatalog.PresentationV2{FamilyLabel: "PC Engine"}}
+	for name, tc := range map[string]struct {
+		installed []corecatalog.CoreV2
+		chip      string
+	}{
+		"to get":    {nil, "Needs the core"},
+		"installed": {[]corecatalog.CoreV2{pce}, "Ready"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := &fakeGamesPlaces{
+				shares: hostclient.NetworkShares{Supported: false},
+				drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+				finds: map[string]hostclient.GamesPlace{
+					"/run/fogcast/usb/stick": {Files: 5, Systems: []hostclient.GamesPlaceSystem{{System: "pcecd", Path: "PC Engine CD", Files: 5}}},
+				},
+			}
+			svc.foundScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "pcecd", State: "done", Games: 5}}}
+			cat := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+				{SourceID: "official", CoreID: pce.CoreID, System: "pce", Extensions: pce.MediaProfile.Extensions, FamilyID: "pce", FamilyLabel: "PC Engine", Label: "PC Engine", CoreClass: "console", Status: "ready"},
+			}}}
+			r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Catalog: cat, Setup: Setup{Step: 4, Steps: 6, ID: "folders"},
+				CorePresentations: func() []corecatalog.CoreV2 { return tc.installed }})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			waitText(t, r, "SANDISK\n")
+			press(t, r, "up")
+			press(t, r, "select")
+			waitText(t, r, "PICK A FOLDER ON SANDISK", "This folder is empty.")
+			press(t, r, "down") // to Use this folder
+			press(t, r, "select")
+			waitText(t, r, "FES FOUND", "PC Engine CD", tc.chip)
+		})
+	}
+}
+
 // A big folder shows how many files FES has seen. B goes back to the cards
 // while FES carries on, and the button there returns to the progress.
 func TestSetupGamesFollowsABigFolderAndLeavesItRunning(t *testing.T) {

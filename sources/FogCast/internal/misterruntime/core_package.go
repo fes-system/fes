@@ -33,6 +33,7 @@ type Protocol2Capabilities struct {
 	ROMLinking          uint64                          `json:"rom_linking,omitempty"`
 	MediaStream         *protocol.MediaStreamCapability `json:"media_stream,omitempty"`
 	MediaUnits          []protocol.MediaUnitStatus      `json:"media_units,omitempty"`
+	PadActions          map[string]string               `json:"pad_actions,omitempty"`
 	ProgrammingProfiles []string                        `json:"programming_profiles"`
 	ABIs                []Protocol2ABI                  `json:"abis"`
 	ActiveInterfaces    []Protocol2Interface            `json:"active_interfaces"`

@@ -299,6 +299,14 @@ func TestLoadArcade(t *testing.T) {
 	if got := d.ArcadeTurn(); got != 2 {
 		t.Fatalf("ArcadeTurn()=%d want 2", got)
 	}
+	actions := d.PadActions()
+	if actions["a"] != "FIRE" || actions["start"] != "START" || actions["select"] != "COIN" {
+		t.Fatalf("MRA labels: %v", actions)
+	}
+	actions["a"] = "edited"
+	if d.PadActions()["a"] != "FIRE" {
+		t.Fatal("PadActions leaked driver state")
+	}
 	// Verify MRA button mapping overrides empty CONF_STR ("-" skips bit 5).
 	if err := d.SetButtons(context.Background(), PadA|PadStart|PadSelect); err != nil {
 		t.Fatalf("SetButtons: %v", err)

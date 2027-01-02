@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder, or the hard disk and CD of a core entry, to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -1329,7 +1329,7 @@ limit, hashes it, uploads it from where it is, and waits the host's hard-disk
 import budget. It fails if the host stored other bytes than it hashed.
 
 The import takes any size some core takes; selection and launch check the
-package's limit. The host stores an image of more than 2 GiB as a file in the
+package's limit. The host stores an image of more than 32 MiB as a file in the
 directory `<catalog>.media` beside the catalog database, not in the database,
 so allow for its full size there. It checks the digest at import. After that it
 checks only that the file is there with the right size, and opens it in place
@@ -1416,6 +1416,11 @@ predates these routes answers the probe with 404, which the host reports as
 `UNSUPPORTED_OPERATION`. With no disk there is no probe: an older agent
 ignores `X-FogCast-Library-Game`, and its runtime's own refusal of the
 package comes back instead.
+
+The kit's own menu copies the hard disk and the CD of an entry with
+`POST /api/v1/session/disc` before the launch, as it does for a
+[disc](#playstation-discs), and shows the progress. A launch without that call
+makes the copies itself.
 
 ### PlayStation discs
 

@@ -1,71 +1,15 @@
-# Hardware rooms and system workbenches
+# Hardware rooms
 
-Home's SYSTEMS wall opens the system view (`example.core`) for every machine,
-including a core with no catalog presentation. Home also includes prepared
-host-library systems beside kit-local installed packages.
-
-## System workbench
-
-Home opens the [core screen](ux/references/core-screens/README.md)
-(`example.core`) for the ZX81, Spectrum, Atari ST and Commodore 64 families.
-On the ZX81 core screen, **Expansions** opens the
+Home's SYSTEMS wall opens the [system view](ux/references/core-screens/README.md)
+(`example.core`) for every machine, including a core with no catalog
+presentation. Home also includes prepared host-library systems beside kit-local
+installed packages. On the ZX81 family's page, **Expansions** opens the
 Sinclair workbench.
 
-`example.system` covers the ZX81 family, Commodore 64, the Spectrum 48K/128K/+3
-and Pentagon models, Apple II, Atari ST, ColecoVision, Sega Master System,
-SG-1000, Pong and RAM Tester. **Next system** chooses one of
-the system families. **Variant** chooses a model within that family's workbench:
-Spectrum has 48K, 128K, +3 and Pentagon 128. Each family remembers its last browsed variant. Single-core
-families, such as the ZX81, have no variant selector. The family stays in the header while the
-selected variant supplies its own setup, media guidance and library entries.
-
 The first time a family is shown, the launcher puts its firmware card over the
-workbench: which models' firmware comes with FES and under what licence, or
-which file the user supplies. **Firmware** opens it again. See
-[bundled firmware](bundled-firmware.md#the-first-use-card).
-
-**Next machine** chooses a saved entry for that variant; **Next edition**
-chooses one of that entry's grouped library editions. Changing a family or
-variant only changes navigation: it does not rewrite a saved package, ROM,
-medium or expansion, or replace a running machine. Installed packages and their
-manifests still determine what can launch. Commodore 64 opens this same
-template with its exact selected core and entry; there is no separate C64 room.
-
-**Set up system** lists installed package versions for the selected core and
-reads their sealed ROM requirements. Choose the required files and add a
-library entry. The installed-package route needs no published catalogue;
-**Browse published systems** and **Settings → Systems** also provide the
-published installation and setup route on a PC host. An FES has neither: it
-installs systems from **Get More**. Firmware replacement remains an
-explicit household action. File selection uses the launcher's existing local
-and saved-drive picker. Setup does not start a machine.
-
-**Media for next start** reads the exact entry's installed-package media
-capabilities. It offers the declared tape, snapshot, disk or blob roles and
-checks their formats and sizes before import. Saving compares the displayed
-package and previous media ID; another client's edit requires a refresh.
-Cartridge ROMs are chosen through setup when the package uses linked ROMs.
-C64 uses a 1541 `.d64`, Apple II uses `.dsk`/`.do`, Atari ST uses `.st`, and
-Spectrum formats follow the selected model's declared capabilities. No
-unsupported medium is enabled by its filename alone.
-
-**Expansion sockets** reads the selected package's real socket topology and
-saved choices. Import an archive for that exact package and socket, then
-select it in a separate action to save it for the next start. Remove clears
-only the selected socket. The host rechecks compatibility and the previous
-selection. The room shows selected cards without inventing empty slots or
-features from a system name; a package without a supported socket says so.
-
-**Start machine**, **Stop machine** and **Return to play** use the existing
-session lifecycle. A live media button is enabled only for the running entry
-when its active package supports the operation. Kit HDMI additionally needs
-the session-display plane. Session, target, package and
-generation guards preserve the running machine during media changes. Failed
-hardware reads disable live controls until a successful refresh. Returning
-from setup refreshes entries and saved selections while retaining navigation.
-
-These are UI and host-software changes. They neither rebuild core packages
-nor establish hardware acceptance of an installed core or software bundle.
+page: which models' firmware comes with FES and under what licence, or which
+file the user supplies. **Firmware / BIOS** in the page's Y menu opens it again.
+See [bundled firmware](bundled-firmware.md#the-first-use-card).
 
 ## Sinclair ZX81 workbench
 
@@ -73,9 +17,8 @@ nor establish hardware acceptance of an installed core or software bundle.
 rear-connector shelf, admitted expansion previews and attributed starter
 cassettes. **Set up ZX81** chooses an installed sealed package and its BASIC
 ROM; the Model setting makes it a ZX81, ZX80, TS1000 or TS1500. Prepared ZX81-family rows open
-this setup; other families use the shared System setup template. Both templates
-open through Systems or the running session, rather than appearing as duplicate
-rooms or startup choices.
+this setup; other families use the system view. Neither appears as a duplicate
+room or startup choice.
 
 ## Use the Sinclair workbench
 
@@ -229,8 +172,8 @@ inspectable and tells the operator to save Next start on the host computer's
 ZX81 Workshop. An omitted field means an older host: a paired kit treats it
 as read-only, and an unpaired host keeps the existing save.
 `hardware.setup({core_id=...})`, `hardware.open_media(selection)` and
-`hardware.open_expansions(selection)` dispatch the general workbench's typed
-launcher actions. Calling `hardware.setup()` without options retains the ZX81
+`hardware.open_expansions(selection)` dispatch typed launcher
+actions. Calling `hardware.setup()` without options retains the ZX81
 family selector. `hardware.open_tapes(selection)` and
 `hardware.import_expansion(selection)` retain the specialist ZX81 actions. Lua has
 no network API. `GET /api/v1/library/zx81-tapes` lists starter metadata;
@@ -259,5 +202,4 @@ kit and captured play. Host filesystem settings remain host operations.
 The machine-centred illustration, inspectable shelf, host-owned selections,
 clear restart consequences and retained focus come from the original ZX81
 room. Its dated [hardware-room verification](validation/2026-09-27-hardware-room.md)
-accepts only the artifacts named there. General workbench software checks do
-not extend that hardware evidence to other systems, packages or bundles.
+accepts only the artifacts named there, not other systems, packages or bundles.

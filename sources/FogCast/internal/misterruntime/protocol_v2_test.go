@@ -1022,3 +1022,27 @@ func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocol2PublishesPadActionsForLoadedPackage(t *testing.T) {
+	line := responseLine(t, misterShellResponse(t))
+	for _, bad := range []string{`null`, `{"x":"jump","x":"fire"}`, `{"a":null}`, `{"x":"new\nline"}`, `{"foo":"cheat"}`, `{"x":"` + strings.Repeat("x", 33) + `"}`} {
+		resp := strings.Replace(line, `"capabilities":{`, `"capabilities":{"pad_actions":`+bad+`,`, 1)
+		if _, err := decodeProtocol2Response([]byte(resp)); err == nil {
+			t.Fatalf("invalid button actions accepted: %s", bad)
+		}
+	}
+	line = strings.Replace(line, `"capabilities":{`, `"capabilities":{"pad_actions":{"x":"light punch","start":"start"},`, 1)
+	r, err := decodeProtocol2Response([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := activationFromProtocol2(r.ActivePackage.PackageID, r.ActivePackage.Descriptor, r)
+	pkg := corePackageStatus(a)
+	if pkg.PadActions["x"] != "light punch" {
+		t.Fatalf("session lost actions: %v", pkg.PadActions)
+	}
+	pkg.PadActions["x"] = "mutated"
+	if a.PadActions["x"] != "light punch" {
+		t.Fatal("status shared the loaded package map")
+	}
+}
