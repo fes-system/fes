@@ -276,6 +276,26 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return resp
 	case "stop_dreamcast":
 		return e.StopDreamcast(ctx)
+	case "native_capture_start", "native_capture_status", "native_capture_stop", "native_capture_abort":
+		return e.HandleNativeCapture(ctx, req)
+	case "cpu_hdmi_start", "cpu_hdmi_status", "cpu_hdmi_stop":
+		return e.HandleCPUHDMI(ctx, req)
+	case "hdmi_pr_shell_status", "hdmi_pr_shell_start", "hdmi_pr_shell_switch", "hdmi_pr_shell_stop_to_idle", "hdmi_pr_shell_shutdown":
+		return e.HandleHDMIPRShell(ctx, req)
+	case "configure_menu":
+		return e.ConfigureMenu(ctx, req)
+	case "menu_frame_grant":
+		return e.MenuFrameGrant(ctx, req)
+	case "menu_frame_begin":
+		return e.MenuFrameBegin(ctx, req)
+	case "menu_frame_commit":
+		return e.MenuFrameCommit(ctx, req)
+	case "menu_audio":
+		return e.MenuAudio(ctx, req)
+	case "session_display":
+		return e.SessionDisplay(ctx, req)
+	case "display_refresh":
+		return e.DisplayRefresh(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -599,7 +619,8 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	if err := e.shell.SetButtonsForPort(ctx, req.Port, req.Buttons); err != nil {
+	port := uint8(req.Port)
+	if err := e.shell.SetButtonsForPort(ctx, port, req.Buttons); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
 			Message: fmt.Sprintf("set buttons: %v", err),
@@ -618,15 +639,15 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			}
 			next[i] = int8((int32(axis) * 127) / 32767)
 		}
-		if next != e.lastAnalog[req.Port] {
-			if err := e.shell.SetAnalog(ctx, req.Port, next[0], next[1], next[2], next[3]); err != nil {
+		if next != e.lastAnalog[port] {
+			if err := e.shell.SetAnalog(ctx, port, next[0], next[1], next[2], next[3]); err != nil {
 				return e.snapshotLocked(&ErrorPayload{
 					Code:    "io_failed",
 					Message: fmt.Sprintf("set analog: %v", err),
 					Phase:   "input",
 				})
 			}
-			e.lastAnalog[req.Port] = next
+			e.lastAnalog[port] = next
 		}
 	}
 	return e.snapshotLocked(nil)
