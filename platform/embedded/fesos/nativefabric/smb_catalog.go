@@ -141,7 +141,7 @@ func ReadSMBGamesLibrary(
 
 	baseBySystem := map[string]ProgramEntry{}
 	for _, e := range entries {
-		if sys := baseSystemForEntry(e); sys != "" {
+		for _, sys := range baseSystemsForEntry(e) {
 			if _, exists := baseBySystem[sys]; !exists {
 				baseBySystem[sys] = e
 			}
