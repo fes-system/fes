@@ -35,7 +35,7 @@ module fes_ia32_host #(
         .cpu_request,.cpu_store,.cpu_line,.cpu_payload,.cpu_ack,.cpu_reply,
         .cpu_reset,.request(booting || request),.store(!booting && store),.bar_read,
         .address(booting ? {1'b0,18'h3ffff,index} : {1'b1,block}),
-        .data(bar_read ? {224'd0,position} : payload),.done(ack),.result(reply)
+        .data({payload[255:32],bar_read ? position : payload[31:0]}),.done(ack),.result(reply)
     );
 
     wire [31:0] pc, bar_data;
