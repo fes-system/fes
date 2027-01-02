@@ -1055,8 +1055,7 @@ class Spec(unittest.TestCase):
                 "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.
-        # Pong's real sound still needs a game-driven kit check.
-        pending = {"mister.pong": [audio]}
+        pending = {}
         spec = conf.load_spec()["cores"]
         self.assertEqual(set(spec), set(declared))
         for core, interfaces in declared.items():
@@ -1067,6 +1066,18 @@ class Spec(unittest.TestCase):
         self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.gba"]["not_applicable"]), [audio])
+
+    def test_pong_audio_is_required_during_live_game(self):
+        steps = conf.load_spec()["cores"]["mister.pong"]["steps"]
+        sound_index = next(i for i, step in enumerate(steps) if step.get("name") == "game_sound")
+        started_index = next(i for i, step in enumerate(steps) if step.get("name") == "game_started")
+        sound = steps[sound_index]
+        self.assertGreater(sound_index, started_index)
+        self.assertEqual(sound["api"], "/api/v1/session")
+        self.assertIn("fes.audio.pcm-s16-stereo-48k", sound["covers"])
+        self.assertTrue(sound["expect"]["audio"]["required"])
+        self.assertGreater(sound["expect"]["audio"]["min_rms"], 0)
+        self.assertGreaterEqual(sound["settle"], 10)
 
     def test_zx81_runs_every_model_and_is_put_back(self):
         steps = conf.load_spec()["cores"]["fes.zx81"]["steps"]

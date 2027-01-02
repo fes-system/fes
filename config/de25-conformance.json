@@ -4939,6 +4939,15 @@
           "expect": {
             "change": 0.0001
           }
+        },
+        {
+          "name": "game_sound",
+          "api": "/api/v1/session",
+          "settle": 15,
+          "covers": ["fes.audio.pcm-s16-stereo-48k"],
+          "expect": {
+            "audio": {"min_rms": 100, "required": true}
+          }
         }
       ]
     },
