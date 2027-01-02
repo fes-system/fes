@@ -310,7 +310,6 @@ func UnregisterCpuHdmiHostBuffer(ptr unsafe.Pointer) { kernels.UnregisterCpuHdmi
 func registerCpuHdmiHostValue(ptr unsafe.Pointer, n uintptr) {
 	kernels.RegisterCpuHdmiHostBuffer(ptr, n)
 }
-func resolveHostPtr(addr uint64) unsafe.Pointer        { return kernels.ResolveCpuHdmiPointer(addr) }
-func ResolveCpuHdmiPointer(addr uint64) unsafe.Pointer { return kernels.ResolveCpuHdmiPointer(addr) }
+func resolveHostPtr(addr uint64) unsafe.Pointer { return kernels.ResolveCpuHdmiPointer(addr) }
 
 const cpuHdmiOpaqueAlphaMask = 0xff000000

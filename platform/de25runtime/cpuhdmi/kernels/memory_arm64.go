@@ -11,8 +11,6 @@ func RegisterCpuHdmiHostBuffer(unsafe.Pointer, uintptr) {}
 // UnregisterCpuHdmiHostBuffer is a no-op on ARM64 targets with flat buffers.
 func UnregisterCpuHdmiHostBuffer(unsafe.Pointer) {}
 
-func registerCpuHdmiHostValue(unsafe.Pointer, uintptr) {}
-
 func resolveHostPtr(addr uint64) unsafe.Pointer {
 	if addr == 0 {
 		return nil

@@ -342,7 +342,7 @@ read-only network frame capture and streaming endpoints:
      `GET /v1/display/stream` (max 4 concurrent streams, per-frame
      `SetWriteDeadline(10s)`, `multipart/x-mixed-replace` or 32-byte LE `FESF`).
    - `cpuhdmi.Worker.CaptureFrame` coalesces up to 16 concurrent waiters via
-     `smp.ResolveCpuHdmiPointer`, serves unscaled/uncomposited `FVC1`/`FV56`/`FVI1`
+     `kernels.ResolveCpuHdmiPointer`, serves unscaled/uncomposited `FVC1`/`FV56`/`FVI1`
      raw frames (tear-free trailer checks, static `last_frame` reuse) or
      presented `960x720`/`1280x720` display slots, and drains waiters cleanly on
      stop.

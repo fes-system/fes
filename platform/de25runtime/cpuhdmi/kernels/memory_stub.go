@@ -70,10 +70,6 @@ func UnregisterCpuHdmiHostBuffer(ptr unsafe.Pointer) {
 	hostRegionPtr.Store(&next)
 }
 
-func registerCpuHdmiHostValue(ptr unsafe.Pointer, byteLen uintptr) {
-	RegisterCpuHdmiHostBuffer(ptr, byteLen)
-}
-
 func resolveHostPtr(addr uint64) unsafe.Pointer {
 	if addr == 0 {
 		return nil
