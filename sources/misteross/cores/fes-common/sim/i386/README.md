@@ -670,6 +670,11 @@ same Yosys `a4f4f071` (#1581 D2).
 
 ## Whole-CPU lockstep
 
+`make -C sources/misteross sim-fes-i386` runs this lockstep and the 486's with
+the Verilator `scripts/ci_verilator.sh` builds, without the corpus; CI runs its
+smaller `sim-fes-i386-smoke` on pull requests and the full one in the nightly.
+Seal evidence comes from the runners below, not from it.
+
 [`lockstep_tb.cpp`](lockstep_tb.cpp) runs `fes_i386_cpu` beside the oracle.
 The oracle steps one instruction and the RTL runs until it retires one; the
 two architectural states are then compared: EIP, the eight GPRs, EFLAGS bits

@@ -54,6 +54,11 @@ member has the same roots as a family of that name, so the machines of the PC
 family can keep `cores/fes-pcxt/`, `cores/fes-pc386/` and so on in one
 repository. There is still one contract, one `fes/core.mk` and one pin.
 
+A family of several machines lists them as `members` in `fes/core.toml`. Each
+member has the same roots as a family of that name, so the machines of the PC
+family can keep `cores/fes-pcxt/`, `cores/fes-pc386/` and so on in one
+repository. There is still one contract, one `fes/core.mk` and one pin.
+
 Assembly fails on any other path, and on any path that the fes tree at
 `fes_ref` also has. A family can never shadow a fes file.
 

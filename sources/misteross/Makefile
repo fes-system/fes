@@ -89,6 +89,8 @@ help:
 		"  sim-fes-de25-combined-full  Run the DE25 client proof on the reference computer with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
+		"  sim-fes-i386  Run the 386 and 486SX CPU in lockstep with the pinned Bochs" \
+		"  sim-fes-i386-smoke  The same suites with fewer random programs (the pull request tier)" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
@@ -200,6 +202,15 @@ sim-fes-de25-ramtest:
 sim-fes-de25-clktest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/clktest/sim.py
+
+.PHONY: sim-fes-i386 sim-fes-i386-smoke
+sim-fes-i386:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_i386.py --tier full --verilator "$(VERILATOR)"
+
+sim-fes-i386-smoke:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_i386.py --tier smoke --verilator "$(VERILATOR)"
 
 .PHONY: sim-fes-m68070
 sim-fes-m68070:
