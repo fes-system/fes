@@ -612,9 +612,18 @@ single signed 8-bit operand alongside the target and condition.
 Two independent dword MOVs can also share a slot. The first writes a
 register and can load memory. Its single operand must fit 18 signed
 bits. The second copies between registers. Both destinations enter the
-scoreboard together and neither commits if the load faults. These
-encodings leave the bank widths unchanged. The instruction counter
-counts both retirements.
+scoreboard together and neither commits if the load faults.
+
+A register-to-memory or memory-to-register MOV with a signed 12-bit
+displacement can also issue with a following 32-bit INC or ADD of a
+sign-extended byte to a register. The address and store data use the
+old register values so pointer updates can share the memory access.
+A load into any part of the arithmetic destination prevents pairing.
+The second slot uses the free literal in the existing displacement
+plus literal format. Its register and flag updates wait for successful
+retirement. A final posted swap stops before the arithmetic instruction.
+The bank widths are unchanged and the instruction counter includes
+both retirements.
 
 A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss

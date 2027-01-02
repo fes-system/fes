@@ -167,6 +167,14 @@ class ReplayFitTests(unittest.TestCase):
         for node in paired:
             with self.assertRaises(machine_findings.BuildError):
                 review([sync, node, node])
+        overlap = [node for group, _, nodes in signoff_bases.PAIRED_PLACEMENT
+                   if group.startswith("overlap-") for node in nodes]
+        self.assertEqual(len(overlap), 47)
+        self.assertEqual(review([sync] + overlap)[0]["violations"], 48)
+        for extra in (overlap[0], overlap[0].replace("I61_", "I62_"),
+                      "processor|add_6~47hyper_reg", "processor|fetch|pair_taken~ENA_dff"):
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync] + overlap + [extra])
         checked = ["header[13][0]~RTM_28_Duplicate_237", "header[14][0]~RTM_55",
                    "processor|fetch|insn.src_mem~RTM", "processor|fetch|insn.index[0]~_Duplicate_9",
                    "processor|fpu|i3431~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y43_N0_I7_dff"]
