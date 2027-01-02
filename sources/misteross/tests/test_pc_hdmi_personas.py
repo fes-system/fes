@@ -233,7 +233,7 @@ class PcPersonaTests(unittest.TestCase):
 
         include_flags = [
             *(f'-I{MISTEROSS / inc}' for inc in diag.INCLUDES),
-            f'-I{MISTEROSS / "boards/de25nano/pc386/generated"}',
+            f'-I{MISTEROSS / "boards/de25nano/shared-rtl/generated"}',
         ]
         return stage_dir, rtl_files, include_flags
 

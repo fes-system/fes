@@ -91,7 +91,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/machine/window_guard.py",
         "boards/de25nano/pc386/derive.py",
         "boards/de25nano/pc386/pc386_de25_ata_paged.sv",
-        "boards/de25nano/pc386/generated/fes_de25_ata_paged.vh",
+        "boards/de25nano/shared-rtl/generated/fes_de25_ata_paged.vh",
         "boards/de25nano/shared-rtl/fes_de25_hps_window.v",
         "boards/de25nano/shared-rtl/fes_de25_window_arbiter.v",
         "boards/de25nano/shared-rtl/fes_de25_window_unpack.v",
@@ -323,7 +323,7 @@ def build_pc286_firmware(fw_dir: Path) -> Path:
 
 
 def _machine_program(machine_srcs: tuple[str, ...]) -> str:
-    includes = f"-I{_COMMON_DIR}/generated -Iboards/de25nano/pc386/generated -I{_COMMON_DIR}/vendor/kf8259 -I{_COMMON_DIR}/vendor/kf8253"
+    includes = f"-I{_COMMON_DIR}/generated -Iboards/de25nano/shared-rtl/generated -I{_COMMON_DIR}/vendor/kf8259 -I{_COMMON_DIR}/vendor/kf8253"
     return (
         "read_json step.json; setattr -mod -unset top pc286_step; "
         f"read_verilog -sv -defer -DPC286_PIPELINE -DQUARTUS=1 {includes} "

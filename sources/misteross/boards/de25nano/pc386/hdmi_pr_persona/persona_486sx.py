@@ -137,7 +137,7 @@ def stage_sources(project: Path, output: Path) -> str:
     drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in machine_files else set()
     machine_srcs = tuple(swap.get(p, p) for p in sealer.MACHINE_SOURCES if p not in drop) + tuple(added)
     netlist = work / "pc386_system.v"
-    includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
+    includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/shared-rtl/generated")
     prog = yosys_netlist.program(
         yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine_srcs,
         includes=includes, parameters=params_100mhz, netlist=netlist.as_posix(),
