@@ -954,7 +954,7 @@ class ReplayFitTests(unittest.TestCase):
             edges.extend(re.findall(r"\b(?:pos|neg)edge\s+\w+", source))
             for connection in re.findall(r"\.clk\s*\(([^)]*)\)", source):
                 self.assertEqual(connection.strip(), "clk", file)
-        self.assertEqual(edges, ["posedge clk"] * 38)
+        self.assertEqual(edges, ["posedge clk"] * 39)
         host = (build.HERE / "ia32/fes_ia32_host.sv").read_text()
         self.assertRegex(host, r"fes_ia32 processor \(\s*\.clk\(cpu_clk\),")
 

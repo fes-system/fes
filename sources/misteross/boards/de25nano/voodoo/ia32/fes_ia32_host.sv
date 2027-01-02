@@ -36,7 +36,7 @@ module fes_ia32_host #(
     wire [31:0] pc, bar_data;
     wire [23:0] bar_addr;
     wire [7:0] fault;
-    wire posted, bar_ready, stop_after_post, retire, fetched, memory_miss, waiting_fp, waiting_bus;
+    wire posted, bar_ready, stop_after_post, retire, retire_pair, fetched, memory_miss, waiting_fp, waiting_bus;
     wire [24:0] text_lo = header[13][24:0], text_hi = header[14][24:0];
     wire [24:0] clock_addr = header[15][24:0];
     wire [12:0] frames = header[17][12:0];
@@ -55,7 +55,7 @@ module fes_ia32_host #(
         .stop_after_post,.request,.store,.block,.payload,
         .ack(ack && !booting && !bar_read),.reply,
         .posted,.bar_addr,.bar_data,.bar_ready,.bar_read,.bar_done(ack && bar_read),
-        .bar_status(reply[31:0]),.pc,.fault,.running(),.retire,.fetched,.memory_miss,
+        .bar_status(reply[31:0]),.pc,.fault,.running(),.retire,.retire_pair,.fetched,.memory_miss,
         .waiting_fp,.waiting_bus,.debug_regs(),.debug_flags()
     );
 
@@ -156,7 +156,7 @@ module fes_ia32_host #(
             ticks <= header[16] + (unlocked ? 32'd2 : 32'd0);
         end else if (stage == EXECUTE) begin
             elapsed <= elapsed + 1'b1;
-            if (retire) instructions <= instructions + 1'b1;
+            if (retire) instructions <= instructions + (retire_pair ? 32'd2 : 32'd1);
             if (fetched) decodes <= decodes + 1'b1;
             if (memory_miss) misses <= misses + 1'b1;
             if (waiting_fp) fp <= fp + 1'b1;

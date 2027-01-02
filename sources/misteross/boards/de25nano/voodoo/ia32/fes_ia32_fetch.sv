@@ -6,6 +6,11 @@ module fes_ia32_fetch (
     input logic clk, reset, sweep,
     input logic [12:0] sweep_index,
     input logic jump, accept,
+    input logic [15:0] following,
+    input logic [24:0] code_limit,
+    input logic [5:0] flags,
+    output logic second_move, second_branch,
+    output logic [2:0] move_src, move_dst,
     input logic [31:0] target,
     output logic valid,
     output logic [31:0] pc, successor,
@@ -57,6 +62,28 @@ module fes_ia32_fetch (
     wire wide = pair ? (decoded.disp[31:12] != {20{decoded.disp[11]}} || |decoded.literal[31:12]) :
                        (single_data[31:24] != {8{single_data[23]}});
     typedef struct packed {logic [7:0] upper; logic [31:0] disp;} extension_t;
+    // MOV, CMP and TEST do not need word_dest. Use that bit to
+    // distinguish pairs. Keep the four 70-bit banks unchanged.
+    function automatic logic comparison(input operation_t op);
+        return op == CMP || op == TEST;
+    endfunction
+    wire [31:0] after_pair = pc + {28'd0,decoded.len} + 32'd2;
+    wire [31:0] relative_target = after_pair + {{24{following[15]}},following[15:8]};
+    wire room = decoded.len <= 10 && after_pair <= {7'd0,code_limit} && !pair && !wide;
+    wire fuse_branch = room && comparison(decoded.op) && following[7:4] == 4'h7 &&
+                       relative_target[31:12] == pc[31:12] &&
+                       single_data[31:8] == {24{single_data[7]}};
+    // A second MOV is always a plain 32-bit register copy. Reject
+    // RAW, WAW and WAR, including address-generation dependencies.
+    wire [2:0] src = following[1] ? following[10:8] : following[13:11];
+    wire [2:0] dst = following[1] ? following[13:11] : following[10:8];
+    wire independent = decoded.rd != src && decoded.rd != dst &&
+        (decoded.src_mem ? ((!decoded.use_base || decoded.base != dst) &&
+                            (!decoded.use_index || decoded.index != dst)) :
+                           (decoded.immediate || decoded.rs != dst));
+    wire fuse_move = room && decoded.op == MOV && decoded.width == DWORD && !decoded.dst_mem &&
+                     (following[7:0] == 8'h89 || following[7:0] == 8'h8b) &&
+                     &following[15:14] && independent && single_data[31:18] == {14{single_data[17]}};
     function automatic compact_t pack_op(input decoded_t x, input logic other);
         logic conditional;
         compact_t c;
@@ -81,6 +108,10 @@ module fes_ia32_fetch (
             c.format = 1;
             c.data = x.disp[23:0];
         end
+        if (comparison(x.op) || x.op == MOV) c.word_dest = fuse_branch || fuse_move;
+        if (fuse_branch) c.data[23:8] = {relative_target[11:0],following[3:0]};
+        if (fuse_move) c.data[23:18] = {dst,src};
+        if (!sweep && (fuse_branch || fuse_move)) c.len = x.len + 4'd2;
         return c;
     endfunction
     function automatic extension_t extension(input compact_t c);
@@ -89,6 +120,8 @@ module fes_ia32_fetch (
     function automatic decoded_t expand_op(input compact_t c, input extension_t extra);
         decoded_t x;
         logic repeated;
+        if (c.word_dest && comparison(c.op)) c.data[23:8] = {16{c.data[7]}};
+        if (c.word_dest && c.op == MOV) c.data[23:18] = {6{c.data[17]}};
         repeated = (c.op == MOVS || c.op == STOS) && c.format == 1;
         x = {c.op,c.width,c.len,c.word_dest,c.rs,c.rd,c.rs,
              c.src_mem,c.dst_mem,c.immediate,c.word_dest,repeated,
@@ -114,13 +147,25 @@ module fes_ia32_fetch (
                       (bank[2] & {70{select[2]}}) | (bank[3] & {70{select[3]}});
     wire hit = ~|probing[31:25] &&
                (|select[3:1] || (same[0] && bank[0].format != 3) || paired);
+    // Check the predicted arm against the comparison's committed
+    // flags. Suppress both hits and misses on the wrong path before
+    // they can issue, fault, or start a code fill.
+    logic slot_valid, slot_miss, verifying, expected;
+    logic [3:0] check_cc, pair_cc;
+    logic [31:0] alternate, recovery;
+    logic [11:0] check_index;
+    logic [1:0] check_history;
+    wire actual = branch(check_cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
+    wire recover = verifying && expected != actual;
+    assign valid = slot_valid && !recover;
+    assign miss = slot_miss && !recover;
     wire available = !valid || accept;
     logic predicted, taken;
     // Predict nested returns using committed calls. A stack overwrite,
     // a non-local jump or circular wrap can only cause a redirect. RET
     // still reads architectural memory and checks the full loaded PC.
     logic [3:0] top;
-    (* ramstyle = "MLAB" *) logic [24:0] returns [16];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [24:0] returns [16];
     always_ff @(posedge clk) begin
         if (reset) top <= 0;
         else if (sweep) returns[sweep_index[3:0]] <= 0;
@@ -130,7 +175,7 @@ module fes_ia32_fetch (
         end else if (accept && insn.op == RET) top <= top - 1'b1;
     end
     wire return_miss = insn.op == RET && target != probing;
-    wire redirect = (jump ^ (accept && predicted)) || (jump && return_miss);
+    wire redirect = recover || (jump ^ (accept && predicted)) || (jump && return_miss);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,extension(bank[1]));
@@ -159,9 +204,11 @@ module fes_ia32_fetch (
     // A wide branch uses the full registered target at execution.
     wire predict = selected.op == RET || (selected.format == 0 && selected.immediate && ((selected.op == JCC && taken) ||
                                           selected.op == JMP || selected.op == CALL));
-    wire [31:0] address = redirect ? (jump ? target : successor) :
+    wire folded = selected.word_dest && comparison(selected.op);
+    wire [31:0] folded_target = {probing[31:12],selected.data[23:12]};
+    wire [31:0] address = recover ? recovery : redirect ? (jump ? target : successor) :
                            reload ? pc : selected.op == RET ? {7'd0,returns[top - 1'b1]} :
-                           predict ? {{8{selected.data[23]}},selected.data} : sequential;
+                           folded && taken ? folded_target : predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
     wire [11:0] write_index = sweep ? sweep_index[11:0] : index(0,pc[24:0]);
     // Prefer an empty slot. Advance the round-robin victim on a fill,
@@ -186,17 +233,40 @@ module fes_ia32_fetch (
     // retirement. Forward a same-index write instead of relying on the
     // read-during-write behaviour of the memory.
     (* ramstyle = "M20K, no_rw_check" *) logic [1:0] directions [4096];
-    wire train = accept && insn.op == JCC;
+    // One training port. Prefer the older comparison on a collision
+    // with an immediately following standalone conditional branch.
+    wire train = verifying || (accept && insn.op == JCC);
+    wire [11:0] train_index = verifying && !sweep ? check_index : write_index;
     logic bypass;
     logic [1:0] last_direction, direction, current;
     wire [1:0] history = bypass ? last_direction : direction;
-    wire [1:0] updated = jump ? (&current ? current : current + 1'b1) :
-                                (|current ? current - 1'b1 : current);
+    wire [1:0] prior = verifying ? check_history : current;
+    wire [1:0] updated = (verifying ? actual : jump) ? (&prior ? prior : prior + 1'b1) :
+                                                       (|prior ? prior - 1'b1 : prior);
+    logic pair_taken;
     always_ff @(posedge clk) begin
-        if (sweep || train) directions[write_index] <= sweep ? 2'b01 : updated;
+        verifying <= !reset && accept && second_branch;
+        if (accept && second_branch) begin
+            check_cc <= pair_cc;
+            expected <= pair_taken;
+            recovery <= alternate;
+            check_index <= write_index;
+            check_history <= current;
+        end
+        if (pop) begin
+            second_branch <= folded;
+            second_move <= selected.word_dest && selected.op == MOV;
+            {move_dst,move_src} <= selected.data[23:18];
+            pair_taken <= taken;
+            pair_cc <= selected.data[11:8];
+            alternate <= taken ? sequential : folded_target;
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (sweep || train) directions[train_index] <= sweep ? 2'b01 : updated;
         if (lookup) begin
             direction <= directions[probe_index];
-            bypass <= train && write_index == probe_index;
+            bypass <= train && train_index == probe_index;
             last_direction <= updated;
         end
         if (pop) current <= history;
@@ -209,14 +279,14 @@ module fes_ia32_fetch (
         reload <= !reset && fill;
         if (reset) begin
             active <= 0;
-            valid <= 0;
-            miss <= 0;
+            slot_valid <= 0;
+            slot_miss <= 0;
         end else if (redirect) begin
             active <= 1;
-            valid <= 0;
-            miss <= 0;
+            slot_valid <= 0;
+            slot_miss <= 0;
         end else if (fill) begin
-            miss <= 0;
+            slot_miss <= 0;
         end else if (reload) begin
             active <= 1;
         end else if (pop) begin
@@ -225,10 +295,10 @@ module fes_ia32_fetch (
             insn <= preview;
             victim <= vacant[0] ? 0 : vacant[1] ? 1 : vacant[2] ? 2 :
                       vacant[3] ? 3 : replace_way;
-            valid <= hit;
+            slot_valid <= hit;
             active <= hit;
-            miss <= !hit;
-        end else if (accept) valid <= 0;
+            slot_miss <= !hit;
+        end else if (accept) slot_valid <= 0;
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset && fill) begin
@@ -242,6 +312,11 @@ module fes_ia32_fetch (
             x.rs = decoded.rs;
             x.word_dest = decoded.word_dest;
         end else x.cc = decoded.cc;
+        if (comparison(decoded.op) || decoded.op == MOV) x.word_dest = decoded.word_dest;
+        if (fuse_branch || fuse_move) begin
+            assert (x.len == decoded.len + 4'd2 && !wide);
+            x.len = decoded.len;
+        end
         assert (x == decoded);
     end
     always_ff @(posedge clk) if (!reset && pop) begin
@@ -258,7 +333,9 @@ module fes_ia32_fetch (
         if (predicted) assert (active && (insn.op == RET || (insn.immediate &&
             (insn.op == JCC || insn.op == JMP || insn.op == CALL))));
         if (predicted && jump && !return_miss) assert (target == probing);
-        if (!predicted) assert (successor == probing);
+        if (!predicted && !(second_branch && pair_taken)) assert (successor == probing);
+        if (second_branch) assert (comparison(insn.op) && !jump);
+        if (second_move) assert (insn.op == MOV && insn.rd != move_dst && insn.rd != move_src);
     end
     // synthesis translate_on
 endmodule

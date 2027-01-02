@@ -25,7 +25,7 @@ module fes_ia32 (
     input logic [31:0] bar_status,
     output logic [31:0] pc,
     output logic [7:0] fault,
-    output logic running, retire, fetched, memory_miss, waiting_fp, waiting_bus,
+    output logic running, retire, retire_pair, fetched, memory_miss, waiting_fp, waiting_bus,
     output logic [255:0] debug_regs,
     output logic [31:0] debug_flags
 );
@@ -88,7 +88,12 @@ module fes_ia32 (
         if (entry_op.immediate && (entry_op.op == JCC || entry_op.op == JMP || entry_op.op == CALL))
             cache_op.literal = pc + {28'd0,entry_op.len} + entry_op.literal;
     end
+    logic [15:0] following;
+    logic [2:0] move_src, move_dst;
+    logic second_move, second_branch;
+    assign retire_pair = retire && (second_move || second_branch);
     fes_ia32_fetch fetch (
+        .following,.code_limit(text_hi),.flags,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
@@ -97,7 +102,7 @@ module fes_ia32 (
     wire [351:0] window = {line[95:0],code_line};
     logic [95:0] bytes;
     fes_ia32_decode decoder (
-        .clk,.reset,.start(state == DECODE),.bytes,.done(decoded),.result(entry_op)
+        .clk,.reset,.start(state == DECODE),.bytes,.following,.done(decoded),.result(entry_op)
     );
     logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
@@ -562,6 +567,9 @@ module fes_ia32 (
             ds <= data_selector;
         end else if (!reset && error == 0) begin
             if (retire) begin
+                // The second destination uses the same scoreboard as
+                // the first. Neither updates on a load fault or stall.
+                if (second_move) put_reg(move_dst, gpr[move_src]);
                 if (set_flags) flags <= new_flags;
                 if (u.op == CLI || u.op == STI) interrupts <= u.op == STI;
                 if (load_seg) begin

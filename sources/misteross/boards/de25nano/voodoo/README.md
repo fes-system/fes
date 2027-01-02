@@ -602,6 +602,20 @@ the full return address, redirecting on a mismatch. Wider branches
 use the full target at execution.
 Speculative lookups can neither issue memory requests nor raise faults.
 
+A single decode slot can retire two instructions. A short Jcc after
+CMP or TEST uses the comparison's committed flags. The fetch unit
+discards a wrong prediction before it can issue or start a code fill.
+Both instructions must fit the 12-byte window and executable range.
+The target must share the comparison's 4 KiB page. A pair stores a
+single signed 8-bit operand alongside the target and condition.
+
+Two independent dword MOVs can also share a slot. The first writes a
+register and can load memory. Its single operand must fit 18 signed
+bits. The second copies between registers. Both destinations enter the
+scoreboard together and neither commits if the load faults. These
+encodings leave the bank widths unchanged. The instruction counter
+counts both retirements.
+
 A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag

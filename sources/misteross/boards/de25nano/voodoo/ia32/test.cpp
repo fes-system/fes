@@ -24,7 +24,8 @@ static void check(bool ok, const char* message) {
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
                  Word flags = 0x202, bool check_replacements = false,
                  unsigned expected_decodes = 0, unsigned abort_division = 0,
-                 unsigned loop_budget = 0, bool overlap = false) {
+                 unsigned loop_budget = 0, bool overlap = false, int expected_pairs = -1) {
+    int pairs = 0;
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -64,6 +65,10 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         u.bar_done = t % 7 == 0;
         u.stop_after_post = fault == 0 && posts + 1 == expected.size();
         u.eval();
+        if (!u.reset && u.retire_pair) {
+            check(u.retire, "second slot without first");
+            ++pairs;
+        }
         if (loop_budget && u.retire && u.pc == entry + 15) {
             if (++iteration > 3) check(t - previous <= loop_budget, "slow cache hit");
             previous = t;
@@ -86,6 +91,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             }
             if (abort_division) check(t > reset_at + 1, "did not restart after division");
             if (loop_budget) check(iteration == 64, "missed hot loop");
+            if (expected_pairs >= 0) check(pairs == expected_pairs, "unexpected pair count");
             if (expected_decodes)
                 check(decodes == expected_decodes, "unexpected decode-cache misses");
             if (u.fault != fault || posts != expected.size())
@@ -396,6 +402,29 @@ static void sib_matrix() {
         test(code, 2, expected);
     }
     std::puts("PASS 768 IA-32 SIB encodings, 11520 checked BAR writes");
+}
+
+static void issue_pairs() {
+    auto run = [](Bytes code, int pairs, std::vector<Write> writes = {}, Word trap = 2) {
+        test(code, trap, writes, 0x202, false, 0, 0, 0, false, pairs);
+    };
+    // Two copies with independent sources, then a short taken branch
+    // over a trap and a not-taken TEST. Use the committed flags again.
+    run({0xb8,7,0,0,0, 0xbb,9,0,0,0, 0x90, 0x89,0xc1, 0x8b,0xd3,
+         0x83,0xf9,7, 0x74,2, 0x0f,0x0b, 0x85,0xd2, 0x74,6,
+         0x89,0x15,4,0,0,0xd0, 0x89,0x0d,8,0,0,0xd0, 0x0f,0x0b},
+        3, {{4,9},{8,7}});
+    // RAW, WAW and WAR. The last write must see the forwarded value.
+    run({0xb8,5,0,0,0, 0x89,0xc3, 0x90, 0x89,0xd9, 0x89,0xc1,
+         0x90, 0x89,0xda, 0x89,0xcb, 0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 0, {{4,5}});
+    // Load miss and register move retire together. The second destination
+    // immediately supplies the base of a store. A fault retires neither.
+    run({0xbb,4,0,0,0xd0, 0x8b,0x04,0x24, 0x89,0xda, 0x89,0x02, 0x0f,0x0b}, 1, {{4,0}});
+    run({0xb8,0,0,0,4, 0x8b,0x08, 0x89,0xda}, 0, {}, 3);
+    // A truncated branch at the end of text cannot be paired.
+    run({0x85,0xc0,0x74}, 0);
+    // Warm loop includes a taken prediction and the exit redirect.
+    run({0x40,0x83,0xf8,8,0x75,0xfa, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 8, {{4,8}});
 }
 
 static void early_lookup() {
@@ -711,6 +740,7 @@ int main(int argc, char** argv) {
     packed_operands();
     split_eviction();
     four_banks();
+    issue_pairs();
     early_lookup();
     floating_loads();
     floating_stores();
