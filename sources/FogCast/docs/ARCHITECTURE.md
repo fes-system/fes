@@ -7652,9 +7652,11 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 status carries `library_revision`, which moves whenever a scan adds or updates
 games or a root's count of missing games changes (a game gone since an earlier
 scan counts once), and when a scanned game is removed; a scan that finds the
-library as it was leaves it. Home reads it through `library.scan_status` every
-3 s while it is open and rereads its lists when it moves, so games uploaded from
-the games page appear without leaving Home.
+library as it was leaves it. Home reads it through `library.scan_status` before issuing its initial
+Continue and shelf reads (starting them anyway if the status read fails or
+omits `library_revision`), then every 3 s while open, and rereads its lists
+when it moves, so games arriving right after Home opens or uploaded from the
+games page appear without leaving Home.
 
 A host with a very large library can answer Home's reads too late. A shelf or
 Continue read that fails for the moment (a timeout, a busy host) is asked again
