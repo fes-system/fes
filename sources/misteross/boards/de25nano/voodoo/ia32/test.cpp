@@ -595,12 +595,17 @@ static void early_lookup() {
     // 0x40000 after the addition, so [EDX+EDX] reads 0x80000.
     test({0xba,0xff,0xff,3,0, 0xc7,0x05,0,0,8,0,9,0,0,0,
           0x83,0xc2,1, 0x8b,0x04,0x12, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,9}});
-    // A callee drops one argument. The very next POP must read
-    // the saved EAX, skipping both the return PC and the argument.
+    // INC gives the return predictor a cycle to record the CALL.
+    // RET drops one argument. The very next POP must read the saved
+    // EAX, skipping both the return PC and the argument. Eight slots.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,7,0,0,0,
           0x50,0x53,0xe8,12,0,0,0, 0x5e,0x49,0x75,0xf5,
-          0x89,0x35,4,0,0,0xd0, 0x0f,0x0b, 0xc2,4,0},
-         2, {{4,7}}, 0x202, false, 0, 0, 7);
+          0x89,0x35,4,0,0,0xd0, 0x0f,0x0b, 0x40,0xc2,4,0},
+         2, {{4,70}}, 0x202, false, 0, 0, 8);
+    // An empty callee probes the return stack on the CALL itself.
+    // Recovery must discard the wrong path and its operand preview.
+    test({0xb8,7,0,0,0, 0x50,0x53,0xe8,9,0,0,0, 0x58,
+          0xa3,4,0,0,0xd0, 0x0f,0x0b, 0xc2,4,0}, 2, {{4,7}});
     // Caller cleanup in the second slot of MOV EDX,EAX / ADD ESP,4.
     test({0xb8,7,0,0,0, 0x50,0x53, 0x89,0xc2, 0x83,0xc4,4, 0x58,
           0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}});
