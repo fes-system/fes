@@ -569,6 +569,7 @@ FPGA_PRODUCER_HELPERS = {
     'input_identity.py', 'source_closure.py', 'source_closures.json', 'build_fes_menu_package.py',
     'toolchain_cache_maintenance.py',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
+    'run_share.py',
 }
 CORE_DIRECTORIES = {
     'fes-pong': ('pong',), 'pong': ('pong',),

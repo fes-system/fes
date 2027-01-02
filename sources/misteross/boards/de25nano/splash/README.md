@@ -78,8 +78,9 @@ python3 sources/misteross/boards/de25nano/splash/build.py build \
 
 `--output` must name a new directory (existing outputs are refused; when
 omitted, `build.py` creates a fresh directory under
-`sources/misteross/build/diagnostic/de25nano-splash/`). No command programs a
-device or writes QSPI flash.
+`sources/misteross/build/diagnostic/de25nano-splash/`). Each run keeps
+`vendor.zip` as a read-only hardlink of the content-hash cache of the locked
+archive. No command programs a device or writes QSPI flash.
 
 ## Output artifacts
 

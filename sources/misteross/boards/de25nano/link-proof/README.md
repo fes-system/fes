@@ -63,8 +63,9 @@ checked against the RTL. Persona selection is an explicit simulation mux;
 SDM programming, analogue behavior and HPS bridge transactions are not modeled.
 
 Quartus uses the exact SCS part, seed 1 and two CPU workers. The final build
-requires committed functional inputs, retains the locked vendor inputs and
-checks preservation of HPS/DDR/boot data. Its base exports a final root QDB;
+requires committed functional inputs, retains the locked vendor archive as a
+read-only hardlink of its content-hash cache, and checks preservation of
+HPS/DDR/boot data. Its base exports a final root QDB;
 both implementation revisions import that exact root. The producer retains
 compiler reports, paired timing/control-path checks, M20K evidence and
 vendor-decoded POF0 identities before issuing the descriptor. Base RBF conversion
