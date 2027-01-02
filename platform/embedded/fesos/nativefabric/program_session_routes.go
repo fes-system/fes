@@ -9,10 +9,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/atapicd"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -26,6 +28,9 @@ func (b *ProgramBackend) sessionRouteRequest(r *http.Request) (*http.Response, b
 		return resp, true, err
 	case "/api/v1/session/disk/save":
 		resp, err := b.handleSessionDiskSave(r)
+		return resp, true, err
+	case "/api/v1/session/cd/insert":
+		resp, err := b.handleSessionCdInsert(r)
 		return resp, true, err
 	case "/api/v1/session/cd/eject":
 		resp, err := b.handleSessionCdEject(r)
@@ -139,6 +144,86 @@ func (b *ProgramBackend) handleSessionDiskSave(r *http.Request) (*http.Response,
 		return sErr
 	}); err != nil {
 		return programError(r, http.StatusConflict, "MEDIA_SAVE_FAILED", err.Error())
+	}
+	return programResponse(r, http.StatusOK, b.snapshot())
+}
+
+func (b *ProgramBackend) handleSessionCdInsert(r *http.Request) (*http.Response, error) {
+	binding, valid := protocol.MediaUnitHeaders(r.Header)
+	ids := r.Header.Values(protocol.HostSessionIDHeader)
+	if !valid || len(ids) != 1 || ids[0] == "" || binding.Target == "" ||
+		len(r.TransferEncoding) != 0 || binding.Unit != protocol.AtapiCdUnit {
+		return programError(r, http.StatusBadRequest, string(protocol.CodeBadRequest), protocol.MediaUnitRequestError().Message)
+	}
+	var req struct {
+		GameID  string `json:"game_id"`
+		MediaID string `json:"media_id"`
+	}
+	if !decodeStrictSessionJSON(r, 1024, &req) ||
+		!protocol.ValidMediaGameID(req.GameID) || protocol.ValidateDigest(req.MediaID) != nil {
+		return programError(r, http.StatusBadRequest, string(protocol.CodeBadRequest), protocol.MediaUnitRequestError().Message)
+	}
+	if err := b.lockOperation(r.Context()); err != nil {
+		return httpBusyOrLockError(r, err)
+	}
+	defer b.unlockAndPublish()
+	if !b.matchesMediaUnitSession(r.Header, binding, b.play) {
+		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.MediaUnitIdentityError().Message)
+	}
+	b.viewMu.RLock()
+	var entry ProgramEntry
+	found := false
+	for _, e := range b.entries {
+		if e.ID == req.GameID {
+			entry = e
+			found = true
+			break
+		}
+	}
+	b.viewMu.RUnlock()
+	if !found {
+		return programError(r, http.StatusNotFound, "GAME_NOT_FOUND", "CD game not found")
+	}
+	var cdReq packagestore.TapeRequest
+	for _, cand := range []packagestore.TapeRequest{entry.Request.Disk, entry.Request.Tape} {
+		if cand.Format == packagestore.AtapiCdFormat && cand.SHA256 == req.MediaID {
+			cdReq = cand
+			break
+		}
+	}
+	if cdReq.Path == "" {
+		return programError(r, http.StatusBadRequest, string(protocol.CodeBadRequest), "CD image does not match catalog entry")
+	}
+	if b.service.state == nil || b.service.state.store == nil {
+		return programError(r, http.StatusConflict, "SOURCE_UNAVAILABLE", "storage unavailable")
+	}
+	var disc *atapicd.Disc
+	if err := b.service.RunWithStorage(r.Context(), func(rCtx context.Context) error {
+		openFn := b.service.state.store.OpenBaseImage
+		if strings.HasPrefix(cdReq.Path, SMBMountPrefix+"/") {
+			openFn = b.service.state.store.OpenDeferredBaseImage
+		}
+		baseImg, closer, openErr := openFn(rCtx, cdReq)
+		if openErr != nil {
+			return openErr
+		}
+		opened, discErr := atapicd.FromImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
+		if discErr != nil {
+			_ = closer.Close()
+			return discErr
+		}
+		disc = opened
+		return nil
+	}); err != nil {
+		return programError(r, http.StatusBadGateway, "SOURCE_UNAVAILABLE", err.Error())
+	}
+	if err := b.withInputPaused(r.Context(), func() error {
+		return b.service.SwapATAPICD(r.Context(), b.session, disc, req.MediaID, int(cdReq.Size))
+	}); err != nil {
+		if errors.Is(err, atapicd.ErrTrayLocked) {
+			return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.CDTrayLockedMessage)
+		}
+		return programError(r, http.StatusConflict, "MEDIA_SWAP_FAILED", err.Error())
 	}
 	return programResponse(r, http.StatusOK, b.snapshot())
 }

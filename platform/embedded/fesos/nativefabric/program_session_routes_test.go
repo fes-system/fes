@@ -124,7 +124,25 @@ func TestSessionRoutesValidationAndLivePersistence(t *testing.T) {
 		t.Fatalf("disk/eject stale generation: resp=%v err=%v, want 409", resp, err)
 	}
 
-	// 4. cd/eject rejects wrong unit (400) and stale session (409).
+	// 4. cd/insert and cd/eject reject wrong unit (400) and stale session (409).
+	badCDInsert := httptest.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/cd/insert", bytes.NewBufferString(`{"game_id":"cd-game","media_id":"`+floppySum+`"}`))
+	badCDInsert.Header.Set("Content-Type", "application/json")
+	setUnitHeaders(badCDInsert, 0, b.play.Generation, b.play.ID)
+	if resp, err := b.RoundTrip(badCDInsert); err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("cd/insert unit 0: resp=%v err=%v, want 400", resp, err)
+	}
+	staleCDInsert := httptest.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/cd/insert", bytes.NewBufferString(`{"game_id":"cd-game","media_id":"`+floppySum+`"}`))
+	staleCDInsert.Header.Set("Content-Type", "application/json")
+	setUnitHeaders(staleCDInsert, protocol.AtapiCdUnit, b.play.Generation+1, b.play.ID)
+	if resp, err := b.RoundTrip(staleCDInsert); err != nil || resp.StatusCode != http.StatusConflict {
+		t.Fatalf("cd/insert stale generation: resp=%v err=%v, want 409", resp, err)
+	}
+	missingCDInsert := httptest.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/cd/insert", bytes.NewBufferString(`{"game_id":"missing-cd","media_id":"`+floppySum+`"}`))
+	missingCDInsert.Header.Set("Content-Type", "application/json")
+	setUnitHeaders(missingCDInsert, protocol.AtapiCdUnit, b.play.Generation, b.play.ID)
+	if resp, err := b.RoundTrip(missingCDInsert); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("cd/insert missing game: resp=%v err=%v, want 404", resp, err)
+	}
 	badCD := httptest.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/cd/eject", nil)
 	setUnitHeaders(badCD, 0, b.play.Generation, b.play.ID)
 	if resp, err := b.RoundTrip(badCD); err != nil || resp.StatusCode != http.StatusBadRequest {
