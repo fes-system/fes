@@ -338,12 +338,12 @@ def build_program() -> tuple[bytes, dict[str, int]]:
     # Clamp paddle_x to [LEFT_WALL + 4, RIGHT_WALL - PADDLE_W - 4].
     a.label("clamp_paddle")
     a.mov_l_lit(LEFT_WALL + 4, 4)
-    a.cmp_ge(4, 3)
+    a.cmp_ge(4, 3) # paddle_x >= LEFT_WALL+4?
     a.bt("clamp_hi")
     a.mov(4, 3)
     a.label("clamp_hi")
     a.mov_l_lit(RIGHT_WALL - PADDLE_W - 4, 4)
-    a.cmp_ge(3, 4)
+    a.cmp_ge(3, 4) # MAX >= paddle_x?
     a.bt("save_paddle")
     a.mov(4, 3)
     a.label("save_paddle")
@@ -385,12 +385,12 @@ def build_program() -> tuple[bytes, dict[str, int]]:
     a.cmp_pl(8)
     a.bf("check_miss")
     a.mov_l_lit(PADDLE_Y - BALL_SZ, 4)
-    a.cmp_ge(4, 6)
+    a.cmp_ge(4, 6) # ball_y >= PADDLE_Y - BALL_SZ
     a.bf("check_miss")
     a.mov_l_lit(PADDLE_Y + 6, 4)
-    a.cmp_ge(6, 4)
+    a.cmp_ge(6, 4) # PADDLE_Y + 6 >= ball_y
     a.bf("check_miss")
-    # Horizontal overlap: ball_x + BALL_SZ >= paddle_x && ball_x <= paddle_x + PADDLE_W
+    # Horizontal overlap: ball_x + BALL_SZ >= paddle_x && paddle_x + PADDLE_W >= ball_x
     a.mov(5, 4)
     a.add_i(BALL_SZ, 4)
     a.cmp_ge(3, 4)
@@ -421,10 +421,10 @@ def build_program() -> tuple[bytes, dict[str, int]]:
     a.label("vx_neg")
     a.mov_i(-3, 7)
 
-    # Bottom miss check.
+    # Bottom miss check: if ball_y >= SCREEN_H - 8 -> miss!
     a.label("check_miss")
     a.mov_l_lit(SCREEN_H - 8, 4)
-    a.cmp_ge(6, 4)
+    a.cmp_ge(4, 6)
     a.bf("save_ball")
     # Lose a life, re-serve ball.
     a.mov_l_load(14, 0, OFF_LIVES)
@@ -877,9 +877,9 @@ def build_program() -> tuple[bytes, dict[str, int]]:
     a.fldi1(3)                       # FR3 = 1.0f (w)
     a.ftrv_fv0()                     # FV0 = XMTRX * FV0 (real NEON 4x4!)
     a.mov_l_store(0, 10, 0)          # cmd (0xE0000000 / 0xF0000000)
-    a.fsts_fpul(0); a.sts_fpul(1); a.mov_l_store(1, 10, 4)   # x float
-    a.fsts_fpul(1); a.sts_fpul(1); a.mov_l_store(1, 10, 8)   # y float
-    a.fsts_fpul(2); a.sts_fpul(1); a.mov_l_store(1, 10, 12)  # z float
+    a.flds_fpul(0); a.sts_fpul(1); a.mov_l_store(1, 10, 4)   # x float
+    a.flds_fpul(1); a.sts_fpul(1); a.mov_l_store(1, 10, 8)   # y float
+    a.flds_fpul(2); a.sts_fpul(1); a.mov_l_store(1, 10, 12)  # z float
     a.mov_i(0, 1)
     a.mov_l_store(1, 10, 16)         # u = 0
     a.mov_l_store(1, 10, 20)         # v = 0
