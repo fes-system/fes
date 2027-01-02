@@ -452,6 +452,39 @@ BASES = (
            'The operand reduction distributes short-lane eligibility.'),
           ('pending-zero', 'pending[0]~RTM', 'Slot zero interlocks dependent instructions and FWAIT.'),
           ('pending-four', 'pending[4]~RTM', 'Slot four interlocks dependent instructions and FWAIT.'))),
+    # In 984dd9de3 guest-clocks.tsv binds these 36 additional placement
+    # rows individually to outclk2 at 8 ns. The header copies are bit 0
+    # of the two text bounds, with 6609 or 5923 endpoints per copy.
+    # Limit opaque fitted cells to the observed mux and its exact pin.
+    *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
+       'qualifier': reason + ' This register remains timed on cpu_clk.',
+       'match': {0: GUEST + re.escape(node)}}
+      for name, node, reason in (
+          *(('text-low-bit-' + suffix, 'header[13][0]~' + suffix,
+             'The lower executable bound protects code bytes from stores.')
+            for suffix in ('RTM', *(f'RTM_{i}' for i in
+                          (26, 27, 34, 36, 38, 39, 40, 42, 44, 45, 46, 47, 48, 49, 50)),
+                          *(f'RTM_{i}_Duplicate' for i in (29, 30, 31, 32, 33, 41, 43)),
+                          'RTM_28_Duplicate_237', 'RTM_35_Duplicate_238', 'RTM_37_Duplicate_239')),
+          ('text-high-bit', 'header[14][0]~RTM_55', 'The upper executable bound limits fetch and store checks.'),
+          ('checked-memory', 'processor|bad_memory~0_BLOCK_INPUT_MUX_PASSTHROUGH_X58_Y34_N0_I0_dff',
+           'The memory protection check cancels invalid cache operations.'),
+          ('store-mux', 'processor|cache|store~BLOCK_INPUT_MUX_PASSTHROUGH_X68_Y34_N0_I7_dff',
+           'Pending write-back orders cache refills and BAR traffic.'),
+          ('source-memory', 'processor|fetch|insn.src_mem~RTM', 'The source memory flag selects operand reads.'),
+          ('index-copy', 'processor|fetch|insn.index[0]~_Duplicate_9', 'The decoded index selects a GPR.'),
+          ('reduction-i2', 'processor|reduce_nor_20~0_BLOCK_INPUT_MUX_PASSTHROUGH_X51_Y37_N0_I2_dff',
+           'Internal processor reduction with 6839 endpoints centred at (45, 35).'),
+          ('reduction-i9', 'processor|reduce_nor_20~0_BLOCK_INPUT_MUX_PASSTHROUGH_X53_Y33_N0_I9_dff',
+           'Internal processor reduction with 6711 endpoints centred at (45, 35).'),
+          ('x87-reduction-i42', 'processor|fpu|reduce_or_15~2_BLOCK_INPUT_MUX_PASSTHROUGH_X30_Y34_N0_I42_dff',
+           'Internal x87 reduction with 6522 endpoints centred at (44, 37).'),
+          *(('x87-i3431-' + pin, 'processor|fpu|i3431~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y43_N0_I' + pin + '_dff',
+             'Both x87 mux registers have 6311 endpoints centred at (44, 36).') for pin in ('7', '12')))),
+    {'rule': 'TMC-20602', 'name': 'replay-memory-fault', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The original sticky AXI response fault and its admission and drain loads '
+                   'in fes_sst1_de25 remain timed on machine_clk.'),
+     'match': {0: E + re.escape('replay|card|mem_fault')}},
     {'rule': 'TMC-20602', 'name': 'replay-memory-fault-copy', 'count': 1, 'minimum': 0, 'sdc': (),
      'qualifier': ('The sticky AXI response fault in fes_sst1_de25 gates card admission and drain. '
                    'This duplicate and its consumers stay timed on machine_clk.'),

@@ -135,10 +135,11 @@ class ReplayFitTests(unittest.TestCase):
         prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|"
         sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
 
-        def review(nodes, raster=(), constraints=sdc, waived=""):
+        def review(nodes, raster=(), constraints=sdc, waived="", card=()):
             paths = [prefix + node for node in nodes]
             paths.extend(prefix.removesuffix("guest|") + "replay|card|card|raster|" + node
                          for node in raster)
+            paths.extend(prefix.removesuffix("guest|") + "replay|card|" + node for node in card)
             report = (f"; TMC-20602 - Endpoint tension ; Low ; {len(paths)} ;\n"
                       "Status: Failed\n; TMC-20602 - Endpoint tension ;\n"
                       "; Register Name ; Waived ;\n" +
@@ -151,6 +152,21 @@ class ReplayFitTests(unittest.TestCase):
                "processor|i7022~1_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I7_dff"]
         self.assertEqual(review([sync] + cpu)[0]["violations"], 5)
         placed = "_BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y30_N0_I27_dff"
+        self.assertEqual(review([sync], card=["mem_fault", "mem_fault~DUPLICATE"])[0]["violations"], 3)
+        for card in (["mem_fault"] * 2, ["mem_fault~DUPLICATE_1"], ["card|mem_fault"]):
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync], card=card)
+        checked = ["header[13][0]~RTM_28_Duplicate_237", "header[14][0]~RTM_55",
+                   "processor|fetch|insn.src_mem~RTM", "processor|fetch|insn.index[0]~_Duplicate_9",
+                   "processor|fpu|i3431~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y43_N0_I7_dff"]
+        self.assertEqual(review([sync] + checked)[0]["violations"], 1 + len(checked))
+        for node in ("header[13][0]~RTM_51", "header[14][1]~RTM_55",
+                     "processor|fetch|insn.index[0]~_Duplicate_10", checked[-1].replace("I7_", "I8_")):
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
+        for node in checked:
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync, node, node])
         signals = ["processor|i5779~xsyn_295" + placed,
                    "processor|reg_mask[31]~1" + placed,
                    "processor|fpu|rounding|res.slot[2]",
