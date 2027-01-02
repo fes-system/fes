@@ -52,6 +52,8 @@ type SessionScanout struct {
 	mu            sync.Mutex
 	cfg           SessionScanoutConfig
 	displayedSlot uint8
+	queued        bool
+	queuedSlot    uint8
 	submittedSeq  uint32
 	displayedSeq  uint32
 	snapshotSeq   uint32
@@ -160,6 +162,33 @@ func (s *SessionScanout) BackSlot() uint8 {
 // Publish submits slot to fes_de25_scanout and waits until the frame becomes
 // the active displayed frame (respecting ctx and configured Timeout/MaxPolls).
 func (s *SessionScanout) Publish(ctx context.Context, slot uint8) (SessionScanoutInfo, error) {
+	return s.publish(ctx, slot, false)
+}
+
+// Queue returns once the hardware accepts the frame. The producer may
+// prepare source pixels, but must call WaitDisplayed before accessing
+// either scanout slot again.
+func (s *SessionScanout) Queue(ctx context.Context, slot uint8) (SessionScanoutInfo, error) {
+	return s.publish(ctx, slot, true)
+}
+
+// WaitDisplayed completes a queued flip before either buffer is reused.
+func (s *SessionScanout) WaitDisplayed(ctx context.Context) (uint32, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || s.faulted {
+		return 0, ErrReaderRetired
+	}
+	if s.queued {
+		_, err := s.waitLocked(ctx, s.queuedSlot, false, s.cfg.Now())
+		if err != nil {
+			return 0, err
+		}
+	}
+	return s.displayedSeq, nil
+}
+
+func (s *SessionScanout) publish(ctx context.Context, slot uint8, queue bool) (SessionScanoutInfo, error) {
 	if s == nil {
 		return SessionScanoutInfo{}, ErrReaderArgument
 	}
@@ -174,6 +203,9 @@ func (s *SessionScanout) Publish(ctx context.Context, slot uint8) (SessionScanou
 	defer s.mu.Unlock()
 	if s.stopped || s.faulted {
 		return SessionScanoutInfo{}, ErrReaderRetired
+	}
+	if s.queued {
+		return SessionScanoutInfo{}, fmt.Errorf("%w: previous flip still queued", ErrReaderProtocol)
 	}
 	if slot > 1 || slot != (s.displayedSlot^1) {
 		return SessionScanoutInfo{}, fmt.Errorf("%w: invalid back slot %d (displayed %d)", ErrReaderProtocol, slot, s.displayedSlot)
@@ -247,7 +279,16 @@ func (s *SessionScanout) Publish(ctx context.Context, slot uint8) (SessionScanou
 	s.submittedSeq = seq
 	s.started = true
 
-	waitStart := afterSubmit
+	info, err := s.waitLocked(ctx, slot, queue, submitStart)
+	if err == nil {
+		info.SubmitUS = submitUS
+		info.ScanoutWaitUS = durationMicros(s.cfg.Now().Sub(afterSubmit))
+	}
+	return info, err
+}
+
+func (s *SessionScanout) waitLocked(ctx context.Context, slot uint8, queue bool, submitStart time.Time) (SessionScanoutInfo, error) {
+	seq := s.submittedSeq
 	for poll := uint32(0); ; poll++ {
 		info, err := s.snapshotLocked()
 		if err != nil {
@@ -259,10 +300,14 @@ func (s *SessionScanout) Publish(ctx context.Context, slot uint8) (SessionScanou
 			return SessionScanoutInfo{}, fmt.Errorf("%w: scanout faulted after submit (errors=%#x)", ErrReaderProtocol, info.HardwareErrors)
 		}
 		if info.DisplayedSequence == seq && !info.Pending && info.DisplayedSlot == slot {
-			info.SubmitUS = submitUS
-			info.ScanoutWaitUS = durationMicros(s.cfg.Now().Sub(waitStart))
+			s.queued = false
 			s.displayedSeq = seq
 			s.displayedSlot = slot
+			return info, nil
+		}
+		if queue && info.Configured && info.Pending && info.AcceptedSequence == seq {
+			s.queued = true
+			s.queuedSlot = slot
 			return info, nil
 		}
 		if err := s.checkDeadlineLocked(ctx, submitStart, poll); err != nil {

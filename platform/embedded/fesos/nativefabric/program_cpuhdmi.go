@@ -1103,7 +1103,19 @@ func (b *de25CpuHdmiBackend) BackSlot() (uint8, error) {
 	if b.scanSess == nil {
 		return 0, errors.New("cpuhdmi backend: scanout session not open")
 	}
+	if _, err := b.WaitScanout(); err != nil {
+		return 0, err
+	}
 	return b.scanSess.BackSlot(), nil
+}
+
+func (b *de25CpuHdmiBackend) WaitScanout() (uint32, error) {
+	if b.scanSess == nil {
+		return 0, errors.New("cpuhdmi backend: scanout session not open")
+	}
+	ctx, cancel := b.opContext()
+	defer cancel()
+	return b.scanSess.WaitDisplayed(ctx)
 }
 
 func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
@@ -1112,7 +1124,7 @@ func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo
 	}
 	ctx, cancel := b.opContext()
 	defer cancel()
-	info, err := b.scanSess.Publish(ctx, slot)
+	info, err := b.scanSess.Queue(ctx, slot)
 	if err != nil {
 		return cpuhdmi.ScanoutInfo{}, err
 	}

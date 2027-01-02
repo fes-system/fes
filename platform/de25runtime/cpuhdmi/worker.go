@@ -195,8 +195,13 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 	return best, found
 }
 
-func chooseStripeCandidate(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
+func chooseStripeCandidate(b Backend, preferCommitted bool, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
 	if newest, ok := chooseNewestFrame(b, mapping, initial, lastPresented); ok {
+		// A back-buffered stripe can start late after a page flip. Don't
+		// discard the next complete frame to wait for a newer live one.
+		if preferCommitted {
+			return newest, false, true
+		}
 		frame = newest
 		found = true
 	}
@@ -577,9 +582,27 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		return uint64(w.now().UnixNano())
 	}
 
+	// A queued backend fences reuse in BackSlot. Direct beam rendering,
+	// crop changes and display capture bypass BackSlot, so fence those too.
+	waitScanout := func() error {
+		if b, ok := w.backend.(interface{ WaitScanout() (uint32, error) }); ok && hasActiveSlot {
+			seq, err := b.WaitScanout()
+			if err != nil {
+				return err
+			}
+			w.mu.Lock()
+			w.status.LastDisplayedSequence = seq
+			w.mu.Unlock()
+		}
+		return nil
+	}
+
 	ensureCropArmed := func(wantCrop bool) (bool, error) {
 		target := wantCrop && cropSupported
 		if target != cropArmed {
+			if err := waitScanout(); err != nil {
+				return false, err
+			}
 			if err := w.backend.SetScanoutCrop(target); err != nil {
 				if target && (errors.Is(err, computer.ErrSessionDisplayCropUnsupported) || errors.Is(err, ErrCropUnsupported)) {
 					cropSupported = false
@@ -617,6 +640,9 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			dispCaptured = true
 			if !allowDisplay || !hasActiveSlot {
 				dispErr = errors.New("cpuhdmi: no displayed frame available")
+				return CapturedFrame{}, dispErr
+			}
+			if dispErr = waitScanout(); dispErr != nil {
 				return CapturedFrame{}, dispErr
 			}
 			w.mu.Lock()
@@ -751,7 +777,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if wholeFrame {
 			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
 		} else {
-			frame, seenProgress, found = chooseStripeCandidate(w.backend, &mapping, &initial, lastPresented)
+			frame, seenProgress, found = chooseStripeCandidate(w.backend, cfg.Mode == ModeStripe, &mapping, &initial, lastPresented)
 		}
 
 		_ = raster.update(w.backend, nowNS())
@@ -1003,6 +1029,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
 		if useBeamDirect {
+			if err := waitScanout(); err != nil {
+				failureMessage = err.Error()
+				break
+			}
 			targetSlot = activeSlot
 		} else {
 			slot, err := w.backend.BackSlot()

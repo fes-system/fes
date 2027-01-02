@@ -51,7 +51,7 @@ func newDeinterlacer() *deinterlacer {
 	n := kernels.CpuHdmiMaxSrcWidth * kernels.CpuHdmiMaxSrcHeight
 	d := &deinterlacer{
 		woven: make([]uint32, n),
-		field: make([]uint32, n),
+		field: make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight),
 	}
 	d.even.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
 	d.odd.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
@@ -89,14 +89,6 @@ func (d *deinterlacer) reset() {
 	d.wovenH = 0
 }
 
-func (h *fieldHistory) store(seq uint32, width, height int, src []uint32) {
-	h.valid = true
-	h.seq = seq
-	h.width = width
-	h.height = height
-	copy(h.pixels[:width*height], src[:width*height])
-}
-
 func previousSequence(seq uint32) uint32 {
 	if seq <= 1 {
 		return 0xFFFFFFFF
@@ -131,9 +123,8 @@ func absByte(v int) int {
 }
 
 func avgBGRX(a, b uint32) uint32 {
-	return ((a&0xFF)+(b&0xFF))/2 |
-		((((a>>8)&0xFF)+((b>>8)&0xFF))/2)<<8 |
-		((((a>>16)&0xFF)+((b>>16)&0xFF))/2)<<16
+	// Average each channel independently, rounding down.
+	return (a & b & 0xffffff) + (((a ^ b) & 0xfefefe) >> 1)
 }
 
 // bobMissingNeighbors returns the field lines that sit immediately above and
@@ -250,7 +241,14 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 		}
 	}
 
-	same.store(seq, width, fieldH, field)
+	// Transfer the private decoded field to history without copying it.
+	// External inputs still belong to the caller.
+	if &field[0] == &d.field[0] {
+		same.pixels, d.field = d.field, same.pixels
+	} else {
+		copy(same.pixels[:width*fieldH], field[:width*fieldH])
+	}
+	same.valid, same.seq, same.width, same.height = true, seq, width, fieldH
 	d.lastSeq = seq
 	d.lastW = width
 	d.lastH = fieldH
@@ -260,11 +258,19 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 	return wovenH, true
 }
 
-// expand565 replicates the high bits of each channel into its low bits.
+// RGB565 expansion is bitwise. Split the lookup into two cache-resident
+// halves, including the green bits that straddle the byte boundary.
+var rgb565Low, rgb565High = func() (lo, hi [256]uint32) {
+	for i := range lo {
+		x := uint32(i)
+		lo[i] = (x&31)<<3 | (x&31)>>2 | (x&0xe0)<<5
+		hi[i] = (x&0xf8)<<16 | (x&0xe0)<<11 | (x&7)<<13 | (x&6)<<7
+	}
+	return
+}()
+
 func expand565(v uint16) uint32 {
-	x := uint32(v)
-	c := (x&31)<<3 | (x&0x7e0)<<5 | (x&0xf800)<<8
-	return c | ((c >> 5) & 0x070007) | ((c >> 6) & 0x300)
+	return rgb565Low[uint8(v)] | rgb565High[v>>8]
 }
 
 func decodeCaptureFieldBGRX(
