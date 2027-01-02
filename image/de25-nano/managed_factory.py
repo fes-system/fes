@@ -27,6 +27,10 @@ INPUTS = 'base-inputs.json'
 LOCK = 'native-runtime.inputs.lock.toml'
 FLASH_SETUP = 'flash-setup'  # the optional input, in the output directory
 FLASH_PROGRAM = 'fes-flash-setup-linux-aarch64'
+MIN_SCANOUT_FIFO_ADDR_BITS = 12  # >= 4096 beats (284 us at 720p60; #829, #1105)
+MENU_PRODUCER_PATH = 'sources/misteross/boards/de25nano/producers/build_menu_package.py'
+MIN_SCANOUT_RTL_PATH = 'sources/misteross/boards/de25nano/scanout/fes_de25_min_scanout.v'
+MIN_SCANOUT_TCL_PATH = 'sources/misteross/boards/de25nano/scanout/fes_de25_min_scanout_hw.tcl'
 
 
 def save(path, value):
@@ -83,6 +87,41 @@ def environment(directory, fogcast, cache):
                NATIVE_RUNTIME_IDLE_FILE=str(cache / 'idle.rbf'),
                NATIVE_RUNTIME_CACHE=str(cache))
     return env
+
+
+def verify_menu_scanout_fifo(package, *, repo_root=ROOT):
+    """Refuse DE25 MENU packages predating the 4096-beat min-scanout FIFO (#1105)."""
+    fields = tomllib.loads((Path(package) / 'manifest.toml').read_text())
+    revision = fields.get('build', {}).get('revision', '')
+    if not isinstance(revision, str) or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('DE25 MENU requires a 40-hex sealed build revision')
+
+    def show(path):
+        result = subprocess.run(
+            ['git', '-C', str(repo_root), 'show', f'{revision}:{path}'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode != 0:
+            raise ValueError(
+                f'cannot verify DE25 MENU scanout FIFO depth at {revision} ({path}); '
+                f'requires FIFO_ADDR_BITS >= {MIN_SCANOUT_FIFO_ADDR_BITS} (>= {1 << MIN_SCANOUT_FIFO_ADDR_BITS} beats, #1105)')
+        return result.stdout
+
+    producer = show(MENU_PRODUCER_PATH)
+    if 'minimal_scanout=True' not in producer:
+        raise ValueError(f'DE25 MENU at {revision} does not select fes_de25_min_scanout (#1105)')
+    rtl = show(MIN_SCANOUT_RTL_PATH)
+    tcl = show(MIN_SCANOUT_TCL_PATH)
+    rtl_matches = re.findall(r'^\s*parameter\s+integer\s+FIFO_ADDR_BITS\s*=\s*(\d+)\s*,', rtl, re.M)
+    tcl_matches = re.findall(r'^\s*add_parameter\s+FIFO_ADDR_BITS\s+INTEGER\s+(\d+)\s*$', tcl, re.M)
+    if len(rtl_matches) != 1 or len(tcl_matches) != 1:
+        raise ValueError(f'DE25 MENU at {revision} has ambiguous FIFO_ADDR_BITS declaration (#1105)')
+    rtl_bits, tcl_bits = int(rtl_matches[0]), int(tcl_matches[0])
+    if rtl_bits != tcl_bits or rtl_bits < MIN_SCANOUT_FIFO_ADDR_BITS:
+        raise ValueError(
+            f'DE25 MENU at {revision} has scanout FIFO_ADDR_BITS={rtl_bits} (hw.tcl={tcl_bits}, '
+            f'{1 << rtl_bits} beats); requires >= {MIN_SCANOUT_FIFO_ADDR_BITS} '
+            f'(>= {1 << MIN_SCANOUT_FIFO_ADDR_BITS} beats, #1105)')
+    return {'revision': revision, 'fifo_addr_bits': rtl_bits, 'fifo_beats': 1 << rtl_bits}
 
 
 def runtime_lock(directory):
@@ -324,7 +363,8 @@ def publish(args):
     else:
         if any(value is None for value in (args.kernel, args.sdk, args.artifacts)):
             raise ValueError('managed-factory requires --kernel, --sdk and --artifacts')
-        selected(args.artifacts)
+        _, packages = selected(args.artifacts)
+        verify_menu_scanout_fifo(packages[0]['directory'])
         if args.flash_setup is not None:
             flash_setup.load(args.flash_setup, base.owner.selected_kernel(args.kernel.resolve()))
         if args.output.exists() or args.output.is_symlink():

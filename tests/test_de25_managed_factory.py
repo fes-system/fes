@@ -290,6 +290,96 @@ class ManagedFactoryTests(unittest.TestCase):
                         FACTORY.publish(args)
                     snapshot.assert_not_called()
 
+    def test_menu_scanout_fifo_depth_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pkg = root / 'pkg'
+            pkg.mkdir()
+
+            def write_manifest(rev):
+                (pkg / 'manifest.toml').write_text(f'[build]\nrevision = "{rev}"\n')
+
+            def fake_git(producer_text, rtl_text, tcl_text, rc=0):
+                def run(cmd, **kwargs):
+                    path = cmd[-1].split(':', 1)[1]
+                    text = {
+                        FACTORY.MENU_PRODUCER_PATH: producer_text,
+                        FACTORY.MIN_SCANOUT_RTL_PATH: rtl_text,
+                        FACTORY.MIN_SCANOUT_TCL_PATH: tcl_text,
+                    }[path]
+                    return subprocess.CompletedProcess(cmd, rc, stdout=text, stderr='missing' if rc else '')
+                return run
+
+            good_prod = 'captured = builder.capture(revision, minimal_scanout=True, edid=True)\n'
+            write_manifest('1' * 40)
+            with mock.patch.object(FACTORY.subprocess, 'run', side_effect=fake_git(
+                good_prod,
+                '    parameter integer FIFO_ADDR_BITS = 12,\n',
+                'add_parameter FIFO_ADDR_BITS INTEGER 12\n',
+            )):
+                self.assertEqual(
+                    FACTORY.verify_menu_scanout_fifo(pkg, repo_root=root),
+                    {'revision': '1' * 40, 'fifo_addr_bits': 12, 'fifo_beats': 4096},
+                )
+
+            for name, prod, rtl, tcl, rc, msg in (
+                ('2048-beat', good_prod, '    parameter integer FIFO_ADDR_BITS = 11,\n',
+                 'add_parameter FIFO_ADDR_BITS INTEGER 11\n', 0, 'FIFO_ADDR_BITS=11'),
+                ('mismatch', good_prod, '    parameter integer FIFO_ADDR_BITS = 12,\n',
+                 'add_parameter FIFO_ADDR_BITS INTEGER 11\n', 0, 'FIFO_ADDR_BITS=12'),
+                ('legacy-reader', 'captured = builder.capture(revision)\n',
+                 '    parameter integer FIFO_ADDR_BITS = 12,\n',
+                 'add_parameter FIFO_ADDR_BITS INTEGER 12\n', 0, 'fes_de25_min_scanout'),
+                ('ambiguous', good_prod, '    parameter integer FIFO_ADDR_BITS = 12,\n' * 2,
+                 'add_parameter FIFO_ADDR_BITS INTEGER 12\n', 0, 'ambiguous'),
+                ('missing-commit', good_prod, '', '', 128, 'cannot verify'),
+            ):
+                with self.subTest(case=name), mock.patch.object(
+                    FACTORY.subprocess, 'run', side_effect=fake_git(prod, rtl, tcl, rc=rc)
+                ), self.assertRaisesRegex(ValueError, msg):
+                    FACTORY.verify_menu_scanout_fifo(pkg, repo_root=root)
+
+            write_manifest('not-a-sha')
+            with self.assertRaisesRegex(ValueError, '40-hex'):
+                FACTORY.verify_menu_scanout_fifo(pkg, repo_root=root)
+
+            # publish() refuses a shallow-FIFO MENU before touching output or snapshot.
+            write_manifest('2' * 40)
+            output = root / 'new-factory'
+            args = SimpleNamespace(
+                action='managed-factory', kernel=root / 'k', sdk=root / 's',
+                artifacts=root / 'a', flash_setup=None, output=output, cache=root / 'c',
+            )
+            with mock.patch.object(FACTORY, 'selected', return_value=({}, [{'directory': pkg}])), \
+                    mock.patch.object(FACTORY.subprocess, 'run', side_effect=fake_git(
+                        good_prod,
+                        '    parameter integer FIFO_ADDR_BITS = 11,\n',
+                        'add_parameter FIFO_ADDR_BITS INTEGER 11\n',
+                    )), \
+                    mock.patch.object(FACTORY.image, 'snapshot') as snapshot:
+                with self.assertRaisesRegex(ValueError, 'FIFO_ADDR_BITS=11'):
+                    FACTORY.publish(args)
+                snapshot.assert_not_called()
+            self.assertFalse(output.exists())
+
+            # Real repository commits when full history is present.
+            has_pre829 = subprocess.run(
+                ['git', '-C', str(ROOT), 'cat-file', '-e', '3fe886913~1^{commit}'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ).returncode == 0
+            if has_pre829:
+                pre_rev = subprocess.check_output(
+                    ['git', '-C', str(ROOT), 'rev-parse', '3fe886913~1'], text=True).strip()
+                write_manifest(pre_rev)
+                with self.assertRaisesRegex(ValueError, 'FIFO_ADDR_BITS=11'):
+                    FACTORY.verify_menu_scanout_fifo(pkg)
+                for post_rev in (
+                    '3fe8869137278637064234487bc50aa2d4df2d23',
+                    '907c48045a31b7d13a241bd5c9d98a0606c660b9',
+                ):
+                    write_manifest(post_rev)
+                    self.assertEqual(FACTORY.verify_menu_scanout_fifo(pkg)['fifo_beats'], 4096)
+
 
 if __name__ == '__main__':
     unittest.main()
