@@ -18,6 +18,8 @@ module fes_ia32_fetch (
     output fes_ia32_pkg::decoded_t insn, preview,
     output logic preview_valid,
     input logic [31:0] gpr [8],
+    input logic [7:0] predict_mask,
+    input logic [31:0] guess,
     output logic [31:0] preview_address,
     output logic miss,
     input logic fill,
@@ -294,8 +296,12 @@ module fes_ia32_fetch (
         decoded_t candidate;
         // Only bank zero can start a two-bank instruction.
         assign candidate = expand_op(bank[n],n == 0 ? extension(bank[1]) : '0);
-        wire [31:0] base = candidate.use_base ? gpr[candidate.base] : 0;
-        wire [31:0] scaled_offset = gpr[candidate.index] << candidate.scale;
+        // Select the register and test for a bypass in parallel.
+        // The returning cache lane skips the register file read mux.
+        wire [31:0] raw_base = predict_mask[candidate.base] ? guess : gpr[candidate.base];
+        wire [31:0] base = candidate.use_base ? raw_base : 0;
+        wire [31:0] offset = predict_mask[candidate.index] ? guess : gpr[candidate.index];
+        wire [31:0] scaled_offset = offset << candidate.scale;
         wire [31:0] a = candidate.use_index ? scaled_offset : base;
         wire [31:0] b = candidate.use_index && candidate.use_base ? base : candidate.disp;
         assign proposed[n] = a + b;
@@ -303,9 +309,13 @@ module fes_ia32_fetch (
     assign preview_address = (proposed[0] & {32{select[0]}}) | (proposed[1] & {32{select[1]}}) |
                              (proposed[2] & {32{select[2]}}) | (proposed[3] & {32{select[3]}});
     // synthesis translate_off
+    wire [31:0] predicted_gpr [8];
+    for (genvar n=0; n<8; n++) begin : g_check_prediction
+        assign predicted_gpr[n] = predict_mask[n] ? guess : gpr[n];
+    end
     always_ff @(posedge clk) if (!reset && preview_valid && (!preview.use_index || !preview.use_base || preview.disp == 0))
-        assert (preview_address == (preview.use_base ? gpr[preview.base] : 0) +
-                (preview.use_index ? gpr[preview.index] << preview.scale : 0) + preview.disp);
+        assert (preview_address == (preview.use_base ? predicted_gpr[preview.base] : 0) +
+                (preview.use_index ? predicted_gpr[preview.index] << preview.scale : 0) + preview.disp);
     // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
     // The decode window is at most 12 bytes. Compute the low

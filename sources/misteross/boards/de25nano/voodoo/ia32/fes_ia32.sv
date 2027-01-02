@@ -49,7 +49,8 @@ module fes_ia32 (
     decoded_t u, entry_op, preview;
     wire preview_valid, preview_hit, real_word;
     wire [31:0] preview_address;
-    wire [31:0] preview_regs [8];
+    wire [31:0] guess;
+    wire [7:0] predict_mask;
     logic consume, quick_write;
     // Read the architectural store value on issue, after any preceding
     // register update. The earlier probe selects only the destination.
@@ -116,7 +117,7 @@ module fes_ia32 (
         .following,.code_limit(text_hi),.flags,.second_load,.second_use,.second_add,.side,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
-        .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr(preview_regs),.preview_address,
+        .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.predict_mask,.guess,.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -286,28 +287,34 @@ module fes_ia32 (
     wire pushing = (preview.op == PUSH || preview.op == CALL) && !preview.src_mem;
     wire decrement = valid && (u.op == PUSH || u.op == PUSH_SEG || u.op == CALL);
     wire increment = valid && (u.op == POP || u.op == POP_SEG || u.op == RET);
-    wire [31:0] predicted_sp = decrement ? esp - 4 : increment ? esp + 4 : esp;
+    // RET n discards its arguments. A caller can instead clean up
+    // with ADD ESP,imm, including an independent second instruction.
+    wire add_sp = u.op == ADD && u.immediate && !u.dst_mem &&
+                  u.width == DWORD && u.rd == 4;
+    wire pair_sp = second_add && !side[8] && counter == 4;
+    wire [31:0] stack_delta = decrement ? -32'd4 :
+                              increment ? (u.op == RET ? u.literal + 4 : 32'd4) :
+                              pair_sp ? delta : add_sp ? u.literal : 0;
+    wire [31:0] predicted_sp = esp + stack_delta;
     logic [31:0] expected_sp;
     // Pick one speculative register before the fetch tags resolve.
     // All four banks can use it in either operand of their existing
     // adder. Even a partial, misaligned or superseded result must
     // match the complete committed register before a probe can hit.
-    wire stack_update = decrement || increment;
-    wire byte_load = u.op == MOV && u.src_mem && u.width == BYTE && !u.rd[2];
+    wire stack_update = decrement || increment || add_sp;
+    wire [7:0] hit_byte = hit_value[8*lane_offset[1:0] +: 8];
+    wire byte_load = moving && u.src_mem && u.width == BYTE && (u.op != MOV || !u.rd[2]);
+    wire [31:0] extended_byte = {{24{u.op == MOVSX && hit_byte[7]}},hit_byte};
     wire move = u.op == MOV && !u.dst_mem && u.width == DWORD;
     wire adjust = (u.op == ADD || u.op == SUB) && !u.dst_mem &&
                   !u.src_mem && u.width == DWORD;
     wire [31:0] rhs = u.immediate ? u.literal : gpr[u.rs];
     wire [31:0] adjusted = u.op == SUB ? gpr[u.rd] - rhs : gpr[u.rd] + rhs;
-    wire [7:0] hit_byte = hit_value[8*lane_offset[1:0] +: 8];
-    wire [31:0] guess = stack_update ? predicted_sp : adjust ? adjusted :
-                        byte_load ? {24'd0,hit_byte} : u.src_mem ? hit_value : rhs;
+    assign guess = stack_update ? predicted_sp : adjust ? adjusted :
+                        byte_load ? extended_byte : u.src_mem ? hit_value : rhs;
     wire [2:0] guess_id = stack_update ? 3'd4 : u.rd;
-    wire [7:0] predict_mask = stack_update || byte_load || move || adjust ?
-                              8'b1 << guess_id : 0;
-    for (genvar n=0; n<8; n++) begin : g_preview
-        assign preview_regs[n] = predict_mask[n] ? guess : gpr[n];
-    end
+    assign predict_mask = stack_update || byte_load || move || adjust ?
+                          8'b1 << guess_id : 0;
 
     logic [7:0] changed, predicted_regs;
     logic [2:0] expected_id;
@@ -325,7 +332,7 @@ module fes_ia32 (
                          u.repeat_string && ecx != 1;
     assign proposed = repeat_source ? next_source :
                       preview.op == MOVS ? (u.op == MOVS ? next_source : esi) :
-                      pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
+                      pushing ? predicted_sp - 4 :
                       preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
                       preview_address;
     logic previewed;

@@ -675,17 +675,19 @@ at issue if the address is still valid and all bytes lie in one RAM
 line.
 
 Before the tag checks finish, the CPU supplies all four banks with
-one predicted register. Either the base or the scaled index, or both,
-can use it. Sources include a dword MOV, a zero-extended low byte from
-a load, a dword register ADD or SUB with a register or immediate source,
+one predicted register. Each bank tests for a match while reading
+its register operands, so a forwarded value skips the register file
+read mux. Either the base or the scaled index, or both,
+can use it. Sources include a dword MOV, a low byte from
+a load (sign-extended for MOVSX and zero-extended otherwise), a dword
+register ADD or SUB with a register or immediate source,
 and the implicit stack adjustment. A load uses the aligned cache lane
 without waiting for a hit. Issue checks all 32 bits of the predicted
 register against the committed value, even if the register did not
 change. Other address registers must remain unchanged. A mismatch
 forces a checked lookup.
 
-Consecutive MOVS
-instructions and REP iterations preview the next source using the
+Consecutive MOVS instructions and REP iterations preview the next source using the
 previous transfer width and check the address against ESI. Aligned
 byte, word and dword MOV stores, register or immediate pushes and CALL
 return addresses can update a hit at
@@ -693,8 +695,9 @@ issue after checking that the destination is writable. The probe
 checks the address early. The store takes its value from the register
 file at issue, including the preceding instruction's result, or from
 the immediate operand. The stack probe
-predicts implicit increments and decrements, then compares the actual
-stack pointer on issue. A write forwards the merged data to the next
+accounts for pushes, pops, RET argument cleanup and ADD ESP with
+an immediate, including a paired ADD. Issue checks ESP before use.
+A write forwards the merged data to the next
 access to that line. A base plus scaled index with a nonzero displacement
 uses the normal checked path. A conflicting tag in the same set, a
 stale address, a split access, the timer, the BAR or a cache miss also
