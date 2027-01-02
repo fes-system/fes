@@ -1450,6 +1450,7 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
                     live_paths.add(Path(os.readlink(f"/proc/{pid}/cwd")))
                 except OSError:
                     pass
+                live_paths.update(run_owner.process_open_paths(pid))
                 try:
                     raw = Path(f"/proc/{pid}/environ").read_bytes()
                 except OSError:

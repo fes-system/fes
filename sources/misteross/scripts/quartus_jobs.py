@@ -2114,7 +2114,7 @@ def _newest_mtime(root: Path) -> float | None:
 
 
 def _discover_live_paths() -> tuple[set[Path], bool] | None:
-    """Cwd and FES_QUARTUS_RUN_DIR of every readable process.
+    """Cwd, open files and FES_QUARTUS_RUN_DIR of every readable process.
 
     The bool is False when a lease holder could not be tied to a path.
     None when /proc itself cannot be listed.
@@ -2129,11 +2129,15 @@ def _discover_live_paths() -> tuple[set[Path], bool] | None:
         pid = int(entry)
         cwd = _proc_cwd(pid)
         named = _environ_value(pid, "FES_QUARTUS_RUN_DIR")
+        opened = run_owner.process_open_paths(pid)
         if cwd is not None:
             paths.add(cwd)
             seen.add(pid)
         if named:
             paths.add(Path(named))
+            seen.add(pid)
+        if opened:
+            paths.update(opened)
             seen.add(pid)
     try:
         slots = tuple(dict.fromkeys(
@@ -2367,13 +2371,16 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
     now = time.time() if now is None else now
     newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
     proc_ok = True
+    extra_live_paths = live_paths
     if live_paths is None:
         discovered = _discover_live_paths()
         if discovered is None:
             proc_ok = False
             live_paths = set()
+            extra_live_paths = None
         else:
-            live_paths, _live_known = discovered
+            live_paths, live_known = discovered
+            extra_live_paths = live_paths if live_known else None
     protect = _protect_paths(root) if protect_roots is None else tuple(protect_roots)
     referenced, protect_error = run_owner.referenced_runs(root, [path for path, _ in completed], protect)
     kept, deleted, slimmed = [], [], []
@@ -2463,7 +2470,7 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
             extra_protected.add(item)
         extra_report = _prune_extra_roots(
             extra_roots, runs_root=root, now=now, dry_run=dry_run, pid_check=pid_check,
-            live_paths=live_paths, owner_max_age=owner_max_age, protected=extra_protected)
+            live_paths=extra_live_paths, owner_max_age=owner_max_age, protected=extra_protected)
     except Exception as error:
         extra_report = [_log_prune_skip(runs_root, f"extra roots: {type(error).__name__}: {error}")]
     extra_bytes = sum(item.get("bytes", 0) for item in extra_report

@@ -152,6 +152,25 @@ def format_bytes(count: int) -> str:
     return f"{count} B"
 
 
+def process_open_paths(pid: int) -> list[Path]:
+    """Readable open-file targets of one process. Unreadable fds are skipped."""
+    found: list[Path] = []
+    try:
+        entries = list(Path(f"/proc/{pid}/fd").iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            target = os.readlink(entry)
+        except OSError:
+            continue
+        if target.endswith(" (deleted)"):
+            target = target[: -len(" (deleted)")]
+        if target.startswith("/"):
+            found.append(Path(target))
+    return found
+
+
 def protect_roots_from_env(extra: tuple[Path, ...] = ()) -> tuple[Path, ...]:
     roots = list(extra)
     raw = os.environ.get(PROTECT_ENV, "")
@@ -249,7 +268,8 @@ def referenced_runs(runs_root: Path, run_dirs: list[Path],
                     resolved = path.resolve()
                 except OSError:
                     return set(), f"run path unreadable: {path}"
-                if resolved == resolved_protect or resolved_protect in resolved.parents:
+                if (resolved == resolved_protect or resolved in resolved_protect.parents
+                        or resolved_protect in resolved.parents):
                     found.add(path)
         if root.is_dir():
             try:

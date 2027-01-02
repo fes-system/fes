@@ -495,6 +495,56 @@ class QuartusPruneTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertFalse(any(item["action"] == "skip" for item in cleared["extra_roots"]))
 
+    def test_failed_process_discovery_does_not_delete_extra_roots(self):
+        builds = Path(self.temp.name) / "k38-v2-builds"
+        old = builds / "old-build"
+        old.mkdir(parents=True)
+        os.utime(old, (self.now - 100000, self.now - 100000))
+        spec = quartus_jobs.ExtraRoot(str(builds), 3600, True)
+        with mock.patch.object(quartus_jobs, "_discover_live_paths", return_value=None):
+            missing = quartus_jobs.prune_runs(
+                self.root, keep_last=0, max_age=None, now=self.now,
+                lease_check=self.clear_leases, pid_check=self.idle_pid,
+                handover_age=0, protect_roots=(), extra_roots=(spec,))
+        self.assertTrue(old.exists())
+        self.assertTrue(any(item.get("reason") == "could not list live processes"
+                            for item in missing["extra_roots"]))
+        self.assertFalse(any(item["action"] in {"delete", "would-delete"}
+                             for item in missing["extra_roots"]))
+        with mock.patch.object(quartus_jobs, "_discover_live_paths", return_value=(set(), False)):
+            unknown = quartus_jobs.prune_runs(
+                self.root, keep_last=0, max_age=None, now=self.now,
+                lease_check=self.clear_leases, pid_check=self.idle_pid,
+                handover_age=0, protect_roots=(), extra_roots=(spec,))
+        self.assertTrue(old.exists())
+        self.assertTrue(any(item.get("reason") == "live process or lease could not be checked"
+                            for item in unknown["extra_roots"]))
+        self.assertFalse(any(item["action"] in {"delete", "would-delete"}
+                             for item in unknown["extra_roots"]))
+
+    def test_nested_protect_path_keeps_the_containing_run(self):
+        run = self.run_dir("nested-protect", age=10000)
+        artifact = run / "artifact"
+        artifact.mkdir()
+        (artifact / "core.rbf").write_bytes(b"rbf")
+        result = self.prune(keep_last=0, max_age=None, protect_roots=(artifact,))
+        self.assertTrue(run.exists())
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["skipped"]}
+        self.assertEqual(reasons["nested-protect"], "referenced by a retained or baseline path")
+
+    def test_open_artifact_keeps_a_finished_run(self):
+        run = self.run_dir("open-artifact", age=10000)
+        handle = open(run / "result.json", "rb")
+        self.addCleanup(handle.close)
+        result = quartus_jobs.prune_runs(
+            self.root, keep_last=0, max_age=None, now=self.now, dry_run=True,
+            lease_check=self.clear_leases, pid_check=self.idle_pid,
+            handover_age=0, protect_roots=())
+        self.assertTrue(run.exists())
+        self.assertEqual(result["deleted"], [])
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["skipped"]}
+        self.assertIn("live path", reasons["open-artifact"])
+
     def test_extra_roots_do_not_delete_inside_the_runs_root(self):
         kept = self.run_dir("kept", age=10000)
         result = self.prune(

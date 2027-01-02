@@ -38,6 +38,17 @@ class RunOwnerTests(unittest.TestCase):
             self.assertIsNone(error)
             self.assertEqual(found, {run})
 
+    def test_nested_protect_path_keeps_the_containing_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "runs"
+            run = root / "abc"
+            artifact = run / "artifact"
+            artifact.mkdir(parents=True)
+            (artifact / "core.rbf").write_bytes(b"rbf")
+            found, error = run_owner.referenced_runs(root, [run], (artifact,))
+            self.assertIsNone(error)
+            self.assertEqual(found, {run})
+
 
 class VerilatorPruneTests(unittest.TestCase):
     def setUp(self):
@@ -81,6 +92,20 @@ class VerilatorPruneTests(unittest.TestCase):
         self.prune(keep_last=0, max_age=6 * 3600)
         self.assertFalse(unowned.exists())
         self.assertTrue(owned.exists())
+
+    def test_open_artifact_keeps_a_finished_run(self):
+        run = self.run_dir("open-artifact", age=10000)
+        handle = open(run / "payload.bin", "rb")
+        self.addCleanup(handle.close)
+        from scripts import verilator_jobs
+        result = verilator_jobs.prune_runs(
+            self.root, keep_last=0, max_age=0, now=self.now, dry_run=True,
+            lease_check=lambda _run: False, pid_check=lambda _pid, _start: False,
+            handover_age=0, protect_roots=())
+        self.assertTrue(run.exists())
+        self.assertEqual(result["deleted"], [])
+        reasons = {Path(item["path"]).name: item["reason"] for item in result["skipped"]}
+        self.assertIn("live path", reasons["open-artifact"])
 
     def test_queued_run_without_result_is_kept(self):
         queued = self.root / "queued"
