@@ -1004,6 +1004,20 @@ class NightlyTest(unittest.TestCase):
         self.assertIsNone(nightly.policy_revision(built, later, hil))  # Executables predate the package.
         self.assertIsNone(nightly.policy_revision(built, later, dict(check=None, kits=["N/A"])))
 
+    def test_policy_revision_follows_the_shared_de25_smoke_steps(self):
+        # A corrected step in config/de25-conformance.json must reach a package
+        # whose kit test failed on the old one.
+        asked = []
+        self.patch(nightly, "git", side_effect=lambda *args: asked.append(args) or "2" * 40)
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older < newer)
+        for adapter, shared in ((nightly.DE25_CORE_PATH, True), (nightly.DE10_SMOKE_ADAPTER_PATH, False)):
+            hil = dict(check=None, smoke_adapters={adapter: "a"})
+            with self.subTest(adapter=adapter):
+                self.assertEqual(nightly.policy_revision("1" * 40, "3" * 40, hil), "2" * 40)
+                self.assertEqual("config/de25-conformance.json" in asked[-1], shared)
+        for path in nightly.DE25_SHARED_SMOKE_INPUTS:
+            self.assertTrue((nightly.ROOT / path).is_file(), path)
+
     def test_hil_checker_bytes_and_kit_order_change_input_key(self):
         script = self.store / "registered.py"
         recipe = replace(nightly.recipes.recipe_for("fes.menu"), hil_check=script.name, hil_kits=("B", "A"))
