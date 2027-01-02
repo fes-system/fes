@@ -5368,8 +5368,9 @@ as `families.extra_cores` already does. The system view repaints its machine pan
 A family has one tile until two or more of its models are installed; then each
 installed model has its own, with or without games, named by its catalog label
 and opening the system view on that model (`families.installed_models`, read
-from the `kit.cores` shelf). The models share their games, so each tile shows
-the family's count. A reload keeps the tiles until the shelf has answered.
+from the `kit.cores` shelf). Such a tile counts the games its own page lists:
+both ask `library.window` with `families.games_query`, so a title set up for
+another model, or hidden on this one, is not in the number. A reload keeps the tiles until the shelf has answered.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
