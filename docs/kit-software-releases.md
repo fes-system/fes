@@ -491,6 +491,13 @@ bind that checkpoint. The image's authenticated, retained factory
 without migrating the catalog. This is local supervisor work under its existing
 worker lock and maintenance reservation.
 
+Catalog work has its own time limit, three minutes plus three seconds per MiB of
+the largest catalog present, live or checkpointed, because it reads whole files
+many times. The three-minute
+startup deadline begins after it. A recovery whose live catalog still equals its
+checkpoint replaces and retains nothing: it verifies both and starts the prior
+bundle.
+
 When selecting a bundle with a recorded earlier catalog, the supervisor restores
 that catalog only if the live schema is newer. It first retains the complete live
 catalog, including newly imported firmware and media. A failed candidate recovers

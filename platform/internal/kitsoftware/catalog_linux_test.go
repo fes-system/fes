@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The helper's real SQLite/WAL/fault behavior is covered in FogCast's
@@ -414,6 +415,61 @@ func TestCatalogManagerRecoveryReplaysAfterAtomicRestore(t *testing.T) {
 	retained := filepath.Join(f.manager.opRoot(op.ID), "recovery-retain")
 	if string(f.retained[retained]) != "candidate data" {
 		t.Fatal("replay replaced newer retained catalog")
+	}
+}
+
+func TestCatalogManagerRecoveryOfUnchangedCatalogSkipsRestore(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(21, "original")
+	op := f.operation("1", testCandidateID)
+	if err := f.manager.Apply(context.Background(), op, op.Previous); err != nil {
+		t.Fatal(err)
+	}
+	f.recovering(op)
+	f.helperCalls = nil
+	// The second call replays a recovery whose completion was lost.
+	for range 2 {
+		if err := f.manager.Recover(context.Background(), op, op.Previous); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{testCandidateID + ":inspect", testCandidateID + ":inspect"}; !slices.Equal(f.helperCalls, want) {
+		t.Fatalf("helper calls = %v, want %v", f.helperCalls, want)
+	}
+	if f.schema != 21 || string(f.live()) != "original" {
+		t.Fatal("unchanged catalog was modified")
+	}
+}
+
+func TestCatalogManagerTimeLimitGrowsWithCatalog(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(21, "small")
+	small := f.manager.timeLimit()
+	if err := os.Truncate(f.manager.database, 300<<20); err != nil {
+		t.Fatal(err)
+	}
+	if large := f.manager.timeLimit(); small != 3*time.Minute || large != 18*time.Minute {
+		t.Fatalf("limits = %s and %s, want 3m and 18m", small, large)
+	}
+	f.set(21, "original")
+	var limited bool
+	f.manager.command = func(ctx context.Context, helper string, args []string) (catalogImage, error) {
+		_, limited = ctx.Deadline()
+		return f.command(ctx, helper, args)
+	}
+	op := f.operation("1", testCandidateID)
+	if err := f.manager.Apply(context.Background(), op, op.Previous); err != nil {
+		t.Fatal(err)
+	}
+	if !limited {
+		t.Fatal("catalog helper ran without a time limit")
+	}
+	// A recovery may have to put back a snapshot larger than the live catalog.
+	if err := os.Truncate(filepath.Join(f.manager.snapshot(op.ID), "catalog.sqlite3"), 300<<20); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.manager.timeLimit(); got != 18*time.Minute {
+		t.Fatalf("limit ignored the larger snapshot: %s", got)
 	}
 }
 
