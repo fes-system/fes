@@ -243,7 +243,8 @@ module fes_sst1_raster (
         logic blend, slot;
     } filtered_t;
     filtered_t arriving, front_pixel;
-    (* ramstyle = "MLAB, no_rw_check" *) filtered_t pending_pixels [16];
+    localparam int FILTERED_BITS = $bits(filtered_t);
+    (* ramstyle = "MLAB, no_rw_check" *) logic [FILTERED_BITS-1:0] pending_pixels [16];
     logic [3:0] writer, reader;
     logic [4:0] users [2];
     logic [1:0] resident;
@@ -266,6 +267,9 @@ module fes_sst1_raster (
                     !dst_pending && !outstanding && read_slot;
     wire pipe_ready = space && (!allocate || dst_read);
     wire enqueue = pipe_valid && pipe_ready;
+    // A valid head is never the write slot. Read the packed word
+    // asynchronously so no old data is required on an empty push.
+    assign front_pixel = pending_pixels[reader];
     assign fast_valid = writer != reader;
     assign fast_busy = pipe_busy || fast_valid;
     assign {delayed,fast_rgb,fast_texel,coverage,opacity} =
@@ -302,9 +306,6 @@ module fes_sst1_raster (
                 writer <= writer + 1'b1;
             end
             if (dequeue) reader <= reader + 1'b1;
-            // Forward a new head on empty and single-entry replacement.
-            front_pixel <= enqueue && writer == reader + {3'd0,dequeue} ?
-                arriving : pending_pixels[reader + {3'd0,dequeue}];
             for (int i=0; i<2; i++) begin
                 case ({enqueue && arriving.blend && arriving.slot == i[0],
                        dequeue && front_pixel.blend && front_pixel.slot == i[0]})
