@@ -19,11 +19,18 @@ type mockModel3HW struct {
 	mu           sync.Mutex
 	addr         uint32
 	step15OK     bool
+	step20OK     bool
+	step21OK     bool
+	vrom64OK     bool
+	skiOK        bool
 	dsbOK        bool
+	dsb32mOK     bool
+	secKeyOK     bool
 	corruptRead  bool
 	bridgeStatus uint32
 	status       uint32
 	cfg          uint32
+	secKey       uint32
 	clearStatus  uint32
 	regs         map[uint32]uint32
 	bank         map[uint32]uint32
@@ -33,7 +40,13 @@ type mockModel3HW struct {
 func newMockModel3HW(step15OK bool) *mockModel3HW {
 	return &mockModel3HW{
 		step15OK:     step15OK,
+		step20OK:     true,
+		step21OK:     true,
+		vrom64OK:     true,
+		skiOK:        true,
 		dsbOK:        true,
+		dsb32mOK:     true,
+		secKeyOK:     true,
 		bridgeStatus: cg.FesDe25Model3LoaderBridgeStatusMemoryReady | cg.FesDe25Model3LoaderBridgeStatusExecHold,
 		status:       cg.FesDe25Model3LoaderStatusMemoryReady,
 		regs:         map[uint32]uint32{},
@@ -63,6 +76,8 @@ func (m *mockModel3HW) Read32(off uint32) (uint32, error) {
 				return m.status, nil
 			case cg.FesDe25Model3LoaderCfgOffset:
 				return m.cfg, nil
+			case cg.FesDe25Model3LoaderSecKeyOffset:
+				return m.secKey, nil
 			case cg.FesDe25Model3LoaderClearStatusOffset:
 				return m.clearStatus, nil
 			case cg.FesDe25Model3LoaderEepDataOffset:
@@ -112,8 +127,29 @@ func (m *mockModel3HW) Write32(off, val uint32) error {
 				if !m.step15OK {
 					m.cfg &^= cg.FesDe25Model3LoaderCfgStep15
 				}
+				if !m.step20OK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgStep20
+				}
+				if !m.step21OK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgStep21
+				}
+				if !m.vrom64OK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgVrom64
+				}
+				if !m.skiOK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgSki
+				}
 				if !m.dsbOK {
 					m.cfg &^= cg.FesDe25Model3LoaderCfgDsb2
+				}
+				if !m.dsb32mOK {
+					m.cfg &^= cg.FesDe25Model3LoaderCfgDsb232m
+				}
+			case cg.FesDe25Model3LoaderSecKeyOffset:
+				if m.secKeyOK {
+					m.secKey = val
+				} else {
+					m.secKey = 0
 				}
 			case cg.FesDe25Model3LoaderEepCtrlOffset:
 				if val&0x80000000 != 0 {
@@ -172,6 +208,59 @@ func TestEncodeInputAllModes(t *testing.T) {
 	if byte((vu.SysP1>>8)&0x70) != 0x20 || byte(vu.AdcLo>>16) != 0xFF {
 		t.Fatalf("ShiftUpDown encode mismatch: %+v", vu)
 	}
+	// AnalogGun (mode 6): ch0=P1 X, ch1=P1 Y, ch2=P2 X, ch3=P2 Y.
+	ag := EncodeInput(cg.FesDe25Model3LoaderInputModeAnalogGun, model3.AnalogGunInitSysP1, model3.AnalogGunInitAdcLo, 0x80808080, 0x40|0x80|InputR, 0x40|0x80|InputL|0x01|0x04, 32, -32, 1)
+	if (ag.SysP1&0x33) != 0 || ((ag.SysP1>>8)&0x01) != 0 || ((ag.SysP1>>16)&0x02) != 0 ||
+		byte(ag.AdcLo) != 160 || byte(ag.AdcLo>>8) != 96 || byte(ag.AdcLo>>16) != 0x00 || byte(ag.AdcLo>>24) != 0x00 {
+		t.Fatalf("AnalogGun encode mismatch: %+v", ag)
+	}
+	// AnalogGunStd (mode 7): ch0=P1 X, ch1=P2 X, ch2=P1 Y (up=0xFF), ch3=P2 Y (up=0xFF).
+	ags := EncodeInput(cg.FesDe25Model3LoaderInputModeAnalogGunStd, model3.AnalogGunInitSysP1, model3.AnalogGunInitAdcLo, 0x80808080, 0x10|0x01, 0x20|0x02|0x08, 0, 0, 1)
+	if ((ags.SysP1>>8)&0x01) != 0 || ((ags.SysP1>>16)&0x02) != 0 ||
+		byte(ags.AdcLo) != 0x80 || byte(ags.AdcLo>>8) != 0xFF || byte(ags.AdcLo>>16) != 0xFF || byte(ags.AdcLo>>24) != 0x00 {
+		t.Fatalf("AnalogGunStd encode mismatch: %+v", ags)
+	}
+	agsStick := EncodeInput(cg.FesDe25Model3LoaderInputModeAnalogGunStd, model3.AnalogGunInitSysP1, model3.AnalogGunInitAdcLo, 0x80808080, 0, 0, -64, -64, 1)
+	if byte(agsStick.AdcLo) != 64 || byte(agsStick.AdcLo>>16) != 191 {
+		t.Fatalf("AnalogGunStd stick encode mismatch: %+v", agsStick)
+	}
+	// Harley (mode 8): Music(Y), View(X), ShiftUp(R/Up), ShiftDown(L/Down), rear brake chord.
+	hl := EncodeInput(cg.FesDe25Model3LoaderInputModeHarley, model3.StdStep2InitSysP1, model3.VehicleInitAdcLo, 0x80808080, InputY|InputX|InputR|0x20|InputL, 0, 0, -64, 1)
+	if ((hl.SysP1>>8)&0x23) != 0 || ((hl.SysP1>>8)&0x10) == 0 || byte(hl.AdcLo>>8) != 128 || byte(hl.AdcLo>>16) != 0xFF || byte(hl.AdcLo>>24) != 0xFF {
+		t.Fatalf("Harley encode mismatch: %+v", hl)
+	}
+	hlDown := EncodeInput(cg.FesDe25Model3LoaderInputModeHarley, model3.StdStep2InitSysP1, model3.VehicleInitAdcLo, 0x80808080, 0x02|0x10, 0x20, 0, 0, 1)
+	if ((hlDown.SysP1>>8)&0x10) != 0 || ((hlDown.SysP1>>8)&0x20) == 0 || byte(hlDown.AdcLo>>8) != 0xFF || byte(hlDown.AdcLo>>24) != 0xFF {
+		t.Fatalf("Harley shift-down/p2-brake mismatch: %+v", hlDown)
+	}
+	// TwinStick (mode 9): deadzone ±48, P2 A Jump macro, P2 B Twin Turbo macro.
+	tsDz := EncodeInput(cg.FesDe25Model3LoaderInputModeTwinStick, 0xFFFFFFFF, 0x80808080, 0x80808080, 0, 0, 48, -48, 1)
+	if tsDz.SysP1 != 0xFFFFFFFF {
+		t.Fatalf("TwinStick deadzone triggered at ±48: %#x", tsDz.SysP1)
+	}
+	ts := EncodeInput(cg.FesDe25Model3LoaderInputModeTwinStick, 0xFFFFFFFF, 0x80808080, 0x80808080, InputL|InputR, 0x10|0x20, -49, 49, 1)
+	if ((ts.SysP1>>8)&0x93) != 0 || ((ts.SysP1>>16)&0x43) != 0 {
+		t.Fatalf("TwinStick macro/stick mismatch: %#x", ts.SysP1)
+	}
+	// Ski (mode 10): inverted X axis, upper 16 bits preserved.
+	sk := EncodeInput(cg.FesDe25Model3LoaderInputModeSki, model3.StdStep2InitSysP1, 0x12348080, 0x80808080, InputL|InputX|InputY|InputR, 0, 64, -64, 1)
+	if (sk.SysP1&0xE0) != 0 || ((sk.SysP1>>8)&0x01) != 0 || byte(sk.AdcLo) != 64 || byte(sk.AdcLo>>8) != 63 || (sk.AdcLo>>16) != 0x1234 {
+		t.Fatalf("Ski encode mismatch: %+v", sk)
+	}
+	skDpad := EncodeInput(cg.FesDe25Model3LoaderInputModeSki, model3.StdStep2InitSysP1, 0xABCD8080, 0x80808080, 0x04|0x02, 0, 0, 0, 1)
+	if byte(skDpad.AdcLo) != 0xFF || byte(skDpad.AdcLo>>8) != 0xFF || (skDpad.AdcLo>>16) != 0xABCD {
+		t.Fatalf("Ski dpad mismatch: %+v", skDpad)
+	}
+	// MagTruck (mode 11): P1/P2 pedals + inverted levers, upper 16 bits preserved.
+	mt := EncodeInput(cg.FesDe25Model3LoaderInputModeMagTruck, 0xFFFFFFFF, 0x55AA8080, 0x80808080, InputR, 0x10|0x01, 0, -64, 1)
+	if ((mt.SysP1>>8)&0x01) != 0 || ((mt.SysP1>>16)&0x01) != 0 || byte(mt.AdcLo) != 191 || byte(mt.AdcLo>>8) != 0xFF || (mt.AdcLo>>16) != 0x55AA {
+		t.Fatalf("MagTruck encode mismatch: %+v", mt)
+	}
+	// AnalogJoystick (mode 12): Star Wars Trilogy.
+	aj := EncodeInput(cg.FesDe25Model3LoaderInputModeAnalogJoystick, 0xFFFFFFFF, 0xDEAD8080, 0x80808080, InputX|InputY|InputR|0x10, 0, -64, 64, 1)
+	if ((aj.SysP1>>8)&0x33) != 0 || byte(aj.AdcLo) != 192 || byte(aj.AdcLo>>8) != 64 || (aj.AdcLo>>16) != 0xDEAD {
+		t.Fatalf("AnalogJoystick encode mismatch: %+v", aj)
+	}
 }
 
 func buildTestImage(hdr model3.Header, payload []byte) []byte {
@@ -211,54 +300,31 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 		t.Fatalf("expected Step 1.5 rejection, got %v", err)
 	}
 
-	// Unsupported steppings, encrypted streams, and AnalogGun input mode rejected before any MMIO writes.
+	// Unsupported stepping, unknown input mode, and out-of-bounds/unaligned spans rejected before any MMIO writes.
 	for _, tc := range []struct {
 		name string
 		mod  func(*model3.Header)
 		want string
 	}{
-		{"step20", func(h *model3.Header) { h.Stepping = model3.Stepping20 }, "stepping 2"},
-		{"step21", func(h *model3.Header) { h.Stepping = model3.Stepping21 }, "stepping 3"},
-		{"encrypted", func(h *model3.Header) { h.EncryptionKey = 0x29222ac8 }, "encrypted"},
-		{"analog_gun", func(h *model3.Header) { h.InputMode = model3.InputModeAnalogGun }, "input mode 6"},
-		{"ski", func(h *model3.Header) { h.InputMode = model3.InputModeSki }, "input mode 10"},
-		{"vrom64", func(h *model3.Header) {
-			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))})
-		}, "64 MiB VROM"},
-		{"dsb2_prg_step10", func(h *model3.Header) {
-			h.Stepping = model3.Stepping10
-			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2PrgOffset, ByteLen: uint32(len(payload))})
-		}, "DSB2 MPEG"},
-		{"dsb2_mpeg_step10", func(h *model3.Header) {
-			h.Stepping = model3.Stepping10
-			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(payload))})
-		}, "DSB2 MPEG"},
-		{"dsb2_mpeg_32m", func(h *model3.Header) {
-			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: model3.BankBDsb2MpegMaxSize})
-		}, "DSB2 MPEG"},
+		{"bad_stepping", func(h *model3.Header) { h.Stepping = 99 }, "stepping 99"},
+		{"bad_input_mode", func(h *model3.Header) { h.InputMode = cg.FesDe25Model3LoaderInputModeAnalogJoystick + 1 }, "input mode 13"},
+		{"out_of_bounds", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: 0x18000000, ByteLen: uint32(len(payload))})
+		}, "out of bounds"},
+		{"unaligned_span", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBSoundSamplesOffset + 2, ByteLen: uint32(len(payload))})
+		}, "unaligned"},
 	} {
 		badHdr := hdr
 		tc.mod(&badHdr)
-		var badImg []byte
-		if tc.name == "vrom64" || tc.name == "dsb2_prg_step10" || tc.name == "dsb2_mpeg_step10" {
-			extra := append(append([]byte(nil), payload...), payload...)
-			badImg = buildTestImage(badHdr, extra)
-		} else if tc.name == "dsb2_mpeg_32m" {
-			// ValidateHeader rejects before reading the full payload; avoid allocating 32 MiB.
-			badImg = append([]byte(nil), payload...)
-			if err := ValidateHeader(badHdr); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("%s ValidateHeader got %v, want substring %q", tc.name, err, tc.want)
-			}
-			continue
-		} else {
-			badImg = buildTestImage(badHdr, payload)
-		}
 		if err := ValidateHeader(badHdr); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s ValidateHeader got %v, want substring %q", tc.name, err, tc.want)
 		}
 		hwBad := newMockModel3HW(true)
 		loaderBad := New(hwBad.batch, nil)
-		if err := loaderBad.LoadImage(ctx, badHdr, bytes.NewReader(badImg), int64(len(badImg)), nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+		// ValidateHeader runs inside LoadImage after size check.
+		badSize := int64(model3.HeaderSize) + badHdr.PayloadSize()
+		if err := loaderBad.LoadImage(ctx, badHdr, bytes.NewReader(img), badSize, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s LoadImage got %v, want substring %q", tc.name, err, tc.want)
 		}
 		if len(hwBad.regs) != 0 || hwBad.cfg != 0 {
@@ -368,8 +434,8 @@ func TestLoaderStep15DSB1(t *testing.T) {
 	// Reject cleanly if the loaded core does not latch CfgDsb2.
 	hwNoDsb := newMockModel3HW(true)
 	hwNoDsb.dsbOK = false
-	if err := New(hwNoDsb.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err == nil || !strings.Contains(err.Error(), "DSB1 MPEG") {
-		t.Fatalf("expected DSB1 rejection, got %v", err)
+	if err := New(hwNoDsb.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err == nil || !strings.Contains(err.Error(), "DSB2 MPEG") {
+		t.Fatalf("expected DSB2 rejection, got %v", err)
 	}
 
 	// Stage both DSB1 spans and latch CfgStep15 | CfgDsb2.
@@ -386,5 +452,91 @@ func TestLoaderStep15DSB1(t *testing.T) {
 	}
 	if got := hw.bank[model3.BankBDsb2MpegOffset]; got != binary.LittleEndian.Uint32(mpeg[:4]) {
 		t.Fatalf("DSB1 mpeg word0 = %#x, want %#x", got, binary.LittleEndian.Uint32(mpeg[:4]))
+	}
+}
+
+func TestLoaderStep2ParityAndCapabilityReadback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	chunk := make([]byte, 4096)
+	for i := range chunk {
+		chunk[i] = byte(i*9 + 7)
+	}
+	hdr := model3.Header{
+		Version:       model3.Version,
+		InputMode:     model3.InputModeSki,
+		Stepping:      model3.Stepping21,
+		EncryptionKey: 0x29222AC8,
+		InitSysP1:     model3.StdStep2InitSysP1,
+		InitSysB1:     model3.DefaultSysB1,
+		InitAdcLo:     model3.DefaultAdcLo,
+		InitAdcHi:     model3.DefaultAdcHi,
+		Regions: []model3.Region{
+			{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(chunk))},
+			{BankBOffset: model3.BankBDsb2PrgOffset, ByteLen: uint32(len(chunk))},
+			{BankBOffset: model3.BankBDsb2MpegOffset + 0x01000000, ByteLen: uint32(len(chunk))},
+		},
+	}
+	payload := make([]byte, 0, len(chunk)*3)
+	payload = append(payload, chunk...)
+	payload = append(payload, chunk...)
+	payload = append(payload, chunk...)
+	img := buildTestImage(hdr, payload)
+
+	// Verify readback failure for every capability bit + SEC_KEY.
+	for _, tc := range []struct {
+		name string
+		mod  func(*mockModel3HW)
+		want string
+	}{
+		{"no_dsb2_32m", func(m *mockModel3HW) { m.dsb32mOK = false }, "32 MiB DSB2 MPEG"},
+		{"no_dsb2", func(m *mockModel3HW) { m.dsbOK = false }, "DSB2 MPEG"},
+		{"no_vrom64", func(m *mockModel3HW) { m.vrom64OK = false }, "64 MiB VROM"},
+		{"no_ski", func(m *mockModel3HW) { m.skiOK = false }, "Ski Champ drive board"},
+		{"no_step21", func(m *mockModel3HW) { m.step21OK = false }, "Step 2.1"},
+		{"no_seckey", func(m *mockModel3HW) { m.secKeyOK = false }, "315-5881 security board"},
+	} {
+		hw := newMockModel3HW(true)
+		tc.mod(hw)
+		if err := New(hw.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s got %v, want substring %q", tc.name, err, tc.want)
+		}
+	}
+
+	// Step 2.0 capability readback failure.
+	hdr20 := hdr
+	hdr20.Stepping = model3.Stepping20
+	hwNo20 := newMockModel3HW(true)
+	hwNo20.step20OK = false
+	if err := New(hwNo20.batch, nil).LoadImage(ctx, hdr20, bytes.NewReader(img), int64(len(img)), nil); err == nil || !strings.Contains(err.Error(), "Step 2.0") {
+		t.Fatalf("no_step20 got %v", err)
+	}
+
+	// Full Step 2.1 + Vrom64 + Ski + DSB2 32 MiB + 315-5881 Security RAM zeroing.
+	hw := newMockModel3HW(true)
+	hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset] = 0xDEADBEEF
+	hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset+cg.FesDe25Model3LoaderSecurityRamBytes-4] = 0xCAFEBABE
+	if err := New(hw.batch, nil).LoadImage(ctx, hdr, bytes.NewReader(img), int64(len(img)), nil); err != nil {
+		t.Fatalf("LoadImage Step 2.1 full: %v", err)
+	}
+	wantCfg := cg.FesDe25Model3LoaderCfgStep21 | cg.FesDe25Model3LoaderCfgVrom64 | cg.FesDe25Model3LoaderCfgSki | cg.FesDe25Model3LoaderCfgDsb2 | cg.FesDe25Model3LoaderCfgDsb232m
+	if hw.cfg != wantCfg {
+		t.Fatalf("cfg = %#x, want %#x", hw.cfg, wantCfg)
+	}
+	if hw.secKey != hdr.EncryptionKey {
+		t.Fatalf("secKey = %#x, want %#x", hw.secKey, hdr.EncryptionKey)
+	}
+	if got := hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset]; got != 0 {
+		t.Fatalf("Security RAM start not zeroed: %#x", got)
+	}
+	if got := hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset+cg.FesDe25Model3LoaderSecurityRamBytes-4]; got != 0 {
+		t.Fatalf("Security RAM end not zeroed: %#x", got)
+	}
+	if got := hw.bank[model3.BankBVromHiOffset]; got != binary.LittleEndian.Uint32(chunk[:4]) {
+		t.Fatalf("VromHi word0 = %#x, want %#x", got, binary.LittleEndian.Uint32(chunk[:4]))
+	}
+	if got := hw.bank[model3.BankBDsb2MpegOffset+0x01000000]; got != binary.LittleEndian.Uint32(chunk[:4]) {
+		t.Fatalf("DSB2 bank1 word0 = %#x, want %#x", got, binary.LittleEndian.Uint32(chunk[:4]))
 	}
 }

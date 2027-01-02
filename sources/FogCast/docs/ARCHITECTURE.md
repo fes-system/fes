@@ -744,7 +744,7 @@ non-MPEG 64 MiB-VROM Step 2.0 / 2.1 titles (*Fighting Vipers 2* `fvipers2`/`fvip
 `von2`/`von2a`/`von2o`/`von254g`, *Ski Champ* `skichamp` with simulated `CSkiBoard`,
 and *Magical Truck Adventure* `magtruck`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode `0..11`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
+mode `0..12`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
 `2` is Step 2.0, and `3` is Step 2.1, optional 32-bit `315-5881` encryption key
 at offset `40..44`, initial `M3L1` input/ADC registers, and 4-byte-aligned
 non-overlapping region descriptors with optional mirror offsets and optional
@@ -804,10 +804,11 @@ and D-pad fallback when the analog stick is centered), and executes
 `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM
 write) on stop or replacement. Current OS/hardware status: both Linux
 (`sources/libmister-runtime/src/native/de25_model3_loader.cpp`) and FesOS
-(`platform/de25runtime/model3loader`) accept Step 1.5 DSB1 staging (program at
-`0x06280000` and single-bank ≤ 16 MiB MPEG ROM at `0x22000000`) and assert
-`CFG` bit 0 | bit 5 with readback verification; FesOS continues to reject Step 1.0
-DSB and 32 MiB DSB2 streams. DE25-Nano kit HIL verified native FogCast launch,
+(`platform/de25runtime/model3loader`) have full parity for Step 1.0–2.1,
+all 13 input modes (`0..12`), 64 MiB VROM (`CFG` bit 3), `CSkiBoard`
+(`CFG` bit 4), DSB1/DSB2 MPEG audio (`CFG` bit 5, plus bit 6 for 32 MiB DSB2
+ROMs), and `315-5881` security board setup (`SEC_KEY` readback plus 128 KiB
+Security RAM zeroing at `0x01020000`). DE25-Nano kit HIL verified native FogCast launch,
 `source=raw` video progression, live 48 kHz stereo PCM2 audio (including *Scud Race*
 DSB1 MPEG music with `fes-model3#103`), live controller input, and
 EEPROM/Backup-RAM persistence for Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`,

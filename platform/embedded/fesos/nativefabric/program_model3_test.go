@@ -32,6 +32,9 @@ type model3MockHW struct {
 	bridgeStatus uint32
 	status       uint32
 	cfg          uint32
+	secKey       uint32
+	dropCfgMask  uint32
+	dropSecKey   bool
 	clearStatus  uint32
 	regs         map[uint32]uint32
 	bank         map[uint32]uint32
@@ -71,6 +74,8 @@ func (m *model3MockHW) Read32(off uint32) (uint32, error) {
 				return m.status, nil
 			case cg.FesDe25Model3LoaderCfgOffset:
 				return m.cfg, nil
+			case cg.FesDe25Model3LoaderSecKeyOffset:
+				return m.secKey, nil
 			case cg.FesDe25Model3LoaderClearStatusOffset:
 				return m.clearStatus, nil
 			case cg.FesDe25Model3LoaderEepDataOffset:
@@ -117,7 +122,13 @@ func (m *model3MockHW) Write32(off, val uint32) error {
 					m.clearStatus = cg.FesDe25Model3LoaderClearStatusDone
 				}
 			case cg.FesDe25Model3LoaderCfgOffset:
-				m.cfg = val
+				m.cfg = val &^ m.dropCfgMask
+			case cg.FesDe25Model3LoaderSecKeyOffset:
+				if m.dropSecKey {
+					m.secKey = 0
+				} else {
+					m.secKey = val
+				}
 			case cg.FesDe25Model3LoaderEepCtrlOffset:
 				if val&0x80000000 != 0 {
 					m.eeprom[val&0x3F] = uint16(m.regs[cg.FesDe25Model3LoaderEepDataOffset] & 0xFFFF)
@@ -319,52 +330,17 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 		t.Fatalf("expected bad header rejection, got %+v", apiErr)
 	}
 
-	// 5b. Reject Step 2.0, Step 2.1, encrypted 315-5881, and AnalogGun streams at admission on FesOS.
+	// 5b. Reject genuinely invalid stepping/input-mode headers at admission.
 	for _, tc := range []struct {
 		name string
-		hdr  model3.Header
+		off  int
+		val  uint32
 	}{
-		{"step20", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping20,
-			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
-		}},
-		{"step21-encrypted", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping21, EncryptionKey: 0x29222ac8,
-			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
-		}},
-		{"step15-encrypted", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping15, EncryptionKey: 0x29234e96,
-			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
-		}},
-		{"step15-analog-gun", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeAnalogGun, Stepping: model3.Stepping15,
-			InitSysP1: model3.AnalogGunInitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.AnalogGunInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
-		}},
-		{"step20-vrom64", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeVF3, Stepping: model3.Stepping15,
-			InitSysP1: model3.VF3InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))}},
-		}},
-		{"step10-dsb2-mpeg", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeVehicleShift4, Stepping: model3.Stepping10,
-			InitSysP1: model3.VehicleShift4InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.VehicleInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(payload))}},
-		}},
-		{"step20-ski", model3.Header{
-			Version: model3.Version, InputMode: model3.InputModeSki, Stepping: model3.Stepping15,
-			InitSysP1: model3.StdStep2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
-			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
-		}},
+		{"invalid-stepping", 36, 99},
+		{"invalid-input-mode", 12, cg.FesDe25Model3LoaderInputModeAnalogJoystick + 1},
 	} {
-		hb, err := model3.EncodeHeader(tc.hdr)
-		if err != nil {
-			t.Fatalf("%s EncodeHeader: %v", tc.name, err)
-		}
-		unsupImg := append(hb, payload...)
+		unsupImg := append([]byte(nil), img...)
+		binary.LittleEndian.PutUint32(unsupImg[tc.off:tc.off+4], tc.val)
 		unsupSum := sha256.Sum256(unsupImg)
 		unsupSHA := hex.EncodeToString(unsupSum[:])
 		if _, err := store.StageDiskImage(ctx, unsupSHA, int64(len(unsupImg)), bytes.NewReader(unsupImg)); err != nil {
@@ -373,10 +349,51 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 		if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
 			GameID:      tc.name,
 			Model3Image: unsupSHA,
-		}); apiErr == nil || apiErr.Code != protocol.CodeUnsupportedOperation || apiErr.Phase != "admission" {
-			t.Fatalf("%s expected CodeUnsupportedOperation/admission rejection, got %+v", tc.name, apiErr)
+		}); apiErr == nil || apiErr.Code != protocol.CodeBadRequest || apiErr.Phase != "admission" {
+			t.Fatalf("%s expected CodeBadRequest/admission rejection, got %+v", tc.name, apiErr)
 		}
 	}
+
+	// 5c. Accept and load Step 2.1 + 315-5881 + 64 MiB VROM + Ski + DSB2 32 MiB.
+	fullHdr := model3.Header{
+		Version: model3.Version, InputMode: model3.InputModeSki, Stepping: model3.Stepping21, EncryptionKey: 0x29222AC8,
+		InitSysP1: model3.StdStep2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+		Regions: []model3.Region{
+			{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))},
+			{BankBOffset: model3.BankBDsb2MpegOffset + 0x01000000, ByteLen: uint32(len(payload))},
+		},
+	}
+	fullHB, err := model3.EncodeHeader(fullHdr)
+	if err != nil {
+		t.Fatalf("fullHdr EncodeHeader: %v", err)
+	}
+	fullPayload := append(append([]byte(nil), payload...), payload...)
+	fullImg := append(fullHB, fullPayload...)
+	fullSum := sha256.Sum256(fullImg)
+	fullSHA := hex.EncodeToString(fullSum[:])
+	if _, err := store.StageDiskImage(ctx, fullSHA, int64(len(fullImg)), bytes.NewReader(fullImg)); err != nil {
+		t.Fatalf("fullImg StageDiskImage: %v", err)
+	}
+	hw.mu.Lock()
+	hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset] = 0xDEADBEEF
+	hw.bridgeStatus |= cg.FesDe25Model3LoaderBridgeStatusExecHold
+	hw.mu.Unlock()
+	if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
+		GameID:      "skichamp",
+		Model3Image: fullSHA,
+	}); apiErr != nil {
+		t.Fatalf("LoadLibraryMachineCore(step21-full): %+v", apiErr)
+	}
+	wantFullCfg := cg.FesDe25Model3LoaderCfgStep21 | cg.FesDe25Model3LoaderCfgVrom64 | cg.FesDe25Model3LoaderCfgSki | cg.FesDe25Model3LoaderCfgDsb2 | cg.FesDe25Model3LoaderCfgDsb232m
+	if hw.cfg != wantFullCfg || hw.secKey != fullHdr.EncryptionKey || hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset] != 0 {
+		t.Fatalf("step21-full state mismatch: cfg=%#x secKey=%#x secRam0=%#x", hw.cfg, hw.secKey, hw.bank[cg.FesDe25Model3LoaderSecurityRamOffset])
+	}
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	hw.mu.Lock()
+	hw.bridgeStatus |= cg.FesDe25Model3LoaderBridgeStatusExecHold
+	hw.mu.Unlock()
 
 	// 6. Stage valid image, launch, verify region+mirror loaded, route P1/P2 input, save on Stop.
 	if _, err := store.StageDiskImage(ctx, imgSHA, int64(len(img)), bytes.NewReader(img)); err != nil {
@@ -438,6 +455,122 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 	}
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatal(stopErr)
+	}
+}
+
+func TestModel3CoreCapabilityReadbackRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		dropCfgMask uint32
+		dropSecKey  bool
+		want        string
+	}{
+		{"drop-step21", cg.FesDe25Model3LoaderCfgStep21, false, "Step 2.1"},
+		{"drop-seckey", 0, true, "315-5881"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			r, _ := mixedMenuTest(t)
+			loader, err := r.f.loader.WithDE25StandardCores()
+			if err != nil {
+				t.Fatal(err)
+			}
+			loader, err = loader.WithDE25StandardScanout()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.f.loader = loader
+			r.f.s.state.loader = loader
+
+			store, _ := newLibraryTestStore(t, r, fstest.MapFS{})
+			if err := store.SetLibraryDataRoots(packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot); err != nil {
+				t.Fatal(err)
+			}
+			r.f.s.state.store = store
+
+			m3Spec := runtimeadmission.DE25StandardCore{
+				ID: protocol.Model3Core,
+				Interfaces: []runtimeadmission.DE25StandardInterface{
+					{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+					{ID: runtimeadmission.DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+					{ID: runtimeadmission.DE25Model3LoaderInterfaceID, Major: 1, Minor: 0, Required: true},
+				},
+				ABIMinor:  0,
+				Gamepad:   true,
+				HPSWindow: true,
+			}
+			req, files, _, _ := standardPackageFixture(t, loader, m3Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+			m3Pkg := files[req.Path]
+
+			caps := uint32(cg.FesComputerCapabilityVideoFixed720p60 |
+				cg.FesComputerCapabilityKeyboardHid |
+				cg.FesComputerCapabilityGamepadPorts |
+				cg.FesComputerCapabilityAudioPcmS16Stereo48k |
+				cg.FesComputerCapabilityVideoSessionDisplay |
+				cg.FesComputerCapabilityMemoryHpsDdr)
+			m3Port := newStandardMockPort(r.f.cpu.computerCPU, 0, caps, "0123456789abcdef0123456789abcdef", 0)
+			r.f.cpu.port = m3Port
+			hw := newModel3MockHW()
+			hw.dropCfgMask = tc.dropCfgMask
+			hw.dropSecKey = tc.dropSecKey
+			hw.isHeld = func() bool { return m3Port.held }
+			r.f.loader.boot.cpu = &model3TestCPU{
+				batchedStandardCPU: &batchedStandardCPU{reloadCPU: r.f.cpu, port: m3Port},
+				hw:                 hw,
+			}
+
+			winMem := &fakeWindowMem{buf: make([]byte, cg.FesDe25HpsWindowSpan)}
+			winIO := &fakeWindowIO{regs: map[uint32]uint32{
+				cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+				cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+				cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+			}}
+			if err := r.f.s.SetHPSWindowOpener(func(ctx context.Context, gen, span uint64) (*hpswindow.Window, error) {
+				return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+					Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			_, controller := newProgramNetwork(t)
+			if err := r.f.s.AttachNetwork(controller); err != nil {
+				t.Fatal(err)
+			}
+			backend, err := NewProgramBackend(r.f.s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := controllableProgramTarget{
+				programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+				backend:       backend,
+			}
+
+			payload := make([]byte, 4096)
+			hdr := model3.Header{
+				Version: model3.Version, InputMode: model3.InputModeSki, Stepping: model3.Stepping21, EncryptionKey: 0x29222AC8,
+				InitSysP1: model3.StdStep2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+				Regions: []model3.Region{{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))}},
+			}
+			hb, err := model3.EncodeHeader(hdr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img := append(hb, payload...)
+			sum := sha256.Sum256(img)
+			imgSHA := hex.EncodeToString(sum[:])
+			if _, err := store.StageDiskImage(ctx, imgSHA, int64(len(img)), bytes.NewReader(img)); err != nil {
+				t.Fatal(err)
+			}
+			if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
+				GameID:      tc.name,
+				Model3Image: imgSHA,
+			}); apiErr == nil || !strings.Contains(apiErr.Message, tc.want) {
+				t.Fatalf("expected %q capability rejection, got %+v", tc.want, apiErr)
+			}
+		})
 	}
 }
 
