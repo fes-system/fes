@@ -7,23 +7,23 @@ from pathlib import Path
 from scripts import fpga_producer_tests as runner
 from scripts.affected import CORES, plan, producer_tests
 
-PC286 = 'sources/misteross/cores/fes-pc286/rtl/top.sv'
+MENU = 'sources/misteross/cores/fes-menu/rtl/fes_menu_ddr.v'
 PONG = 'sources/misteross/cores/fes-pong/rtl/top.v'
 SHARED = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
 
 
 class PlannerTests(unittest.TestCase):
     def test_core_owned_changes_select_their_consumers(self):
-        self.assertEqual(producer_tests([PC286]), {'families': ['pc286'], 'modules': []})
+        self.assertEqual(producer_tests([MENU]), {'families': ['menu'], 'modules': []})
         self.assertEqual(producer_tests([PONG])['families'], ['pong'])
-        self.assertEqual(plan([PC286])['producer_tests'], {'families': ['pc286'], 'modules': []})
+        self.assertEqual(plan([MENU])['producer_tests'], {'families': ['menu'], 'modules': []})
 
     def test_edited_test_modules_run_themselves(self):
-        selection = producer_tests([PC286, 'sources/misteross/tests/test_pcxt_bios.py'])
-        self.assertEqual(selection, {'families': ['pc286'], 'modules': ['test_pcxt_bios']})
+        selection = producer_tests([MENU, 'sources/misteross/tests/test_rom_map.py'])
+        self.assertEqual(selection, {'families': ['menu'], 'modules': ['test_rom_map']})
 
     def test_shared_unknown_and_nightly_inputs_run_everything(self):
-        for paths in ([SHARED], [PC286, SHARED], ['sources/misteross/scripts/core_package.py'],
+        for paths in ([SHARED], [MENU, SHARED], ['sources/misteross/scripts/core_package.py'],
                       ['sources/misteross/tests/producer_fixture.py'], ['config/core-recipes.toml'],
                       ['<new-branch>']):
             with self.subTest(paths=paths):
@@ -43,12 +43,11 @@ class RunnerTests(unittest.TestCase):
         (self.root / 'scripts').mkdir()
         (self.root / 'scripts' / 'build_thing.py').write_text("CORE = 'cores/fes-pong/rtl'\n")
         files = {
-            'test_pc286_vga': '',
+            'test_menu_video': '',
             'test_pll_dsp': '',
-            'test_menu_reads_pc286': "CORE = ROOT / 'cores/fes-pc286'\n",
+            'test_pong_reads_menu': "CORE = ROOT / 'cores/fes-menu'\n",
             'test_cartridge_imports_pong': 'from scripts import build_thing\n',
-            'test_machines_by_path': "BOARD = 'boards/de25nano/pcxt'\n",
-            'test_kf8259_priority': '',
+            'test_machines_by_path': "BOARD = 'boards/de25nano/dreamcast'\n",
         }
         for name, text in files.items():
             (self.root / 'tests' / (name + '.py')).write_text(text)
@@ -58,15 +57,13 @@ class RunnerTests(unittest.TestCase):
 
     def test_shared_and_selected_family_suites_run(self):
         shared = ['test_machines_by_path', 'test_pll_dsp']
-        self.assertEqual(self.chosen({'families': ['pc286'], 'modules': []}),
-                         sorted(shared + ['test_kf8259_priority', 'test_menu_reads_pc286', 'test_pc286_vga']))
+        self.assertEqual(self.chosen({'families': ['menu'], 'modules': []}),
+                         sorted(shared + ['test_pong_reads_menu', 'test_menu_video']))
         self.assertEqual(self.chosen({'families': ['pong'], 'modules': []}),
-                         sorted(['test_cartridge_imports_pong'] + shared))
-        self.assertEqual(self.chosen({'families': ['pc386'], 'modules': []}),
-                         sorted(['test_kf8259_priority'] + shared))
-        self.assertEqual(self.chosen({'families': [], 'modules': ['test_pc286_vga']}),
-                         sorted(shared + ['test_pc286_vga']))
-        self.assertEqual(len(self.chosen('all')), 6)
+                         sorted(['test_cartridge_imports_pong', 'test_pong_reads_menu'] + shared))
+        self.assertEqual(self.chosen({'families': [], 'modules': ['test_menu_video']}),
+                         sorted(shared + ['test_menu_video']))
+        self.assertEqual(len(self.chosen('all')), 5)
 
     def test_suites_not_named_for_a_core_stay_shared(self):
         # Markers in an unnamed multi-machine suite never make it core-specific.

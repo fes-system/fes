@@ -14,7 +14,7 @@ from unittest import mock
 
 from scripts.affected import CORES, plan
 from scripts.parent_tests import parent_partitions
-from scripts.ci_simulations import simulation_matrix, tier_for_event
+from scripts.ci_simulations import SMOKE_TARGETS, tier_for_event
 
 
 def workflow_events(path):
@@ -33,8 +33,6 @@ def workflow_events(path):
 class ParentWorkflowTests(unittest.TestCase):
     def test_simulation_tier_docs_match_workflow_events_and_matrix(self):
         repository = Path(__file__).resolve().parents[1]
-        smoke = simulation_matrix(['sdram'], 'smoke')['include']
-        full = simulation_matrix(['sdram'], 'full')['include']
         check_workflow = repository / '.github/workflows/check.yml'
         nightly_workflow = repository / '.github/workflows/nightly.yml'
         check_events = workflow_events(check_workflow)
@@ -59,11 +57,8 @@ class ParentWorkflowTests(unittest.TestCase):
         development = ' '.join((repository / 'docs/development.md').read_text().split())
         self.assertIn('nightly and manual runs cover the complete suite', readme)
         self.assertIn('nightly and manual runs cover the complete suite', changed)
-        pc386 = [len(simulation_matrix(['pc386'], tier)['include']) for tier in ('smoke', 'full')]
-        self.assertIn('The smoke matrix reduces coverage for '
-                      f'PC/XT ({len(smoke)} of {len(full)} jobs) and PC/386 ({pc386[0]} of {pc386[1]})', changed)
-        self.assertIn(f"PC/XT's full simulation tier runs {len(full)} jobs", development)
-        self.assertIn(f'Its smoke tier runs {len(smoke)} jobs', development)
+        reduced = ' and '.join(f'`{core}`' for core in SMOKE_TARGETS)
+        self.assertIn(f'The smoke tier is smaller for {reduced};', changed)
         self.assertNotIn('16 focused simulation jobs', development)
         self.assertNotIn('weekly/manual', (repository / 'scripts/test_policy.py').read_text())
         self.assertNotIn('weekly/manual', (repository / 'scripts/host_tests.py').read_text())

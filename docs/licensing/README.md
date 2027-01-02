@@ -37,31 +37,20 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-common/sim/m68000/vendor/singlesteptests` | SingleStepTests 68000 vectors (simulation-only test data) | MIT | [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) `64b25311` | 68000 tests; not in any package |
 | `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386, PC286 speaker simulation |
 | `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
-| `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
-| `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
-| `sources/misteross/cores/fes-pc286/vendor/spk286` | SPK286 80286 (Aitor Gómez García) | MIT | [aitorgomez-net/SPK286](https://github.com/aitorgomez-net/SPK286/tree/f1e40898645e256c220468b4a813c0b1fd302d74) `f1e40898` | PC286 simulation only |
-| `sources/misteross/cores/fes-pc286/sim/reference` | SingleStepTests/80286 hardware trace subset (Daniel Balsom) | MIT | [SingleStepTests/80286](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06) `9f14df00` | PC286 simulation only |
-| `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
-| `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 
 ## Firmware and media in Git
 
 | Path | Component | Licence | Text in repo | Shipped in |
 | --- | --- | --- | --- | --- |
-| `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
-| `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
-| `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
-| `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
-| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
-| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/FogCast/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
 | `image/firmware/rtl_bt`, `platform/embedded/fesos/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
 
 Core families in their own repositories record their third-party files there. The
 Atari ST's YM2149 tables from Hatari are in [fes-atari-st](https://github.com/fes-system/fes-atari-st),
-and the C64's reSID-derived SID and VICE-derived CIA files are in
-[fes-c64](https://github.com/fes-system/fes-c64).
+the C64's reSID-derived SID and VICE-derived CIA files are in
+[fes-c64](https://github.com/fes-system/fes-c64), and the PC family's CPUs, BIOSes, fonts and
+sound chips are in [fes-pc](https://github.com/fes-system/fes-pc).
 
 Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
 EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).

@@ -9,11 +9,16 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import experimental_cores as experimental
+from tests import family_recipes
 
 
 NES = "https://github.com/fes-system/NES_MiSTer"
 OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
 TIMER = Path(__file__).resolve().parents[1] / "scripts/powerboat/systemd/fes-experimental-cores.timer"
+
+
+def setUpModule():
+    family_recipes.register(experimental.recipes)
 
 
 def target(core="fes.pcxt-dos", commit=NEW, repo="", pinned=OLD):

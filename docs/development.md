@@ -171,9 +171,8 @@ run as part of this image. The clean, development, verification and media paths
 reuse the same closed package set. Install `fes.pong`, `fes.zx81`
 and other systems independently through the [core catalog](core-packages.md).
 Individual packages use their core's registered producer: on DE10, Quartus Lite
-for the ZX81 family, and HIP/nextpnr otherwise;
-on DE25, Quartus Pro 26.3 for its six registered recipes (`fes.menu`,
-`fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`); other
+for the ZX81, PC/XT and PC/386 families, and HIP/nextpnr otherwise;
+on DE25, Quartus Pro 26.3; other
 Quartus recipes are explicit oracles. The resolver does not yet choose between
 OSS and Quartus variants of one core; see
 [Quartus-built cores](design/quartus-cores.md). Host builds and [kit software

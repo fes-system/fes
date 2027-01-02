@@ -11,6 +11,11 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import core_ownership
 import recipes
+from tests import family_recipes
+
+
+def setUpModule():
+    family_recipes.register(recipes)
 
 
 def cells():
@@ -42,28 +47,22 @@ class OwnershipTest(unittest.TestCase):
         self.assertEqual(core_ownership.owned_paths(port), ['sources/misteross/' + port.lock_path])
 
     def test_review_tables_docs_and_benches_rebuild_nothing(self):
-        kept = ('boards/de25nano/pcxt/signoff_bases.py', 'boards/de25nano/pcxt/README.md',
-                'boards/de25nano/pcxt/sim.py', 'boards/de25nano/pcxt/standard_tb.cpp',
-                'boards/de25nano/pcxt/test_build.py', 'cores/fes-pcxt/sim/machine_top.sv')
-        built = ('boards/de25nano/pcxt/build.py', 'cores/fes-pc386/rtl/pc386_ata.sv',
-                 'cores/fes-pc286/sim/bootstrap.S', 'cores/fes-pcxt/sim/freedos.lock',
+        kept = ('boards/de25nano/ramtest/signoff_bases.py', 'boards/de25nano/ramtest/README.md',
+                'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest/standard_tb.cpp',
+                'boards/de25nano/ramtest/test_build.py', 'cores/fes-ramtest/sim/machine_top.sv')
+        built = ('boards/de25nano/ramtest/build.py', 'cores/fes-ramtest/rtl/top.v',
+                 'cores/fes-ramtest/sim/bootstrap.S', 'cores/fes-ramtest/sim/disk.lock',
                  'boards/de25nano/quartus.lock')
         for path in kept:
             self.assertTrue(core_ownership.not_built('sources/misteross/' + path), path)
         for path in built:
             self.assertFalse(core_ownership.not_built('sources/misteross/' + path), path)
         # A change to a machine's signoff table alone (as in PR 829) rebuilds nothing of it.
-        changed = 'sources/misteross/boards/de25nano/pcxt/signoff_bases.py\nsources/misteross/cores/fes-pcxt/rtl/x.sv\n'
+        changed = 'sources/misteross/boards/de25nano/ramtest/signoff_bases.py\nsources/misteross/cores/fes-ramtest/rtl/x.sv\n'
         with patch.object(core_ownership.subprocess, 'run',
                           return_value=subprocess.CompletedProcess([], 0, stdout=changed)):
-            self.assertEqual(core_ownership.owned_changes(recipes.recipe_for('fes.pcxt-dos', board='de25-nano'), 'a', 'b'),
-                             ['sources/misteross/cores/fes-pcxt/rtl/x.sv'])
-
-    def test_pcp5_owns_the_pc386_firmware_it_links(self):
-        paths = core_ownership.owned_paths(recipes.recipe_for('fes.pcp5', board='de25-nano'))
-        self.assertIn('sources/misteross/cores/fes-pc386/firmware', paths)
-        self.assertIn('sources/misteross/cores/fes-pcp5', paths)
-        self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
+            self.assertEqual(core_ownership.owned_changes(recipes.recipe_for('fes.ramtest', board='de25-nano'), 'a', 'b'),
+                             ['sources/misteross/cores/fes-ramtest/rtl/x.sv'])
 
     def test_board_paths_add_to_the_core(self):
         de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))

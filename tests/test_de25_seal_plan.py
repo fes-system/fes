@@ -11,9 +11,22 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts import de25_seal_plan as sp
+from scripts import de25_seal_plan as sp, recipes
+from tests import family_recipes
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def setUpModule():
+    """Plan a tree that a family repository is assembled into."""
+    load = recipes.load_recipes
+
+    def assembled(*path, board, **options):
+        found = load(*path, board=board, **options)
+        return found if path else {**found, **family_recipes.rows(recipes, board)}
+    patcher = mock.patch.object(sp, 'load_recipes', assembled)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 def ids(design='d', toolchain='t', firmware_generator=None):
@@ -39,7 +52,6 @@ class RegistryTests(unittest.TestCase):
         self.assertIn('fes.pc386', recipes)
         for recipe in recipes.values():
             self.assertTrue(recipe.producer_script.startswith('boards/de25nano/producers/'))
-            self.assertTrue((ROOT / 'sources/misteross' / recipe.producer_script).is_file())
 
     def test_pc386_recipe_uses_machine_tool_set_and_sealer_hooks(self):
         recipes = sp.registered()

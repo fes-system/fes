@@ -1,0 +1,138 @@
+# Recipe rows as a family repository registers them (fes-system/fes-pc's
+# fes/core.toml, 2027-01-02). Tests of code that builds, plans or accepts a
+# family's core register these instead of a core this repository owns.
+version = 1
+
+[[recipes]]
+core_id = "fes.pcxt-dos"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "scripts/build_fes_pcxt_quartus.py"
+producer_module = "scripts.build_fes_pcxt_quartus"
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-pcxt/quartus.lock"
+selection_filename = "fes-pcxt-dos.package-selection.toml"
+package_dir_env = "FES_PCXT_DOS_PACKAGE_DIR"
+package_selection_env = "FES_PCXT_DOS_PACKAGE_SELECTION"
+quartus_role = "FreeDOS SDRAM floppy package producer"
+hil_check = "scripts/pcxt_dos_hil_acceptance.py"
+hil_kits = ["DE10"]
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pcxt-dos"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_pcxt_package.py"
+producer_module = "boards.de25nano.producers.build_pcxt_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-pcxt-dos.package-selection.toml"
+package_dir_env = "FES_PCXT_DOS_PACKAGE_DIR"
+package_selection_env = "FES_PCXT_DOS_PACKAGE_SELECTION"
+quartus_role = "primary DE25 SDRAM PC/XT DOS package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pc286"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "scripts/build_fes_pc286_quartus.py"
+producer_module = "scripts.build_fes_pc286_quartus"
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-pc286/quartus.lock"
+selection_filename = "fes-pc286.package-selection.toml"
+package_dir_env = "FES_PC286_PACKAGE_DIR"
+package_selection_env = "FES_PC286_PACKAGE_SELECTION"
+quartus_role = "pc286 real-mode machine package producer"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1]
+threads = 4
+
+[[recipes]]
+core_id = "fes.pc386"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "cores/fes-pc386/tools/build_pc386_product.py"
+producer_module = "cores.fes_pc386.tools.build_pc386_product"
+producer_arguments = ["--with-lockstep", "--seed", "1"]
+authenticate = "authenticate_product_tools"
+lock_path = "cores/fes-pc386/quartus.lock"
+selection_filename = "fes-pc386.package-selection.toml"
+package_dir_env = "FES_PC386_PACKAGE_DIR"
+package_selection_env = "FES_PC386_PACKAGE_SELECTION"
+quartus_role = "pc386 machine package producer"
+hil_check = "scripts/powerboat/nightly-pc386-smoke.py"
+hil_kits = ["DE10"]
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pc386"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "yosys"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_pc386_package.py"
+producer_module = "boards.de25nano.producers.build_pc386_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-pc386.package-selection.toml"
+package_dir_env = "FES_PC386_PACKAGE_DIR"
+package_selection_env = "FES_PC386_PACKAGE_SELECTION"
+quartus_role = "primary DE25 HPS-window pc386 (486DX) package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [3]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pcp5"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "yosys"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_pcp5_package.py"
+producer_module = "boards.de25nano.producers.build_pcp5_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-pcp5.package-selection.toml"
+package_dir_env = "FES_PCP5_PACKAGE_DIR"
+package_selection_env = "FES_PCP5_PACKAGE_SELECTION"
+quartus_role = "DE25 HPS-window P5 (lean AT motherboard, bring-up clock) package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [2]
+threads = 2

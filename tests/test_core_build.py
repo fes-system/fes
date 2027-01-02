@@ -14,7 +14,13 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import build
+import recipes
+from tests import family_recipes
 from environment import build_environment, owned_package_environment_names
+
+
+def setUpModule():
+    family_recipes.register(recipes)
 
 
 def make_package_generation(root, label, package_ids):

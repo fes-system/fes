@@ -5,7 +5,7 @@ Slice 1 of the [x87 plan](../2026-11-12-i386-x87-plan/summary.md)
 before any of it goes into the core. The spike RTL
 ([`spike_x87.sv`](../../../sources/misteross/cores/fes-common/sim/i386/spike/spike_x87.sv))
 holds the datapath, in variants set by parameter. The runner
-([`pc386_x87_spike.py`](../../../sources/misteross/scripts/pc386_x87_spike.py))
+([`pc386_x87_spike.py`](https://github.com/fes-system/fes-pc/blob/main/scripts/pc386_x87_spike.py))
 fits each variant twice with Quartus 17.0.2 at the seal's settings: on its own, and
 inside `pc386_system` as the seal builds it. This record changes no production RTL and
 no seal.

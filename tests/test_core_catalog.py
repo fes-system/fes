@@ -187,8 +187,6 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
         self.assertNotIn('fes.pcxt', rows)
         self.assertEqual(rows['fes.ramtest']['standing'], 'supported')
         self.assertEqual(rows['fes.ramtest']['system'], 'ramtest')
-        self.assertEqual(rows['fes.pcxt-dos']['system'], 'pcxt')
-        self.assertEqual(rows['fes.pcxt-dos']['standing'], 'experimental')
         self.assertTrue(all('package_id' not in row for row in rows.values()))
 
     def test_first_party_catalog_rejects_unlisted_candidates(self):

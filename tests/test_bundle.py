@@ -11,10 +11,22 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests import family_recipes
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/bundle.py"
 
 
+def setUpModule():
+    import recipes
+    family_recipes.register(recipes)
+
+
 class BundleTest(unittest.TestCase):
+    @staticmethod
+    def in_tree(module):
+        registered = family_recipes.rows(sys.modules['recipes'], 'de10-nano')
+        return [recipe for core, recipe in module.FORMAT2_RECIPES.items() if core not in registered]
+
     def module(self):
         self.assertTrue(SCRIPT.exists(), "bundle integration is not implemented")
         spec = importlib.util.spec_from_file_location("bundle", SCRIPT)
@@ -24,33 +36,6 @@ class BundleTest(unittest.TestCase):
         self.addCleanup(cache.cleanup)
         module.ARTIFACT_CACHE_ROOT = Path(cache.name)
         return module
-
-    def test_pcxt_selection_only_records_its_yosys_front_end(self):
-        from tests.committed_misteross_fixture import make_snapshot
-        module = self.module()
-        with tempfile.TemporaryDirectory() as temporary:
-            source = make_snapshot(temporary)
-            subprocess.run(["git", "-C", source, "remote", "add", "origin",
-                            "https://github.com/fes-system/fes.git"], check=True)
-            record = json.loads(module.canonical_package_record(
-                source, recipe=module.recipe_for("fes.pcxt-dos"), selection_only=True))
-            self.assertTrue(record["parameters"]["selection_only"])
-            self.assertEqual(record["tools"]["yosys"], "selection-only")
-
-    def test_de25_pc386_selection_only_derives_its_hybrid_tool_set(self):
-        from tests.committed_misteross_fixture import make_snapshot
-        module = self.module()
-        with tempfile.TemporaryDirectory() as temporary:
-            source = make_snapshot(temporary)
-            subprocess.run(["git", "-C", source, "remote", "add", "origin",
-                            "https://github.com/fes-system/fes.git"], check=True)
-            record = json.loads(module.canonical_package_record(
-                source, recipe=module.recipe_for("fes.pc386", board="de25-nano"), selection_only=True))
-            self.assertTrue(record["parameters"]["selection_only"])
-            expected_tools = {"quartus", "qsys", "ipgenerate", "pfg", "yosys"}
-            self.assertEqual(set(record["tools"]), expected_tools)
-            self.assertTrue(all(record["tools"][name] == "selection-only" for name in expected_tools))
-            self.assertIn("design", record["identities"])
 
     def test_de25_pc386_build_prepares_firmware_and_propagates_gpu_router(self):
         module = self.module()
@@ -459,7 +444,7 @@ if __name__ == '__main__':
         source = Path(__file__).resolve().parents[1] / "sources/misteross"
         recipes = [
             (recipe.core_id, recipe.producer_module, recipe.producer_script, dict(recipe.producer_options))
-            for recipe in [*module.FORMAT2_RECIPES.values(),
+            for recipe in [*self.in_tree(module),
                            module.recipe_for('fes.menu', board='de25-nano')]
         ]
         probe = '''
@@ -1036,7 +1021,7 @@ else:
 expected = (Path.cwd() / sys.argv[4]).resolve()
 assert lock == expected == pnr_recipe.lock_path(Path.cwd(), sys.argv[5]).resolve(), (lock, expected)
 '''
-        for recipe in module.FORMAT2_RECIPES.values():
+        for recipe in self.in_tree(module):
             with self.subTest(core=recipe.core_id):
                 self.assertTrue((source / recipe.lock_path).is_file())
                 help_text = subprocess.check_output(

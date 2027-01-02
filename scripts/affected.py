@@ -704,6 +704,8 @@ def fpga_cores(path):
         return (), 'shared AY/YM sound engine; its machines are in family repositories'
     if relative.as_posix() == 'cores/fes-ramtest/constraints.qsf':
         return ('ramtest',), 'shared DE10-Nano SDRAM/HDMI diagnostic pins'
+    if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':
+        return (), 'PC/XT ISA contract; its machine is in fes-pc'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
         return ('application', 'menu'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/cpu6502_arithmetic_tb.cpp',
