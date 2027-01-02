@@ -19,8 +19,9 @@ from boards.de25nano.producers import build_machine_package as shared
 from boards.de25nano.producers import build_menu_package as common
 from boards.de25nano.producers import build_pc386_package as pc386
 from boards.de25nano.scanout import machine_findings as mf
+from scripts import core_family
 
-TABLE = mf.bases()
+TABLE = mf.bases('fes.pc386')
 
 S = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|system|'
 MACHINE, PIXEL = mf.MACHINE, mf.PIXEL
@@ -1191,7 +1192,9 @@ class MachineFindingsTests(unittest.TestCase):
                 mf.review(report({'CDC-50001': (CDC, [row])}), sdc_text(), TABLE.BASES)
 
     def test_all_signoff_tables_pin_current_sources(self):
-        for table_path in dict.fromkeys((*mf.TABLES.values(), mf.PORT_SHELL_TABLE)):
+        families = [table['signoff_bases'] for table in core_family.de25_cores(ROOT.parents[1]).values()
+                    if table['signoff_bases']]
+        for table_path in dict.fromkeys((*mf.TABLES.values(), *families, mf.PORT_SHELL_TABLE)):
             module = mf.table_module(table_path, 'signoff_pin_check_' + Path(table_path).parent.name)
             for rel, expected in module.SOURCES.items():
                 self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), expected,

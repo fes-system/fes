@@ -67,8 +67,9 @@ class SealedEntryFixture(unittest.TestCase):
             target = cls.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, target)
-        (cls.repo / 'config').mkdir()
-        shutil.copy2(ROOT.parents[1] / 'config/core-recipes.toml', cls.repo / 'config/core-recipes.toml')
+        for path in ('config/core-recipes.toml', 'sources/misteross/cores/fes-pc/fes/core.toml'):
+            (cls.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT.parents[1] / path, cls.repo / path)
         def git(*args):
             return subprocess.check_output(['git', '-C', str(cls.repo), *args], text=True).strip()
         git('init', '-q')

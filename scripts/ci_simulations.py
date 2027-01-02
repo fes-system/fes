@@ -25,14 +25,6 @@ TARGETS = {
     'floppy': ('sim-fes-floppy',),
     'ramtest': ('sim-fes-ramtest',),
     'sh4': ('sim-fes-sh4',),
-    'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
-             'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
-             'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'),
-    'pc286': ('sim-fes-pc286-native', 'sim-fes-pc286-speaker', 'sim-fes-pc286-fes-vga'),
-    'pc386': ('sim-fes-pc386', 'sim-fes-pc386-fesenv', 'sim-fes-pc386-mem', 'sim-fes-pc386-a20',
-              'sim-fes-pc386-c2xx', 'sim-fes-pc386-wait', 'sim-fes-pc386-scroll',
-              'sim-fes-pc386-speaker', 'sim-fes-pc386-cpu-profile', 'sim-fes-pc386-vbe'),
-    'pcp5': ('sim-fes-pcp5',),
     'de25-x87': ('sim-fes-de25-x87',),
     'de25-ramtest': ('sim-fes-de25-ramtest',),
     'de25-clktest': ('sim-fes-de25-clktest',),
@@ -48,9 +40,6 @@ SMOKE_TARGETS = {
     # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
-    'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
-             'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
-    'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
 }
 # In-tree native families declare their own simulations (ADR 0013).
 for _name, _tiers in core_family.simulations(

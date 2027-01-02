@@ -14,7 +14,8 @@ is [cpu-hdmi-capture-path.md](design/cpu-hdmi-capture-path.md).
 `boards/de25nano/producers/hdmi_pr_personas/persona_*.py` and from each
 family's `hdmi_pr_personas` list. The Spectrum's module lives in
 [fes-spectrum](https://github.com/fes-system/fes-spectrum) at
-`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
+`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`. The PC
+family's three modules are in `boards/de25nano/{pcxt,pc286,pc386}/hdmi_pr_persona/`.
 
 The default `--personas` list is `PERSONA_ORDER`:
 

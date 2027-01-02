@@ -43,6 +43,7 @@ MISTEROSS = Path(__file__).resolve().parents[1]
 REPO = MISTEROSS.parents[1]
 sys.path.insert(0, str(MISTEROSS))
 
+from scripts import core_family  # noqa: E402
 from scripts import quartus_tools as qt  # noqa: E402
 
 # Quartus programs that need a slot. quartus_pfg, quartus_cpf and quartus_pgm
@@ -881,6 +882,7 @@ def registered_closure() -> set[Path]:
     """Every file a registered producer imports or loads by path, at any depth
     and from inside functions too (what its source closure can reach)."""
     recipes = tomllib.loads((REPO / "config/core-recipes.toml").read_text())
+    recipes["recipes"] += core_family.recipes(recipes, REPO)
     producers = set()
 
     def collect(value):

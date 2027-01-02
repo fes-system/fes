@@ -142,6 +142,10 @@ PERSONA_ONLY_PATHS = frozenset(
     f'{SHELL_DIR}/{name}' for names in PERSONA_SHELL_FILES.values() for name in names
 )
 
+# Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT say so
+# with TOOLCHAIN_CACHE = True.
+TOOLCHAIN_CACHE_PERSONAS = frozenset(pid for pid, mod in _MODULES.items() if getattr(mod, 'TOOLCHAIN_CACHE', False))
+
 
 def persona_module(pid: str):
     """Return the loaded per-persona module for a non-idle persona."""
