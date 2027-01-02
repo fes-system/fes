@@ -158,8 +158,6 @@ RULES = [
     ('sources/misteross/boards/de25nano/**/*_harness.v', 'none', None),
     ('sources/misteross/boards/de25nano/**/sim.py', 'none', None),
     ('sources/misteross/boards/de25nano/**/*_sim.py', 'none', None),
-    # Only the Verilator benches consume this board-specific lint config.
-    ('sources/misteross/boards/de25nano/pcxt/video.vlt', 'none', None),
     # The managed SDRAM smoke embeds the scanner and controller from the
     # standalone lane; those files now have deployed DE25 consumers.
     ('sources/misteross/boards/de25nano/ramtest/managed/**', 'overlay', 'core:de25-ramtest'),
@@ -279,9 +277,6 @@ RULES = [
     ('sources/misteross/scripts/build_fes_splash*', 'full', 'image-splash'),
     # Video parts ship as separate part archives the overlay cannot attest.
     ('sources/misteross/scripts/*video_part*', 'full', 'video-part'),
-    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml,
-    # so its deployed RTL routes to a DE25 core.
-    ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),

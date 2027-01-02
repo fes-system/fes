@@ -375,6 +375,7 @@ class AffectedTests(unittest.TestCase):
                             ('machine/machine_pll.ip', ['sh4']),
                             ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', []),
                             ('mister_shell/fes_mister_lpddr_calibration.v', ['de25-ramtest', 'sh4']),
+                            ('shared-rtl/generated/fes_de25_ata_paged.vh', []),
                             ('shared-rtl/generated/fes_firmware_upload.vh', []),
                             ('shared-rtl/fes_firmware_upload.v', []),
                             ('shared-rtl/fes_gp_crossing.v', []),

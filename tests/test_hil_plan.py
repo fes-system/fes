@@ -418,15 +418,6 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-catalog-publish/main.go')['class'], 'none')
         self.assertEqual(plan.classify_path('sources/FogCast/internal/catalogpublish/publish.go')['class'], 'none')
 
-    def test_de25_pcxt_video_lint_config_is_host_only(self):
-        planner = hil_module()
-        board = 'sources/misteross/boards/de25nano/pcxt/'
-        result = planner.plan([board + 'video.vlt', board + 'sim.py'], texts={})
-        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
-        self.assertEqual(result['kit_targets'], [])
-        # Do not turn arbitrary board configuration files into host-only input.
-        self.assertEqual(planner.classify_path(board + 'other.vlt')['class'], 'overlay')
-
     def test_ci_selection_scripts_are_none(self):
         plan = hil_module()
         for name in ('affected', 'hil_plan', 'host_tests', 'runtime_tests', 'changed_paths',
@@ -882,16 +873,9 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan([
             'sources/misteross/boards/de25nano/producers/build_menu_package.py'], texts={})[
                 'kit_targets'], kit_names('DE25'))
-        pcp5 = planner.plan(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], texts={})
-        self.assertEqual(pcp5['decision'], 'OVERLAY core:de25-pcp5')
-        self.assertEqual(pcp5['kit_types'], ['DE25'])
-        self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
-        self.assertEqual(planner.plan([
-            'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
         for de10_path, expected in (
                 ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
-                ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),
-                ('sources/misteross/cores/fes-pc386/rtl/cpu.v', 'OVERLAY core:pc386')):
+                ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes')):
             plan_data = planner.plan([de10_path], texts={})
             self.assertEqual(plan_data['decision'], expected)
             self.assertEqual(plan_data['kit_targets'], kit_names('DE10'))

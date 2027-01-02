@@ -18,15 +18,10 @@ def load_powerboat_hilq():
 
 class De25HilqTests(unittest.TestCase):
     def test_deployed_de25_selects_only_d25(self):
-        paths = ["sources/misteross/boards/de25nano/pcxt/build.py"]
+        paths = ["sources/misteross/boards/de25nano/ramtest/build.py"]
         target = kit_target(paths)
         self.assertEqual(target, "D25")
         self.assertEqual(selected_kits(target), ("D25",))
-
-    def test_a_core_registered_only_for_de25_selects_d25(self):
-        paths = ["sources/misteross/cores/fes-pcp5/rtl/top.sv"]
-        self.assertEqual(kit_target(paths), "D25")
-        self.assertEqual(load_powerboat_hilq().kit_target(paths), "D25")
 
     def test_core_label_selects_d25(self):
         self.assertEqual(kit_target(["README.md"], ["core:de25-menu"]), "D25")
@@ -37,34 +32,9 @@ class De25HilqTests(unittest.TestCase):
         self.assertIsNone(kit_target(paths))
 
     def test_existing_de10_selection_is_unchanged(self):
-        self.assertIsNone(kit_target(["sources/misteross/cores/fes-pcxt/rtl/cpu.v"]))
         self.assertIsNone(kit_target(["sources/misteross/cores/fes-nes/rtl/nes.sv"]))
-        self.assertIsNone(kit_target(["sources/misteross/cores/fes-pc386/rtl/cpu.v"]))
         self.assertIsNone(kit_target(["sources/misteross/cores/fes-common/rtl/fes_audio_output.v"]))
         self.assertEqual(selected_kits(None), ("B", "A"))
-
-    def test_pcp5_core_directory_routes_to_d25_and_de25_pr(self):
-        pb = load_powerboat_hilq()
-        for path in (
-            "sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv",
-            "sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp",
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(kit_target([path], ["lane:lander"]), "D25")
-                self.assertEqual(pb.kit_target([path], ["lane:lander"]), "D25")
-                self.assertEqual(pb.de25_producer([path], ["lane:lander"]), "de25:pr")
-        for path in (
-            "sources/misteross/cores/fes-pcp5/README.md",
-            "sources/misteross/cores/fes-pcp5/sim/test_pcp5.py",
-            "sources/misteross/cores/fes-pcp5-other/rtl/cpu.sv",
-            "sources/misteross/cores/fes-nes/rtl/nes.sv",
-            "sources/misteross/cores/fes-pc386/rtl/cpu.v",
-            "sources/misteross/cores/fes-common/rtl/fes_audio_output.v",
-        ):
-            with self.subTest(non_d25_path=path):
-                self.assertIsNone(kit_target([path], ["lane:lander"]))
-                self.assertIsNone(pb.kit_target([path], ["lane:lander"]))
-                self.assertIsNone(pb.de25_producer([path], ["lane:lander"]))
 
     def test_core_family_fes_metadata_routes_to_d25_and_de25_pr(self):
         pb = load_powerboat_hilq()
@@ -97,11 +67,11 @@ class De25HilqTests(unittest.TestCase):
             "sources/misteross/boards/other/producers/build_menu_package.py"]))
         self.assertIsNone(de25_producer(["scripts/build_menu_package.py"]))
         self.assertIsNone(de25_producer([
-            "sources/misteross/boards/de25nano/producers/build_pcxt_package.py"]))
+            "sources/misteross/boards/de25nano/producers/build_ramtest_package.py"]))
 
     def test_target_labels_select_the_matching_quartus_producer(self):
         self.assertEqual(de25_producer([], ["core:de25-menu"]), "build_menu_package.py")
-        self.assertIsNone(de25_producer([], ["core:de25-pcxt"]))
+        self.assertIsNone(de25_producer([], ["core:de25-ramtest"]))
 
     def test_recovery_requires_matching_board_and_card_identity(self):
         good = recovery_write_allowed(

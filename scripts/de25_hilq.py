@@ -7,11 +7,9 @@ import re
 
 
 _NON_DEPLOYED = re.compile(r"(^docs/|\.md$|^tests?/|/_test\.|_test\.(?:go|py|c|cc|cpp|sv|v)$|/test_)", re.I)
-# fes.pcp5 is registered only for de25-nano in config/core-recipes.toml, so its
-# core tree routes to D25 directly; dual-board cores keep A/B routing.
 _D25_DEPLOYED = re.compile(
     r"(^image/de25-nano/|^platform/.*de25|^sources/misteross/boards/de25nano/|"
-    r"^sources/misteross/cores/fes-pcp5/|^sources/misteross/cores/[^/]+/fes/|"
+    r"^sources/misteross/cores/[^/]+/fes/|"
     r"^sources/mister-packages/.*de25|^sources/libmister-runtime/.*de25|"
     r"^sources/FogCast/.*de25)", re.I
 )

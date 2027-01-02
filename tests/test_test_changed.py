@@ -33,29 +33,6 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(selected['command'], test_changed.runtime_tests.command(paths))
         self.assertEqual(result['commands'][0]['argv'], argv)
 
-    def test_pc286_private_disks_opt_in_only_for_pc286(self):
-        with patch.dict(os.environ, PC286_WINDOWS_DISK="", PC286_OS2_DISK=""):
-            self.change("sources/misteross/cores/fes-pc286/rtl/pc286_cpu.sv")
-
-            def selected():
-                return any("scripts/pc286_guests.py" in c["argv"] for c in self.plan()["commands"])
-
-            self.assertFalse(selected())
-            # Partial configuration must reach the runner and fail visibly.
-            os.environ["PC286_WINDOWS_DISK"] = "/private/win.img"
-            self.assertTrue(selected())
-            os.environ["PC286_OS2_DISK"] = "/private/os2.img"
-            self.assertTrue(selected())
-
-    def test_pcxt_sector_writer_changes_run_floppy_and_system_simulations(self):
-        self.change("sources/misteross/cores/fes-pcxt/rtl/pcxt_sector_writer.sv")
-        result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["pcxt"])
-        targets = [c["argv"][1] for c in result["commands"]
-                   if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        self.assertEqual(targets, ["sim-fes-pcxt", "sim-fes-pcxt-fdc", "sim-fes-pcxt-write",
-                                   "sim-fes-pcxt-media", "sim-fes-pcxt-mailbox", "sim-fes-pcxt-dos"])
-
     def test_shared_68000_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/m68000/m68000.sv")
         result = self.plan()

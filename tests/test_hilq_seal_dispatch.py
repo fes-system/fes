@@ -253,10 +253,10 @@ class HilqSealDispatchTests(unittest.TestCase):
             },
             {
                 "number": 602,
-                "title": "de25 pcp5 fix",
+                "title": "de25 memory test fix",
                 "headRefOid": d25_head,
                 "isDraft": False,
-                "files": [{"path": "sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv"}],
+                "files": [{"path": "sources/misteross/boards/de25nano/ramtest/managed/top.sv"}],
                 "labels": [],
             },
         ]

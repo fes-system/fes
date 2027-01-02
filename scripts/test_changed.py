@@ -146,28 +146,8 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
         for core in impact["cores"]:
             add("fpga", core + " RTL simulation", fpga,
                 ["make", "sim-fes-" + core, "PYTHON=" + sys.executable],
-                tools=["verilator", "c++"] + (["as", "objcopy", "mcopy"] if core == "pc286" else []),
+                tools=["verilator", "c++"],
                 files=["Makefile"])
-            if core == "pc286" and (os.getenv("PC286_WINDOWS_DISK") or os.getenv("PC286_OS2_DISK")):
-                add("fpga", "PC286 private protected-mode guests", fpga,
-                    [sys.executable, "-B", "scripts/pc286_guests.py"],
-                    tools=["make", "verilator", "c++", "as", "objcopy"], files=["Makefile", "scripts/pc286_guests.py"])
-            if core == "pcxt":
-                add("fpga", "pcxt XT floppy RTL simulation", fpga,
-                    ["make", "sim-fes-pcxt-fdc", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-                add("fpga", "pcxt floppy sector writer and media arbiter RTL simulation", fpga,
-                    ["make", "sim-fes-pcxt-write", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-                add("fpga", "pcxt runtime floppy RTL simulation", fpga,
-                    ["make", "sim-fes-pcxt-media", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-                add("fpga", "pcxt floppy mailbox RTL simulation", fpga,
-                    ["make", "sim-fes-pcxt-mailbox", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
-                add("fpga", "pcxt 8088 DOS boot RTL simulation", fpga,
-                    ["make", "sim-fes-pcxt-dos", "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++", "mformat", "mcopy"], files=["Makefile"])
     return {"format": 1, "root": str(root), "base": base_commit, "head": selected,
             "checkout_head": current, "merge_base": ancestor, "local_paths": local,
             "impact": impact, "commands": commands,

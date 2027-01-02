@@ -92,8 +92,7 @@ def shell_sources(core, output):
                BOARD / "scanout/fes_de25_min_scanout.v",
                COMMON / "rtl/fes_display_cdc.v", *core_sources(core)]
     includes = [output, HERE, HERE / "sys", core, COMMON, COMMON / "generated", COMMON / "rtl",
-                SHARED, SHARED / "generated", BOARD / "pc386", BOARD / "pc386/generated",
-                BOARD / "scanout", BOARD / "scanout/generated"]
+                SHARED, SHARED / "generated", BOARD / "scanout", BOARD / "scanout/generated"]
     return sources, includes
 
 
@@ -243,8 +242,7 @@ def run_capture():
              BOARD / "scanout/fes_de25_min_scanout.v",
              COMMON / "rtl/fes_display_cdc.v", *core_sources(fixture)]
     includes = [output, HERE, HERE / "sys", fixture, COMMON, COMMON / "generated", COMMON / "rtl",
-                SHARED, SHARED / "generated", BOARD / "pc386", BOARD / "pc386/generated",
-                BOARD / "scanout", BOARD / "scanout/generated"]
+                SHARED, SHARED / "generated", BOARD / "scanout", BOARD / "scanout/generated"]
     subprocess.run(["verilator", "--lint-only", "-Wall", *waivers, "--top-module", "fes_de25_mister_shell",
                     *["-I" + str(path) for path in includes], *map(str, shell)], cwd=ROOT, check=True)
     print("DE25 MiSTer shell capture fixture: elaborates behind the shell", flush=True)
