@@ -119,6 +119,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialSMBCfg smbclient.ShareConfig
 	var initialSMBPresent bool
 	var initialSMBPlaces []string
+	var initialBIOSFolders []string
 	if err == nil && programVolume != nil {
 		var sshErr error
 		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
@@ -151,6 +152,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		} else if !errors.Is(readErr, fs.ErrNotExist) {
 			fmt.Printf("FES_NATIVE_SMB_PLACES_WARN err=%q\n", readErr)
+		}
+		if rawBIOSDirs, readErr := fs.ReadFile(programVolume, nativefabric.BIOSFoldersConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeBIOSFolders(rawBIOSDirs); decErr == nil {
+				initialBIOSFolders = decoded
+			} else {
+				fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", readErr)
 		}
 	}
 	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
@@ -737,11 +747,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if cpStorage != nil {
 		// Share the publish lock with the games page when it is running.
 		// Local picks also work without a listener, network or PIN.
+		var biosStore *contentpage.BIOSStore
 		if srv := activeContentPage.Load(); srv != nil {
-			app.SetNativeBIOSStore(srv.BIOSStore)
+			biosStore = srv.BIOSStore
 		} else {
-			app.SetNativeBIOSStore(contentpage.NewBIOSStore(cpStorage, cpStorage))
+			biosStore = contentpage.NewBIOSStore(cpStorage, cpStorage)
 		}
+		nativeProgramBackend.SetBIOSFolders(newNativeBIOSFoldersProvider(programService, lease, biosStore, cpStorage, initialBIOSFolders))
+		app.SetNativeBIOSStore(biosStore)
 	}
 	allCores := startup.Preferences.ResolveAllCores(true)
 	app.SetAllCores(allCores)

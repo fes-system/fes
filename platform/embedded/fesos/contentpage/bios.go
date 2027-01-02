@@ -36,9 +36,44 @@ type BIOSProvider interface {
 // BIOSStore shares card access and the publish lock between local Tenfoot
 // and the optional content page. The latter also publishes game files.
 type BIOSStore struct {
-	storage   Storage
-	bios      BIOSProvider
-	publishMu sync.Mutex
+	storage    Storage
+	bios       BIOSProvider
+	publishMu  sync.Mutex
+	extraMu    sync.RWMutex
+	extraRoots []string
+}
+
+// SetExtraBIOSRoots registers additional data-partition-relative folders (for
+// example player-picked BIOS folders on the card or /smb0) scanned alongside
+// the default BIOS and games/BIOS roots.
+func (s *BIOSStore) SetExtraBIOSRoots(roots []string) {
+	if s == nil {
+		return
+	}
+	cleaned := make([]string, 0, len(roots))
+	for _, raw := range roots {
+		r := path.Clean(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if !fs.ValidPath(r) || r == "." || slices.Contains(cleaned, r) {
+			continue
+		}
+		cleaned = append(cleaned, r)
+	}
+	s.extraMu.Lock()
+	s.extraRoots = cleaned
+	s.extraMu.Unlock()
+}
+
+func (s *BIOSStore) biosRoots() []string {
+	roots := []string{"BIOS", "games/BIOS"}
+	s.extraMu.RLock()
+	extra := append([]string(nil), s.extraRoots...)
+	s.extraMu.RUnlock()
+	for _, r := range extra {
+		if !slices.Contains(roots, r) {
+			roots = append(roots, r)
+		}
+	}
+	return roots
 }
 
 // NewBIOSStore creates a card store without starting any network services.
@@ -84,7 +119,8 @@ func (s *BIOSStore) biosItems(ctx context.Context, needs []contentpage.BIOSNeed)
 	out := make([]contentpage.BIOSItem, 0, len(needs))
 	err := s.bios.WithDataFS(ctx, func(fsys fs.FS) error {
 		shared := make(map[protocol.System][]string)
-		for _, root := range []string{"BIOS", "games/BIOS"} {
+		extraRoots := s.biosRoots()[2:]
+		for _, root := range s.biosRoots() {
 			classified, err := systems.SortBIOSFolderFS(fsys, root)
 			if err != nil {
 				continue
@@ -94,6 +130,17 @@ func (s *BIOSStore) biosItems(ctx context.Context, needs []contentpage.BIOSNeed)
 					if !slices.Contains(shared[sys], d) {
 						shared[sys] = append(shared[sys], d)
 					}
+				}
+			}
+		}
+		// Player-picked folders may also place BIOS files directly at the top level.
+		for _, root := range extraRoots {
+			if info, statErr := fs.Stat(fsys, root); statErr != nil || !info.IsDir() {
+				continue
+			}
+			for _, need := range needs {
+				if !slices.Contains(shared[need.System], root) {
+					shared[need.System] = append(shared[need.System], root)
 				}
 			}
 		}

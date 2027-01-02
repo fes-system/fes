@@ -7844,8 +7844,11 @@ BIOS** (keyboard **I**, or click the button) opens the card over the failed
 launch. Back returns to the same game's retry. Other launch errors have
 no such action. The host chooses among available regional images at launch.
 
-On Linux the picker sends the chosen file to the loopback host. On DE25
-FesOS, `NativeBIOSStore` reads the SD card's data partition even offline.
+On Linux the picker sends the chosen file to the loopback host. On DE25 FesOS, `NativeBIOSStore` reads the SD card's data partition even
+offline, and when the local `ProgramBackend` client is attached, Settings ›
+Firmware shows the same **BIOS folders** row (`hasBIOSFoldersLocked` /
+`refreshBIOSFilesLocked`) backed by `/api/v1/library/bios/folders` and
+`FES/BIOSDIRS.JSON` (`program_backend_bios_folders.go`, `BIOSStore.SetExtraBIOSRoots`).
 A read-only or missing partition gives a Storage hint. Both paths use
 `contentpage.ReadBIOSPick` and `MatchBIOSPick` to check sizes and names and
 select the matching parts from a ZIP. The native store publishes those
