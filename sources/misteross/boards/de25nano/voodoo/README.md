@@ -671,8 +671,15 @@ The CPU uses a free read port cycle to look up the next operand.
 Each instruction bank adds two terms in parallel with its tag check.
 The terms can be a base register, a scaled index or a displacement.
 The matching bank selects the proposed address. A load can consume a hit
-at issue if neither source register changed and all the bytes lie in
-one valid RAM line. Aligned
+at issue if the address is still valid and all bytes lie in one RAM
+line. For a base plus displacement without an index, a preceding
+dword MOV can supply the base directly from a register or the aligned
+cache lane. Explicit ESP-relative operands can use the predicted stack
+adjustment. Issue compares the proposed base with all 32 bits of the
+committed register before accepting the hit. A mismatch uses the
+checked path. Other explicit addresses still require unchanged source
+registers. Consecutive MOVS instructions preview the next source using
+the previous transfer width and check the address against ESI. Aligned
 byte, word and dword MOV stores, register or immediate pushes and CALL
 return addresses can update a hit at
 issue after checking that the destination is writable. The probe

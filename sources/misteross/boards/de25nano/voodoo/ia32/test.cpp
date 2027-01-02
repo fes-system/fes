@@ -553,6 +553,24 @@ static void early_lookup() {
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,0,0,0,0,
           0xe8,10,0,0,0, 0x49,0x75,0xf8, 0xa3,4,0,0,0xd0, 0x0f,0x0b,
           0x40,0xc3}, 2, {{4,64}}, 0x202, false, 0, 0, 5);
+    // Forward a just-stored pointer through MOV EDX,[EBX] to [EDX].
+    // The address alternates between two lanes. XOR and DEC pair.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,0,8,0,
+          0x89,0x03, 0x8b,0x13, 0x8b,0x32, 0x83,0xf0,4, 0x49,0x75,0xf4,
+          0x89,0x35,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0x80000}}, 0x202, false, 0, 0, 5);
+    // PUSH changes ESP before an explicit stack-relative read.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,7,0,0,0,
+          0x50, 0x8b,0x14,0x24, 0x5e, 0x49,0x75,0xf8,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}}, 0x202, false, 0, 0, 5);
+    // The aligned lane contains a warm RAM pointer. The actual
+    // unaligned load supplies an out-of-range address. Trap on use.
+    test({0xbb,0,0,8,0, 0xc7,0x03,0,0,8,0, 0xc6,0x43,4,2,
+          0x8b,0x53,1, 0x8b,0x02}, 3, {}, 0x202, false, 0, 0, 0, false, 0, 18);
+    // Each MOVSD reads the previous store. A zero-count REP must
+    // leave ESI unchanged before the final overlapping copy.
+    test({0xbe,0,0,8,0, 0xbf,4,0,8,0, 0xc7,0x06,7,0,0,0,
+          0xa5,0xa5,0xf3,0xa5,0xa5, 0xa1,12,0,8,0,
+          0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}});
     // Toggle EBX after storing each Fibonacci number. The preview
     // sees the old base. ADD must use the other lane on the checked
     // read, costing one lookup cycle and no extra execute cycle.
