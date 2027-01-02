@@ -1172,7 +1172,7 @@ a far jump that flushes everything after it, so DC decodes with EFLAGS' VM
   every access refused, as an outer return nulls them) and clears VM. A
   fault before the jump leaves VM set, so its own delivery is from V86
   mode too, as Bochs's.
-- **Speed** (`scripts/test_fes_i386_latency.py`): an INT from V86 mode
+- **Speed** (`scripts/pc386_latency_bench.py`): an INT from V86 mode
   through a DPL-3 386 gate to an IRETD back takes 166 clocks; IN through
   the bitmap 26.
 - **No VME or PVI** (Pentium features). A switch into a V86 task is
@@ -1615,7 +1615,7 @@ as Bochs's `translate_linear_legacy` at CPU level 3.
 identity clear the CPU is the empty socket above and the fit trims the unit
 away. `pc386_system` takes it as the parameter `X87_PRESENT`. It defaults
 to 0, and no board sets it until x87 slice 7 turns the identity on. A fit
-sets it with `fit_i386_device.py --x87-present` or
+sets it with `pc386_device_fit.py --x87-present` or
 `pc386_quartus.machine_program(x87=...)`.
 What the phase's slice 2 builds, and what it does not, is in its record,
 [docs/validation/2026-11-14-i386-x87-s2](../../../../../../docs/validation/2026-11-14-i386-x87-s2/summary.md);
@@ -1704,7 +1704,7 @@ Classes that cost the same share a ROM row. Run it after editing the table;
   `trace_gov_hold`, `trace_gov_debt` and `trace_gov_charge` show it to the
   benches.
 
-`scripts/test_fes_i386_governor.py` runs [`governor_bench.asm`](../../sim/i386/governor_bench.asm)
+`scripts/pc386_governor_bench.py` runs [`governor_bench.asm`](../../sim/i386/governor_bench.asm)
 in the lockstep testbench's governor mode (A0000h-BFFFFh MMIO) under max and
 every preset: each loop's charge must equal the table's, its time must be
 within 5% of the table time at the preset's frequency, interrupt latency

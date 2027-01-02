@@ -80,6 +80,8 @@ DX_MODEL = "486dx"
 BOARD_SDRAM = False
 WINDOW = True
 MINIMAL_SCANOUT = True
+# The build ID is written after the fit, so it cannot move the placement (machine/board.py).
+BUILD_ID_ROM = True
 STEREO_AUDIO = True
 # q16 samples the queue mode on a BIU reset, which also clears other
 # state. Implement q16's hold in its data path, not a physical enable
@@ -346,7 +348,7 @@ class RegisteredBoard:
 sys.path.insert(0, str(HERE.parents[2]))
 from scripts import pc386_quartus as sealer  # noqa: E402
 from scripts import yosys_netlist  # noqa: E402
-from scripts import fit_i386_device as fit  # noqa: E402
+from scripts import pc386_device_fit as fit  # noqa: E402
 from scripts.quartus_tools import quartus_lease  # noqa: E402
 
 board = RegisteredBoard(load(HERE.parent / "machine/board.py", "de25_pc386_machine_board"))
@@ -388,7 +390,7 @@ SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {WINDOW_GUARD, "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
            {MISTEROSS + path for path in (sealer.FIRMWARE_LOCK, sealer.LOCK, "scripts/yosys_netlist.py",
-                                          "scripts/pc386_quartus.py", "scripts/fit_i386_device.py")})
+                                          "scripts/pc386_quartus.py", "scripts/pc386_device_fit.py")})
 
 
 FES_BIOS_SOURCE = "cores/fes-pc386/firmware/fes_at/"
@@ -604,7 +606,7 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
     data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
                      includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
                      parameters=machine_parameters(model))
-    # As every Agilex 5 fit of this netlist prepares it (fit_i386_device): M20K
+    # As every Agilex 5 fit of this netlist prepares it (pc386_device_fit): M20K
     # where the RTL names Cyclone V's M10K, and no bare attribute repeated beside
     # its valued form, which Quartus Pro 26.3 refuses (Error 22074).
     text, renamed = fit.retarget_ram_attribute(data.decode())

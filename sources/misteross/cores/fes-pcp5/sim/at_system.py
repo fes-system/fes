@@ -105,7 +105,7 @@ def main():
                     dependencies.add(path)
                     todo.append(path)
         inputs = [*sorted(dependencies), *board_lint, CORE/'sim/quake_system.inc', sim.CORE/'sim/system_tb.cpp',
-                  sim.CORE/'sim/pc386_ddr_model.h', rom, Path(__file__)]
+                  sim.COMMON/'sim/i386/pc386_ddr_model.h', rom, Path(__file__)]
         digests = {p.name: sha(p) for p in inputs}
         if len(digests)!=len(inputs):
             raise ValueError('ambiguous source basename in Quake build receipt')

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # The timing gate of an internal virtual-pin characterisation fit
-# (scripts/fit_i386_device.py). No board I/O timing or hardware acceptance is
+# (scripts/pc386_device_fit.py). No board I/O timing or hardware acceptance is
 # established here. Every published operating condition is enumerated, and
 # setup, hold, recovery, removal and minimum pulse width must all pass at
 # every one of them. Nothing is relaxed: a corner that misses is a failure.

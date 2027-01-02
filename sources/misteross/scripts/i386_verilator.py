@@ -2,7 +2,7 @@
 """The i386 lock's Verilator, authenticated from its shared toolchain install.
 
 The i386 CPU simulations (test_fes_i386_lockstep.py, test_fes_i386_frontend.py,
-test_fes_i386_latency.py, test_fes_i386_governor.py, test_fes_i386_test386.py)
+pc386_latency_bench.py, pc386_governor_bench.py, test_fes_i386_test386.py)
 build their testbenches with the Verilator that
 cores/fes-common/rtl/i386/toolchain.lock pins, never one found on PATH.
 

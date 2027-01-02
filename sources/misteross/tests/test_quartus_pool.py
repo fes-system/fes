@@ -815,7 +815,7 @@ class CompatLinkTests(unittest.TestCase):
         # An old checkout's lease waits with every slot open and no lock
         # record. Run through its #! line, comm is the script's name and
         # argv[0] the interpreter.
-        self.proc.process(4400, "fit_i386_device", ["/usr/bin/python3", "scripts/fit_i386_device.py"],
+        self.proc.process(4400, "pc386_device_fit", ["/usr/bin/python3", "scripts/pc386_device_fit.py"],
                           files=[link], privileged_stdin=True)
         # flock(1) between its open(2) and its flock(2).
         self.proc.process(4401, "flock", ["/usr/bin/flock", str(link), "true"], files=[link])

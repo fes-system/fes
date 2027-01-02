@@ -8,9 +8,7 @@
 // and the audio source run on machine_clk, the machine clock (its model's, build.py MODEL_CLOCKS).
 // The GP words, transport health and the reset release cross here.
 // No Cyclone V primitive belongs here.
-module fes_de25_pc386_standard #(
-    parameter [127:0] BUILD_ID = 128'd0
-) (
+module fes_de25_pc386_standard (
     input wire clk_sys, machine_clk, pixel_clk, reset_n, scanout_reset_n, pixel_reset_n, machine_reset_n,
     input wire video_ready, stream_ready, clock_fault,
     input wire [4:0] computer_address,
@@ -250,10 +248,14 @@ module fes_de25_pc386_standard #(
             crop_960_sys <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
         end
     end
+    // The package's build ID, outside the fit; the scanout reads its own copy
+    // in clk_sys (machine/board.py build_id_rom_scanout).
+    wire [127:0] build_id;
+    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (.clk(machine_clk), .build_id(build_id));
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(machine_clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_reset_n),
-        .gpo(held_gpo), .build_id(BUILD_ID), .gpi(machine_gpi),
+        .gpo(held_gpo), .build_id(build_id), .gpi(machine_gpi),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(), .sample(), .sample_left(audio_left), .sample_right(audio_right), .status(), .debug_valid(), .debug_byte(),
@@ -338,7 +340,7 @@ module fes_de25_pc386_standard #(
     // The pc386 picture is 960x720 at the left 160, as on the DE10.
     // Early back-slot handoff (COMPLETE_FRAME_ACK=0) enables tear-free 60.0 Hz CPU scanout.
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_de25_min_session_display #(.BUILD_ID(BUILD_ID),
+    fes_de25_min_session_display #(
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
         .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720),
         .COMPLETE_FRAME_ACK(1'b0)) display (

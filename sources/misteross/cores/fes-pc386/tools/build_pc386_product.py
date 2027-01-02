@@ -48,6 +48,7 @@ for directory in (str(ROOT), str(TOOLS)):
     if directory not in sys.path:
         sys.path.insert(0, directory)
 
+from scripts import build_id_rom
 from scripts import pc386_quartus as machine
 from scripts.pc386_quartus import *
 from scripts import fes_build_common as board
@@ -241,7 +242,7 @@ def create_build_record(root: Path, repository: str, revision: str, identities: 
     paths = sorted(set(PINNED_INPUTS) | script_imports(root)
                    | {"scripts/source_closure.py", *TOOLCHAIN_RECIPE_FILES})
     inputs = source_input_closure(root, paths)
-    qsf = project_qsf(root, root / OUTPUT / "project", "0" * 32, seed, threads=q["threads"])
+    qsf = project_qsf(root, root / OUTPUT / "project", seed, threads=q["threads"])
     recipe_choices = {key: value for key, value in q.items() if key not in ("version", "threads")}
     params = {
         "core_id": "fes.pc386", "device": board.TARGET, "top": board.TOP, "seed": seed,
@@ -271,17 +272,33 @@ def create_build_record(root: Path, repository: str, revision: str, identities: 
     return encode_build_record(with_identities(fields, root=root, policy=DESIGN_V2))
 
 
-def run_quartus(quartus_sh: Path, quartus_root: Path, project: Path, log: Path) -> None:
+def run_quartus(quartus_sh: Path, quartus_root: Path, project: Path, log: Path, command=None) -> None:
+    """Run a Quartus command in the project: the whole compile unless one is given."""
+    command = [str(quartus_sh), "--flow", "compile", board.TOP] if command is None else command
     env = os.environ.copy()
     env["QUARTUS_ROOTDIR"] = str(quartus_root)
     try:
-        status = pc386_owned_job.run(
-            [str(ROOT / "scripts" / "run_logged.sh"), str(log), str(quartus_sh), "--flow", "compile", board.TOP],
-            cwd=project, env=env, timeout=3 * 60 * 60, label="pc386 Quartus")
+        status = pc386_owned_job.run([str(ROOT / "scripts" / "run_logged.sh"), str(log), *command],
+                                     cwd=project, env=env, timeout=3 * 60 * 60, label="pc386 Quartus")
     except TimeoutError as exc:
-        raise board.BuildError(f"Quartus compile exceeded its time cap; log: {log}") from exc
+        raise board.BuildError(f"Quartus exceeded its time cap; log: {log}") from exc
     if status != 0:
-        raise board.BuildError(f"Quartus compile failed (exit {status}); log: {log}")
+        raise board.BuildError(f"Quartus failed (exit {status}); log: {log}")
+
+
+def stamp_build_id(quartus_sh: Path, quartus_root: Path, project: Path, output: Path, build_id: str) -> None:
+    """Put the build ID in the fitted design's ROM. The fit and its reports stay as they are."""
+    try:
+        build_id_rom.check_fit((project / "output_files/top.fit.rpt").read_text(encoding="utf-8", errors="replace"), 1)
+    except (OSError, ValueError) as exc:
+        raise board.BuildError(f"the fit cannot take a build ID: {exc}") from exc
+    rbf = project / "output_files/top.rbf"
+    fitted = board._sha256(rbf)
+    build_id_rom.write(project, build_id)
+    for log, command in zip(BUILD_ID_LOGS, build_id_rom.update_commands(quartus_sh, board.TOP), strict=True):
+        run_quartus(quartus_sh, quartus_root, project, output / log, command)
+    if board._sha256(rbf) == fitted:
+        raise board.BuildError("the programming file still has the placeholder build ID")
 
 
 def manifest(root: Path, record: bytes, evidence: dict, repository: str, revision: str,
@@ -381,9 +398,8 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             lockstep = check_lockstep_report(root, lockstep_data, tools["yosys"], router, output)
             board._write_atomic(output / LOCKSTEP_REPORT, lockstep_data)
             threads = selected_recipe(root)["quartus"]["threads"]
-            project = write_project(root, output, build_id, seed, threads=threads)
-            actual_qsf = (project / "top.qsf").read_text(encoding="utf-8").replace(build_id, "0" * 32)
-            if hashlib.sha256(actual_qsf.encode()).hexdigest() != json.loads(record)["parameters"]["quartus_qsf_sha256"]:
+            project = write_project(root, output, seed, threads=threads)
+            if board._sha256(project / "top.qsf") != json.loads(record)["parameters"]["quartus_qsf_sha256"]:
                 raise board.BuildError("Quartus project differs from the canonical record")
             # build_pc386_with_lockstep builds the FES AT ROMs first, as its own
             # process; the seal checks their output against fes_at/roms.lock.
@@ -391,6 +407,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             elaborate_machine(root, output, project, tools["yosys"].path, fes_bios=True)
             check_fes_rom(root)
             run_quartus(paths["quartus"], paths["quartus"].parent.parent, project, output / "quartus.log")
+            stamp_build_id(paths["quartus"], paths["quartus"].parent.parent, project, output, build_id)
             board._write_atomic(output / "quartus-version.log", (quartus_lock(root).version + "\n").encode())
             evidence = validate_build_evidence(output, project)
             evidence.update({"build_id": build_id, "device": board.TARGET, "top": board.TOP, "seed": seed,

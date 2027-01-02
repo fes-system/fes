@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 `include "fes_application.vh"
 `include "fes_computer.vh"
-`ifndef FES_PC386_BUILD_ID
-`define FES_PC386_BUILD_ID 128'h00000000000000000000000000000000
-`endif
 
 // DE10-Nano shell of the pc386 package (fes.computer 1.1;
 // docs/pc386-machine-design.md, phase M5). pc386_system holds the mailbox,
@@ -13,7 +10,9 @@
 // HPS DDR port, which are all in the system clock. 720p60 HDMI comes from the
 // presenter through the plane; the mixer's 48 kHz samples leave through I2S.
 module top #(
-    parameter [127:0] BUILD_ID = `FES_PC386_BUILD_ID,
+`ifndef QUARTUS
+    parameter [127:0] BUILD_ID = 128'd0,
+`endif
     parameter SYSTEM_CLOCK = "69.632 MHz",
     parameter integer ISA_N = 3125, ISA_D = 26112,
     parameter integer PIT_N = 13125, PIT_D = 382976,
@@ -68,6 +67,14 @@ module top #(
     );
 `endif
 
+    // The seal keeps the build ID out of the fit (scripts/build_id_rom.py).
+    wire [127:0] build_id;
+`ifdef QUARTUS
+    fes_build_id_rom #(.DEVICE_FAMILY("Cyclone V")) build_id_rom (.clk(clk_sys), .build_id(build_id));
+`else
+    assign build_id = BUILD_ID;
+`endif
+
     wire exec_reset, ddr_hold;
     wire p0_reset, p0_drained, p0_read, p0_write, p0_waitrequest, p0_readdatavalid;
     wire [27:0] p0_address;
@@ -103,7 +110,7 @@ module top #(
     /* verilator lint_off PINCONNECTEMPTY */
     system (
         .clk(clk_sys), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
-        .gpo(hps_to_fpga), .build_id(BUILD_ID), .gpi(fpga_to_hps),
+        .gpo(hps_to_fpga), .build_id(build_id), .gpi(fpga_to_hps),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(video), .sample(), .sample_left(sample_left), .sample_right(sample_right), .status(), .debug_valid(), .debug_byte(),

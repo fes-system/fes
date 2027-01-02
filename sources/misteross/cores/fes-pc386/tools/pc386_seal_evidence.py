@@ -201,8 +201,7 @@ def validate(root, package, record_path, evidence_dir):
         resources = seal.fit_resources(files['top.fit.rpt'].decode('utf-8', errors='replace'))
         qsf = files['top.qsf'].decode('utf-8')
         build_id = build_identity(record)
-        qsf_normalized = qsf.replace(build_id, '0' * 32)
-        if (seal.I2C_SITE not in qsf or digest(qsf_normalized.encode()) != parameters['quartus_qsf_sha256']):
+        if (seal.I2C_SITE not in qsf or digest(files['top.qsf']) != parameters['quartus_qsf_sha256']):
             raise ValueError('retained Quartus project differs from the recorded project')
         if files['quartus-version.log'].decode('utf-8') != parameters['quartus_version'] + '\n':
             raise ValueError('Quartus version differs from the original record')

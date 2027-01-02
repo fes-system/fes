@@ -1905,7 +1905,7 @@ it runs uncapped.
      disks; the DOS Benchmark Pack is never committed. Record Kit B's scores
      on the current seal beside DOOM's.
    - **Baseline.** The [baseline record](../../../docs/validation/2026-11-05-i386-phase4-baseline/summary.md)
-     has the microbenchmarks (`scripts/test_fes_i386_latency.py`) and each
+     has the microbenchmarks (`scripts/pc386_latency_bench.py`) and each
      preset's kit scores. The bench is `machine_tb --cpu-profile`.
 2. **BTB for Jcc, LOOP, JCXZ and direct JMP and CALL.** Built
    ([record](../../../docs/validation/2026-11-06-i386-phase4-btb/summary.md)):

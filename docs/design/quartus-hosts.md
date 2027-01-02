@@ -23,8 +23,8 @@ held.
 - A runner that fits several seeds takes `quartus_lease(edition)` once per
   seed, around the Quartus programs of that seed, and calls `locate_quartus`
   inside a lease so it does not hold one for the whole run. Parallel seeds in
-  threads each take their own slot (`scripts/quartus_fes_i386.py`,
-  `scripts/fit_i386_device.py`).
+  threads each take their own slot (`scripts/pc386_cpu_quartus.py`,
+  `scripts/pc386_device_fit.py`).
 - Importing `quartus_tools` installs an audit hook. It refuses to start a
   licensed Quartus program from a process that holds no lease for its
   edition. It looks through `run_logged.sh`, `bash -c` strings and
@@ -314,9 +314,9 @@ the new job.
 |---|---|---|
 | DE25 pc386 board fit, Quartus Pro 26.3 | 8.30 GB virtual (largest of the DE25 pc386 lane's board fits since 15 Nov) | `Peak virtual memory` in each run's `golden_top.*.rpt` on chip |
 | DE25 ZX81 board fit, Quartus Pro 26.3 | 5.59 GB `quartus_fit` VmHWM | `/proc/<pid>/status` of Lander's 21 Nov baseline build on chip |
-| pc386 machine fit on Agilex 5 (`fit_i386_device.py`) | 6.11 GB `quartus_fit` VmHWM | the same, on x87 slice 6's fit |
+| pc386 machine fit on Agilex 5 (`pc386_device_fit.py`) | 6.11 GB `quartus_fit` VmHWM | the same, on x87 slice 6's fit |
 | DE10 pc386 Lite seal, Quartus Lite 17.0.2 | 5.65 GB virtual (largest of 18 seals since 17 Nov) | `Peak virtual memory` in `top.*.rpt` under `/data/projects/fes-pc386` on chip |
-| pc386 machine fit on Agilex 5, leased run (`fit_i386_device.py --device de25 --design machine`) | **5.93 GiB RSS**; Quartus reports 7.79 GB virtual | `quartus_jobs.py run` on Powerboat, 21 Nov, commit 2290d767a |
+| pc386 machine fit on Agilex 5, leased run (`pc386_device_fit.py --device de25 --design machine`) | **5.93 GiB RSS**; Quartus reports 7.79 GB virtual | `quartus_jobs.py run` on Powerboat, 21 Nov, commit 2290d767a |
 | DE10 ZX81 Lite seal, leased run (`build_fes_zx81_quartus.py`) | **2.20 GiB RSS**; Quartus reports 2.74 GB virtual | the same |
 | DE25 Quartus Pro on Powerboat and fes-gcp-burst, during `quartus_ipgenerate` | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026; the peak sits in IP generation |
 | DE25 Quartus Pro after IP generation (synthesis, fit, compile) | **9–12 GiB RSS** | the same runs; admission books 12 GiB for that stage |

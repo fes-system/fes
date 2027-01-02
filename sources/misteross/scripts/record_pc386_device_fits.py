@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Collect scripts/fit_i386_device.py runs into a docs/validation record.
+"""Collect scripts/pc386_device_fit.py runs into a docs/validation record.
 
 Reads each fit's own inputs.json, netlist.json, fit.json and timing.tsv and
 writes the record's host.json, quartus.json, quartus-inputs.json and
 timing.tsv. It copies figures; it never computes one, and it never puts a
 figure from one device beside a figure from another.
 
-  python3 scripts/record_i386_device_fits.py --record docs/validation/<dated> \
+  python3 scripts/record_pc386_device_fits.py --record docs/validation/<dated> \
       --fit cpu-de25=/abs/out/cpu-de25-61.44-s1 --fit cpu-de10=/abs/...
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // x87 fit spike (#1768 slice 1): the lean 387 datapath the x87 plan
 // (docs/validation/2026-11-12-i386-x87-plan) describes, built to be fitted,
-// not run. Nothing here ships in a core. scripts/quartus_x87_spike.py fits
+// not run. Nothing here ships in a core. scripts/pc386_x87_spike.py fits
 // it alone (spike_x87, inside the spike envelope) and inside pc386_system
 // (x87s_port, on the CPU's I/O bus at ports F8h-FFh); the record is
 // docs/validation/2026-11-12-i386-x87-fit-spike.

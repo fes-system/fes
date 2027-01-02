@@ -6,10 +6,6 @@ set_module_property GROUP FES
 set_module_property AUTHOR FES
 set_module_property INSTANTIATE_IN_SYSTEM_MODULE true
 set_module_property EDITABLE false
-add_parameter BUILD_ID STD_LOGIC_VECTOR 0x0
-set_parameter_property BUILD_ID WIDTH 128
-set_parameter_property BUILD_ID HDL_PARAMETER true
-set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_pc386_standard
 add_fileset_file fes_de25_pc386_standard.v VERILOG PATH fes_de25_pc386_standard.v TOP_LEVEL_FILE
@@ -17,7 +13,7 @@ add_fileset_file fes_de25_pc386_standard.v VERILOG PATH fes_de25_pc386_standard.
 # seal compiles it; the rest is the board's own RTL.
 foreach file {pc386_system.v fes_de25_hps_window.v fes_de25_hps_window_control.v fes_de25_window_arbiter.v
     fes_de25_window_unpack.v fes_hps_ddr_guard.v fes_de25_computer_transport.v
-    fes_gp_crossing.v fes_de25_min_scanout.v fes_display_cdc.v} {
+    fes_gp_crossing.v fes_de25_min_scanout.v fes_display_cdc.v fes_build_id_rom.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 foreach file {fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v} {
