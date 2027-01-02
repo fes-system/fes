@@ -447,6 +447,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 			if len(cps.MediaUnits) > 0 {
 				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
 			}
+			pkg.PersistenceMode = cps.PersistenceMode
 		}
 		wire["core_package"] = pkg
 		if sys := b.service.MisterDirectSystem(); sys != "" {
@@ -544,6 +545,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.amigaDiskRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.sessionRouteRequest(r); handled {
 		return response, err
 	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
