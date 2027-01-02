@@ -249,27 +249,24 @@ class AudioReferenceTests(AudioReviewFixture):
         """fes-amiga brings its model_clocks.py and PLL IPs into an assembled tree. Every id reads that one
         file and is stereo, and a model that the file does not name has no reviewed PLL."""
         self.assertEqual(set(audio.AMIGA_CORES), {
-            'fes.amiga', 'fes.amiga-ntsc', 'fes.amiga-500plus', 'fes.amiga-500plus-ntsc',
-            'fes.amiga-600', 'fes.amiga-600-ntsc', 'fes.amiga-1200', 'fes.amiga-1200-ntsc',
-            'fes.amiga-1200-030', 'fes.amiga-1200-030-ntsc', 'fes.amiga-1200-030-fpu', 'fes.amiga-1200-030-fpu-ntsc',
-            'fes.amiga-4000', 'fes.amiga-4000-ntsc', 'fes.amiga-4000-fast', 'fes.amiga-4000-fast-ntsc',
-            'fes.amiga-cd32', 'fes.amiga-cd32-ntsc', 'fes.amiga-next'})
+            'fes.amiga', 'fes.amiga-500plus', 'fes.amiga-600', 'fes.amiga-1200', 'fes.amiga-1200-030',
+            'fes.amiga-1200-030-fpu', 'fes.amiga-4000', 'fes.amiga-4000-fast', 'fes.amiga-cd32', 'fes.amiga-next'})
         self.assertLessEqual(set(audio.AMIGA_CORES), audio.STEREO_AUDIO_CORES)
         self.assertEqual({audio.PER_MODEL_PLLS[core] for core in audio.AMIGA_CORES},
                          {'boards/de25nano/amiga/model_clocks.py'})
         with tempfile.TemporaryDirectory(prefix='de25-amiga-clocks-') as directory:
             pins = Path(directory) / 'model_clocks.py'
-            pins.write_text("MODEL_CLOCKS = {'a500-pal': {'pll_ip': 'machine_pll_pal.ip', 'pll_ip_sha256': 'a' * 64},\n"
-                            "    'a1200-pal': {'pll_ip': 'machine_pll_a1200_pal.ip', 'pll_ip_sha256': 'b' * 64,\n"
+            pins.write_text("MODEL_CLOCKS = {'a500': {'pll_ip': 'machine_pll_a500.ip', 'pll_ip_sha256': 'a' * 64},\n"
+                            "    'a1200': {'pll_ip': 'machine_pll_a1200.ip', 'pll_ip_sha256': 'b' * 64,\n"
                             "                  'pll_outputs': '.outclk_2(machine_sdram_mem_clk),'}}\n")
             with mock.patch.dict(audio.PER_MODEL_PLLS, dict.fromkeys(audio.AMIGA_CORES, str(pins))):
-                a500 = {'core_id': 'fes.amiga', 'model': 'a500-pal'}
-                a1200 = {'core_id': 'fes.amiga-1200', 'model': 'a1200-pal'}
-                self.assertEqual(audio.machine_pll(a500), (str(pins.with_name('machine_pll_pal.ip')), 'a' * 64))
+                a500 = {'core_id': 'fes.amiga', 'model': 'a500'}
+                a1200 = {'core_id': 'fes.amiga-1200', 'model': 'a1200'}
+                self.assertEqual(audio.machine_pll(a500), (str(pins.with_name('machine_pll_a500.ip')), 'a' * 64))
                 self.assertEqual(audio.machine_pll_outputs(a500), '')
-                self.assertEqual(audio.machine_pll(a1200), (str(pins.with_name('machine_pll_a1200_pal.ip')), 'b' * 64))
+                self.assertEqual(audio.machine_pll(a1200), (str(pins.with_name('machine_pll_a1200.ip')), 'b' * 64))
                 self.assertEqual(audio.machine_pll_outputs(a1200), '.outclk_2(machine_sdram_mem_clk),')
-                self.assertIsNone(audio.machine_pll({'core_id': 'fes.amiga', 'model': 'a500'}))
+                self.assertIsNone(audio.machine_pll({'core_id': 'fes.amiga', 'model': 'a1000'}))
 
     def test_pc386_pin_is_the_selected_models_and_a_mismatch_is_refused(self):
         """pc386's PLL pin comes from pc386/model_clocks.py for the record's model. Each counterexample

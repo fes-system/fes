@@ -19,6 +19,7 @@
 //   28  u32 channel count (2)
 //   64..575  128 interleaved signed-16 LE stereo pairs {L[15:0], R[15:0]}
 // Head word at BASE_WORD + 4096 (+0x10000): {64'd0, magic, newest_sequence}.
+/* verilator lint_off DECLFILENAME */
 module fes_de25_pcm_capture #(
     parameter [27:0] BASE_WORD = 28'h00100500,
     parameter [15:0] SAMPLE_ACC_INC = 16'd3,
@@ -44,17 +45,74 @@ module fes_de25_pcm_capture #(
     output wire [15:0]        m_byteenable,
     input  wire               m_waitrequest
 );
+    fes_de25_pcm_capture_rates #(
+        .BASE_WORD(BASE_WORD), .SAMPLE_ACC_INC(SAMPLE_ACC_INC), .SAMPLE_ACC_MOD(SAMPLE_ACC_MOD),
+        .ALT_ACC_INC(SAMPLE_ACC_INC), .ALT_ACC_MOD(SAMPLE_ACC_MOD)
+    ) capture (
+        .alt_rate(1'b0),
+        .clk(clk),
+        .reset(reset),
+        .clocks(clocks),
+        .left_sample(left_sample),
+        .right_sample(right_sample),
+        .s_address(s_address),
+        .s_burstcount(s_burstcount),
+        .s_write(s_write),
+        .s_writedata(s_writedata),
+        .s_byteenable(s_byteenable),
+        .s_waitrequest(s_waitrequest),
+        .m_address(m_address),
+        .m_burstcount(m_burstcount),
+        .m_write(m_write),
+        .m_writedata(m_writedata),
+        .m_byteenable(m_byteenable),
+        .m_waitrequest(m_waitrequest)
+    );
+endmodule
+
+// The same for a machine whose clock has two rates: alt_rate, which may change
+// only while reset is high, selects the second pair.
+module fes_de25_pcm_capture_rates #(
+    parameter [27:0] BASE_WORD = 28'h00100500,
+    parameter [15:0] SAMPLE_ACC_INC = 16'd3,
+    parameter [15:0] SAMPLE_ACC_MOD = 16'd6250,
+    parameter [15:0] ALT_ACC_INC = SAMPLE_ACC_INC,
+    parameter [15:0] ALT_ACC_MOD = SAMPLE_ACC_MOD
+) (
+    input  wire               alt_rate,
+    input  wire               clk,
+    input  wire               reset,
+    input  wire [63:0]        clocks,
+    input  wire signed [15:0] left_sample,
+    input  wire signed [15:0] right_sample,
+    // Write-only 128-bit Avalon-MM pass-through from raw frame capture.
+    input  wire [27:0]        s_address,
+    input  wire [7:0]         s_burstcount,
+    input  wire               s_write,
+    input  wire [127:0]       s_writedata,
+    input  wire [15:0]        s_byteenable,
+    output wire               s_waitrequest,
+    // Write-only 128-bit Avalon-MM master to fes_de25_hps_window_capture.
+    output wire [27:0]        m_address,
+    output wire [7:0]         m_burstcount,
+    output wire               m_write,
+    output wire [127:0]       m_writedata,
+    output wire [15:0]        m_byteenable,
+    input  wire               m_waitrequest
+);
     localparam [31:0] MAGIC = 32'h324d4350; // "PCM2" in memory
     localparam [27:0] HEAD_WORD = BASE_WORD + 28'd4096;
     localparam [15:0] SAMPLE_ACC_LIMIT = SAMPLE_ACC_MOD - SAMPLE_ACC_INC;
+    localparam [15:0] ALT_ACC_LIMIT = ALT_ACC_MOD - ALT_ACC_INC;
 
     // Exact fractional 48 kHz sample tick generator.
+    wire [15:0] acc_limit = alt_rate ? ALT_ACC_LIMIT : SAMPLE_ACC_LIMIT;
     reg  [15:0] sample_acc = 16'd0;
-    wire        sample_tick = (sample_acc >= SAMPLE_ACC_LIMIT);
+    wire        sample_tick = (sample_acc >= acc_limit);
     always @(posedge clk) begin
         if (reset) sample_acc <= 16'd0;
-        else if (sample_tick) sample_acc <= sample_acc - SAMPLE_ACC_LIMIT;
-        else sample_acc <= sample_acc + SAMPLE_ACC_INC;
+        else if (sample_tick) sample_acc <= sample_acc - acc_limit;
+        else sample_acc <= sample_acc + (alt_rate ? ALT_ACC_INC : SAMPLE_ACC_INC);
     end
 
     // Two ping-pong banks of 32 x 128-bit words = 128 stereo frames each.
@@ -241,3 +299,4 @@ module fes_de25_pcm_capture #(
     assign m_byteenable = own ? 16'hffff : s_byteenable;
     assign s_waitrequest = own || m_waitrequest;
 endmodule
+/* verilator lint_on DECLFILENAME */

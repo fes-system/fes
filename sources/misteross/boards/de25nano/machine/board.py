@@ -355,19 +355,19 @@ def top_after(spec, model=None):
         top += "\n" + " ".join(f".fes_scanout_sdram_{role}(machine_sdram_{role}),"
                                for role, _ in sdram_clocks)
     if per_model_clocks(spec) and spec.model_clock(model).get("pll_reconf"):
-        # A RAM Tester sweep model moves its capture clock, the machine PLL's
-        # output 2, live through the PLL's HVIO reconfiguration bus
-        # (fes_de25_capture_step), which runs on that capture clock. The
-        # model's pll_outputs wire the bus and its clock beside the audio
+        # The component moves the machine PLL through its HVIO reconfiguration
+        # bus: a RAM Tester sweep model its capture clock, the Amiga all clocks,
+        # from one television standard to the other. The model's pll_outputs
+        # wire the bus and its clock beside the audio
         # (scanout/audio_reference.py reviews them); the bus and the PLL's lock
         # go to the component's SDRAM conduit.
-        if [role for role, _ in sdram_clocks] != ["cap_clk"]:
-            raise ValueError(spec.NAME + " reconfigures a PLL without one SDRAM capture clock")
-        (role, output), = sdram_clocks
+        if not sdram:
+            raise ValueError(spec.NAME + " reconfigures a PLL without the conduit for its bus")
         top = replace_once(top, "wire machine_clk, machine_audio_clk, machine_pll_locked;\n",
                            "wire machine_clk, machine_audio_clk, machine_pll_locked;\n" +
                            "".join(f"wire {width}capture_pll_avl_{name};\n" for name, width, _ in PLL_RECONF))
-        top = replace_once(top, f".outclk_{output}(machine_sdram_{role}),", spec.model_clock(model)["pll_outputs"])
+        beside = ".outclk_1(machine_audio_clk),\n" + ("  " + outputs + "\n" if sdram_clocks else "")
+        top = replace_once(top, beside, ".outclk_1(machine_audio_clk),\n  " + spec.model_clock(model)["pll_outputs"] + "\n")
         top += "\n" + " ".join(f".fes_scanout_sdram_pll_{role}(capture_pll_avl_{name})," for name, _, role in PLL_RECONF)
         top += " .fes_scanout_sdram_pll_locked(machine_pll_locked),"
     return top

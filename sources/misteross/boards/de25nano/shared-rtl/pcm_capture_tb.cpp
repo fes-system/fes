@@ -111,6 +111,9 @@ void test_normal_and_bursts() {
     Memory mem;
     std::mt19937 rng(0x50434d32u);
 
+#ifdef ALT_RATE
+    dut.alt_rate = 1;
+#endif
     dut.clk = 0;
     dut.reset = 1;
     dut.clocks = 0;
