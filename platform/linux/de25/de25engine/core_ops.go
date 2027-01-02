@@ -117,7 +117,7 @@ func (e *Engine) InspectCore(req Request) Response {
 
 // LoadCore inspects, verifies payload digest, programs the FPGA overlay, opens
 // and starts the MiSTer shell session, and publishes the active package state.
-func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
+func (e *Engine) LoadCore(ctx context.Context, req Request) (result Response) {
 	if !validPackageRequest(req.PackagePath, req.PackageID) {
 		return e.errorResponse("invalid_request", "load_core requires absolute package_path and sha256 package_id", "request")
 	}
@@ -204,6 +204,20 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 		if err := e.releaseMenuLocked(); err != nil {
 			return e.menuFailureLocked(err)
 		}
+		// Once the launcher has released its grant, a rejected load must
+		// restore MENU before reporting an idle runtime to the agent.
+		defer func() {
+			if result.OK || e.rebootRequired || e.activeOverlay != "" {
+				return
+			}
+			recovery, cancel := context.WithTimeout(context.Background(), defaultLeaseTimeout)
+			defer cancel()
+			if menu := e.bootMenuLocked(recovery); !menu.OK {
+				result = menu
+			} else {
+				result = e.snapshotLocked(result.Error)
+			}
+		}()
 	}
 	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
 	defer leaseCancel()

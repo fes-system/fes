@@ -14,6 +14,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -73,8 +74,10 @@ func main() {
 		StartArcadeDisplay: startArcadeDisplay,
 		OpenShell: func(openCtx context.Context) (de25engine.ShellSession, error) {
 			limits := computer.Limits{
-				Now:      time.Now,
-				Yield:    func() { time.Sleep(100 * time.Microsecond) },
+				Now: time.Now,
+				// Each of the 4097 configuration words has two acknowledgement edges.
+				// Sleeping for a scheduler tick per edge can exhaust the open deadline.
+				Yield:    runtime.Gosched,
 				Timeout:  5 * time.Second,
 				MaxPolls: 1_000_000,
 			}
