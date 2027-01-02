@@ -16,124 +16,36 @@ SPEC.loader.exec_module(SUPPORT_MATRIX)
 
 
 class SupportMatrixTests(unittest.TestCase):
-    def test_pcxt_dos_records_live_media_and_the_qualification_reruns(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
-        self.assertTrue(row['recipe'])
-        self.assertEqual('current', row['tier'])
-        self.assertEqual('play', row['tier_role'])
-        self.assertEqual('quartus', row['primary_toolchain'])
-        self.assertEqual('experimental', row['library_standing'])
-        self.assertFalse(row['in_bootstrap_image'])
-        self.assertIn('experimental', row['notes'])
-        self.assertEqual('live', row['signals']['media_gen'])
-        # The 8-10 November #1529 reruns supersede the 5 November smoke.
-        self.assertEqual('2026-11-10', row['signals']['last_hil_pass'])
-        self.assertEqual('docs/validation/2026-11-08-pcxt-qualification-reruns/summary.md',
-                         row['signals']['hil_note'])
-        self.assertIn('precommitted #1529 plan', row['signals']['hil_scope'])
-        self.assertIn('the power-loss case ran on the earlier package 4dd6d431',
-                      row['signals']['hil_scope'])
-        self.assertIn('docs/validation/2026-11-08-pcxt-qualification-reruns/summary.md',
-                      row['evidence'])
-        self.assertIn('docs/validation/2026-11-04-pcxt-game-and-speaker-kit-a.md',
-                      row['evidence'])
-        for identity in ('e73a0e87', '8d9b71fab', '4dd6d431'):
-            self.assertIn(identity, row['notes'])
-        self.assertIn('loaded at runtime through the mailbox', row['features'])
-        self.assertIn('write sectors', row['features'])
-        self.assertIn('keyboard', row['features'])
-        # The reruns are scoped: the power loss ran on another package, and
-        # external timing, physical ISA and the session display stay open.
-        self.assertIn('not exact-artifact acceptance of e73a0e87', row['notes'])
-        self.assertIn('#835', row['notes'])
-        # Closed issues stay off the row.
-        for closed in ('#1402', '#1561', '#1613'):
-            self.assertNotIn(closed, row['signals']['open_issues'])
-        self.assertEqual('Quartus', SUPPORT_MATRIX.de10_cell(row))
-        self.assertIn('| PC/XT (FreeDOS) | Current | Quartus |', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-
-    def test_pc386_records_the_sealed_development_package_on_a_kit(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.pc386')
-        # Registration does not promote the existing artifact evidence.
-        self.assertTrue(row['recipe'])
-        self.assertEqual('experimental', row['library_standing'])
-        self.assertEqual('experimental', row['signals']['catalog_standing'])
-        self.assertEqual('1', row['quality_tier'])
-        self.assertEqual('bring-up', row['tier'])
-        self.assertEqual('de10', row['board'])
-        self.assertEqual('quartus', row['primary_toolchain'])
-        self.assertEqual('live', row['signals']['media_gen'])
-        self.assertEqual('2026-11-12', row['signals']['last_hil_pass'])
-        self.assertEqual('docs/validation/2026-11-12-pc386-windows-kit/summary.md',
-                         row['signals']['hil_note'])
-        self.assertIn('Kit B', row['signals']['hil_scope'])
-        for issue in row['signals']['open_issues']:
-            self.assertIn(issue, ('#1368', '#1494', '#1235'))
-        self.assertIn('Windows for Workgroups 3.11', row['notes'])
-        self.assertIn('Linux 0.99.15, 1.2.13 and 2.0.0', row['notes'])
-        self.assertIn('#1977', row['notes'])
-        self.assertIn('#1932', row['notes'])
-        # The 387 is built as far as slice 2; its arithmetic is not.
-        self.assertIn('slice 2 (#1768)', row['features'])
-        self.assertIn('arithmetic is slices 3 to 5 and is not built', row['features'])
-        # Each kit result names its own artifact; the level exits are the
-        # 6 November run, not the 10 November seal.
-        # Each kit result names its own seal, and the rerun's gaps are kept.
-        for artifact in ('254b2bf5', '650bc477', '6ef05309', '9d784de2'):
-            self.assertIn(artifact, row['notes'])
-        self.assertIn('the Wolfenstein 3D playthrough was not rerun', row['notes'])
-        self.assertIn('seven launches of eight', row['notes'])
-        # The pitch pass is a regression comparison; against the named
-        # reference it fails (#1837), and the pace work is #1840 and #1853.
-        self.assertIn('not a reference', row['notes'])
-        for issue in ('#1837', '#1840', '#1853'):
-            self.assertIn(issue, row['notes'])
-        self.assertEqual('Quartus', SUPPORT_MATRIX.de10_cell(row))
-        # bring-up here is a profile, not an absent recipe: fes.pcxt-dos has one.
-        meaning = next(t['meaning'] for t in SUPPORT_MATRIX.load_json(ROOT)['tiers']
-                       if t['id'] == 'bring-up')
-        # It claims neither an absent recipe (fes.pcxt-dos has one), nor an
-        # absent catalog standing (fes.pcxt-dos is experimental in the library),
-        # nor a separate playable row (pc386 has none).
-        self.assertNotIn('No recipe', meaning)
-        self.assertNotIn('No catalog package', meaning)
-        self.assertNotIn('separate row', meaning)
-        self.assertIn('dated evidence on the row', meaning)
-        self.assertIn('| pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI |',
-                      SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-
     def test_quality_tiers_follow_the_forward_plan(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
+        self.assertEqual('utility', by_id['fes.ramtest']['quality_tier'])
         for row in data['cores']:
             self.assertNotIn('check_level', row)
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## Quality tier\n', rendered)
         self.assertIn('- **Outside the ladder:** ', rendered)
         self.assertNotIn('check_level', rendered)
+
     def test_a_hand_set_quality_tier_is_rejected(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
-        by_id['fes.pcxt-dos']['quality_tier'] = 'utility'
-        by_id['fes.menu']['quality_tier'] = '1'
+        by_id['fes.menu']['quality_tier'] = 'utility'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertTrue(any(error.startswith('quality_tier 1 rows') for error in errors), errors)
         self.assertTrue(any(error.startswith('quality_tier utility rows') for error in errors), errors)
         self.assertIn(
-            "fes.menu is not on the forward plan's ladder but records quality_tier '1'", errors
+            "fes.menu is not on the forward plan's ladder but records quality_tier 'utility'", errors
         )
 
     def test_an_unclassified_playable_core_fails_closed(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
+        row = next(row for row in data['cores'] if row['id'] == 'fes.ramtest')
+        self.assertEqual('play', row['tier_role'])
         row['quality_tier'] = None
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('fes.pcxt-dos is playable but has no quality_tier placement', errors)
+        self.assertIn('fes.ramtest is playable but has no quality_tier placement', errors)
 
     def test_heading2_follows_commonmark(self):
         """`##Tiers` is ordinary text; `## Tiers ##` is the closed form."""
@@ -307,10 +219,9 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual('v2', by_id['fes.pc386']['release'])
         self.assertEqual('held-back', by_id['fes.pong']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
-        self.assertIn('- **v2:** `fes.pcxt-dos`, `fes.pc386`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
+        self.assertIn('- **Held back:** `fes.pong`, `fes.ramtest`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
         del by_id['fes.pong']['release']
         by_id['z80']['release'] = 'v1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
@@ -324,11 +235,10 @@ class SupportMatrixTests(unittest.TestCase):
         for core_id in ('fes.pong', 'sim.pong', 'i386'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('—', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
-        for core_id in ('fes.menu', 'fes.pcxt-dos', 'fes.pc386'):
+        for core_id in ('fes.menu', 'fes.ramtest'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('Quartus', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
-        rendered = SUPPORT_MATRIX.render(data, ids)
-        self.assertIn('| PC/XT (FreeDOS) | Current | Quartus | Quartus |', rendered)
+        self.assertIn('| `fes.ramtest` | Current | OSS | Quartus |', SUPPORT_MATRIX.render(data, ids))
 
     def test_de25_ids_follow_registry_and_literal_machine_models(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -363,7 +273,6 @@ class SupportMatrixTests(unittest.TestCase):
             family = producers / 'build_family_package.py'
             family.write_text("MODEL_CORE_IDS = {'a': 'fam', 'b': 'fam.b'}\n")
             self.assertEqual({'fam', 'fam.b'}, SUPPORT_MATRIX.de25_core_ids(root))
-            self.assertEqual({'fam', 'fam.b'}, SUPPORT_MATRIX.de25_registered_ids(root))
             family.write_text("MODEL_CORE_IDS = {'b': 'fam.b'}\n")
             with self.assertRaisesRegex(ValueError, 'malformed producer core IDs'):
                 SUPPORT_MATRIX.de25_core_ids(root)
@@ -376,7 +285,6 @@ class SupportMatrixTests(unittest.TestCase):
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertNotIn('Unresolved', rendered)
         self.assertNotIn('Distinct model', rendered)
-        self.assertIn('| pc386 | Bring-up |', rendered)
 
     def test_only_rows_the_dated_decision_named_may_cite_it(self):
         # The decision's rows are the overrides it named (recorded in
@@ -387,11 +295,11 @@ class SupportMatrixTests(unittest.TestCase):
         # A later row queued under that decision, is
         # rejected, and nothing else about the row is.
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
+        row = next(row for row in data['cores'] if row['id'] == 'fes.ramtest')
         row.update(tier='bring-up-queued', tier_role='play', tier_override={
             'tier': 'bring-up-queued', 'reason': SUPPORT_MATRIX.OVERRIDE_REASON, 'note': 'Queued.'})
         self.assertEqual(
-            [f'fes.pcxt-dos has a tier override, but {SUPPORT_MATRIX.OVERRIDE_REASON} did not decide its tier'],
+            [f'fes.ramtest has a tier override, but {SUPPORT_MATRIX.OVERRIDE_REASON} did not decide its tier'],
             SUPPORT_MATRIX.validate(ROOT, data))
 
     def test_missing_lock_is_reported_without_reusing_other_core_pins(self):
@@ -466,172 +374,7 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
 
     def test_group_features_mark_what_only_some_models_have(self):
-        self.assertEqual('disk (some), pad (some), keys (some), HDMI', SUPPORT_MATRIX.feature_union(['fes.pong', 'fes.pcxt-dos']))
-
-    def test_de25_progress_covers_every_tier1_core_once(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual([], SUPPORT_MATRIX.validate_de25_progress(ROOT, data, by_id))
-        machines = data['de25_tier1']['machines']
-        pcxt = next(m for m in machines if m['label'] == 'PC/XT')
-        del pcxt['cells']['fes.pcxt-dos']
-        pcxt['cells']['fes.pc386'] = 'builds'
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('de25_tier1 has no cell for tier 1 core fes.pcxt-dos', errors)
-        self.assertIn('de25_tier1 records fes.pc386 twice', errors)
-
-    def test_de25_progress_state_must_match_producers_and_recipes(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        cells = {cid: m['cells'] for m in data['de25_tier1']['machines'] for cid in m['cells']}
-        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'builds'
-        # The pc386 row records its accepted package; without it the state has no evidence.
-        next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells']).pop('packages')
-        # Every tier 1 cell has a DE25 producer now; drop one to see its recorded state refused.
-        original = SUPPORT_MATRIX.de25_core_ids
-        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.pcxt-dos'}
-        try:
-            errors = SUPPORT_MATRIX.validate(ROOT, data)
-        finally:
-            SUPPORT_MATRIX.de25_core_ids = original
-        self.assertIn('de25_tier1 fes.pcxt-dos says builds but no DE25 producer builds it', errors)
-        self.assertIn('de25_tier1 fes.pc386 says kit-accepted without the package that ran on Kit D25', errors)
-        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
-        self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", SUPPORT_MATRIX.validate(ROOT, data))
-        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'none'
-        # A built cell cannot claim sealed unless its recipe is also registered for DE25.
-        cells['fes.pc386']['fes.pc386'] = 'sealed'
-        original = SUPPORT_MATRIX.de25_registered_ids
-        SUPPORT_MATRIX.de25_registered_ids = lambda root: original(root) - {'fes.pc386'}
-        try:
-            errors = SUPPORT_MATRIX.validate(ROOT, data)
-        finally:
-            SUPPORT_MATRIX.de25_registered_ids = original
-        self.assertIn('de25_tier1 fes.pc386 says sealed without a registered DE25 recipe', errors)
-        self.assertIn('de25_tier1 fes.pcxt-dos says none but a DE25 producer builds it', errors)
-
-    def test_de25_registered_ids_include_models_of_registered_producers_only(self):
-        registered = SUPPORT_MATRIX.de25_registered_ids(ROOT)
-        built = SUPPORT_MATRIX.de25_core_ids(ROOT)
-        self.assertIn('fes.pcxt-dos', registered)
-        self.assertIn('fes.pc386', built)
-        self.assertIn('fes.pc386', registered)
-
-    def test_de25_progress_renders_states_per_machine(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('## DE25 tier 1 progress', rendered)
-        self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
-        pcxt = next(m for m in data['de25_tier1']['machines'] if m['label'] == 'PC/XT')
-        pcxt['cells'].update({'fes.pcxt-dos': 'builds', 'fes.pc386': 'none'})
-        rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('none: `fes.pc386`; builds: `fes.pcxt-dos`', rendered)
-
-    def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells'])
-        machine['cells']['fes.pc386'] = 'sealed'
-        machine.pop('packages')
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('de25_tier1 fes.pc386 says sealed without the package that ran on Kit D25', errors)
-
-    def test_de25_smoke_receipt_must_match_core_package_kit_and_pass(self):
-        check = SUPPORT_MATRIX.de25_package_errors
-        sha = 'ab' * 32
-        good = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.pc386', 'package_sha256': sha, 'verdict': 'PASS'}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            def run(receipt, name='smoke.json', digest=sha):
-                (root / name).write_text(receipt if isinstance(receipt, str) else json.dumps(receipt))
-                return check(root, 'fes.pc386', 'sealed', {'sha256': digest, 'evidence': name})
-            self.assertEqual([], run(good))
-            self.assertIn('package sha256 is not a lowercase SHA-256', run(good, digest=sha.upper())[0])
-            self.assertIn('not JSON', run('ab' * 32, name='record.md')[0])
-            self.assertIn('outside the repository',
-                          check(root / 'inner', 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': '../smoke.json'})[0])
-            self.assertIn('outside the repository',
-                          check(root, 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
-            self.assertIn('unreadable', run('{', name='bad.json')[0])
-            for key, value in (('core_id', 'fes.c64'), ('package_sha256', 'cd' * 32),
-                               ('kit_serial', 'TRWU8XXX'), ('verdict', 'FAIL')):
-                with self.subTest(key=key):
-                    errors = run({**good, key: value})
-                    self.assertEqual(1, len(errors), errors)
-                    self.assertIn(f'has {key} {value!r}', errors[0])
-            # Either DE25 kit's receipt counts; one with no kit does not.
-            self.assertEqual([], run({**good, 'kit_serial': 'TRWU8CBL'}))
-            missing = {key: value for key, value in good.items() if key != 'kit_serial'}
-            self.assertIn('has kit_serial None', run(missing)[0])
-
-    def test_de25_pcxt_is_kit_accepted_on_its_sealed_package(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.pcxt-dos' in m['cells'])
-        package = machine['packages']['fes.pcxt-dos']
-        self.assertEqual('kit-accepted', machine['cells']['fes.pcxt-dos'])
-        self.assertEqual('9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a', package['sha256'])
-        self.assertEqual('docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json', package['acceptance'])
-        self.assertEqual([], SUPPORT_MATRIX.de25_package_errors(ROOT, 'fes.pcxt-dos', 'kit-accepted', package, acceptance=True))
-        # The power-cycle cases are still owed and must stay on the record.
-        self.assertIn('power cycle', machine['missing'])
-
-    def test_de25_kit_acceptance_needs_its_own_per_core_receipt(self):
-        check = SUPPORT_MATRIX.de25_package_errors
-        sha = 'ab' * 32
-        smoke = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.c64', 'package_sha256': sha, 'verdict': 'PASS'}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'smoke.json').write_text(json.dumps(smoke))
-            package = {'sha256': sha, 'evidence': 'smoke.json'}
-            self.assertEqual([], check(root, 'fes.c64', 'sealed', package))
-            errors = check(root, 'fes.c64', 'kit-accepted', package, acceptance=True)
-            self.assertIn('acceptance receipt is missing or not JSON', errors[0])
-            accepted = {**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}
-            (root / 'accept.json').write_text(json.dumps({**accepted, 'core_id': 'fes.spectrum'}))
-            package['acceptance'] = 'accept.json'
-            errors = check(root, 'fes.c64', 'kit-accepted', package, acceptance=True)
-            self.assertEqual(1, len(errors), errors)
-            self.assertIn("has core_id 'fes.spectrum'", errors[0])
-            (root / 'accept.json').write_text(json.dumps({**accepted, 'corpus': 'FAIL'}))
-            self.assertIn("has corpus 'FAIL'", check(root, 'fes.c64', 'kit-accepted', package, acceptance=True)[0])
-            (root / 'accept.json').write_text(json.dumps(accepted))
-            self.assertEqual([], check(root, 'fes.c64', 'kit-accepted', package, acceptance=True))
-
-    def test_de25_acceptance_needs_persistence_for_cores_that_save(self):
-        check = SUPPORT_MATRIX.de25_package_errors
-        sha = 'ab' * 32
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for core_id, persistent in (('fes.pc386', True), ('fes.c64', False)):
-                with self.subTest(core_id=core_id):
-                    smoke = {'kit_serial': 'TRWU8J8G', 'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
-                    (root / 'smoke.json').write_text(json.dumps(smoke))
-                    (root / 'accept.json').write_text(json.dumps({**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}))
-                    package = {'sha256': sha, 'evidence': 'smoke.json', 'acceptance': 'accept.json'}
-                    errors = check(root, core_id, 'kit-accepted', package, acceptance=True)
-                    if persistent:
-                        self.assertEqual(1, len(errors), errors)
-                        self.assertIn('has persistence None', errors[0])
-                    else:
-                        self.assertEqual([], errors)
-
-    def test_de25_released_needs_a_release_receipt_on_the_de10_tag(self):
-        check = SUPPORT_MATRIX.de25_package_errors
-        sha = 'ab' * 32
-        smoke = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.c64', 'package_sha256': sha, 'verdict': 'PASS'}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'smoke.json').write_text(json.dumps(smoke))
-            (root / 'accept.json').write_text(json.dumps({**smoke, 'conformance': 'PASS', 'corpus': 'PASS'}))
-            package = {'sha256': sha, 'evidence': 'smoke.json', 'acceptance': 'accept.json'}
-            run = lambda: check(root, 'fes.c64', 'released', package, acceptance=True, release=True)
-            self.assertIn('release receipt is missing or not JSON', run()[0])
-            package['release'] = 'release.json'
-            release = {'core_id': 'fes.c64', 'package_sha256': sha, 'board': 'de25-nano', 'tag': 'v1.1', 'de10_tag': 'v1.0'}
-            (root / 'release.json').write_text(json.dumps(release))
-            self.assertIn('does not name one tag shared with DE10', run()[0])
-            (root / 'release.json').write_text(json.dumps({**release, 'de10_tag': 'v1.1', 'package_sha256': 'cd' * 32}))
-            self.assertIn("has package_sha256 'cdcd", run()[0])
-            (root / 'release.json').write_text(json.dumps({**release, 'de10_tag': 'v1.1'}))
-            self.assertEqual([], run())
+        self.assertEqual('pad (some), HDMI', SUPPORT_MATRIX.feature_union(['fes.pong', 'fes.menu']))
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@
 
 Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.
 
-Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).
+Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81, fes-c64 and fes-pc keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).
 
 Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).
 
@@ -24,7 +24,7 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | Demo | Registered demo package, not a machine. |
 | Reference | Simulation module or non-play shell. |
 
-**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are Quartus (primary, policy) (policy: Deano 2026-10-29). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.
+**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. The i386 CPU, and the PC/XT and pc386 in fes-pc, are Quartus (primary, policy) (policy: Deano 2026-10-29). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU with no board shell of its own.
 
 **DE25-Nano** (Agilex 5) follows Quartus-only (policy) (policy: Deano 2026-10-29). Quartus marks a registered DE25 recipe or a development producer profile; a dash means neither is present. A group with only some profiles names those core IDs. A producer is not hardware acceptance. Agilex 5 has no OSS reverse-engineering.
 
@@ -39,10 +39,6 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | `fes.pong` | Stale | OSS | — | pad, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.ramtest` | Current | OSS | Quartus | pad, HDMI | [README](../sources/misteross/cores/fes-ramtest/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
-| PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
-| pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
-| pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
-| PCP5 (DE25 diagnostic) | Bring-up | — | Quartus | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
 | SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
 | Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |
@@ -61,46 +57,22 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 
 ## Release scope
 
-The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
+The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
 - **v1:** none in fes; the v1 families are in their own repositories
-- **v2:** `fes.pcxt-dos`, `fes.pc386`
-- **Held back:** `fes.pong`, `fes.ramtest`, `fes.pc286`
-
-## DE25 tier 1 progress
-
-Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier.
-
-A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a DE25 kit (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open. The live DE25 pool is described in docs/ops/shared-kits-and-powerboat.md.
-
-| DE25 state | Meaning |
-| --- | --- |
-| none | No DE25 producer builds it. |
-| builds | A DE25 producer builds it, with no recorded smoke of its exact package on Kit D25. |
-| sealed | Registered Quartus Pro 26.3 recipe; its exact package (SHA-256) passed the lifecycle smoke on Kit D25, per an in-repo JSON receipt. |
-| kit-accepted | Conformance, the DE10 corpus and any declared save round-trip pass on Kit D25 for that package, per a per-core JSON receipt. |
-| released | In a DE25 release cut from the same tag as DE10, per a per-core JSON release receipt for that package. |
-
-| Machine | DE25 state | Issues |
-| --- | --- | --- |
-| PC/XT | kit-accepted: `fes.pcxt-dos` | #2182 |
-| pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
-
-- **PC/XT.** Proven on Kit D25: the package resealed under the ADV7513 Rev. B HDMI timing (`3c9dc0b2...`, `.fcore` SHA-256 `9bdd5181...`, main `3f0965afa`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, no HDMI dropouts (the only black frames are the guest's own CGA scroll blanking), and a 21/21 verified restore (`docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json`); every `fes.pcxt-dos` conformance step passes on it (`docs/validation/2026-11-30-de25-pcxt-conformance/conformance-receipt.json`) and Rogue moves in all eight directions key by key (`docs/validation/2026-11-30-de25-pcxt-rogue-directions/summary.md`); on the same bytes, in two further claims with smoke, conformance and 21/21 restores, the DE10 qualification set passed: DOS, library Save and readback, the unsaved write kept over Stop, Ctrl+Alt+Del, Paratrooper and Alley Cat play with game overs and restarts, Rogue play and Rogue save and restore; Paratrooper speed (+0.08%, +0.22%) and tones (within 2.7 cents), the 112-113-note Alley Cat title tune (within 3.3 cents) and its fixed gameplay tones (within 1.7 cents) match a MAME 0.276 `ibm5150` run measured the same way; and the SDRAM at the 100 MHz machine clock ran `FESMEM` for 40 minutes, 153 passes over 444 KB with 0 errors (`docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json`). Missing for tier 1: power loss and cold power cycle (need Deano at the kit); raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective and the Rogue stairs on this package (random, inconclusive); memory-bound code runs 1.68x slower than MAME (`FESMEM` 15.8 s against 9.4 s a pass), not yet compared with DE10; a reproducible Quartus compile.
-- **pc386.** Proven on Kit D25: warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `a1a002de...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted. Missing for tier 1: `486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`.
+- **v2:** none in fes; the v2 families are in their own repositories
+- **Held back:** `fes.pong`, `fes.ramtest`
 
 ## Quality tier
 
-The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. The freshness tier is derived independently from dates.
+The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. The freshness tier is derived independently from dates. The tier 1 machines are all in their own repositories, so no row here has that tier.
 
 Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it.
 
 | Quality tier | Meaning |
 | --- | --- |
-| Tier 1 | Release quality and supported. Decided set: ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386 on DE10. |
 | Outside the ladder | Utilities and demos: Pong and RAM Tester. |
 
-- **Tier 1:** `fes.pcxt-dos`, `fes.pc386`
 - **Outside the ladder:** `fes.pong`, `fes.ramtest`
 
 ## Open
@@ -117,4 +89,3 @@ These cells are still open. The wording is in [`support-matrix.json`](support-ma
 - Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.
 - Open issues on each row are title matches, not a full blocker audit.
 - RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).
-- fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware).

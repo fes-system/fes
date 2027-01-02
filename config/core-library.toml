@@ -12,21 +12,3 @@ core_id = "fes.ramtest"
 label = "RAM Tester"
 system = "ramtest"
 standing = "supported"
-
-[[cores]]
-core_id = "fes.pcxt-dos"
-label = "FES PC/XT FreeDOS"
-system = "pcxt"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.pc286"
-label = "FES PC/AT 286"
-system = "pc286"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.pc386"
-label = "FES pc386"
-system = "pc386"
-standing = "experimental"

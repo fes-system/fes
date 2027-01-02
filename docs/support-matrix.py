@@ -35,18 +35,7 @@ DE10_DEVICE = '5CSEBA6U23I7'
 POLICY_CITE = 'policy: Deano 2026-10-29'
 QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
-# Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
-DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
-# Lab DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
-# is a Kit D25 receipt (Deano 2026-12-07). This checker list still names
-# only those lab serials; joined-kit receipts are a separate code change.
-DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
-# Tier 1 cores whose baseline declares a write or save path, so their DE25
-# acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.
-DE25_PERSISTENT = frozenset({'fes.pcxt-dos', 'fes.pc386'})
-# PC286 has a Quartus-only producer outside the older primary-toolchain policy.
-QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
-QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos'})
+QUARTUS_PRIMARY_IDS = frozenset({'i386'})
 BOARDS = frozenset({'de10', 'device', 'none'})
 # Human-table feature words. The long `features` string stays in the JSON.
 HIGHLIGHTS = {
@@ -55,10 +44,6 @@ HIGHLIGHTS = {
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
     'sim.pong': '—',
-    'fes.pcxt-dos': 'disk, keys, HDMI',
-    'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
-    'fes.pc386': 'disk, keys, mouse, HDMI',
-    'pcp5': 'U/V, x87, AT sim',
     'i386': '—',
     'sh4': '—',
     'holly': '—',
@@ -82,10 +67,6 @@ DETAILS = {
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
-    'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
-    'fes.pc386': ('sources/misteross/cores/fes-pc386/README.md', 'README'),
-    'pcp5': ('sources/misteross/cores/fes-pcp5/README.md', 'README'),
     'i386': ('sources/misteross/docs/i386-cpu-design.md', 'design'),
     'sh4': ('sources/misteross/cores/fes-common/rtl/sh4/README.md', 'README'),
     'holly': ('sources/misteross/cores/fes-common/rtl/holly/README.md', 'README'),
@@ -112,9 +93,6 @@ LADDER_QUOTES = (
 )
 LADDER_HEADING = '## Tiers'
 QUALITY_TIER_IDS = {
-    '1': frozenset({
-        'fes.pcxt-dos', 'fes.pc386',
-    }),
     'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
@@ -357,18 +335,12 @@ def de10_cell(row: dict) -> str:
 def de25_core_ids(root: Path) -> set[str]:
     """Registered DE25 recipes and the model IDs exposed by DE25 producers.
 
-    Some development producers (notably pc386) are not yet in the parent
-    registry. Machine producer declarations are parsed, not imported, so a
-    documentation check never runs build-tool code.
+    A development producer need not be in the parent registry. Machine
+    producer declarations are parsed, not imported, so a documentation check
+    never runs build-tool code.
     """
     registered, producers = de25_recipe_ids(root)
     return registered | {core for ids in producers.values() for core in ids}
-
-
-def de25_registered_ids(root: Path) -> set[str]:
-    """DE25 core IDs a registered recipe produces, its producer's models included."""
-    registered, producers = de25_recipe_ids(root)
-    return registered | {core for base, ids in producers.items() if base in registered for core in ids}
 
 
 def registry_recipes(root: Path) -> list[dict]:
@@ -433,14 +405,7 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
 
 
 def de25_cell(rows: list[dict], core_ids: set[str]) -> str:
-    # The PCP5 matrix row is keyed `pcp5`; the registered DE25 recipe is
-    # `fes.pcp5`. Treat those as the same cell so the human table matches the
-    # recipe registry.
-    aliases = {'pcp5': 'fes.pcp5'}
-    available = [
-        row['id'] for row in rows
-        if row['id'] in core_ids or aliases.get(row['id']) in core_ids
-    ]
+    available = [row['id'] for row in rows if row['id'] in core_ids]
     if not available:
         return '—'
     if len(available) == len(rows):
@@ -461,7 +426,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81, fes-c64 and fes-pc keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
         '',
         'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).',
         '',
@@ -476,7 +441,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         lines.append(f"| {cell(tier['label'])} | {cell(tier['meaning'])} |")
     lines += [
         '',
-        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. i386, pc386 and PC/XT are {QUARTUS_PRIMARY} ({POLICY_CITE}). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU spike with no board shell of its own; the sealed pc386 development package runs on the DE10-Nano.',
+        f'**DE10-Nano** (MiSTer, Cyclone V) **OSS** is Yosys + nextpnr-mistral, the installed toolchain. The i386 CPU, and the PC/XT and pc386 in fes-pc, are {QUARTUS_PRIMARY} ({POLICY_CITE}). nextpnr builds there are advisory; a miss is filed as a nextpnr issue, not a blocker. A dash means this row has no DE10-Nano bitstream. i386 is a CPU with no board shell of its own.',
         '',
         f'**DE25-Nano** (Agilex 5) follows {DE25_CELL} ({POLICY_CITE}). Quartus marks a registered DE25 recipe or a development producer profile; a dash means neither is present. A group with only some profiles names those core IDs. A producer is not hardware acceptance. Agilex 5 has no OSS reverse-engineering.',
         '',
@@ -518,13 +483,12 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         '## Release scope',
         '',
-        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
+        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
         '',
     ]
     for scope, title in RELEASE_SCOPES.items():
         names = [row['label'] for row in data['cores'] if row.get('release') == scope]
-        lines.append(f"- **{title}:** {', '.join(names) or 'none in fes; the v1 families are in their own repositories'}")
-    lines += render_de25_progress(data)
+        lines.append(f"- **{title}:** {', '.join(names) or f'none in fes; the {scope} families are in their own repositories'}")
     lines += render_quality_policy(data)
     lines += [
         '',
@@ -540,175 +504,6 @@ def render(data: dict, de25_ids: set[str]) -> str:
         lines.append(f"- {item}")
     lines.append('')
     return '\n'.join(lines)
-
-
-def render_de25_progress(data: dict) -> list[str]:
-    """Per-cell DE25 state for the tier 1 machines (forward-plan phase 4)."""
-    progress = data['de25_tier1']
-    labels = {row['id']: row['label'] for row in data['cores']}
-    lines = ['', '## DE25 tier 1 progress', '']
-    lines += [paragraph for note in progress['note'] for paragraph in (cell(note), '')]
-    lines += ['| DE25 state | Meaning |', '| --- | --- |']
-    for state in progress['states']:
-        lines.append(f"| {state['id']} | {cell(state['meaning'])} |")
-    lines += ['', '| Machine | DE25 state | Issues |', '| --- | --- | --- |']
-    for machine in progress['machines']:
-        by_state: dict[str, list[str]] = {}
-        for core_id, state in machine['cells'].items():
-            by_state.setdefault(state, []).append(labels[core_id])
-        states = '; '.join(
-            f"{state['id']}: {', '.join(by_state[state['id']])}"
-            for state in progress['states'] if state['id'] in by_state
-        )
-        issues = ', '.join(f'#{n}' for n in machine['issues']) or '—'
-        lines.append(f"| {cell(machine['label'])} | {states} | {issues} |")
-    lines.append('')
-    for machine in progress['machines']:
-        lines.append(
-            f"- **{machine['label']}.** Proven on Kit D25: {cell(machine['proven'])} "
-            f"Missing for tier 1: {cell(machine['missing'])}"
-        )
-    return lines
-
-
-def validate_de25_progress(root: Path, data: dict, by_id: dict) -> list[str]:
-    """Every DE25 tier 1 cell is recorded once, and its state matches the producers.
-
-    A cell with no DE25 producer must say none. builds needs a DE25 producer.
-    sealed and later need a registered DE25 recipe and the exact package that
-    passed the Kit D25 smoke, per an in-repo receipt for that core. kit-accepted
-    and released also need a per-core acceptance receipt for the same package,
-    since they claim conformance and the corpus.
-    """
-    progress = data.get('de25_tier1')
-    if not progress:
-        return ['support-matrix.json has no de25_tier1 block']
-    errors = []
-    states = [state.get('id') for state in progress.get('states') or []]
-    if states != list(DE25_STATES):
-        errors.append(f'de25_tier1 states must be {", ".join(DE25_STATES)} in that order')
-    if not progress.get('note'):
-        errors.append('de25_tier1 has no note')
-    try:
-        built = de25_core_ids(root)
-        registered = de25_registered_ids(root)
-    except (OSError, KeyError, ValueError, SyntaxError) as error:
-        return errors + [f'DE25 producers are unreadable: {error}']
-    tier1 = {row['id'] for row in data['cores'] if row.get('quality_tier') == '1'}
-    seen: set[str] = set()
-    for machine in progress.get('machines') or []:
-        label = machine.get('label') or '<unlabelled>'
-        for key in ('proven', 'missing'):
-            if not machine.get(key):
-                errors.append(f'de25_tier1 {label} has no {key} text')
-        if not isinstance(machine.get('issues'), list) or not all(
-            isinstance(n, int) for n in machine.get('issues') or []
-        ):
-            errors.append(f'de25_tier1 {label} issues must be a list of issue numbers')
-        for core_id, state in (machine.get('cells') or {}).items():
-            if core_id in seen:
-                errors.append(f'de25_tier1 records {core_id} twice')
-            seen.add(core_id)
-            if core_id not in by_id:
-                errors.append(f'de25_tier1 {core_id} has no matrix row')
-            if state not in DE25_STATES:
-                errors.append(f'de25_tier1 {core_id} state {state!r} is not a DE25 state')
-                continue
-            rank = DE25_STATES.index(state)
-            if core_id not in built and state != 'none':
-                errors.append(f'de25_tier1 {core_id} says {state} but no DE25 producer builds it')
-            if core_id in built and state == 'none':
-                errors.append(f'de25_tier1 {core_id} says none but a DE25 producer builds it')
-            if rank >= DE25_STATES.index('sealed'):
-                if core_id not in registered:
-                    errors.append(f'de25_tier1 {core_id} says {state} without a registered DE25 recipe')
-                errors += de25_package_errors(
-                    root, core_id, state, (machine.get('packages') or {}).get(core_id),
-                    acceptance=rank >= DE25_STATES.index('kit-accepted'),
-                    release=rank >= DE25_STATES.index('released'))
-    for core_id in sorted(tier1 - seen):
-        errors.append(f'de25_tier1 has no cell for tier 1 core {core_id}')
-    for core_id in sorted(seen - tier1):
-        errors.append(f'de25_tier1 records {core_id}, which is not tier 1')
-    return errors
-
-
-def de25_package_errors(root: Path, core_id: str, state: str, package, *,
-                        acceptance: bool = False, release: bool = False) -> list[str]:
-    """sealed and later name the exact package that passed on Kit D25.
-
-    The package SHA-256 comes with an in-repo JSON smoke receipt (`evidence`)
-    for that core, that package and Kit D25 with a PASS verdict, so neither a
-    rebuilt package nor another core's receipt can stand in for it. With
-    `acceptance`, an `acceptance` receipt for the same core and package must
-    also record conformance and corpus PASS, and persistence PASS for a core
-    that declares a save path. With `release`, a `release` receipt for the
-    same core and package must name the DE25 release tag and the DE10 tag it
-    was cut from, and they must be the same tag.
-    """
-    if not isinstance(package, dict):
-        return [f'de25_tier1 {core_id} says {state} without the package that ran on Kit D25']
-    sha = package.get('sha256')
-    if not isinstance(sha, str) or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
-        return [f'de25_tier1 {core_id} package sha256 is not a lowercase SHA-256']
-    expected = {'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
-    errors = de25_receipt_errors(root, core_id, 'smoke', package.get('evidence'), expected, kit=True)
-    if acceptance:
-        accepted = {**expected, 'conformance': 'PASS', 'corpus': 'PASS'}
-        if core_id in DE25_PERSISTENT:
-            accepted['persistence'] = 'PASS'
-        errors += de25_receipt_errors(root, core_id, 'acceptance', package.get('acceptance'), accepted, kit=True)
-    if release:
-        record = package.get('release')
-        released = {'core_id': core_id, 'package_sha256': sha, 'board': 'de25-nano'}
-        errors += de25_receipt_errors(root, core_id, 'release', record, released)
-        receipt = de25_receipt(root, record)
-        if isinstance(receipt, dict):
-            tag = receipt.get('tag')
-            if not isinstance(tag, str) or not tag or receipt.get('de10_tag') != tag:
-                errors.append(f'de25_tier1 {core_id} release receipt {record} does not name one tag shared with DE10')
-    return errors
-
-
-def de25_receipt(root: Path, record):
-    """The parsed in-repo receipt, or None when it is not one."""
-    try:
-        path = (root / record).resolve()
-        if Path(record).is_absolute() or not path.is_relative_to(root.resolve()):
-            return None
-        return json.loads(path.read_text())
-    except (TypeError, OSError, ValueError):
-        return None
-
-
-def de25_receipt_errors(root: Path, core_id: str, kind: str, record, expected: dict, *,
-                        kit: bool = False) -> list[str]:
-    """A committed JSON receipt under the repository whose fields match `expected`.
-
-    With `kit`, its `kit_serial` must also name one of the DE25 kits.
-    """
-    if not isinstance(record, str) or not record.endswith('.json'):
-        return [f'de25_tier1 {core_id} {kind} receipt is missing or not JSON: {record}']
-    base = root.resolve()
-    path = (root / record).resolve()
-    if Path(record).is_absolute() or not path.is_relative_to(base):
-        return [f'de25_tier1 {core_id} {kind} receipt is outside the repository: {record}']
-    if not path.is_file():
-        return [f'de25_tier1 {core_id} {kind} receipt is missing or not JSON: {record}']
-    try:
-        receipt = json.loads(path.read_text())
-    except ValueError as error:
-        return [f'de25_tier1 {core_id} {kind} receipt {record} is unreadable: {error}']
-    if not isinstance(receipt, dict):
-        return [f'de25_tier1 {core_id} {kind} receipt {record} is not an object']
-    errors = [
-        f'de25_tier1 {core_id} {kind} receipt {record} has {key} {receipt.get(key)!r}, expected {value!r}'
-        for key, value in expected.items() if receipt.get(key) != value
-    ]
-    if kit and receipt.get('kit_serial') not in DE25_KIT_SERIALS:
-        errors.append(f'de25_tier1 {core_id} {kind} receipt {record} has kit_serial '
-                      f'{receipt.get("kit_serial")!r}, expected one of {", ".join(DE25_KIT_SERIALS)}')
-    return errors
 
 
 def render_quality_policy(data: dict) -> list[str]:
@@ -945,10 +740,10 @@ def validate(root: Path, data: dict) -> list[str]:
             errors.append(f'library core {core_id} has no matrix row')
 
     claimed_primary = {row['id'] for row in rows if row.get('primary_toolchain') == 'quartus'}
-    if claimed_primary != QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
+    if claimed_primary != QUARTUS_PRIMARY_IDS:
         errors.append(
             'Quartus-primary rows '
-            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS)}'
+            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS)}'
         )
     for core_id in sorted(QUARTUS_PRIMARY_IDS & set(by_id)):
         recorded = by_id[core_id].get('quartus') or ''
@@ -1085,9 +880,9 @@ def validate(root: Path, data: dict) -> list[str]:
             pin = lock.get(name)
             if pin and rendered is not None and pin in rendered:
                 errors.append(f"{row['id']} {name} pin leaked into the human page")
-        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
+        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS:
             errors.append(f"{row['id']} DE10 cell says Quartus without the primary policy")
-        if row['id'] in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
+        if row['id'] in QUARTUS_PRIMARY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
             errors.append(f"{row['id']} DE10 cell should say Quartus")
     for item in data.get('unverified') or []:
         detail = item.get('detail') or ''
@@ -1102,7 +897,6 @@ def validate(root: Path, data: dict) -> list[str]:
         if phrase not in policy:
             errors.append(f'policy section is missing {phrase!r}')
     errors += validate_quality_policy(root, data, by_id, rendered)
-    errors += validate_de25_progress(root, data, by_id)
     return errors
 
 
