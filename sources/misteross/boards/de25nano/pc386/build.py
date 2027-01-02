@@ -80,6 +80,8 @@ DX_MODEL = "486dx"
 BOARD_SDRAM = False
 WINDOW = True
 MINIMAL_SCANOUT = True
+# The build ID is written after the fit, so it cannot move the placement (machine/board.py).
+BUILD_ID_ROM = True
 STEREO_AUDIO = True
 # q16 samples the queue mode on a BIU reset, which also clears other
 # state. Implement q16's hold in its data path, not a physical enable

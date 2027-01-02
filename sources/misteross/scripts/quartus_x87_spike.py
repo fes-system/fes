@@ -357,7 +357,7 @@ def standalone(args, yosys, bin_dir: Path, env: dict, output: Path) -> tuple[Pat
 
 
 def machine(args, tools: dict, output: Path) -> tuple[Path, str]:
-    project = sealer.write_project(ROOT, output, '0' * 32, args.seed, threads='ALL')
+    project = sealer.write_project(ROOT, output, args.seed, threads='ALL')
     firmware.write_rom_hex(firmware.images())
     sealer.check_rom(ROOT)
     sources = list(sealer.MACHINE_SOURCES)
