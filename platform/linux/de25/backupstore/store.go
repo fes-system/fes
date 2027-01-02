@@ -49,7 +49,7 @@ func New(root string) (*Store, error) {
 		return nil, fmt.Errorf("%w: root must be a non-empty absolute path", ErrInvalidArgument)
 	}
 	clean := filepath.Clean(root)
-	if err := os.MkdirAll(clean, 0o700); err != nil {
+	if err := ensureDirSynced(clean); err != nil {
 		return nil, fmt.Errorf("backupstore: mkdir root: %w", err)
 	}
 	return &Store{root: clean}, nil
@@ -108,6 +108,28 @@ func syncDir(dir string) error {
 	return closeErr
 }
 
+func ensureDirSynced(path string) error {
+	clean := filepath.Clean(path)
+	if _, err := os.Stat(clean); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	parent := filepath.Dir(clean)
+	if parent != clean {
+		if err := ensureDirSynced(parent); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(clean, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if parent != clean {
+		return syncDir(parent)
+	}
+	return nil
+}
+
 // SaveBackup atomically writes data for (coreID, packageID, unit) and fsyncs
 // both the file and its parent directory. It matches de25engine.Config.SaveBackup.
 func (s *Store) SaveBackup(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error) {
@@ -131,7 +153,7 @@ func (s *Store) SaveBackup(ctx context.Context, coreID, packageID string, genera
 	if err := ctx.Err(); err != nil {
 		return protocol.MediaUnitStatus{}, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensureDirSynced(dir); err != nil {
 		return protocol.MediaUnitStatus{}, fmt.Errorf("backupstore: mkdir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".save-*.tmp")
