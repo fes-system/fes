@@ -87,6 +87,8 @@ set_interface_property audio associatedClock machine_clk
 add_interface_port audio audio_sample sample Output 16
 add_interface_port audio exec_reset reset Output 1
 add_interface appcore_audio conduit end
+set_interface_property appcore_audio associatedClock clk_sys
+set_interface_property appcore_audio associatedReset system_reset
 add_interface_port appcore_audio appcore_audio_sample sample Input 16
 add_interface_port appcore_audio appcore_audio_toggle toggle Input 1
 add_interface observations conduit end
