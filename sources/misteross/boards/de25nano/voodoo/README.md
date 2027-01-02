@@ -600,8 +600,10 @@ The CPU checks instruction bounds before filling from the immutable
 executable range. It resolves direct branch targets at fill time.
 Single-bank direct jumps and calls predict the target. For conditional
 jumps 4,096 two-bit counters train on retirement. A 16-entry circular
-return stack predicts the next fetch only. RET still loads and verifies
-the full return address, redirecting on a mismatch. Wider branches
+return stack predicts the next fetch only. RET retires when the checked stack
+read completes. The next cycle compares all 32 loaded bits against the
+predicted PC before the next instruction can issue or start a code
+fill. A mismatch redirects fetch to the loaded address. Wider branches
 use the full target at execution.
 Speculative lookups can neither issue memory requests nor raise faults.
 
@@ -689,14 +691,17 @@ CMP or TEST with a memory operand at issue. A fixed-width ALU reads
 the selected dword of the cache line in parallel with the tag check.
 Byte CMP and TEST also compute flags in parallel with the tag check,
 using the addressed byte and the decoded immediate or byte register.
-Only a validated hit can commit either result.
+A stale preview or a miss can also use these ALUs when the checked
+RAM read completes. The cache keeps the requested lane through refill.
+The timer and BAR never drive this bypass.
 
 A dword MOV load with a signed 12-bit displacement can share its slot
 with a two-byte register ADD or SUB that updates the loaded register,
 a CMP against a different register in either order, or a TEST of the
 loaded register against itself. The pair uses the existing 12-bit
-literal field. Both operations retire together. A miss or unaligned
-load uses the registered return and a fault suppresses both operations.
+literal field. Both operations retire together. Aligned RAM loads can use the
+same path on refill. Unaligned and device loads use the registered
+return. A fault suppresses both operations.
 
 An aligned single-precision x87 store looks up the destination while the
 FPU rounds the value. The checked write uses that result on the following
