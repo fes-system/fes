@@ -184,38 +184,38 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     Rig rig;
 
-    // 1. Writes across all 4 lanes with partial byte masks + waitrequest stalls.
+    // 1. Writes across all 4 lanes with partial byte masks + waitrequest stalls (linear 0x05xxxxxx).
     rig.wait_stall = 2;
-    rig.pvr_write(0x0A000100u, 0x11223344u, 0xFu);
-    rig.pvr_write(0x0A000104u, 0xAABBCCDDu, 0x3u); // low 2 bytes only
-    rig.pvr_write(0x0A000108u, 0x55667788u, 0xCu); // high 2 bytes only
-    rig.pvr_write(0x0A00010Cu, 0xDEADBEEFu, 0x1u); // byte 0 only
+    rig.pvr_write(0x05000100u, 0x11223344u, 0xFu);
+    rig.pvr_write(0x05000104u, 0xAABBCCDDu, 0x3u); // low 2 bytes only
+    rig.pvr_write(0x05000108u, 0x55667788u, 0xCu); // high 2 bytes only
+    rig.pvr_write(0x0500010Cu, 0xDEADBEEFu, 0x1u); // byte 0 only
 
     // 2. Read miss + 3 consecutive cache hits on the same 16-byte line.
     uint32_t hits0 = rig.dut.cache_hits;
     uint32_t rd0 = rig.dut.rd_count;
-    assert(rig.pvr_read(0x0A000100u) == 0x11223344u);
-    assert(rig.pvr_read(0x0A000104u) == 0x0000CCDDu);
-    assert(rig.pvr_read(0x0A000108u) == 0x55660000u);
-    assert(rig.pvr_read(0x0A00010Cu) == 0x000000EFu);
+    assert(rig.pvr_read(0x05000100u) == 0x11223344u);
+    assert(rig.pvr_read(0x05000104u) == 0x0000CCDDu);
+    assert(rig.pvr_read(0x05000108u) == 0x55660000u);
+    assert(rig.pvr_read(0x0500010Cu) == 0x000000EFu);
     assert(rig.dut.rd_count == rd0 + 1u);
     assert(rig.dut.cache_hits == hits0 + 3u);
 
     // 3. Write invalidation of cached line.
-    rig.pvr_write(0x0A000104u, 0xCAFEBABEu, 0xFu);
-    assert(rig.pvr_read(0x0A000104u) == 0xCAFEBABEu);
+    rig.pvr_write(0x05000104u, 0xCAFEBABEu, 0xFu);
+    assert(rig.pvr_read(0x05000104u) == 0xCAFEBABEu);
     assert(rig.dut.rd_count == rd0 + 2u);
 
     // 4. 8 MiB address wrap.
-    rig.pvr_write(0x0A800100u, 0x01020304u, 0xFu);
-    assert(rig.pvr_read(0x0A000100u) == 0x01020304u);
+    rig.pvr_write(0x05800100u, 0x01020304u, 0xFu);
+    assert(rig.pvr_read(0x05000100u) == 0x01020304u);
 
     // 5. 256-bit interleaved texture line read (0x04xxxxxx <-> linear 0x05xxxxxx banks).
     for (uint32_t i = 0; i < 4u; ++i) {
         // Bank 0 (even words 0,2,4,6) at linear 0x001000 + i*4.
-        rig.pvr_write(0x0A001000u + i * 4u, 0x70000000u + (i * 2u) * 0x1111u, 0xFu);
+        rig.pvr_write(0x05001000u + i * 4u, 0x70000000u + (i * 2u) * 0x1111u, 0xFu);
         // Bank 1 (odd words 1,3,5,7) at linear 0x401000 + i*4.
-        rig.pvr_write(0x0A401000u + i * 4u, 0x70000000u + (i * 2u + 1u) * 0x1111u, 0xFu);
+        rig.pvr_write(0x05401000u + i * 4u, 0x70000000u + (i * 2u + 1u) * 0x1111u, 0xFu);
     }
     uint32_t tval = rig.pvr_read(0x0400200Cu); // bank 6'h08 << 23 | 0x200C (word 3 = bank 1 word 1)
     assert(tval == (0x70000000u + 3u * 0x1111u));
@@ -223,8 +223,8 @@ int main(int argc, char **argv) {
         assert(rig.dut.texture_line[w] == (0x70000000u + w * 0x1111u));
     }
     // Check linear <-> interleaved equivalence (0x05000004 <-> 0x04000008, 0x05400000 <-> 0x04000004).
-    rig.pvr_write(0x0A000004u, 0x12345678u, 0xFu);
-    rig.pvr_write(0x0A400000u, 0x9ABCDEF0u, 0xFu);
+    rig.pvr_write(0x05000004u, 0x12345678u, 0xFu);
+    rig.pvr_write(0x05400000u, 0x9ABCDEF0u, 0xFu);
     assert(rig.pvr_read(0x04000008u) == 0x12345678u);
     assert(rig.pvr_read(0x04000004u) == 0x9ABCDEF0u);
 
@@ -236,7 +236,7 @@ int main(int argc, char **argv) {
     assert(rig.dut.drained == 1);
 
     // Confirm a pending scalar write holds drained == 0 until win_writeresponsevalid arrives.
-    rig.pvr_write(0x0A000200u, 0xCAFE0001u, 0xFu);
+    rig.pvr_write(0x05000200u, 0xCAFE0001u, 0xFu);
     assert(rig.dut.drained == 0);
     while (rig.wr_resp_queue > 0) rig.tick();
     for (int i = 0; i < 4; ++i) rig.tick();
@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
     rig.dut.pvr_mem_valid = 1;
     rig.dut.pvr_mem_write = 1;
     rig.dut.framebuffer_write = 1;
-    rig.dut.pvr_mem_address = 0x0A20000Eu;
+    rig.dut.pvr_mem_address = 0x0520000Eu;
     rig.dut.pvr_mem_mask = 0x3u;
     rig.dut.framebuffer_last_lane = 10u;
     bool retired = false;
