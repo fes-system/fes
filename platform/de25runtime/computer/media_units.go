@@ -165,16 +165,7 @@ func (o *operation) transferMediaUnit(unit uint8, data []byte, expectedMin, expe
 					return err
 				}
 			}
-			for i := 0; i < length; i += 2 {
-				word := uint16(image[offset+i])
-				if i+1 < length {
-					word |= uint16(image[offset+i+1]) << 8
-				}
-				if err := o.mutate(g.FesComputerOpcodeMediaData, uint32(i/2), word); err != nil {
-					return err
-				}
-			}
-			return nil
+			return o.sendBytes(g.FesComputerOpcodeMediaData, 0, image[offset:offset+length])
 		}
 		if batch == nil {
 			err = send(o.io)
