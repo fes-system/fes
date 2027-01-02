@@ -433,38 +433,52 @@ directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and
 `{cache}` becomes that host's toolchain cache. Output never goes to `/tmp`:
 Powerboat's `/tmp` is a shared 32 GB tmpfs. After each host-side `run`, the
 wrapper best-effort prunes `/data/projects/fes-quartus/runs`. The default
-policy keeps the newest 10 completed runs and every completed run younger than
-24 hours; a run outside both limits is deleted. Kept runs are slimmed
-automatically: the full `src/` checkout and intermediate build products are
-removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
-bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
-to the matching path under `artifacts/src/`.
+policy keeps the newest 10 unowned completed runs and every unowned completed
+run younger than 6 hours; an unowned run outside both limits is deleted.
+An `OWNER` file is the per-run pin. `expires:` is an ISO date (`YYYY-MM-DD`,
+kept through that UTC day) or an ISO datetime; the run stays until then even
+when it is older than the unowned window. An `OWNER` file with no `expires:`
+(or only a free-text `when:`) is kept for `owner_max_age_hours` (default 168)
+and listed in the prune report. After that cap the run may be deleted.
+OWNER-kept runs are not slimmed. Unowned kept runs are slimmed automatically:
+the full `src/` checkout and intermediate build products are removed, while
+`result.json`, logs, reports (`*.rpt`, `*.summary`) and final bitstreams such
+as `core.rbf` remain. Preserved outputs found under `src/` move to the matching
+path under `artifacts/src/`.
 No prune (automatic, manual or timer) slims or deletes a run in the first two
 hours after its `result.json` was written, whatever the retention limits. The
 caller copies `result/` itself after `remote` returns, and other jobs finish
 and prune in the meantime. The first prune after the two hours handles the run.
-Pruning skips runs without `result.json`, and a run whose recorded PID is
-live or unverifiable. A lease is per run: another slot being held does not
-stop the pass, and a run that itself holds a lease (or whose lease state
-cannot be read) is left alone. A delete or slim that fails is logged and
-that run is skipped. Directories are made owner-writable before unlink,
-including a mode `0555` package-out tree; a slim does not chmod `package/`.
+Pruning skips runs without `result.json` (queued or still in setup), a run
+whose recorded PID is live or unverifiable, a run a live process is using,
+and a run named by a retained or baseline record. Sibling `retained/` and
+`baseline/` directories next to `runs/`, `[runs] protect`, and
+`FES_QUARTUS_PRUNE_PROTECT` are scanned for those names. A lease is per run:
+another slot being held does not stop the pass, and a run that itself holds a
+lease (or whose lease state cannot be read) is left alone. A delete or slim
+that fails is logged and that run is skipped. Directories are made
+owner-writable before unlink, including a mode `0555` package-out tree; a slim
+does not chmod `package/`.
 `[runs] extra_roots` ages ad-hoc build directories outside `runs/` and stays
-a dry-run until `extra_roots_apply` is true. The burst host's hourly timer
-is in [the GCP burst host doc](../gcp-burst-host.md). A failure to prune
-never changes the build result.
+a dry-run until `extra_roots_apply` is true. Extra roots also honour `OWNER`
+expiry. The burst host's hourly timer is in [the GCP burst host doc](../gcp-burst-host.md).
+A failure to prune never changes the build result.
 
 Run `python3 scripts/quartus_jobs.py prune --dry-run --json` to inspect the
-policy, or pass `--keep-last N`, `--max-age 24h` (also accepts `s`, `m`, and
-`d`; use `off` to disable the age limit), and `--slim` to tune a manual run.
+policy. The dry-run lists each candidate and the total bytes that would be
+deleted. Pass `--keep-last N`, `--max-age 6h` (also accepts `s`, `m`, and
+`d`; use `off` to disable the age limit), `--owner-max-age 7d`, and `--slim`
+to tune a manual run.
 The host's existing `~/.config/fes/quartus-pool.toml` or
 `/etc/fes/quartus-pool.toml` can add `[runs]` with `keep_last = 10`,
-`max_age_hours = 24`, and `auto_prune = true`. Environment overrides are
-`FES_QUARTUS_PRUNE_KEEP_LAST`, `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h`
-or `off`), and `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Callers that need an
-untrimmed artifact must pull it within two hours of `result.json` appearing.
-The prune code comes from the finishing job's own commit, so a job from a
-branch without the two-hour window can still slim a fresh run.
+`max_age_hours = 6`, `owner_max_age_hours = 168`, and `auto_prune = true`.
+Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
+`FES_QUARTUS_PRUNE_MAX_AGE` (for example `6h` or `off`),
+`FES_QUARTUS_PRUNE_OWNER_MAX_AGE`, and `FES_QUARTUS_AUTO_PRUNE=0` to opt out.
+Callers that need an untrimmed artifact must pull it within two hours of
+`result.json` appearing. To keep a run longer, write an `OWNER` file with
+`expires:`. The prune code comes from the finishing job's own commit, so a
+job from a branch without the two-hour window can still slim a fresh run.
 
 ## Identity
 
