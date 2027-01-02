@@ -58,6 +58,7 @@ var de25CoreTitles = map[string]string{
 	"fes.pc386":            "PC 386",
 	"fes.pcp5":             "PC P5",
 	"fes.neogeo":           "Neo Geo",
+	"fes.amiga":            "Amiga",
 }
 
 // misterCartridgeCoreSystems maps actual MiSTer shell package core IDs to the
@@ -77,6 +78,7 @@ var misterCartridgeCoreSystems = map[string][]string{
 	"mister.lynx":             {string(protocol.SystemAtariLynx)},
 	"mister.wonderswan":       {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
 	"mister.intv":             {string(protocol.SystemIntellivision)},
+	protocol.MisterN64Core:    {string(protocol.N64Platform)},
 }
 
 var sharedSystemTargets = map[string][]string{
@@ -352,110 +354,126 @@ var fesData3SystemScans = []fesData3SystemScan{
 		system: string(protocol.SystemMegaDrive),
 		dirs:   []string{FESData3GamesRoot + "/megadrive", FESData3GamesRoot + "/genesis"},
 		rules: []fesData3MediaRule{
-			{ext: ".md", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".gen", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".md", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".gen", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemSNES),
 		dirs:   []string{FESData3GamesRoot + "/snes"},
 		rules: []fesData3MediaRule{
-			{ext: ".sfc", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".smc", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".sfc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".smc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemNES),
 		dirs:   []string{FESData3GamesRoot + "/nes"},
-		rules:  []fesData3MediaRule{{ext: ".nes", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".nes", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemGameBoy),
 		dirs:   []string{FESData3GamesRoot + "/gb"},
-		rules:  []fesData3MediaRule{{ext: ".gb", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".gb", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemGameBoyColor),
 		dirs:   []string{FESData3GamesRoot + "/gbc"},
-		rules:  []fesData3MediaRule{{ext: ".gbc", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".gbc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemGBA),
 		dirs:   []string{FESData3GamesRoot + "/gba"},
-		rules:  []fesData3MediaRule{{ext: ".gba", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".gba", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemSMS),
 		dirs:   []string{FESData3GamesRoot + "/sms"},
-		rules:  []fesData3MediaRule{{ext: ".sms", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".sms", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemGameGear),
 		dirs:   []string{FESData3GamesRoot + "/gg"},
-		rules:  []fesData3MediaRule{{ext: ".gg", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".gg", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemPCE),
 		dirs:   []string{FESData3GamesRoot + "/pce"},
-		rules:  []fesData3MediaRule{{ext: ".pce", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".pce", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemAtari2600),
 		dirs:   []string{FESData3GamesRoot + "/a2600", FESData3GamesRoot + "/atari2600"},
 		rules: []fesData3MediaRule{
-			{ext: ".a26", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".a26", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemAtari7800),
 		dirs:   []string{FESData3GamesRoot + "/a7800", FESData3GamesRoot + "/atari7800"},
 		rules: []fesData3MediaRule{
-			{ext: ".a78", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".a78", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemColecoVision),
 		dirs:   []string{FESData3GamesRoot + "/coleco", FESData3GamesRoot + "/colecovision"},
 		rules: []fesData3MediaRule{
-			{ext: ".col", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".rom", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".col", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".rom", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemSG1000),
 		dirs:   []string{FESData3GamesRoot + "/sg1000", FESData3GamesRoot + "/sg-1000"},
-		rules:  []fesData3MediaRule{{ext: ".sg", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".sg", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemAtariLynx),
 		dirs:   []string{FESData3GamesRoot + "/lynx", FESData3GamesRoot + "/atarilynx"},
 		rules: []fesData3MediaRule{
-			{ext: ".lnx", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".lyx", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".lnx", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".lyx", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
 		},
 	},
 	{
 		system: string(protocol.SystemWonderSwan),
 		dirs:   []string{FESData3GamesRoot + "/ws", FESData3GamesRoot + "/wonderswan"},
-		rules:  []fesData3MediaRule{{ext: ".ws", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".ws", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemWonderSwanColor),
 		dirs:   []string{FESData3GamesRoot + "/wsc", FESData3GamesRoot + "/wonderswan-color"},
-		rules:  []fesData3MediaRule{{ext: ".wsc", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+		rules:  []fesData3MediaRule{{ext: ".wsc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
 	},
 	{
 		system: string(protocol.SystemIntellivision),
 		dirs:   []string{FESData3GamesRoot + "/intv", FESData3GamesRoot + "/intellivision"},
 		rules: []fesData3MediaRule{
-			{ext: ".rom", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".int", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
-			{ext: ".bin", minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".rom", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".int", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.N64Platform),
+		dirs:   []string{FESData3GamesRoot + "/n64"},
+		rules: []fesData3MediaRule{
+			{ext: ".z64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+			{ext: ".n64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+			{ext: ".v64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "amiga",
+		dirs:   []string{FESData3GamesRoot + "/amiga"},
+		rules: []fesData3MediaRule{
+			{ext: ".adf", format: packagestore.PcFloppyFormat, exact: protocol.AdfBytes, slot: fesMediaSlotAtaDisk},
 		},
 	},
 }
