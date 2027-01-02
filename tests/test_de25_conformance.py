@@ -989,6 +989,19 @@ class Spec(unittest.TestCase):
             with self.subTest(steps=steps), self.assertRaises(ValueError):
                 conf.load_spec(self.write({"fes.x": {"steps": steps}}))
 
+    def test_axis_step_checks_player_axis_and_range(self):
+        good = {"name": "paddle", "axis": [1, "left-y", -24000], "expect": {"capture": True}}
+        self.assertEqual(conf.load_spec(self.write({"mister.pong": {"steps": [good]}}))
+                         ["cores"]["mister.pong"]["steps"], [good])
+        for axis in ([], [0, "left-y"], [2, "left-y", 1], [True, "left-y", 1],
+                     [0, "bad", 1], [0, [], 1], [0, "left-y", 32768], [0, "left-y", True]):
+            with self.subTest(axis=axis), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"mister.pong": {"steps": [{"name": "axis", "axis": axis}]}}))
+        for capture in (False, 1, "true"):
+            with self.subTest(capture=capture), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"mister.pong": {"steps": [{"name": "axis", "axis": [0, "left-y", 1],
+                                                                      "expect": {"capture": capture}}]}}))
+
     def test_pending_lists_uncovered_media_and_mouse(self):
         steps = [{"covers": ["fes.media.atari-st-floppy"]}]
         interfaces = ["fes.keyboard.hid", "fes.media.atari-st-floppy", "fes.media.atari-st-floppy-write",
@@ -1017,6 +1030,7 @@ class Spec(unittest.TestCase):
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.megacd": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.pong": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
                 "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18",
@@ -1024,7 +1038,8 @@ class Spec(unittest.TestCase):
                 "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.
-        pending = {}
+        # Pong's real sound still needs a game-driven kit check.
+        pending = {"mister.pong": [audio]}
         spec = conf.load_spec()["cores"]
         self.assertEqual(set(spec), set(declared))
         for core, interfaces in declared.items():
@@ -2073,6 +2088,65 @@ class Main(unittest.TestCase):
                                       "http://127.0.0.1/frame", Path(tmp))
                 self.assertEqual([call.args[0] for call in host.press.call_args_list], pressed)
                 self.assertEqual(report["verdict"], verdict)
+
+    def test_axis_is_neutralised_after_capture_and_on_error(self):
+        for replies, verdict in (([{}, {}], "PASS"),
+                                 ([{"error": 409}, {}], "FAIL"),
+                                 ([{}, {"error": 503}], "FAIL"),
+                                 ([OSError("set failed"), {}], "FAIL"),
+                                 ([{}, OSError("neutral failed")], "FAIL")):
+            with self.subTest(verdict=verdict, replies=replies), tempfile.TemporaryDirectory() as tmp:
+                host = conf.Host("http://127.0.0.1", "fogcast", Path("/nonexistent"))
+                events = []
+                answers = iter(replies)
+                def request(path, body):
+                    events.append(("axis", body["event"]))
+                    result = next(answers)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                def grab(video, dest):
+                    events.append(("capture", str(dest)))
+                    return True
+                with mock.patch.object(host, "req", side_effect=request), \
+                     mock.patch.object(host, "input_session", return_value="s1"), \
+                     mock.patch("scripts.de25_conformance.grab", side_effect=grab), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("mister.pong", [{"name": "paddle", "axis": [1, "left-y", -24000],
+                                                        "expect": {"capture": True}}],
+                                      [], host, "http://127.0.0.1/frame", Path(tmp))
+                axis_events = [e for kind, e in events if kind == "axis"]
+                self.assertEqual([(e["Player"], e["Device"], e["Kind"], e["Action"], e["Code"], e["Value"])
+                                  for e in axis_events], [(1, 1, 2, 2, 201, -24000), (1, 1, 2, 2, 201, 0)])
+                self.assertEqual([kind for kind, _ in events], ["capture", "axis", "capture", "axis"])
+                self.assertEqual(report["verdict"], verdict)
+
+    def test_axis_neutralises_when_capture_fails_and_stops_when_neutral_fails(self):
+        for captures, neutral_ok, expected_calls in (([True, False], True, 4), ([True, True], False, 2)):
+            with self.subTest(captures=captures, neutral_ok=neutral_ok), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.axis.side_effect = [{}, {} if neutral_ok else {"error": 503}, {}, {}]
+                steps = [{"name": "first", "axis": [0, "left-y", 24000], "expect": {"capture": True}},
+                         {"name": "second", "axis": [1, "left-y", 24000], "expect": {"capture": True}}]
+                with mock.patch("scripts.de25_conformance.grab", side_effect=captures + [True]), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("mister.pong", steps, [], host, "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual(host.axis.call_count, expected_calls)
+                self.assertEqual(host.axis.call_args_list[1].args, (0, "left-y", 0))
+                self.assertEqual(report["verdict"], "FAIL")
+                self.assertEqual("second" in report["checks"], neutral_ok)
+
+    def test_axis_does_not_send_without_input_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = mock.MagicMock()
+            host.input_session.return_value = ""
+            with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                 mock.patch("scripts.de25_conformance.time.sleep"):
+                report = conf.run("mister.pong", [{"name": "paddle", "axis": [0, "left-y", 24000]}],
+                                  [], host, "http://127.0.0.1/frame", Path(tmp))
+            host.axis.assert_not_called()
+            self.assertEqual(report["verdict"], "FAIL")
 
     def test_game_missing_from_the_library_fails(self) -> None:
         self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")

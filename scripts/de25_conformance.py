@@ -71,6 +71,7 @@ TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equa
 # MiSTer arcade cores name R as their default for Coin ("jn,...,R").
 PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
                "x": 109, "coin": 112}
+PAD_AXES = {"left-x": 200, "left-y": 201, "right-x": 202, "right-y": 203}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
 
@@ -1087,9 +1088,9 @@ def load_spec(path: Path = SPEC) -> dict:
                 names.add(name)
             elif "expect" in step:
                 raise ValueError(f"{core}: a step with an expectation needs a name")
-            actions = [k for k in ("keys", "pad", "mouse", "media", "cli", "api") if k in step]
+            actions = [k for k in ("keys", "pad", "axis", "mouse", "media", "cli", "api") if k in step]
             if len(actions) != 1:
-                raise ValueError(f"{core}: each step does exactly one of keys, pad, mouse, media, cli or api")
+                raise ValueError(f"{core}: each step does exactly one of keys, pad, axis, mouse, media, cli or api")
             if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
                 raise ValueError(f"{core}: an api step names one /api/v1/ path")
             if "put" in step and ("api" not in step or not isinstance(step["put"], dict)):
@@ -1100,6 +1101,12 @@ def load_spec(path: Path = SPEC) -> dict:
                 key_tap(token)
             if set(step.get("pad", [])) - set(PAD_BUTTONS):
                 raise ValueError(f"{core}: unknown pad button in {name}")
+            if "axis" in step:
+                axis = step["axis"]
+                if (not isinstance(axis, list) or len(axis) != 3 or type(axis[0]) is not int
+                        or axis[0] not in (0, 1) or not isinstance(axis[1], str) or axis[1] not in PAD_AXES
+                        or type(axis[2]) is not int or not -32768 <= axis[2] <= 32767):
+                    raise ValueError(f"{core}: axis needs [player, axis name, signed 16-bit value]")
             if "bind" in step and "cli" not in step and "api" not in step:
                 raise ValueError(f"{core}: only a cli or api step binds values")
             media = step.get("media")
@@ -1109,9 +1116,11 @@ def load_spec(path: Path = SPEC) -> dict:
                 if arg.startswith("fixture:") and arg[len("fixture:"):] not in FIXTURES:
                     raise ValueError(f"{core}: unknown fixture {arg}")
             expect = step.get("expect", {})
-            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
+            if set(expect) - {"idle_max", "change", "capture", "ocr", "audio", "units", "shelf_kept", "saved_tape",
                                "saved_tapes_now", "boot_screen"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
+            if "capture" in expect and expect["capture"] is not True:
+                raise ValueError(f"{core}: capture expectation must be true")
             if "boot_screen" in expect and (expect["boot_screen"] is not True
                                             or core not in de25_boot_screen.CHECKS):
                 raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
@@ -1126,7 +1135,7 @@ def load_spec(path: Path = SPEC) -> dict:
                 tapes_read = True
             if "saved_tape" in expect and not tapes_read:
                 raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
+            if set(expect) & {"change", "capture", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
@@ -1445,6 +1454,11 @@ class Host:
             time.sleep(0.2)
         return reply
 
+    def axis(self, player: int, axis: str, value: int) -> dict:
+        return self.req("/api/v1/session/input/event", {"event": {
+            "Player": player, "Device": 1, "Kind": 2, "Action": 2,
+            "Code": PAD_AXES[axis], "Value": value}})
+
     def cli(self, *args: str) -> tuple[int, dict, str]:
         # A media change can outlive its reply (the host finishes it under its
         # own deadline, up to 150 s), and the session answers BUSY meanwhile.
@@ -1690,6 +1704,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
             idle_delta = frame_delta(rgb(before), rgb(idle))
             before = idle
         detail, ok, grabbed = [], True, False
+        axis_reset = None
         rec = None
         recorder_started = False
         cleanup_incomplete = False
@@ -1778,6 +1793,22 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                             break
                         time.sleep(0.5)
                     detail.append("pad " + " ".join(step["pad"]) + ("" if session_id else ": no input session"))
+                elif "axis" in step:
+                    session_id = session_id or host.input_session()
+                    ok = bool(session_id)
+                    player, axis, value = step["axis"]
+                    if ok:
+                        axis_reset = (player, axis)
+                        try:
+                            reply = host.axis(player, axis, value)
+                        except (OSError, ValueError) as exc:
+                            ok = False
+                            detail.append(f"axis failed: {exc}")
+                        else:
+                            if "error" in reply:
+                                ok = False
+                                detail.append(f"axis: {reply}")
+                    detail.append(f"axis player={player} {axis}={value}" + ("" if session_id else ": no input session"))
                 elif "mouse" in step:
                     dx, dy, buttons = step["mouse"]
                     rc, _, text = host.cli("mouse", str(dx), str(dy), str(buttons))
@@ -1876,6 +1907,9 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                 if "idle_max" in expect:
                     ok = ok and idle_delta is not None and idle_delta <= expect["idle_max"]
                     detail.append(f"idle_delta={idle_delta}")
+                if expect.get("capture"):
+                    ok = ok and grabbed
+                    detail.append("frame captured" if grabbed else "frame capture failed")
                 if "change" in expect:
                     delta, resized = picture_change(before, after) if grabbed else (None, "")
                     ok = ok and delta is not None and delta >= expect["change"]
@@ -1900,12 +1934,23 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                 for var in step.get("bind", {}):
                     variables[var] = ""
             finally:
+                if axis_reset is not None:
+                    try:
+                        reply = host.axis(*axis_reset, 0)
+                        if "error" in reply:
+                            ok = False
+                            cleanup_incomplete = True
+                            detail.append(f"axis neutral failed: {reply}")
+                    except (OSError, ValueError) as exc:
+                        ok = False
+                        cleanup_incomplete = True
+                        detail.append(f"axis neutral failed: {exc}")
                 if recorder_started:
                     try:
                         rec.stop()
                     except (AudioError, OSError, ValueError, wave.Error) as exc:
                         ok = False
-                        cleanup_incomplete = bool(getattr(exc, "audio_cleanup_incomplete", False))
+                        cleanup_incomplete = cleanup_incomplete or bool(getattr(exc, "audio_cleanup_incomplete", False))
                         detail.append(f"audio capture failed: {exc}")
                         if cleanup_incomplete:
                             detail.append("audio cleanup incomplete; aborting remaining steps")

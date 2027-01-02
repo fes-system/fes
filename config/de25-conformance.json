@@ -4909,6 +4909,30 @@
           }
         },
         {
+          "name": "player_1_axis_low",
+          "axis": [0, "left-y", -24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
+          "name": "player_1_axis_high",
+          "axis": [0, "left-y", 24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
+          "name": "player_2_axis_low",
+          "axis": [1, "left-y", -24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
+          "name": "player_2_axis_high",
+          "axis": [1, "left-y", 24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
           "name": "game_plays",
           "api": "/api/v1/session",
           "settle": 8,
