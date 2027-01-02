@@ -959,51 +959,100 @@ func (s *ProgramService) launchEntry(ctx context.Context, generation uint64, ent
 	reqCopy := request
 	reqCopy.Sources = append([]packagestore.Source(nil), request.Sources...)
 	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
-	preloaded, err := s.prestageSMBMedia(ctx, generation, reqCopy)
+	preloaded, preloadedSizes, mediaPaths, err := s.prestageSMBMedia(ctx, generation, reqCopy)
 	if err != nil {
 		return ProgramSession{}, err
 	}
 	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
-		if len(preloaded) > 0 {
-			return s.state.store.RetainWithPreloaded(rctx, reqCopy, preloaded)
+		if len(preloaded) > 0 || len(preloadedSizes) > 0 {
+			return s.state.store.RetainWithPreloadedSizes(rctx, reqCopy, preloaded, preloadedSizes)
 		}
 		return pStoreRetain(s, rctx, reqCopy)
-	}, [2]string{request.Tape.Path, request.Disk.Path}, true, false, nil, entry.ID)
+	}, mediaPaths, true, false, nil, entry.ID)
 }
 
-// prestageSMBMedia reads any smb0/-backed tape/disk media into memory while
-// networking is still active, before launchWithRetainer pauses Ethernet DMA.
-func (s *ProgramService) prestageSMBMedia(ctx context.Context, generation uint64, req packagestore.Request) (map[string][]byte, error) {
-	var pending []packagestore.TapeRequest
-	for _, media := range []packagestore.TapeRequest{req.Tape, req.Disk} {
-		if strings.HasPrefix(media.Path, SMBMountPrefix+"/") {
-			pending = append(pending, media)
+// prestageSMBMedia stages any smb0/-backed media while networking is still
+// active, before launchWithRetainer pauses Ethernet DMA:
+//   - ATA/CD images: Stat-only size validation (demand-paged via ReadAt later)
+//   - Dreamcast GDIs: read descriptor into RAM and cache sibling tracks on FESDATA3
+//   - All other media: read full bytes into memory for RetainWithPreloadedSizes
+func (s *ProgramService) prestageSMBMedia(ctx context.Context, generation uint64, req packagestore.Request) (map[string][]byte, map[string]int64, [2]string, error) {
+	mediaPaths := [2]string{req.Tape.Path, req.Disk.Path}
+	slots := []struct {
+		idx   int
+		media packagestore.TapeRequest
+	}{
+		{idx: 0, media: req.Tape},
+		{idx: 1, media: req.Disk},
+	}
+	hasSMB := false
+	for _, slot := range slots {
+		if strings.HasPrefix(slot.media.Path, SMBMountPrefix+"/") {
+			hasSMB = true
+			break
 		}
 	}
-	if len(pending) == 0 {
-		return nil, nil
+	if !hasSMB {
+		return nil, nil, mediaPaths, nil
 	}
 	if s == nil || s.state == nil || s.state.store == nil || ctx == nil {
-		return nil, ErrProgramSession
+		return nil, nil, mediaPaths, ErrProgramSession
 	}
 	if st := s.Status(); st.State != ProgramReady || st.Generation != generation {
-		return nil, ErrProgramSession
+		return nil, nil, mediaPaths, ErrProgramSession
 	}
-	preloaded := make(map[string][]byte, len(pending))
+	var preloaded map[string][]byte
+	var preloadedSizes map[string]int64
 	err := s.RunWithStorage(ctx, func(rCtx context.Context) error {
-		for _, media := range pending {
-			data, readErr := s.state.store.ReadDataFile(rCtx, media.Path, int64(media.InputLimit()))
-			if readErr != nil {
-				return readErr
+		for _, slot := range slots {
+			media := slot.media
+			if !strings.HasPrefix(media.Path, SMBMountPrefix+"/") {
+				continue
 			}
-			preloaded[media.Path] = data
+			switch media.Format {
+			case packagestore.AtaDiskFormat, packagestore.AtapiCdFormat:
+				info, statErr := s.state.store.StatDataFile(rCtx, media.Path)
+				if statErr != nil {
+					return statErr
+				}
+				if !info.Mode().IsRegular() || info.Size() != media.Size {
+					return fmt.Errorf("smb media %q size %d != %d or not regular", media.Path, info.Size(), media.Size)
+				}
+				if preloadedSizes == nil {
+					preloadedSizes = make(map[string]int64)
+				}
+				preloadedSizes[media.Path] = media.Size
+			case packagestore.DreamcastGDIFormat:
+				data, readErr := s.state.store.ReadDataFile(rCtx, media.Path, int64(media.InputLimit()))
+				if readErr != nil {
+					return readErr
+				}
+				stagedGDI, stageErr := stageSMBDreamcastDisc(rCtx, s.state.store, media.Path, data)
+				if stageErr != nil {
+					return stageErr
+				}
+				if preloaded == nil {
+					preloaded = make(map[string][]byte)
+				}
+				preloaded[media.Path] = data
+				mediaPaths[slot.idx] = stagedGDI
+			default:
+				data, readErr := s.state.store.ReadDataFile(rCtx, media.Path, int64(media.InputLimit()))
+				if readErr != nil {
+					return readErr
+				}
+				if preloaded == nil {
+					preloaded = make(map[string][]byte)
+				}
+				preloaded[media.Path] = data
+			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, mediaPaths, err
 	}
-	return preloaded, nil
+	return preloaded, preloadedSizes, mediaPaths, nil
 }
 
 func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {

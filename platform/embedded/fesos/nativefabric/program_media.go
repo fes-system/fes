@@ -415,13 +415,23 @@ func (p *programService) setupStandardCore(
 		if p.window == nil {
 			return errors.New("native program service: paged ATA requires an open HPS window")
 		}
-		baseImg, closer, err := p.store.OpenBaseImage(ctx, ataReq)
+		isSMB := strings.HasPrefix(ataReq.Path, SMBMountPrefix+"/")
+		var (
+			baseImg atapaged.BaseImage
+			closer  io.Closer
+			err     error
+		)
+		if isSMB {
+			baseImg, closer, err = p.store.OpenDeferredBaseImage(ctx, ataReq)
+		} else {
+			baseImg, closer, err = p.store.OpenBaseImage(ctx, ataReq)
+		}
 		if err != nil {
 			return err
 		}
 		p.ataBaseCloser = closer
 		var ds atapaged.DeltaStore
-		if !p.skipPersistence && ataKey != "" {
+		if !isSMB && !p.skipPersistence && ataKey != "" {
 			openedDS, dsErr := p.store.OpenATADeltaStore(ctx, ataKey)
 			if dsErr != nil && !errors.Is(dsErr, block.ErrReadOnly) && !errors.Is(dsErr, packagestore.ErrState) {
 				return dsErr
@@ -467,7 +477,7 @@ func (p *programService) setupStandardCore(
 		p.viewMu.Lock()
 		p.mediaUnits[cg.FesComputerAtaDiskUnit] = programMediaUnitState{
 			mounted:    true,
-			persistent: !p.skipPersistence,
+			persistent: !p.skipPersistence && !isSMB,
 			format:     packagestore.AtaDiskFormat,
 			gameID:     ataGameID,
 			bytes:      int(ataReq.Size),
