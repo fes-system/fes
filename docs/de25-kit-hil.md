@@ -287,6 +287,13 @@ a full image or boot-path change, build the exact DE25 image and run the
 corresponding boot checks as well; a package run does not qualify an image
 change.
 
+For a run that already has an owned, clean checkout of the exact software
+head, set `HIL_DE25_EXISTING_SOURCE` to its absolute path. Set
+`HIL_DE25_WORK_TMP` to a separate, empty owned directory for temporary files;
+its only initial entry must be `OWNER`. The runner checks both before the kit
+claim and leaves them for the caller to clean up after the restore and normal
+work-folder checks.
+
 #### CD-i
 
 The CD-i is built from [fes-cdi](https://github.com/fes-system/fes-cdi); a kit tests it when its pin moves.
