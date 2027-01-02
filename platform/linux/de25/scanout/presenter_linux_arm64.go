@@ -219,6 +219,13 @@ func (s *Session) Close() error {
 	if s.worker != nil {
 		err = s.worker.Stop(nil)
 	}
+	// The FPGA only acknowledges window revoke once execution is held
+	// and outstanding writes have drained. Stop capture before REAP.
+	if s.window != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err = errors.Join(err, s.driver.Quiesce(ctx))
+		cancel()
+	}
 	// The owner idleness check covers both grants. Close the window
 	// descriptor before retiring scanout, in the kernel's revoke order.
 	if s.window != nil {

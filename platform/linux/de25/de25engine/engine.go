@@ -409,10 +409,13 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		e.lastError = nil
 		return e.bootMenuLocked(ctx)
 	}
+	_, arcade := e.arcadeDisplay.(ArcadeSession)
 	stopErr := e.closeDisplayLocked()
 	if e.shell != nil {
-		if err := e.shell.Quiesce(ctx); err != nil {
-			stopErr = errors.Join(stopErr, fmt.Errorf("quiesce shell: %w", err))
+		if !arcade {
+			if err := e.shell.Quiesce(ctx); err != nil {
+				stopErr = errors.Join(stopErr, fmt.Errorf("quiesce shell: %w", err))
+			}
 		}
 		e.shell = nil
 		e.resetInputLocked()

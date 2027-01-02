@@ -378,7 +378,8 @@ func (r *Runtime) MediaUnits(ctx context.Context, packageID string, generation u
 // Only the generation which accepted the stream may supply its button labels.
 func (r *Runtime) PadActions(ctx context.Context, packageID string, generation uint64) (map[string]string, bool) {
 	response, err := r.boundedStatus(ctx)
-	if err != nil || !computerResponseMatches(response, packageID, generation) {
+	if err != nil || !generationResponseMatches(response, packageID, generation) ||
+		response.ActivePackage.Descriptor.Target.ProgrammingProfile != protocol.MisterShellProfile {
 		return nil, false
 	}
 	return response.Capabilities.PadActions, true

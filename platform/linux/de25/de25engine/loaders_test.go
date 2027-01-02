@@ -211,6 +211,7 @@ func TestReadRegularFileBounded(t *testing.T) {
 }
 
 type arcadePlane struct {
+	shell *fakeShell
 	testPlane
 	turns int
 }
@@ -224,7 +225,7 @@ func TestArcadeStartsUnderGrantAndKeepsDisplayAcrossMedia(t *testing.T) {
 	pkg.Descriptor.Core.ID = "mister.jtcps1"
 	pkg.Descriptor.Interfaces = append(pkg.Descriptor.Interfaces, corepackage.Interface{ID: "fes.arcade.rotation", Major: 1, Required: true})
 	shell := &fakeShell{}
-	plane := &arcadePlane{}
+	plane := &arcadePlane{shell: shell}
 	eng, err := New(Config{
 		FPGA:           newFakeFPGA(),
 		BuildOverlay:   func() ([]byte, error) { return []byte("DTBO"), nil },
@@ -255,4 +256,14 @@ func TestArcadeStartsUnderGrantAndKeepsDisplayAcrossMedia(t *testing.T) {
 	if plane.turns != 2 || eng.arcadeDisplay != plane || eng.displayEpoch != epoch {
 		t.Fatal("media must update rotation in the existing display session")
 	}
+	if stop := eng.Stop(ctx); !stop.OK || !shell.quiesced {
+		t.Fatalf("arcade stop: %+v", stop.Error)
+	}
+}
+
+func (p *arcadePlane) Close() error {
+	if p.shell.quiesced {
+		return errors.New("shell stopped before display")
+	}
+	return p.shell.Quiesce(context.Background())
 }

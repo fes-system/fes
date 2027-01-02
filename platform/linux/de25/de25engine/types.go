@@ -253,6 +253,8 @@ type ArcadeDisplay interface {
 	Submit(context.Context, []byte) error
 }
 
+// ArcadeSession owns shell RUN. Close stops the presenter, quiesces the
+// shell and only then releases the capture and scanout grants.
 type ArcadeSession interface {
 	ArcadeDisplay
 	RefreshTurn()
