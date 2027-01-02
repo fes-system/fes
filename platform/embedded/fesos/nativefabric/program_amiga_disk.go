@@ -29,11 +29,8 @@ type amigaDiskMember struct {
 }
 
 type amigaInsertedDisk struct {
-	name           string
-	gameID         string
-	baseMediaID    string
-	writeProtected bool
-	generation     uint64
+	name       string
+	generation uint64
 }
 
 func (b *ProgramBackend) amigaDiskPath(entry ProgramEntry) string {
@@ -162,25 +159,13 @@ func (b *ProgramBackend) describeAmigaDisk(v ProgramServiceStatus, pkg *hostclie
 	for i := range pkg.MediaUnits {
 		unit := pkg.MediaUnits[i].Unit
 		ins, ok := b.amigaDisks[unit]
-		if !ok || ins.generation != v.Generation {
+		if !ok || ins.generation != v.Generation || ins.name == "" {
 			continue
 		}
-		if ins.writeProtected {
-			pkg.MediaUnits[i].Persistence = nil
-		} else if ins.gameID != "" && ins.baseMediaID != "" {
-			pkg.MediaUnits[i].Persistence = &protocol.MediaDataStatus{
-				Mode:        "persistent",
-				GameID:      ins.gameID,
-				BaseMediaID: ins.baseMediaID,
-				Revision:    "absent",
-			}
+		if names == nil {
+			names = make(map[uint8]string)
 		}
-		if ins.name != "" {
-			if names == nil {
-				names = make(map[uint8]string)
-			}
-			names[unit] = ins.name
-		}
+		names[unit] = ins.name
 	}
 	if len(names) > 0 {
 		wire["media_names"] = names
@@ -226,10 +211,11 @@ func (b *ProgramBackend) amigaDiskRequest(r *http.Request) (*http.Response, bool
 		slot1 := slot0
 		slot1.Unit = protocol.PcFloppyUnitB
 		resp, respErr := programResponse(r, http.StatusOK, hostclient.CoreEntry{
-			GameID: entry.ID,
-			Title:  entry.Title,
-			CoreID: coreID,
-			Media:  []hostclient.SlotMedia{slot0, slot1},
+			GameID:    entry.ID,
+			Title:     entry.Title,
+			CoreID:    coreID,
+			PackageID: entry.Request.PackageID,
+			Media:     []hostclient.SlotMedia{slot0, slot1},
 		})
 		return resp, true, respErr
 	}
@@ -326,8 +312,17 @@ func (b *ProgramBackend) handleInsertAmigaDisk(r *http.Request) (*http.Response,
 	}); err != nil {
 		return programError(r, http.StatusBadGateway, "SOURCE_UNAVAILABLE", err.Error())
 	}
+	libBinding := protocol.LibraryMediaBinding{
+		MediaUnitBinding: binding,
+		GameID:           req.GameID,
+		BaseMediaID:      req.BaseMediaID,
+		WriteProtected:   req.WriteProtected,
+	}
+	if !libBinding.Valid() {
+		return programError(r, http.StatusBadRequest, string(protocol.CodeBadRequest), "invalid library media binding")
+	}
 	if err := b.withInputPaused(r.Context(), func() error {
-		return b.service.SwapPCFloppy(r.Context(), b.session, binding.Unit, raw, req.WriteProtected)
+		return b.service.SwapLibraryMedia(r.Context(), b.session, libBinding, raw)
 	}); err != nil {
 		return programError(r, http.StatusConflict, "MEDIA_SWAP_FAILED", err.Error())
 	}
@@ -340,11 +335,8 @@ func (b *ProgramBackend) handleInsertAmigaDisk(r *http.Request) (*http.Response,
 		b.amigaDisks = make(map[uint8]amigaInsertedDisk)
 	}
 	b.amigaDisks[binding.Unit] = amigaInsertedDisk{
-		name:           displayName,
-		gameID:         req.GameID,
-		baseMediaID:    req.BaseMediaID,
-		writeProtected: req.WriteProtected,
-		generation:     play.Generation,
+		name:       displayName,
+		generation: play.Generation,
 	}
 	b.viewMu.Unlock()
 	b.publish()

@@ -6,8 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -28,6 +28,7 @@ func TestAmigaDiskSetCoreEntryDiscovery(t *testing.T) {
 	s2 := sha256.Sum256(d2)
 	sha1 := hex.EncodeToString(s1[:])
 	sha2 := hex.EncodeToString(s2[:])
+	pkgID := strings.Repeat("a", 64)
 
 	p1 := "fesdata3/games/amiga/Project-X SE (Disk 1 of 2).adf"
 	p2 := "fesdata3/games/amiga/Project-X SE (Disk 2 of 2).adf"
@@ -42,21 +43,22 @@ func TestAmigaDiskSetCoreEntryDiscovery(t *testing.T) {
 				Title:  "Project-X SE",
 				System: "amiga",
 				Request: packagestore.Request{
-					Disk: packagestore.TapeRequest{Path: p1, Size: protocol.AdfBytes},
+					PackageID: pkgID,
+					Disk:      packagestore.TapeRequest{Path: p1, Size: protocol.AdfBytes},
 				},
 			},
 		},
 	}
 
-	resp := doBackendReq(t, b, http.MethodGet, "/api/v1/library/core-entries/project-x-se", "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET core-entries status = %d", resp.StatusCode)
+	// Verify through hostclient.Client.CoreEntry so package ID and digest checks match Tenfoot.
+	client := hostclient.NewClient("http://native.invalid", &http.Client{Transport: b})
+	entry, err := client.CoreEntry(ctx, "project-x-se")
+	if err != nil {
+		t.Fatalf("hostclient.CoreEntry: %v", err)
 	}
-	var entry hostclient.CoreEntry
-	if err := json.NewDecoder(resp.Body).Decode(&entry); err != nil {
-		t.Fatal(err)
+	if entry.PackageID != pkgID {
+		t.Fatalf("entry.PackageID = %q, want %q", entry.PackageID, pkgID)
 	}
-	_ = resp.Body.Close()
 
 	for _, unit := range []uint8{protocol.PcFloppyUnitA, protocol.PcFloppyUnitB} {
 		slot, ok := entry.Slot(unit)
@@ -69,21 +71,16 @@ func TestAmigaDiskSetCoreEntryDiscovery(t *testing.T) {
 	}
 }
 
-func TestDescribeAmigaDiskProjectsPersistenceAndNames(t *testing.T) {
+func TestDescribeAmigaDiskProjectsNamesWithoutFabricatingPersistence(t *testing.T) {
 	b := &ProgramBackend{
 		amigaDisks: map[uint8]amigaInsertedDisk{
 			protocol.PcFloppyUnitA: {
-				name:        "Project-X SE (Disk 2 of 2).adf",
-				gameID:      "project-x-se",
-				baseMediaID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				generation:  3,
+				name:       "Project-X SE (Disk 2 of 2).adf",
+				generation: 3,
 			},
 			protocol.PcFloppyUnitB: {
-				name:           "SaveDisk.adf",
-				gameID:         "project-x-se",
-				baseMediaID:    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-				writeProtected: true,
-				generation:     3,
+				name:       "SaveDisk.adf",
+				generation: 3,
 			},
 		},
 	}
@@ -96,12 +93,8 @@ func TestDescribeAmigaDiskProjectsPersistenceAndNames(t *testing.T) {
 	wire := map[string]any{}
 	b.describeAmigaDisk(ProgramServiceStatus{State: ProgramRunning, Generation: 3}, pkg, wire)
 
-	if pkg.MediaUnits[0].Persistence == nil || !pkg.MediaUnits[0].Persistence.Valid() ||
-		pkg.MediaUnits[0].Persistence.GameID != "project-x-se" {
-		t.Fatalf("DF0 persistence = %+v", pkg.MediaUnits[0].Persistence)
-	}
-	if pkg.MediaUnits[1].Persistence != nil {
-		t.Fatalf("write-protected DF1 should omit persistence, got %+v", pkg.MediaUnits[1].Persistence)
+	if pkg.MediaUnits[0].Persistence != nil || pkg.MediaUnits[1].Persistence != nil {
+		t.Fatalf("describeAmigaDisk must not fabricate persistence: %+v", pkg.MediaUnits)
 	}
 	names, ok := wire["media_names"].(map[uint8]string)
 	if !ok || names[protocol.PcFloppyUnitA] != "Project-X SE (Disk 2 of 2).adf" || names[protocol.PcFloppyUnitB] != "SaveDisk.adf" {
