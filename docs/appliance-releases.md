@@ -244,6 +244,44 @@ builder that made the image, takes that image's own FES commit for the
 configuration, and stops if a package or a source commit is missing. It changes
 no image input, so no image has to be rebuilt for it.
 
+Verify a packed DE25 archive offline with `--verify` (and optional
+`--rootfs-sha256` and `--sha256`), then place it beside a sealed DE25 release
+without modifying the release bundle:
+
+```sh
+python3 scripts/de25_sources_archive.py --verify /path/fes-de25-sources.tar \
+  --rootfs-sha256 ROOTFS_SHA256
+make release APPLIANCE_BOARD=de25-nano \
+  APPLIANCE_FACTORY=/absolute/managed-factory \
+  APPLIANCE_SOURCES_ARCHIVE=/path/fes-de25-sources.tar \
+  RELEASE_VERSION=0.2.0-dev.1
+```
+
+### Verify, stage and check public source release assets
+
+`scripts/release_sources.py` keeps the sealed release directory unchanged
+(`require_sealed_bundle`) while keying each corresponding-source archive by
+board and rootfs SHA-256 for public hosting on `fes-system/fes`
+([#79](https://github.com/fes-system/fes/issues/79)):
+
+```sh
+python3 scripts/release_sources.py verify --board de25-nano --release /absolute/release
+python3 scripts/release_sources.py stage --board de25-nano --release /absolute/release \
+  --tag os-v0.2.0 --output /absolute/release-assets
+python3 scripts/release_sources.py check-published \
+  --metadata /absolute/release-assets/linux-sources-de25-nano-ROOTFS_SHA256.tar.json
+```
+
+`stage` writes `linux-sources-<board>-<rootfs-sha256>.tar`, its `.sha256`
+sidecar and its `.json` metadata naming the canonical
+`https://github.com/fes-system/fes/releases/download/<tag>/<asset>` URL.
+For DE10 releases, pass `--image-output /absolute/out/<profile>` to `verify`
+and `stage` so the archive digest is bound to the sealed release via
+`image.json` and `reproducibility.txt`. Staging rejects output directories
+that resolve inside the sealed release directory.
+`check-published` rejects drafts, missing checksum sidecars, non-`fes-system/fes`
+URLs, mismatched sizes or mismatched SHA-256 digests. It never uploads assets.
+
 ### Pack a card for public download
 
 `scripts/card_download.py` turns an unprovisioned card image into the files a

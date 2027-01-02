@@ -11,9 +11,11 @@ also the FPGA design in the boot flash contents that an image can install.
 It downloads what the caches lack. It uploads nothing.
 """
 import argparse
+import csv
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -33,7 +35,9 @@ UBOOT = 'https://github.com/terasic/u-boot-socfpga'
 UBOOT_REVISION = 'd0f8813fd6bf8191d49c8b8d2035ffd2ae10c413'  # its banner: 2025.01-gd0f8813fd6bf
 TFA = 'https://github.com/terasic/arm-trusted-firmware'
 REVISION = re.compile('[0-9a-f]{40}')
+SOURCES_NAME = 'fes-de25-sources.tar'
 INTERNAL_TOOLCHAIN = ('BR2_TOOLCHAIN_BUILDROOT_', 'BR2_GCC_VERSION_', 'BR2_KERNEL_HEADERS_')
+MANIFEST_COLUMNS = {'PACKAGE', 'VERSION', 'LICENSE', 'LICENSE FILES', 'SOURCE ARCHIVE'}
 
 NOTICE = '''# Source code of the FES DE25-Nano card image
 
@@ -136,15 +140,76 @@ def resolve_links(legal_info, recipes):
         shutil.copyfile(real.pop(), path)
 
 
-def packages(manifest):
-    """{package: version} of a Buildroot manifest.csv."""
-    rows = [line.split('","') for line in Path(manifest).read_text().splitlines()[1:]]
-    return {row[0].lstrip('"'): row[1] for row in rows}
+def _check_relative_entry(value, *, label, allow_slash):
+    if not value or '\\' in value or value.startswith('/'):
+        raise ValueError(f'{label} has invalid path: {value!r}')
+    parts = Path(value).parts
+    if not parts or any(part in ('', '.', '..') for part in parts):
+        raise ValueError(f'{label} has invalid path: {value!r}')
+    if not allow_slash and len(parts) != 1:
+        raise ValueError(f'{label} must be a single path segment: {value!r}')
+
+
+def _parse_manifest_entries(text, *, label, source_dir, license_dir, members):
+    """Parse a Buildroot manifest CSV and verify listed source and licence files exist."""
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None or not MANIFEST_COLUMNS <= set(reader.fieldnames):
+        missing = sorted(MANIFEST_COLUMNS - set(reader.fieldnames or ()))
+        raise ValueError(f'{label} lacks required columns: {", ".join(missing)}')
+    saved = {}
+    for row in reader:
+        if all(value is None or not value.strip() for value in row.values() if isinstance(value, str) or value is None):
+            continue
+        if None in row or any(row[column] is None for column in MANIFEST_COLUMNS):
+            raise ValueError(f'{label} has a malformed CSV row')
+        package = row['PACKAGE'].strip()
+        version = row['VERSION'].strip()
+        license_files = row['LICENSE FILES'].strip()
+        source_archive = row['SOURCE ARCHIVE'].strip()
+        if not package:
+            raise ValueError(f'{label} has a row with an empty PACKAGE field')
+        package_dir = f'{package}-{version}' if version else package
+        _check_relative_entry(package_dir, label=f'{label} package {package}', allow_slash=False)
+        if source_archive and source_archive.lower() != 'not saved':
+            _check_relative_entry(source_archive, label=f'{label} source archive for {package}', allow_slash=False)
+            source_path = f'{source_dir}/{package_dir}/{source_archive}'
+            if source_path not in members:
+                raise ValueError(f'{label} source archive missing for {package}: {source_path}')
+            saved[package] = version
+        if license_files and license_files.lower() != 'not saved':
+            for entry in license_files.split():
+                cleaned = entry.rstrip('/')
+                _check_relative_entry(cleaned, label=f'{label} license file for {package}', allow_slash=True)
+                license_path = f'{license_dir}/{package_dir}/{cleaned}'
+                if license_path not in members and not any(name.startswith(license_path + '/') for name in members):
+                    raise ValueError(f'{label} license file missing for {package}: {license_path}')
+    return saved
+
+
+def check_legal_info(manifest_text, host_text, configuration, *, members):
+    """Verify target/host manifests list every selected package with saved sources and licence files."""
+    target = _parse_manifest_entries(
+        manifest_text, label='manifest.csv', source_dir='sources', license_dir='licenses', members=members)
+    host = _parse_manifest_entries(
+        host_text, label='host-manifest.csv', source_dir='host-sources', license_dir='host-licenses', members=members)
+    saved = target | host
+    check_package_manifests(saved, configuration)
+    return saved
 
 
 def check_packages(legal_info, configuration):
     """Every package the image selects must be listed, and with its source."""
-    found = packages(legal_info / 'manifest.csv') | packages(legal_info / 'host-manifest.csv')
+    legal_info = Path(legal_info)
+    members = {path.relative_to(legal_info).as_posix() for path in legal_info.rglob('*') if path.is_file()}
+    check_legal_info(
+        (legal_info / 'manifest.csv').read_text(),
+        (legal_info / 'host-manifest.csv').read_text(),
+        configuration,
+        members=members,
+    )
+
+
+def check_package_manifests(found, configuration):
     names = {name.upper().replace('-', '_').replace('.', '_') for name in found}
     chosen = re.findall(r'^BR2_PACKAGE_([A-Z0-9_]+)=y$', configuration, re.M)
     # Only a package's own switch has the package's name. Options of a package
@@ -155,6 +220,79 @@ def check_packages(legal_info, configuration):
                      - names - {'HOST_' + name for name in names})
     if missing:
         raise ValueError('legal-info lacks: ' + ', '.join(missing))
+
+
+def verify(archive, *, expected_rootfs_sha256=None, expected_sha256=None):
+    """Verify a packed DE25 corresponding-source archive offline."""
+    archive = Path(archive)
+    if archive.is_symlink() or not archive.is_file():
+        raise ValueError(f'source archive must be a regular non-symlink file: {archive}')
+    actual_sha = digest(archive)
+    if expected_sha256 is not None:
+        if not re.fullmatch('[0-9a-f]{64}', expected_sha256) or actual_sha != expected_sha256:
+            raise ValueError(f'source archive SHA-256 differs from expected: {actual_sha}')
+    if expected_rootfs_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', expected_rootfs_sha256):
+        raise ValueError('expected rootfs SHA-256 must be 64 lowercase hex characters')
+    prefix = TOP + '/'
+    names = {}
+    with tarfile.open(archive, 'r:*') as opened:
+        for member in opened.getmembers():
+            if not member.isfile():
+                raise ValueError(f'source archive member is not a regular file: {member.name}')
+            if (member.name.startswith('/') or '..' in Path(member.name).parts
+                    or not member.name.startswith(prefix)):
+                raise ValueError(f'source archive member escapes {TOP}: {member.name}')
+            if member.uid != 0 or member.gid != 0 or member.uname != '' or member.gname != '':
+                raise ValueError(f'source archive member has non-deterministic ownership: {member.name}')
+            if member.name in names:
+                raise ValueError(f'source archive has duplicate member: {member.name}')
+            names[member.name] = member
+        required = (
+            f'{prefix}SOURCE.md',
+            f'{prefix}buildroot/legal-info/manifest.csv',
+            f'{prefix}buildroot/legal-info/host-manifest.csv',
+            f'{prefix}buildroot/config',
+            f'{prefix}linux/config',
+        )
+        missing = [item for item in required if item not in names]
+        if missing:
+            raise ValueError('DE25 source archive lacks: ' + ', '.join(missing))
+        for directory, label in (
+            (f'{prefix}buildroot/', 'Buildroot tarball'),
+            (f'{prefix}linux/', 'Linux kernel source tarball'),
+            (f'{prefix}u-boot/', 'U-Boot source tarball'),
+            (f'{prefix}trusted-firmware/', 'Trusted Firmware-A source tarball'),
+            (f'{prefix}fes/', 'FES source tarball'),
+        ):
+            if not any(name.startswith(directory) and name.endswith('.tar.gz') for name in names):
+                raise ValueError(f'DE25 source archive lacks {label} under {directory}')
+        if not any(name.startswith(f'{prefix}bundled/') for name in names):
+            raise ValueError('DE25 source archive lacks bundled firmware sources under bundled/')
+        source_md = opened.extractfile(names[f'{prefix}SOURCE.md']).read().decode('utf-8')
+        if 'github.com/DeanoC/fes' in source_md:
+            raise ValueError('DE25 SOURCE.md references retired github.com/DeanoC/fes URL')
+        if FES not in source_md:
+            raise ValueError(f'DE25 SOURCE.md does not reference {FES}')
+        rootfs_match = re.search(r'root file system SHA-256 `([0-9a-f]{64})`', source_md)
+        if rootfs_match is None:
+            raise ValueError('DE25 SOURCE.md lacks root file system SHA-256')
+        rootfs_sha = rootfs_match.group(1)
+        if expected_rootfs_sha256 is not None and rootfs_sha != expected_rootfs_sha256:
+            raise ValueError(f'DE25 source archive is for rootfs {rootfs_sha}, not {expected_rootfs_sha256}')
+        manifest_text = opened.extractfile(names[f'{prefix}buildroot/legal-info/manifest.csv']).read().decode('utf-8')
+        host_text = opened.extractfile(names[f'{prefix}buildroot/legal-info/host-manifest.csv']).read().decode('utf-8')
+        config_text = opened.extractfile(names[f'{prefix}buildroot/config']).read().decode('utf-8')
+        legal_prefix = f'{prefix}buildroot/legal-info/'
+        legal_members = {name[len(legal_prefix):] for name in names if name.startswith(legal_prefix)}
+        check_legal_info(manifest_text, host_text, config_text, members=legal_members)
+    return {
+        'file': archive.name,
+        'size': archive.stat().st_size,
+        'sha256': actual_sha,
+        'rootfs_sha256': rootfs_sha,
+        'members': len(names),
+        'packages_verified': True,
+    }
 
 
 def fes_revisions(factory):
@@ -219,6 +357,8 @@ def pack(tree, output, epoch):
                     continue
                 item = tarfile.TarInfo(f'{TOP}/{path.relative_to(tree).as_posix()}')
                 item.size, item.mtime = path.stat().st_size, epoch
+                item.uid = item.gid = 0
+                item.uname = item.gname = ''
                 item.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
                 with path.open('rb') as stream:
                     archive.addfile(item, stream)
@@ -302,9 +442,17 @@ def build(factory, cache, repositories, output, runtime, jobs):
                 tfa=tfa['terasic_revision'], tfa_url=TFA, fes_url=FES,
                 fes='\n'.join(f'  - `{revision}`: {", ".join(what)}' for revision, what in revisions.items())))
             pack(tree, output, lock['source_date_epoch'])
+            verified = verify(output, expected_rootfs_sha256=record['files']['rootfs.ext4'])
         finally:
             subprocess.run(['git', '-C', ROOT, 'worktree', 'remove', '--force', source], check=True)
-    return {'file': output.name, 'size': output.stat().st_size, 'sha256': digest(output)}
+    return {
+        **verified,
+        'board': 'de25-nano',
+        'kernel_revision': kernel['kernel']['revision'],
+        'uboot_revision': UBOOT_REVISION,
+        'tfa_revision': tfa['terasic_revision'],
+        'fes_revisions': revisions,
+    }
 
 
 def main():
@@ -313,12 +461,25 @@ def main():
     parser.add_argument('--cache', type=Path, help='DE25 image build cache')
     parser.add_argument('--repositories', type=Path, help='directory for the kernel, U-Boot and firmware clones')
     parser.add_argument('--output', type=Path, help='new .tar file')
+    parser.add_argument('--verify', type=Path, help='verify an existing DE25 source archive offline')
+    parser.add_argument('--rootfs-sha256', help='expected rootfs SHA-256 when using --verify')
+    parser.add_argument('--sha256', help='expected archive SHA-256 when using --verify')
     parser.add_argument('--container-runtime', default='docker')
     parser.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument('--inside', choices=('fetch', 'collect'), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
         inside(args.inside, args.jobs)
+        return
+    if args.verify is not None:
+        if any((args.factory, args.cache, args.repositories, args.output)):
+            parser.error('--verify cannot be combined with packing arguments')
+        try:
+            result = verify(args.verify, expected_rootfs_sha256=args.rootfs_sha256,
+                            expected_sha256=args.sha256)
+        except (OSError, ValueError, KeyError, tarfile.TarError) as error:
+            parser.exit(1, f'de25 sources archive: {error}\n')
+        print(json.dumps(result, indent=2, sort_keys=True))
         return
     if not all((args.factory, args.cache, args.repositories, args.output)):
         parser.error('--factory, --cache, --repositories and --output are required')

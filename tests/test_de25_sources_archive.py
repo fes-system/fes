@@ -10,7 +10,7 @@ from unittest import mock
 from scripts import de25_sources_archive as sources
 
 IMAGE, KERNEL, KIT, FLASH = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
-MANIFEST = '"PACKAGE","VERSION","LICENSE"\n'
+MANIFEST = '"PACKAGE","VERSION","LICENSE","LICENSE FILES","SOURCE ARCHIVE","SOURCE SITE","DEPENDENCIES WITH LICENSES"\n'
 
 
 class SourcesArchiveTest(unittest.TestCase):
@@ -67,18 +67,63 @@ class SourcesArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no longer selects'):
             sources.internal_toolchain(managed, 'BR2_aarch64=y\n')
 
-    def legal_info(self, *names):
-        (self.root / 'manifest.csv').write_text(MANIFEST + ''.join(f'"{name}","1.0","GPL-2.0"\n' for name in names))
-        (self.root / 'host-manifest.csv').write_text(
-            MANIFEST + '"gcc-final","9","GPL-3.0"\n"binutils","2.35","GPL-3.0"\n')
+    def _write_pkg(self, legal_info, kind, name, version, *, license_files=(), archive=None,
+                   with_source=True, with_license=True):
+        src_dir = 'sources' if kind == 'target' else 'host-sources'
+        lic_dir = 'licenses' if kind == 'target' else 'host-licenses'
+        pkg_dir = f'{name}-{version}' if version else name
+        if with_source and archive and archive.lower() != 'not saved':
+            target = legal_info / src_dir / pkg_dir / archive
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('src')
+        if with_license:
+            for lic in license_files:
+                if lic.endswith('/'):
+                    target = legal_info / lic_dir / pkg_dir / lic / 'lgpl-2.1.txt'
+                else:
+                    target = legal_info / lic_dir / pkg_dir / lic
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('lic')
+        lic_col = ' '.join(item.rstrip('/') for item in license_files) if license_files else 'not saved'
+        src_col = archive if archive is not None else 'not saved'
+        return f'"{name}","{version}","GPL-2.0","{lic_col}","{src_col}","https://example.invalid",""\n'
+
+    def legal_info(self, *names, missing_source=(), missing_license=()):
+        legal = self.root / 'legal-info'
+        if legal.exists():
+            import shutil
+            shutil.rmtree(legal)
+        legal.mkdir(parents=True)
+        rows = [MANIFEST]
+        for name in names:
+            rows.append(self._write_pkg(
+                legal, 'target', name, '1.0',
+                license_files=('COPYING',),
+                archive=None if name in missing_source else f'{name}-1.0.tar.gz',
+                with_license=name not in missing_license,
+            ))
+        (legal / 'manifest.csv').write_text(''.join(rows))
+        host_rows = [
+            MANIFEST,
+            self._write_pkg(legal, 'host', 'gcc-final', '9', license_files=(), archive='gcc-9.tar.xz'),
+            self._write_pkg(legal, 'host', 'binutils', '2.35', license_files=('COPYING3',), archive='binutils-2.35.tar.gz'),
+        ]
+        (legal / 'host-manifest.csv').write_text(''.join(host_rows))
+        return legal
 
     def test_every_selected_package_is_listed(self):
         configuration = 'BR2_PACKAGE_DROPBEAR=y\nBR2_PACKAGE_BLUEZ5_UTILS=y\nBR2_PACKAGE_DROPBEAR_WTMP=y\n'
-        self.legal_info('dropbear', 'bluez5_utils', 'glibc', 'linux-headers')
-        sources.check_packages(self.root, configuration)
-        self.legal_info('dropbear', 'linux-headers')
+        sources.check_packages(self.legal_info('dropbear', 'bluez5_utils', 'glibc', 'linux-headers'), configuration)
         with self.assertRaisesRegex(ValueError, 'BLUEZ5_UTILS, GLIBC'):
-            sources.check_packages(self.root, configuration)
+            sources.check_packages(self.legal_info('dropbear', 'linux-headers'), configuration)
+        with self.assertRaisesRegex(ValueError, 'GLIBC'):
+            sources.check_packages(
+                self.legal_info('dropbear', 'bluez5_utils', 'glibc', 'linux-headers', missing_source=('glibc',)),
+                configuration)
+        with self.assertRaisesRegex(ValueError, 'license file missing for dropbear'):
+            sources.check_packages(
+                self.legal_info('dropbear', 'bluez5_utils', 'glibc', 'linux-headers', missing_license=('dropbear',)),
+                configuration)
 
     def test_replaces_a_dangling_recipe_link_with_the_real_patch(self):
         recipes, legal_info = self.root / 'package', self.root / 'legal-info'
@@ -125,6 +170,95 @@ class SourcesArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not a regular file'):
             sources.pack(tree, output, 7)
         self.assertEqual([p.name for p in self.root.iterdir()], ['tree'])
+
+    def _valid_tree(self, rootfs_sha, source_url=sources.FES):
+        tree = self.root / 'valid-tree'
+        legal = tree / 'buildroot/legal-info'
+        target_rows = [
+            MANIFEST,
+            self._write_pkg(legal, 'target', 'glibc', '2.32',
+                            license_files=('COPYING.LIB', 'LICENSES/'), archive='glibc-2.32.tar.xz'),
+            self._write_pkg(legal, 'target', 'linux-headers', '5.10',
+                            license_files=('COPYING',), archive='linux-5.10.tar.xz'),
+            self._write_pkg(legal, 'target', 'dropbear', '2020.81',
+                            license_files=('LICENSE',), archive='dropbear-2020.81.tar.bz2'),
+        ]
+        host_rows = [
+            MANIFEST,
+            self._write_pkg(legal, 'host', 'gcc-final', '9',
+                            license_files=(), archive='gcc-9.tar.xz'),
+            self._write_pkg(legal, 'host', 'binutils', '2.35',
+                            license_files=('COPYING3', 'COPYING.LIB'), archive='binutils-2.35.tar.xz'),
+        ]
+        for rel, body in (
+            ('SOURCE.md', f'# Source code\nroot file system SHA-256 `{rootfs_sha}`\n{source_url}\n'),
+            ('buildroot/legal-info/manifest.csv', ''.join(target_rows)),
+            ('buildroot/legal-info/host-manifest.csv', ''.join(host_rows)),
+            ('buildroot/config', 'BR2_PACKAGE_DROPBEAR=y\n'),
+            ('buildroot/buildroot-2021.02.4.tar.gz', 'br'),
+            ('linux/config', 'CONFIG_ARM64=y\n'),
+            ('linux/linux-socfpga-123456789012.tar.gz', 'linux'),
+            ('u-boot/u-boot-socfpga-123456789012.tar.gz', 'uboot'),
+            ('trusted-firmware/arm-trusted-firmware-123456789012.tar.gz', 'tfa'),
+            ('bundled/emutos-src-1.4.tar.gz', 'emutos'),
+            ('fes/fes-123456789012.tar.gz', 'fes'),
+        ):
+            path = tree / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return tree
+
+    def test_verify_accepts_complete_archive_and_refuses_tampering(self):
+        rootfs_sha = '1' * 64
+        tree = self._valid_tree(rootfs_sha)
+        archive = self.root / sources.SOURCES_NAME
+        sources.pack(tree, archive, 1751459412)
+        result = sources.verify(archive, expected_rootfs_sha256=rootfs_sha,
+                                expected_sha256=sources.digest(archive))
+        self.assertTrue(result['packages_verified'])
+        self.assertEqual(result['rootfs_sha256'], rootfs_sha)
+        with self.assertRaisesRegex(ValueError, 'not ' + '2' * 64):
+            sources.verify(archive, expected_rootfs_sha256='2' * 64)
+        with self.assertRaisesRegex(ValueError, 'SHA-256 differs'):
+            sources.verify(archive, expected_sha256='0' * 64)
+        glibc_src = tree / 'buildroot/legal-info/sources/glibc-2.32/glibc-2.32.tar.xz'
+        glibc_src.unlink()
+        missing_src = self.root / 'missing-glibc-src.tar'
+        sources.pack(tree, missing_src, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'source archive missing for glibc'):
+            sources.verify(missing_src)
+        glibc_src.write_text('src')
+        dropbear_lic = tree / 'buildroot/legal-info/licenses/dropbear-2020.81/LICENSE'
+        dropbear_lic.unlink()
+        missing_lic = self.root / 'missing-dropbear-lic.tar'
+        sources.pack(tree, missing_lic, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'license file missing for dropbear'):
+            sources.verify(missing_lic)
+        dropbear_lic.write_text('lic')
+        (tree / 'u-boot/u-boot-socfpga-123456789012.tar.gz').unlink()
+        missing = self.root / 'missing-uboot.tar'
+        sources.pack(tree, missing, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'U-Boot source tarball'):
+            sources.verify(missing)
+        (tree / 'u-boot/u-boot-socfpga-123456789012.tar.gz').write_text('uboot')
+        (tree / 'SOURCE.md').write_text(
+            f'# Source code\nroot file system SHA-256 `{rootfs_sha}`\nhttps://github.com/DeanoC/fes\n')
+        retired = self.root / 'retired-url.tar'
+        sources.pack(tree, retired, 1751459412)
+        with self.assertRaisesRegex(ValueError, 'DeanoC/fes'):
+            sources.verify(retired)
+
+    def test_verify_cli_reports_json_for_valid_archive(self):
+        rootfs_sha = '3' * 64
+        archive = self.root / sources.SOURCES_NAME
+        sources.pack(self._valid_tree(rootfs_sha), archive, 1751459412)
+        proc = subprocess.run(
+            ['python3', str(sources.ROOT / 'scripts/de25_sources_archive.py'),
+             '--verify', str(archive), '--rootfs-sha256', rootfs_sha],
+            check=True, capture_output=True, text=True)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload['rootfs_sha256'], rootfs_sha)
+        self.assertEqual(payload['sha256'], sources.digest(archive))
 
 
 if __name__ == '__main__':
