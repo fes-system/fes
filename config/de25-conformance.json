@@ -2690,7 +2690,7 @@
             "fes.audio.pcm-s16-stereo-48k"
           ],
           "pad": [
-            "a"
+            "b"
           ],
           "settle": 3,
           "expect": {
