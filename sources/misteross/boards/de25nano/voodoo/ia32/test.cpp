@@ -160,7 +160,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     throw std::runtime_error("instruction timeout");
 }
 
-// Check the low half and both defined flag bits for all three IMUL
+// Check both defined flag bits and the full result for each supported IMUL
 // forms, including the two signed limits and an aliased source.
 static void products() {
     Bytes code;
@@ -170,7 +170,7 @@ static void products() {
     };
     for (int32_t a : {INT32_MIN, -65537, -1, 0, 1, 65536, INT32_MAX}) {
         for (int32_t b : {INT32_MIN, -127, -1, 0, 1, 127, 65536, INT32_MAX}) {
-            for (int form=0; form<3; ++form) {
+            for (int form=0; form<7; ++form) {
                 if (form == 2 && (b < -128 || b > 127)) continue;
                 code.push_back(0xb8); word(a);
                 code.push_back(0xba); word(0);
@@ -179,8 +179,25 @@ static void products() {
                     code.insert(code.end(),{0x0f,0xaf,0xc1});
                 } else if (form == 1) {
                     code.insert(code.end(),{0x69,0xc0}); word(b);
-                } else {
+                } else if (form == 2) {
                     code.insert(code.end(),{0x6b,0xc0,uint8_t(b)});
+                } else if (form == 3) {
+                    code.push_back(0xba); word(b);
+                    code.insert(code.end(),{0xf7,0xea}); // imul edx
+                } else {
+                    // Read back the preceding store, including a split operand.
+                    Word address = 0x80000 + (form == 5 ? 31 : 0);
+                    code.insert(code.end(),{0xc7,0x05}); word(address); word(b);
+                    if (form == 4) code.insert(code.end(),{0x0f,0xaf,0x05});
+                    if (form == 5) code.insert(code.end(),{0xf7,0x2d});
+                    if (form == 6) code.insert(code.end(),{0x69,0x05});
+                    word(address);
+                    if (form == 6) word(a);
+                }
+                if (form == 3 || form == 5) {
+                    code.insert(code.end(),{0x89,0x15,12,0,0,0xd0}); // high half
+                    output.push_back({12, Word(uint64_t(int64_t(a) * b) >> 32)});
+                    code.push_back(0xba); word(0);
                 }
                 code.insert(code.end(),{0x0f,0x90,0xc2, 0x0f,0x92,0xc6,
                                         0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0});
@@ -464,6 +481,19 @@ static void issue_pairs() {
 }
 
 static void early_lookup() {
+    // One issue for the store, two for IMUL and six for the comparisons,
+    // conditional jumps and loop. Check the last byte in a cache line.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,0x34,0x12,0,0,
+          0x89,0x43,28, 0x6b,0x53,28,3, 0x3a,0x63,29, 0x75,15,
+          0xf6,0x43,31,0xff, 0x75,9, 0x49,0x75,0xeb,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0x369c}}, 0x202, false, 0, 0, 9);
+    // CMP [ebx],ah must subtract in memory-first order. 0x80 - 1
+    // produces 0x7f with overflow and without carry.
+    test({0xbb,0,0,8,0, 0xb8,0x80,1,0,0, 0x88,0x03, 0x38,0x23,
+          0x71,7, 0x72,5, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0x180}});
+    test({0xf7,0x2d,0xfe,0xff,0xff,1}, 3); // split beyond RAM
+    test({0x66,0xf7,0xe8}, 2);             // no 16-bit wide product
+    test({0xf6,0xe8}, 2);                  // no 8-bit wide product
     // Forward the last dword of a just-written line into arithmetic
     // and a folded CMP/JNE. Six issue cycles including the loop branch.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,0,0,0,

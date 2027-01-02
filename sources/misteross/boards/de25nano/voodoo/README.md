@@ -559,9 +559,10 @@ No instruction stream, branch trace or future draws go into the checkpoint.
 The diagnostic accepts flat, unpaged code, data and stack segments with a
 shared data selector, forward string operations and an empty x87 stack at
 entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
-string and x87 subset used by the measured loops. Dword IMUL captures the r/m operand directly on a checked cache hit
-or a completed load, including the final part of a split read. The
-other input is the register or immediate. The following cycle writes
+string and x87 subset used by the measured loops. Dword IMUL captures
+the r/m operand directly on a checked cache hit or a completed load,
+including the final part of a split read. The other input is a
+register or immediate. The following cycle writes
 the low product and sets CF and OF. The one-operand form takes EAX as
 input and writes both halves to EDX:EAX. The [integer divider](ia32/fes_ia32_divide.sv)
 skips leading zero groups and resolves three quotient bits per clock.
