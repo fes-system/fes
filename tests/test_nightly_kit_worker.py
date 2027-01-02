@@ -26,6 +26,10 @@ REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
 REAL_PATH = os.environ.get("PATH", os.defpath)
 
 
+def setUpModule():
+    family_recipes.register(nq.recipes)
+
+
 class SimulatedClock:
     def __init__(self):
         self.now = 0.0
@@ -796,11 +800,11 @@ exit 3
                 self.assertRaisesRegex(ValueError, "differs from the request"):
             worker.stage_native_tree(self.request["native"], self.base / "tree")
 
-    def test_pcxt_checker_copies_no_font_of_fes_for_a_native_package(self):
+    def test_pcxt_checker_copies_only_the_check(self):
         check = "scripts/pcxt_dos_hil_acceptance.py"
         with patch.object(worker.subprocess, "check_output", return_value=b"checker") as shown:
-            path = worker.stage_hil_check("a" * 40, "b" * 40, {"check": check, "sha256": worker.sha(b"checker")},
-                                          self.base / "checker", native=True)
+            path = worker.stage_hil_check("b" * 40, {"check": check, "sha256": worker.sha(b"checker")},
+                                          self.base / "checker")
         self.assertEqual(shown.call_count, 1)
         self.assertFalse((path.parents[1] / "sources").exists())
 
@@ -954,12 +958,12 @@ exit 3
         with patch.object(worker.subprocess, "check_output",
                           side_effect=lambda argv: files[argv[-1].split(":", 1)[1]]):
             root = self.base / "checker"
-            path = worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+            path = worker.stage_hil_check("b" * 40, hil, root)
             self.assertEqual(path.read_bytes(), files[names[0]])
             self.assertEqual((root / names[-1]).read_bytes(), files[names[-1]])
             files[names[-1]] = b"changed"
             with self.assertRaisesRegex(ValueError, "input differs from request"):
-                worker.stage_hil_check("a" * 40, "b" * 40, hil, root)
+                worker.stage_hil_check("b" * 40, hil, root)
 
     def test_no_video_de25_cell_can_fall_back_to_j8g_without_opt_in(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.menu", video=False)

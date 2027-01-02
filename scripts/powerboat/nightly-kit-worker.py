@@ -301,7 +301,7 @@ def stage_native_tree(native, output):
     return output
 
 
-def stage_hil_check(head, policy_head, hil, root, native=False):
+def stage_hil_check(policy_head, hil, root):
     if not hil["check"]:
         return None
     pc386_check = "scripts/powerboat/nightly-pc386-smoke.py"
@@ -320,16 +320,10 @@ def stage_hil_check(head, policy_head, hil, root, native=False):
         return checker
     if hil["check"] != "scripts/pcxt_dos_hil_acceptance.py":
         raise ValueError("no capture adapter for registered HIL check " + hil["check"])
-    # Run the checker with the CGA font lock and bytes of the packaged core. For
-    # a native family's package they are in its own tree (stage_native_tree).
-    firmware = "sources/misteross/cores/fes-pcxt/firmware/"
-    fonts = () if native else (firmware + "hardware-dos.json", firmware + "cga-font-8x8.bin")
-    for name in (hil["check"], *fonts):
-        dest = root / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        revision = policy_head if name == hil["check"] else head
-        dest.write_bytes(subprocess.check_output(["git", "-C", REPO, "show", revision + ":" + name]))
+    # It reads the packaged core's font from that core's tree (stage_native_tree).
     checker = root / hil["check"]
+    checker.parent.mkdir(parents=True, exist_ok=True)
+    checker.write_bytes(subprocess.check_output(["git", "-C", REPO, "show", policy_head + ":" + hil["check"]]))
     if sha(checker.read_bytes()) != hil["sha256"]:
         raise ValueError("registered HIL checker differs from request")
     return checker
@@ -467,7 +461,7 @@ def accept(binding):
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
         tree = stage_native_tree(native, Path(core_files) / "tree") if native and core in CORE_FILE_CHECKS else None
-        checker = stage_hil_check(kit_head, policy_head, req["hil"], run / "checker", bool(native))
+        checker = stage_hil_check(policy_head, req["hil"], run / "checker")
         client = None
         if board == "de10-nano" and core == "fes.pc386":
             subprocess.run([sys.executable, checker, "--preflight"], check=True, timeout=120)

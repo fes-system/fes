@@ -75,8 +75,9 @@ authenticated HIP/nextpnr producer. FES policy also allows labelled
 Quartus-built core variants, and Quartus is used wherever nextpnr timing
 closure is hard. On DE10-Nano, playable recipes use OSS packages
 except the ZX81 (`fes.zx81`), which selects its Quartus
-Lite producer with nextpnr as an advisory lane, and PC/XT (`fes.pcxt-dos`) and
-`fes.pc386`, which select their Quartus Lite producers (Yosys front end). On
+Lite producer with nextpnr as an advisory lane, and the PC family
+([fes-pc](https://github.com/fes-system/fes-pc)), which selects its Quartus Lite
+producers (Yosys front end). On
 DE25-Nano, registered recipes select Quartus Pro 26.3.
 See [Quartus-built cores](docs/design/quartus-cores.md).
 
@@ -152,8 +153,7 @@ so the household video preference applies to the next Play. The
 Atari ST shell keeps a built-in Direct fallback.
 
 The normal package-only build uses the authenticated HIP/nextpnr producers, and
-the Quartus Lite producers for the ZX81 family, PC/XT (`fes.pcxt-dos`) and
-`fes.pc386` (with Quartus Pro 26.3 for DE25 recipes), with the HIP/nextpnr
+the Quartus Lite producers for the ZX81 and PC families (with Quartus Pro 26.3 for DE25 recipes), with the HIP/nextpnr
 shared compiler cache beneath the primary FES checkout’s `out/cache`
 (or the absolute `FES_CACHE_ROOT` override), reused across FES worktrees. A
 matching package is reused only after its locked inputs, manifest, payload and
@@ -163,7 +163,7 @@ for MENU, `cores/fes-ramtest/toolchain.lock` for RAM Tester's 100 MHz OSS build,
 and so on; locks share Yosys and Mistral pins except documented exclusions while
 each pins its own last-known-good nextpnr commit).
 Quartus Lite 17.0.2 (`QUARTUS_ROOTDIR` naming the install that the core's
-`quartus.lock` pins) builds the registered DE10 ZX81-family, PC/XT and pc386
+`quartus.lock` pins) builds the registered DE10 ZX81-family and PC-family
 packages; the ZX81 family also reads the pinned Mistral ROM database from the
 shared cache or `make toolchain-fes-zx81`. Elsewhere it is an explicit
 bring-up/oracle check where a recipe documents one. The
@@ -241,8 +241,7 @@ The parent defaults to the DE10 integration profile. Systems whose nextpnr route
 not implemented yet are checked explicitly with Quartus when their recipe
 requires it; that check does not create an image package or change the default
 package-only path. The accepted policy also allows labelled Quartus variants:
-on DE10, the ZX81 family, PC/XT (`fes.pcxt-dos`) and `fes.pc386` select their
-registered Quartus Lite producers, and on DE25, registered recipes select
+on DE10, the ZX81 and PC families select their registered Quartus Lite producers, and on DE25, registered recipes select
 Quartus Pro 26.3; see [Quartus-built cores](docs/design/quartus-cores.md).
 Quartus is never an automatic fallback.
 

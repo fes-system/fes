@@ -62,12 +62,8 @@ boards/de25nano/display/build.py
 boards/de25nano/hps/build.py
 boards/de25nano/link-proof/build.py
 boards/de25nano/machine/board.py
-boards/de25nano/pc386/build.py
-boards/de25nano/pcxt/build.py
 boards/de25nano/producers/build_machine_package.py
 boards/de25nano/producers/build_menu_package.py
-boards/de25nano/producers/build_pc386_package.py
-boards/de25nano/producers/build_pcxt_package.py
 boards/de25nano/producers/build_ramtest_package.py
 boards/de25nano/producers/review_audio_clocks.py
 boards/de25nano/ramtest/build.py
@@ -226,9 +222,6 @@ PINNED = {
     # Names quartus_sh and the rest only to hash them; the only program it
     # starts is quartus_pfg, which takes no slot.
     "sources/misteross/prototypes/de25_board_control/seal.py": "hash-only",
-    # Builds the installation's quartus_<name> paths only to run ldd on them
-    # and record their libraries (execution identity); it never runs them.
-    "sources/misteross/cores/fes-pc386/tools/pc386_execution.py": "hash-only",
     # The kit board: looks for these names in other processes' command lines to
     # show what each build host is doing; it starts no Quartus program.
     "scripts/powerboat/kit_status.py": "hash-only",

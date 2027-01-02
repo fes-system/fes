@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: MIT
-; The governor bench's program (scripts/pc386_governor_bench.py), which
+; The governor bench's program (scripts/pc386_governor_bench.py in fes-pc), which
 ; lockstep_tb's governor mode runs on the RTL at 0000:1000h. Each benchmark
 ; is a loop between two marks on port 80h, 2n before and 2n + 1 after;
 ; pc386_governor_bench.py lists every instruction between them with its

@@ -14357,7 +14357,7 @@ uint64_t env(const char *name, uint64_t fallback) {
 }
 
 // ---- Governor -------------------------------------------------------------------------
-// The governor bench (scripts/pc386_governor_bench.py): the RTL alone runs
+// The governor bench (scripts/pc386_governor_bench.py in fes-pc): the RTL alone runs
 // the flat program FES_I386_PROGRAM at 0000:1000h in real mode, under the
 // governor settings main set, with A0000h-BFFFFh uncached MMIO as the
 // machine's VGA memory is and E0000h-EFFFFh as its EMS frame is, until it

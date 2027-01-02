@@ -171,7 +171,7 @@ run as part of this image. The clean, development, verification and media paths
 reuse the same closed package set. Install `fes.pong`, `fes.zx81`
 and other systems independently through the [core catalog](core-packages.md).
 Individual packages use their core's registered producer: on DE10, Quartus Lite
-for the ZX81, PC/XT and PC/386 families, and HIP/nextpnr otherwise;
+for the ZX81 and PC families, and HIP/nextpnr otherwise;
 on DE25, Quartus Pro 26.3; other
 Quartus recipes are explicit oracles. The resolver does not yet choose between
 OSS and Quartus variants of one core; see
@@ -418,8 +418,9 @@ records the uploaded file digest, not proof of immutable library-media selection
 This lane does not establish selected-media acceptance. For persistent library
 selection, use the [data-driven media commands](core-packages.md#library-media).
 
-For a PC/XT keyboard kit run, check the private host configuration before
-claiming a kit, then check captures from before and after entering `DIR`:
+For a PC/XT keyboard kit run, work in an assembled
+[fes-pc](https://github.com/fes-system/fes-pc) tree, which holds the font the
+check reads. Check the private host configuration before claiming a kit, then check captures from before and after entering `DIR`:
 
 ```sh
 python3 scripts/pcxt_dos_keyboard_acceptance.py preflight --config /private/host.toml

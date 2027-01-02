@@ -105,10 +105,10 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
 | `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog; built from fes-c64 |
 | `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
-| `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
-| `fes.pc386` | 386 and 486-class PC | both | Catalog |
-| `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
-| `fes.pc286` | 286 PC | DE10 | Nightly catalog |
+| `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog; built from fes-pc |
+| `fes.pc386` | 386 and 486-class PC | both | Catalog; built from fes-pc |
+| `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog; built from fes-pc |
+| `fes.pc286` | 286 PC | DE10 | Nightly catalog; built from fes-pc |
 | `fes.pong` | Pong | DE10 | Catalog; demo |
 | `fes.ramtest` | RAM tester | both | Catalog; tool |
 | `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
