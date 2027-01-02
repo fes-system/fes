@@ -28,6 +28,13 @@ public:
 		if (duplicate_native_capture_window) return duplicate_native_capture_window(out);
 		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
 	}
+	std::function<mister::Error(int*)> duplicate_coherent_arena_fd;
+	mister::Error DuplicateCoherentArenaFd(int* out) override
+	{
+		if (duplicate_coherent_arena_fd) return duplicate_coherent_arena_fd(out);
+		if (out) *out = -1;
+		return {};
+	}
 
 	FakeHardware();
 	void SetFaultSink(mister::HardwareFaultSink*) override;
@@ -39,6 +46,8 @@ public:
   menu_status.geometry={1280,720,5120,3686400,4194304};return {{},true,"fes.menu"};
  }
  mister::MenuDisplayStatus menu_display() const override {return menu_status;}
+ std::string paused_button;
+ std::string PausedButton() const override { return paused_button; }
  // The live re-read of the idle display. A scripted loss retires the menu
  // exactly as the native hardware's bounded failure path does.
  mister::Error CheckIdleDisplayHealth() override {
@@ -167,6 +176,20 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+	mister::Error PrepareNds(mister::AdmittedCorePackage*, const mister::NdsLaunchFiles& files) override {
+		nds_launch_files = files;
+		return nds_prepare_result;
+	}
+	mister::NdsLaunchFiles nds_launch_files;
+	mister::Error nds_prepare_result;
+	mister::Error PrepareModel3(mister::AdmittedCorePackage*, const mister::Model3LaunchFiles& files) override {
+		++model3_prepare_calls;
+		model3_launch_files = files;
+		return model3_prepare_result;
+	}
+	int model3_prepare_calls = 0;
+	mister::Model3LaunchFiles model3_launch_files;
+	mister::Error model3_prepare_result;
     std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
     mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
         if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};
@@ -241,6 +264,14 @@ public:
 		}
 		return out;
 	}
+	mister::Error SetNdsTouch(unsigned x, unsigned y, bool down) override
+	{
+		++nds_touch_calls;
+		nds_touch = {x, y, unsigned(down)};
+		return {};
+	}
+	unsigned nds_touch_calls = 0;
+	std::vector<unsigned> nds_touch;
 	mister::Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override {
 		++mouse_calls; mouse_snapshot = {dx,dy,buttons}; if(on_mouse) on_mouse(); return mouse_result;
 	}
@@ -254,8 +285,20 @@ public:
 		if (on_controller) on_controller();
 		return controller_result;
 	}
+	mister::Error SetAnalogController(std::uint8_t port, std::uint16_t buttons,
+		const mister::ControllerAxes& axes) override
+	{
+		++controller_calls;
+		controller_snapshot = {port, buttons, 0};
+		controller_axes = axes;
+		controller_analog = true;
+		if (on_controller) on_controller();
+		return controller_result;
+	}
 	int controller_calls = 0;
 	std::vector<std::uint16_t> controller_snapshot;
+	bool controller_analog = false;
+	mister::ControllerAxes controller_axes{};
 	std::function<void()> on_controller;
 	mister::Error controller_result;
 	mister::Error SetKeyboardHid(const mister::KeyboardHidRows& rows) override

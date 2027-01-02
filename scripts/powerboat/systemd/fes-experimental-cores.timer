@@ -1,0 +1,10 @@
+[Unit]
+Description=Build moved experimental cores four times a day
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+Persistent=true
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

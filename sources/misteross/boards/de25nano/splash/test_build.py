@@ -36,11 +36,6 @@ class SplashBuildTests(unittest.TestCase):
 
         self.sources = B.capture()
         self.files = self.hps_tests.vendor_files()
-        self.files["golden_top.qsf"] += display_fx.baseline.split(b"\n", 1)[1]
-        self.files["golden_top.v"] = self.files["golden_top.v"].replace(
-            b"qsys_top soc_inst (",
-            b"qsys_top soc_inst (\n.ninit_done_ninit_done                     (ninit_done),",
-        )
         # Satisfy linux_dma.retire_managed_jtag_constraints() exact GHRD_SDC_SHA256.
         # Match what hps.correct_stale_constraints() checks and emits!
         dma = _load(HERE.parent / "scanout/linux_dma.py", "splash_dma_fixture")
@@ -70,17 +65,6 @@ class SplashBuildTests(unittest.TestCase):
                 hashlib.sha256(post_ghrd).hexdigest().encode(),
             )
         )
-        # Update HPS IP in vendor fixture to include the parameters checked by configure_splash_qsys.
-        self.files[self.hps_tests.HPS] = self.hps_tests.component_xml((
-            ("device", "A5EB013BB23BE4SCS"),
-            ("H2F_Width", "128"),
-            ("LWH2F_Width", "32"),
-            ("f2s_data_width", "256"),
-            ("f2sdram_data_width", "256"),
-            ("f2sdram_SMMU", "false"),
-            ("Rst_hps_warm_en", "false"),
-        ))
-
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -119,12 +103,11 @@ class SplashBuildTests(unittest.TestCase):
             "fes_splash/fes_de25_splash_board.v",
             "fes_splash/fes_splash_core.v",
             "fes_splash/fes_de25_scanout_hdmi_config.v",
-            "fes_splash/fes_de25_scanout_i2c_controller.v",
         ):
             self.assertIn(name, qsf)
 
         top = (project / "golden_top.v").read_text()
-        self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+        self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
         self.assertIn("fes_de25_splash_board fes_video_inst", top)
 
         tcl = (project / "integrate-mailbox.tcl").read_text()
@@ -145,14 +128,8 @@ class SplashBuildTests(unittest.TestCase):
         self.assertIn("remove_instance ocm", tcl)
         self.assertNotIn("fes_ddr_probe", tcl)
 
-        # Verify hdmi_inputs.py derivation ran on vendor I2C sources.
-        hdmi_cfg = (project / "fes_splash/fes_de25_scanout_hdmi_config.v").read_text()
-        self.assertIn("module fes_de25_scanout_hdmi_config (I2C_SDAT_IN,", hdmi_cfg)
-        self.assertIn("sda_hold", hdmi_cfg)
-
         # Verify clocks.sdc matches the splash board hierarchy and ADV7513 delays.
         sdc = (project / "fes_splash/clocks.sdc").read_text()
-        self.assertIn("fes_video_inst|hdmi_config|mI2C_CTRL_CLK", sdc)
         self.assertIn("create_generated_clock -name HDMI_TX_CLK", sdc)
         self.assertIn("-invert [get_ports {HDMI_TX_CLK}]", sdc)
 
@@ -168,6 +145,7 @@ class SplashBuildTests(unittest.TestCase):
         (project / "qsys_top/qsys_top.sopcinfo").parent.mkdir(parents=True, exist_ok=True)
 
         # Set Agilex HPS IP parameters to expected post-generation state.
+        (project / B.HPS_IP).parent.mkdir(parents=True)
         (project / B.HPS_IP).write_bytes(
             self.hps_tests.component_xml((
                 ("device", "A5EB013BB23BE4SCS"),

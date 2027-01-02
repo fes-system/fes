@@ -31,12 +31,14 @@ type homeServices struct {
 	hardwareErr error
 	recents     []hostclient.Game
 	builtIn     []string
+	biosSizes   map[string][]int64
+	missingBIOS []string
 }
 
 func (s *homeServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...)}, s.hardwareErr
+	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...), BIOSSizes: s.biosSizes, MissingBIOS: s.missingBIOS}, s.hardwareErr
 }
 
 func (*homeServices) SelectCoreEntryExpansion(context.Context, string, string, string, string) (hostclient.CoreEntryExpansion, error) {
@@ -174,7 +176,7 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 		d.Confirm() != ConfirmEnterRoom {
 		t.Fatalf("opening family %+v confirm %v", d, d.Confirm())
 	}
-	if len(d.Details) != 3 || d.Details[0] != "Ready: ZX81" || d.Details[1] != "Not on this kit: ZX80, TS1000, TS1500" || d.Details[2] != "In your library: 2 games" {
+	if len(d.Details) != 3 || d.Details[0] != "Ready: ZX81" || d.Details[1] != "Not on this FES: ZX80, TS1000, TS1500" || d.Details[2] != "In your library: 2 games" {
 		t.Fatalf("ZX81 details %q", d.Details)
 	}
 
@@ -193,7 +195,7 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.core"}} {
 		r.Input("right")
 		f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), pc.label+"\n") })
-		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this kit" {
+		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this FES" {
 			t.Fatalf("PC family %+v", d)
 		}
 	}
@@ -224,7 +226,7 @@ func TestHomeFallsBackToTheKitWhenTheLibraryFails(t *testing.T) {
 		t.Fatalf("kit fallback ready %+v", d)
 	}
 	r.Input("right")
-	if d := r.Destination(); d.Label != "Atari ST" || d.Status != "Not installed on this kit" || d.Availability != AvailUnavailable {
+	if d := r.Destination(); d.Label != "Atari ST" || d.Status != "Not installed on this FES" || d.Availability != AvailUnavailable {
 		t.Fatalf("missing family %+v", d)
 	}
 }
@@ -356,7 +358,8 @@ func TestHomeResumeWithoutRegisteredFamilies(t *testing.T) {
 	}
 }
 
-func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
+// The system view lists each edition of a title as its own row.
+func TestHomeCountsEachEditionOfATitle(t *testing.T) {
 	uk, us := titleEntry("game-uk", "fes.spectrum"), titleEntry("game-us", "fes.spectrum")
 	grouped := uk
 	grouped.VariantCount = 2
@@ -365,7 +368,7 @@ func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
 	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	r.Input("right")
-	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Status != "1 game" {
+	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Status != "2 games" {
 		t.Fatalf("Spectrum %+v", d)
 	}
 }
@@ -382,7 +385,7 @@ func TestHomeUsesAdmittedComputerWithSelectedCassetteAndIndependentLocalShelf(t 
 	}{
 		{name: "selected cassette", computers: []hostclient.ShelfComputer{{GameID: gameID, CoreID: "fes.zx81", PackageID: packageID, Ready: true}}, want: AvailReady, game: gameID, status: "1 game"},
 		{name: "independent package block", computers: []hostclient.ShelfComputer{{GameID: gameID, CoreID: "fes.zx81", PackageID: packageID, UnavailableReason: "Needs a software update"}}, want: AvailUnavailable, game: gameID, status: "Needs a software update"},
-		{name: "title alone is not a machine", want: AvailUnavailable, status: "Not installed on this kit"},
+		{name: "title alone is not a machine", want: AvailUnavailable, status: "Not installed on this FES"},
 		{name: "independent local shelf", local: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Launchable: true, Needs: "none"}}, want: AvailReady, status: "1 game"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -444,7 +447,7 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 		r.pendingMu.Lock()
 		ready := false
 		for _, result := range r.pending {
-			if len(result.games) == len(games) {
+			if result.titleCount != nil && *result.titleCount == 512 && result.games == nil {
 				ready = true
 				break
 			}
@@ -452,8 +455,8 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 		queued := len(r.pending)
 		r.pendingMu.Unlock()
 		// Six family queries and recents are queued. With
-		// every input present, Checking after one Step can only be the large
-		// answer still being processed, not a missing asynchronous reply.
+		// every input present, Checking after one Step can only be a
+		// queued summary still awaiting delivery, not a missing asynchronous reply.
 		if ready && queued >= 7 {
 			break
 		}
@@ -488,7 +491,7 @@ func TestHomeFamilyBatchesDiscardUnfinishedReadOnReload(t *testing.T) {
 	}
 }
 
-func TestHomeFamilyBatchesIncludeLateMachineEditions(t *testing.T) {
+func TestHomeFamilyCountSkipsMachineEditions(t *testing.T) {
 	group := machineEntry("blocked", "fes.zx81", "offline")
 	for i := 0; i < 600; i++ {
 		group.Variants = append(group.Variants, machineEntry(fmt.Sprintf("blocked-%03d", i), "fes.zx81", "offline"))
@@ -509,22 +512,6 @@ func TestHomeFamilyBatchesIncludeLateMachineEditions(t *testing.T) {
 			t.Fatal("machine editions were not delivered")
 		}
 		time.Sleep(time.Millisecond)
-	}
-	var converted int
-	// Only one family batch converts per Step; the large response may be
-	// last among the six families even when every answer has arrived.
-	for step := 0; step < 6 && converted == 0; step++ {
-		r.Step(time.Now())
-		r.pendingMu.Lock()
-		for _, result := range r.pending {
-			if result.partialGame != nil {
-				converted = result.variantIndex
-			}
-		}
-		r.pendingMu.Unlock()
-	}
-	if converted == 0 || converted >= 128 {
-		t.Fatalf("first frame converted %d of 601 editions; want fewer than 128", converted)
 	}
 	stepUntil(t, r, func(Frame) bool {
 		d := r.Destination()
@@ -551,7 +538,7 @@ func TestHomeFamilyBatchesKeepAdmissionSeparateFromEditionCache(t *testing.T) {
 }
 
 func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
-	for _, phase := range []string{"before_conversion", "during_conversion", "during_reduction"} {
+	for _, phase := range []string{"before_delivery", "during_delivery"} {
 		t.Run(phase, func(t *testing.T) {
 			games := []hostclient.Game{machineEntry("machine", "fes.zx81", "")}
 			for i := 0; i < 400; i++ {
@@ -561,7 +548,7 @@ func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
 			r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 			newer := machineEntry("machine", "fes.zx81", "offline")
 			newer.Title = "newer refresh"
-			if phase == "before_conversion" {
+			if phase == "before_delivery" {
 				r.RefreshCachedGames([]hostclient.Game{newer})
 			}
 			deadline := time.Now().Add(testwait.Timeout)
@@ -578,18 +565,7 @@ func TestHomeFamilyBatchesPreserveNewerCacheRefresh(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			r.Step(time.Now())
-			if phase == "during_reduction" {
-				for i := 0; i < 15; i++ {
-					if _, ok := r.CachedGame("machine"); ok {
-						break
-					}
-					r.Step(time.Now())
-				}
-				if _, ok := r.CachedGame("machine"); !ok || homeSettled(r) {
-					t.Fatalf("family reduction was not pending: %+v", r.Destination())
-				}
-			}
-			if phase != "before_conversion" {
+			if phase != "before_delivery" {
 				r.RefreshCachedGames([]hostclient.Game{newer})
 			}
 			stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
@@ -636,12 +612,8 @@ func TestHomeFamilyFullPagesSettleAcrossBoundedFrames(t *testing.T) {
 	now := time.Now()
 	var first StepTiming
 	var maxAsync, maxUpdate, maxTotal time.Duration
-	// Conversion and reduction have independent per-frame work bounds. The
-	// smaller Cortex-A9 reduction batch needs more frames, not a larger
-	// callback deadline; retain a finite bound derived from the work volume.
-	const countBatch = 64
-	maxSteps := len(cores) * (2000/familyResultBatch + 2000/countBatch + 4)
-	for steps < maxSteps && !homeSettled(r) {
+	// Count delivery depends only on the number of families.
+	for steps < (len(cores)+familyCountsPerStep-1)/familyCountsPerStep && !homeSettled(r) {
 		steps++
 		now = now.Add(16 * time.Millisecond)
 		r.Step(now)
@@ -652,13 +624,18 @@ func TestHomeFamilyFullPagesSettleAcrossBoundedFrames(t *testing.T) {
 		if steps == 1 {
 			first = r.LastStep()
 			r.pendingMu.Lock()
-			converted := 0
+			queued := 0
 			for _, result := range r.pending {
-				converted += result.gameIndex
+				if result.homeFamily {
+					queued++
+					if result.titleCount == nil || *result.titleCount != 1999 || result.games != nil {
+						t.Error("expected a count without game rows")
+					}
+				}
 			}
 			r.pendingMu.Unlock()
-			if converted == 0 || converted > 128 {
-				t.Fatalf("one frame converted %d rows, want 1..128", converted)
+			if queued != len(cores)-familyCountsPerStep {
+				t.Fatalf("got %d queued summaries", queued)
 			}
 		}
 		if r.Err() != nil {
@@ -1042,5 +1019,134 @@ func TestHomeSystemsWallDrawsAPortWithoutAMark(t *testing.T) {
 	}
 	if err := wall.CheckGlobal(`require("systems").by_id["mister.nes"].mark == "NES"`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A room requesting rows still receives all editions in bounded batches.
+// A later refresh must win even when it arrives partway through conversion.
+func TestFamilyRowQueryPreservesLateEditionAndNewerCache(t *testing.T) {
+	group := machineEntry("machine", "fes.zx81", "")
+	for i := 0; i < 600; i++ {
+		group.Variants = append(group.Variants, machineEntry(fmt.Sprintf("edition-%d", i), "fes.zx81", ""))
+	}
+	group.VariantCount = len(group.Variants)
+	p := memPack(t, "family-rows", `
+function load()
+  library.query({platform="fpga", core_ids={"fes.zx81"}, home_family=true}, function(rows)
+    assert(#rows == 1 and #rows[1].variants == 600)
+    done = true
+  end)
+end`, nil)
+	r := newRoom(t, p, Options{Services: &fakeServices{games: []hostclient.Game{group}}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool {
+		r.pendingMu.Lock()
+		defer r.pendingMu.Unlock()
+		return len(r.pending) == 1 && r.pending[0].variantIndex == familyResultBatch-1
+	})
+	newer := machineEntry("machine", "fes.zx81", "")
+	newer.Title = "refreshed"
+	r.RefreshCachedGames([]hostclient.Game{newer})
+	stepUntil(t, r, func(Frame) bool { return r.L.GetGlobal("done") == lua.LTrue })
+	if g, ok := r.CachedGame("machine"); !ok || g.Title != newer.Title {
+		t.Fatal("family rows overwrote newer refresh")
+	}
+}
+
+// Each installed model of a family with two or more on this FES has its own
+// tile, with or without games, that opens the system view on that model; the
+// family has one tile otherwise.
+func TestHomeGivesEachInstalledModelATile(t *testing.T) {
+	model := func(id, model string) corecatalog.CoreV2 {
+		return corecatalog.CoreV2{CoreID: id, System: "amiga", FamilyID: "fes.amiga", Label: "Amiga " + model, CoreClass: corecatalog.ClassComputer,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Mark: model, Model: model, Maker: "Commodore"}}
+	}
+	installed := func(id string) localcores.Core {
+		return localcores.Core{PackageID: coreZXID, CoreID: id, Name: id, ABI: "fes.computer", Needs: "firmware"}
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{installed("fes.amiga")}}
+	r := newRoom(t, examplePack(t, "example.home"), Options{Services: &homeServices{}, Local: local, Width: 1280, Height: 720,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"), CorePresentations: func() []corecatalog.CoreV2 {
+			return []corecatalog.CoreV2{model("fes.amiga", "A500"), model("fes.amiga-600", "A600"), model("fes.amiga-1200", "A1200")}
+		}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	shows := func(core, label string) {
+		t.Helper()
+		stepUntil(t, r, func(f Frame) bool {
+			d := r.Destination()
+			return d.Kind == KindFamily && d.CoreID == core && d.Label == label && d.Availability != AvailChecking && frameHas(f, "Computers")
+		})
+	}
+	set := func(cores ...localcores.Core) {
+		local.mu.Lock()
+		local.cores = cores
+		local.mu.Unlock()
+		r.Resume()
+	}
+	r.Input("filter_next")
+	shows("fes.amiga", "Amiga")
+
+	// The A1200 arrives: the selection stays on the Amigas.
+	set(installed("fes.amiga"), installed("fes.amiga-1200"))
+	shows("fes.amiga", "Amiga A500")
+	r.Input("right")
+	shows("fes.amiga-1200", "Amiga A1200")
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "Computers  2") && !frameHas(f, "Amiga A600") && frameHas(f, "A1200")
+	})
+
+	// Coming back from a game reads the shelf again and keeps the tile, also
+	// while the answer is on its way and when the read fails.
+	r.Resume()
+	if d := r.Destination(); d.Label != "Amiga A1200" {
+		t.Fatalf("reload moved the selection to %q", d.Label)
+	}
+	shows("fes.amiga-1200", "Amiga A1200")
+	local.mu.Lock()
+	local.listErr = errors.New("offline")
+	local.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(Frame) bool { return r.Destination().Status == "Can't check this FES" })
+	shows("fes.amiga-1200", "Amiga A1200")
+	local.mu.Lock()
+	local.listErr = nil
+	local.mu.Unlock()
+
+	set(installed("fes.amiga-1200"))
+	shows("fes.amiga-1200", "Amiga")
+}
+
+// A removed core keeps its catalog entry, and its games stay in the library,
+// but its tile leaves the systems wall. A read that fails changes nothing.
+func TestHomeDropsARemovedCoresTile(t *testing.T) {
+	zx81 := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "none", Launchable: true}
+	st := localcores.Core{CoreID: "fes.atari-st", PackageID: strings.Repeat("b", 64), Name: "Atari ST", ABI: "fes.computer", Needs: "none", Launchable: true}
+	local := &fakeLocalCores{cores: []localcores.Core{zx81, st}}
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{titleEntry("st-game", "fes.atari-st")}}}
+	r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: local, CorePresentations: coreinfotest.Cores, Width: 1280, Height: 720, ReducedMotion: true})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	r.Input("filter_next")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Atari ST") && frameHas(f, "Computers  2") })
+	shelf := func(cores []localcores.Core, err error) {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		local.cores, local.listErr = cores, err
+	}
+	shelf([]localcores.Core{zx81}, nil)
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Atari ST") && frameHas(f, "Computers  1") })
+	shelf(nil, errors.New("shelf away"))
+	r.Resume()
+	f := stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`require("families").settled()`) == nil })
+	if frameHas(f, "Atari ST") || !frameHas(f, "Computers  1") {
+		t.Fatalf("a failed read changed the wall:\n%s", frameText(f))
 	}
 }

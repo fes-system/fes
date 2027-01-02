@@ -3,7 +3,6 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import core_catalog
 import core_dev_accept
 from scripts import factory_video_parts as video
+from tests.factory_video_evidence import FIXTURE, FIXTURE_LANE, fixture_recipe
 
 
 def sha(data):
@@ -55,7 +55,7 @@ import (
 func check() error {
     catalog, err := corecatalog.Load(os.Args[1])
     if err != nil { return err }
-    reader, entry, err := catalog.OpenPackage("fes.coleco")
+    reader, entry, err := catalog.OpenPackage("fes.atari-st")
     if err != nil { return err }
     archive, err := io.ReadAll(reader)
     _ = reader.Close()
@@ -88,14 +88,14 @@ func main() {
 
 
 class FactoryVideoPublicationTests(unittest.TestCase):
-    lane = "native"
+    lane = str(FIXTURE_LANE)
     @classmethod
     def setUpClass(cls):
         cls.fixture_temp = tempfile.TemporaryDirectory()
         cls.fixture = Path(cls.fixture_temp.name)
         # Reuse the producer reader fixture: these are valid full-device encoded
         # frames and Python USTAR archives, not compiler or hardware acceptance.
-        fixture_program = runpy.run_path(str(ROOT / "tests/test_factory_video_parts.py"))["_FIXTURE"]
+        fixture_program = FIXTURE
         # Publication only consumes archives. The separate producer suite checks
         # routing/timing evidence; avoid recalculating its full-device diff here.
         fixture_program, marker, _ = fixture_program.partition("    cells={} if profile=='direct'")
@@ -112,7 +112,7 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         identity = json.loads(subprocess.check_output(
             [sys.executable, "-I", "-B", "-c", _ARCHIVE,
              str(ROOT / "sources/misteross"), str(cls.package), str(cls.archive)], text=True))
-        if identity != {"core_id": "fes.coleco", "package_id": cls.package_id}:
+        if identity != {"core_id": "fes.atari-st", "package_id": cls.package_id}:
             raise AssertionError(identity)
         cls.revision = cls.cases["direct"]["current"]["revision"]
         helper = cls.fixture / "consumer.go"
@@ -129,14 +129,18 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        recipes = core_catalog.recipes
+        registered = patch.dict(recipes.FORMAT2_RECIPES, {"fes.atari-st": fixture_recipe(recipes)})
+        registered.start()
+        self.addCleanup(registered.stop)
         self.candidate = self.root / "candidate"
         self.candidate.mkdir()
         self.tree = self.candidate / "core-video-parts"
         self.addCleanup(lambda: video._remove(self.tree))
         self.metadata = self.root / "metadata.toml"
         self.metadata.write_text('version = 1\nsource_id = "fes-first-party"\n'
-                                 '[[cores]]\ncore_id = "fes.coleco"\nlabel = "ColecoVision"\n'
-                                 'system = "coleco"\nstanding = "supported"\n')
+                                 '[[cores]]\ncore_id = "fes.atari-st"\nlabel = "Atari ST"\n'
+                                 'system = "atari-st"\nstanding = "supported"\n')
         self.files, parts = {}, []
         for profile in video.PROFILES:
             archive = Path(self.cases[profile]["archive"]).read_bytes()
@@ -150,10 +154,10 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         shell = self.archive.read_bytes()
         (self.candidate / "core.fcore").write_bytes(shell)
         payload_sha = sha((self.package / "core.rbf").read_bytes())
-        selection = ('format = 2\nkind = "core-package"\ncore_id = "fes.coleco"\n'
+        selection = ('format = 2\nkind = "core-package"\ncore_id = "fes.atari-st"\n'
                      f'package_id = "{self.package_id}"\nmisteross_revision = "{self.revision}"\n'
                      f'mister_packages_revision = "{self.revision}"\npayload_sha256 = "{payload_sha}"\n').encode()
-        selection_name = "fes-coleco.package-selection.toml"
+        selection_name = "fes-atari-st.package-selection.toml"
         (self.candidate / selection_name).write_bytes(selection)
         provenance = dict(format=1, selected_repository="https://github.com/fes-system/fes.git",
                           selected_revision=self.revision, selected_source_path="sources/misteross",
@@ -165,7 +169,7 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         encoded = video.canonical(provenance)
         sidecar_name = Path(selection_name).with_suffix(".provenance.json").name
         (self.candidate / sidecar_name).write_bytes(encoded)
-        self.receipt = dict(format=2, core_id="fes.coleco", package_id=self.package_id,
+        self.receipt = dict(format=2, core_id="fes.atari-st", package_id=self.package_id,
                             archive=dict(path="core.fcore", sha256=sha(shell), size=len(shell)),
                             sources={name: self.revision for name in
                                      ("FogCast", "libmister-runtime", "misteross", "mister-packages")},
@@ -192,7 +196,7 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         self.prepared.write_bytes(video.canonical(self.receipt))
 
     def publish(self, output=None):
-        return core_catalog.publish(ROOT, self.metadata, {"fes.coleco": self.prepared}, output or self.root / "out")
+        return core_catalog.publish(ROOT, self.metadata, {"fes.atari-st": self.prepared}, output or self.root / "out")
 
     def assert_no_publication(self):
         self.assertFalse((self.root / "out").exists())
@@ -279,10 +283,6 @@ class FactoryVideoPublicationTests(unittest.TestCase):
         with self.assertRaises((ValueError, OSError)):
             self.publish()
         self.assert_no_publication()
-
-
-class RasterFactoryVideoPublicationTests(FactoryVideoPublicationTests):
-    lane = "raster"
 
 
 if __name__ == "__main__":

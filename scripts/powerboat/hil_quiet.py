@@ -27,7 +27,6 @@ import select
 import signal
 import subprocess
 import sys
-import threading
 import time
 
 from hil_conditions import DEFAULT_KSSH, _end, _start_time
@@ -67,13 +66,15 @@ def kit_script(name: str) -> str:
 class Keeper:
     def __init__(self, kit: str, name: str, kssh: Path) -> None:
         self.command = [str(kssh), kit, "-i", kit_script(name)]
-        self.stop = threading.Event()
+        # A plain flag: a signal handler that sets an Event hangs when the signal
+        # comes while this same thread holds the Event's lock.
+        self.stop = False
         self.announced = False
 
     def _answer(self, process: subprocess.Popen) -> bytes:
         """The kit's line for a renewal, or nothing when the session ended or hangs."""
         deadline = time.monotonic() + ANSWER_SECONDS
-        while not self.stop.is_set() and time.monotonic() < deadline:
+        while not self.stop and time.monotonic() < deadline:
             if select.select([process.stdout], [], [], 0.2)[0]:
                 # The kit answers each renewal with one short line.
                 return os.read(process.stdout.fileno(), 4096)
@@ -89,8 +90,9 @@ class Keeper:
                     print("quiet", flush=True)
                 until = time.monotonic() + RENEW_SECONDS
                 while time.monotonic() < until:
-                    if self.stop.wait(0.2) or not alive():
-                        self.stop.set()
+                    time.sleep(0.2)
+                    if self.stop or not alive():
+                        self.stop = True
                         return
                 process.stdin.write(b"\n")
         except BrokenPipeError:
@@ -104,23 +106,29 @@ class Keeper:
             _end(process)
 
     def run(self, alive) -> None:
-        while not self.stop.is_set() and alive():
+        while not self.stop and alive():
             try:
                 self._session(alive)
             except OSError as exc:
                 print(f"hil_quiet: {exc}", file=sys.stderr, flush=True)
-            self.stop.wait(RETRY_SECONDS)
+            until = time.monotonic() + RETRY_SECONDS
+            while not self.stop and time.monotonic() < until:
+                time.sleep(0.2)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--kit", required=True, help="the kit's name for kssh, such as A, B, D25 or CBL")
+    parser.add_argument("--kit", required=True, help="the kit's name for kssh, such as A, B, D25, CBL, or a joined kit's short name")
     parser.add_argument("--name", required=True, help="the job's name, shown on the monitor page")
     parser.add_argument("--while-pid", required=True, type=int, help="stay quiet until this process ends")
     args = parser.parse_args(argv)
     keeper = Keeper(args.kit, args.name, Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH))
+
+    def stop(*_) -> None:
+        keeper.stop = True
+
     for number in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(number, lambda *_: keeper.stop.set())
+        signal.signal(number, stop)
     started = _start_time(args.while_pid)
     keeper.run(lambda: started is not None and _start_time(args.while_pid) == started)
     return 0

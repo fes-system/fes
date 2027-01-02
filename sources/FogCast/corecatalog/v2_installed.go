@@ -45,6 +45,9 @@ func InstalledEntry(idx IndexV2, coreID, packageID, platform string) (CoreV2, bo
 type CoreRecord struct {
 	SourceID  string `json:"source_id"`
 	PackageID string `json:"package_id"`
+	// Installed says that the core is on the FES, so a launcher lists it even
+	// when its catalog holds it back. Removing the core clears it.
+	Installed bool   `json:"installed,omitempty"`
 	Core      CoreV2 `json:"core"`
 }
 

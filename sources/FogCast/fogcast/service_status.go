@@ -66,6 +66,9 @@ func (s *Service) Health(parent context.Context) (protocol.Health, error) {
 }
 
 func (s *Service) runHealth(ctx context.Context) (protocol.Health, error) {
+	if s.discProgress.Load() != nil {
+		return s.healthDuringDiscCopy(ctx)
+	}
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
 		return protocol.Health{}, err
@@ -343,17 +346,17 @@ func (s *Service) adoptObservedKit(target string, status protocol.Status) protoc
 	}
 	if status.Development {
 		play.execution = ExecutionFPGADevelopment
-		if status.CorePackage != nil {
-			if play.packageID != status.CorePackage.PackageID || play.packageGeneration != status.CorePackage.Generation {
-				play.gameID, play.system = "", ""
-			}
-			play.packageID = status.CorePackage.PackageID
-			play.packageGeneration = status.CorePackage.Generation
-			if recognizedPlayContract(status.CorePackage.ABI) {
+		previousID, previousGeneration := play.packageID, play.packageGeneration
+		if pkg := status.CorePackage; pkg != nil {
+			play.packageID, play.packageGeneration = pkg.PackageID, pkg.Generation
+			if recognizedPlayContract(pkg.ABI) {
 				play.execution = ExecutionFPGANative
 			}
 		} else {
 			play.packageID, play.packageGeneration = "", 0
+		}
+		if previousID != play.packageID || previousGeneration != play.packageGeneration {
+			play.gameID, play.system, play.coreID = "", "", ""
 		}
 	} else if status.State == protocol.StateActive {
 		play.execution = ExecutionFPGANative

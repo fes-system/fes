@@ -158,7 +158,16 @@ module fes_sh7091_scif (
     assign txd = control[5] ? serial_pin : port_control[0];
     assign rts_n = fifo_control[3] ? rx_count >= 15 : port_control[5] && port_control[4];
 
-    assign baud_limit = (({6'b0, baud, 1'b0} + 15'd2) << {mode[1:0], 1'b0}) - 15'd1;
+    // 2^(1+2*CKS) times (baud+1), less one. Fill the low bits
+    // directly, including the maximum divider at baud 255.
+    always_comb begin
+        case (mode[1:0])
+            2'd0: baud_limit = {6'b0, baud, 1'b1};
+            2'd1: baud_limit = {4'b0, baud, 3'b111};
+            2'd2: baud_limit = {2'b0, baud, 5'b11111};
+            default: baud_limit = {baud, 7'b1111111};
+        endcase
+    end
     assign sample_tick = !stopped && (control[1] ? external_tick : peripheral_tick && baud_counter == baud_limit);
     assign frame_samples = (mode[6] ? 8'd144 : 8'd160) + (mode[5] ? 8'd16 : 8'd0);
     assign break_received = low_samples >= {frame_samples, 1'b0} - 9'd8 && !rx_pin;
@@ -180,7 +189,22 @@ module fes_sh7091_scif (
     end
     assign irq = {control[7] && status[5], (control[6] || control[3]) && (status[4] || overrun),
                   control[6] && (status[1] || status[0]), (control[6] || control[3]) && status[7]};
-    assign dma_ready = {rx_count != 0 && !fifo_control[1], tx_count < 16 && !fifo_control[2]};
+    // Publish DMA eligibility on the FIFO count edge. The CPU port and
+    // instruction fetch then see a single registered bit per direction.
+    // On release of a FIFO reset its count is still cleared on this edge.
+    wire tx_reset_next = (write_word && index == 6) ? wdata[2] : fifo_control[2];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            dma_ready <= 2'b01;
+        end else begin
+            dma_ready[1] <= !reset_rx_fifo && next_rx_count != 0;
+            dma_ready[0] <= !tx_reset_next && (reset_tx_fifo || next_tx_count < 16);
+        end
+    end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        dma_ready == {rx_count != 0 && !fifo_control[1], tx_count < 16 && !fifo_control[2]});
+`endif
     assign dma_request = {control[4] && (status[1] || status[0]), control[5] && status[5]};
 
     fes_sh7091_serial_async shift (

@@ -13,9 +13,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -183,6 +184,14 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 	if win.Games[0].Title != "3D Maze" || win.Games[1].Title != "Manic Miner" {
 		t.Fatalf("unexpected title order: %+v", win.Games)
 	}
+	around, err := c.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+		ByGame: true,
+		Query:  hostclient.GameListQuery{Limit: 1},
+		Around: win.Games[1].ID,
+	})
+	if err != nil || around.Offset != 1 || len(around.Games) != 1 || around.Games[0].ID != win.Games[1].ID {
+		t.Fatalf("page around %s = %+v, %v", win.Games[1].ID, around, err)
+	}
 	if win.Games[1].VariantCount != 2 {
 		t.Fatalf("Manic Miner VariantCount = %d, want 2", win.Games[1].VariantCount)
 	}
@@ -261,9 +270,15 @@ func TestDefaultDE25CoreRecordsCoverage(t *testing.T) {
 	seen := make(map[string]bool, len(records))
 	for _, r := range records {
 		seen[r.Core.CoreID] = true
+		if r.Core.CoreID == "fes.dreamcast" && (r.Core.CoreClass != corecatalog.ClassConsole || r.Core.ReleaseScope != corecatalog.ReleaseHeldBack || r.Core.Presentation == nil || r.Core.Presentation.Room != "example.core") {
+			t.Fatalf("Dreamcast must open its core screen without changing release scope: %+v", r.Core)
+		}
 		if r.Core.Presentation == nil {
 			t.Fatalf("%s missing presentation", r.Core.CoreID)
 		}
+	}
+	if !seen["fes.dreamcast"] {
+		t.Fatal("missing Dreamcast console for disc-free launch")
 	}
 	for _, std := range runtimeadmission.DE25StandardCores() {
 		if !seen[std.ID] {

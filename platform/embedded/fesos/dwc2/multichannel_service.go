@@ -672,6 +672,17 @@ func (h *MultiHost) ServiceInFlightSplits() error {
 // Service drains RX FIFO entries, advances all active hardware channels,
 // schedules due periodic/bulk transfers, and processes root & hub hotplug.
 func (h *MultiHost) Service() error {
+	return h.service(true)
+}
+
+// ServiceFast drains RX FIFO entries, advances active hardware channels, and
+// schedules due periodic/bulk transfers without running blocking root or hub
+// hotplug enumeration. Safe inside bounded scanout callbacks.
+func (h *MultiHost) ServiceFast() error {
+	return h.service(false)
+}
+
+func (h *MultiHost) service(allowHotplug bool) error {
 	now, done, err := h.beginService()
 	if done || err != nil {
 		return err
@@ -743,10 +754,12 @@ func (h *MultiHost) Service() error {
 		return h.fault
 	}
 	if !h.draining {
-		h.pollRootHotplug()
-		h.pollHubHotplug()
-		if h.fault != nil {
-			return h.fault
+		if allowHotplug {
+			h.pollRootHotplug()
+			h.pollHubHotplug()
+			if h.fault != nil {
+				return h.fault
+			}
 		}
 		h.armMultiIRQ(now)
 	}

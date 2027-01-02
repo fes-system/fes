@@ -130,6 +130,9 @@ func (a *agent) handleSwitch2Event(ctx context.Context, ev switch2Event) {
 	if ev.Kind == switch2EventAttemptFailed && ev.Err != nil && !errors.Is(ev.Err, context.Canceled) && !errors.Is(ev.Err, context.DeadlineExceeded) {
 		a.logf("sw2:"+ev.Address, "bluetooth: switch2 %s: %v", ev.Address, ev.Err)
 	}
+	if ev.Kind == switch2EventConnected && ev.Bond {
+		a.pairedAddress = ev.Address
+	}
 	if ev.AdapterPath != "" && a.switch2PausedDiscovery[ev.AdapterPath] && a.switch2.ConnectingCountForAdapter(ev.AdapterPath) == 0 {
 		delete(a.switch2PausedDiscovery, ev.AdapterPath)
 		if a.pairingActive(a.clock()) {

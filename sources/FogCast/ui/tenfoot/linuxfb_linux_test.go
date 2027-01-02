@@ -459,12 +459,7 @@ func TestFramebufferControllerHoldUsesSharedGate(t *testing.T) {
 }
 
 func nativeTestEvent(typ, code uint16, value int32) []byte {
-	b := make([]byte, nativeEventSize)
-	tail := b[nativeEventSize-8:]
-	binary.NativeEndian.PutUint16(tail, typ)
-	binary.NativeEndian.PutUint16(tail[2:], code)
-	binary.NativeEndian.PutUint32(tail[4:], uint32(value))
-	return b
+	return appendNativeEvent(nil, typ, code, value)
 }
 func TestFramebufferPollPreservesPartialRecordsAndQuickTaps(t *testing.T) {
 	reader, writer, err := os.Pipe()
@@ -1032,16 +1027,15 @@ func pollNative(t *testing.T, events ...[]byte) (*nativeInputs, func(*App)) {
 	}
 }
 
-func TestSessionGuideKeepsColecoRoomAndCartridgeActionsDistinct(t *testing.T) {
+func TestSessionGuideIsThePlayMenu(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		session SessionSnapshot
 		want    Command
 	}{
-		{name: "Coleco play opens cartridge picker", session: SessionSnapshot{Coleco: true, HardwareRoom: true}, want: CmdSearch},
-		{name: "Coleco room keeps its room picker", session: SessionSnapshot{Coleco: true, HardwareRoom: true, ControlsOpen: true}, want: CmdHome},
-		{name: "other media room opens normally", session: SessionSnapshot{HardwareRoom: true}, want: CmdHome},
-		{name: "no room leaves Guide alone", session: SessionSnapshot{Coleco: true}, want: CmdNone},
+		{name: "opens the menu over play", session: SessionSnapshot{PlayMenu: true}, want: CmdHome},
+		{name: "closes the open menu", session: SessionSnapshot{PlayMenu: true, ControlsOpen: true}, want: CmdHome},
+		{name: "no menu leaves Guide alone", session: SessionSnapshot{}, want: CmdNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sessionGuideCommand(tc.session); got != tc.want {
@@ -1068,7 +1062,7 @@ func TestNativeGuideStopsRoomlessHostSession(t *testing.T) {
 			a.session = prior
 			a.syncGPUParkLocked()
 			a.mu.Unlock()
-			if snap := a.Snapshot(); snap.Session.HardwareRoom {
+			if snap := a.Snapshot(); snap.Session.PlayMenu {
 				t.Fatalf("roomless session has a playing room: %+v", snap.Session)
 			}
 			inputs, poll := pollNative(t, nativeTestEvent(1, tc.code, 1), nativeTestEvent(1, tc.code, 2), nativeTestEvent(1, tc.code, 0))

@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -38,9 +37,9 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 		name      string
 		biosBytes int
 		signature string
-		open      func(context.Context, string, string, string) (*PceCDImage, error)
+		open      func(string, string, string) (*PceCDImage, error)
 	}{
-		{"PC Engine CD", pceSystemCardBytes, "FESPCD2\x00", OpenPceCD},
+		{"PC Engine CD", PceSystemCardBytes, "FESPCD2\x00", OpenPceCD},
 		{"Sega CD", 128 << 10, "FESMCD1\x00", OpenMegaCD},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -53,7 +52,7 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 				t.Run(codec, func(t *testing.T) {
 					name := "disc_" + codec + ".CHD"
 					copyFixtureCHD(t, root, name, "pce_"+codec+".chd")
-					img, err := test.open(t.Context(), root, name, bios)
+					img, err := test.open(root, name, bios)
 					if err != nil {
 						t.Fatalf("open %s: %v", name, err)
 					}
@@ -64,9 +63,6 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 					}
 					if int64(len(body)) != img.Size {
 						t.Fatalf("len = %d, want %d", len(body), img.Size)
-					}
-					if got := sha256.Sum256(body); hex.EncodeToString(got[:]) != img.Digest {
-						t.Fatalf("digest mismatch")
 					}
 					if string(body[:8]) != test.signature {
 						t.Fatalf("signature = %q, want %q", body[:8], test.signature)
@@ -96,13 +92,13 @@ func TestCDCHDNativeMatchesExpectedEnvelope(t *testing.T) {
 func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 	root := t.TempDir()
 	bios := filepath.Join(root, "system.pce")
-	if err := os.WriteFile(bios, bytes.Repeat([]byte{7}, pceSystemCardBytes), 0o600); err != nil {
+	if err := os.WriteFile(bios, bytes.Repeat([]byte{7}, PceSystemCardBytes), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	// MODE2_RAW track is unsupported on PC Engine CD / Mega CD.
 	copyFixtureCHD(t, root, "mixed.chd", "mixed_cdzl.chd")
-	if _, err := OpenPceCD(t.Context(), root, "mixed.chd", bios); err == nil {
+	if _, err := OpenPceCD(root, "mixed.chd", bios); err == nil {
 		t.Fatal("expected MODE2_RAW CHD to be refused for PC Engine CD")
 	}
 
@@ -120,7 +116,7 @@ func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 		{"non-CD units", func(h []byte) { binary.BigEndian.PutUint32(h[60:64], 512) }},
 		{"parent", func(h []byte) { h[104] = 1 }},
 		{"oversized geometry", func(h []byte) {
-			maxFrames := uint64((protocol.PceCDMaxBytes-pceSystemCardBytes)/pceSectorBytes) + 1000
+			maxFrames := uint64((protocol.PceCDMaxBytes-PceSystemCardBytes)/pceSectorBytes) + 1000
 			binary.BigEndian.PutUint64(h[32:40], maxFrames*chd.FrameBytes)
 		}},
 	} {
@@ -131,7 +127,7 @@ func TestPceCHDRejectsInvalidAndUnsupportedImages(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, name), hdr[:], 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := OpenPceCD(t.Context(), root, name, bios); err == nil {
+			if _, err := OpenPceCD(root, name, bios); err == nil {
 				t.Fatalf("invalid CHD %s was accepted", tc.name)
 			}
 		})
@@ -145,15 +141,14 @@ func TestPsxCHDTakesRawModeTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyFixtureCHD(t, root, "mixed.chd", "mixed_cdzl.chd")
-	disc, err := OpenPsxCD(t.Context(), root, "mixed.chd", bios)
+	disc, err := OpenPsxCD(root, "mixed.chd", bios)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disc.Close()
 	body, err := io.ReadAll(disc)
-	sum := sha256.Sum256(body)
-	if err != nil || int64(len(body)) != disc.Size || hex.EncodeToString(sum[:]) != disc.Digest {
-		t.Fatalf("disc size/digest mismatch: %v", err)
+	if err != nil || int64(len(body)) != disc.Size {
+		t.Fatalf("disc size mismatch: %v", err)
 	}
 	if string(body[:8]) != "FESPSX1\x00" {
 		t.Fatal("wrong raw disc signature")

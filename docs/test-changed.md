@@ -38,11 +38,11 @@ Make parallelism; values from 1 through 32 are accepted.
 | Documentation only | Planner regression tests and whitespace checks |
 
 `AGENTS.md` changes are documentation and select no executable lane. Renames select both old and new
-owners. Shared Coleco VDP, RAM and TV80 changes select Coleco, SG-1000 and SMS.
-The shared 6502, `fes.computer` mailbox and the Apple II socket generator and
-card producer select Apple II; the shared I2S audio units also select it.
-The Coleco directory conservatively selects those same consumers because its
-generated headers are shared. Pong's directory also selects the demo, which
+owners. Shared NMOS Z80 changes also select the standalone Z80 suite.
+The shared session-display plane and the model-setting block select the
+`application` simulations, which run their benches.
+The shared 6502 selects its own suite.
+Pong's directory also selects the demo, which
 uses its board models. New shared units, unclassified scripts, build graph
 changes and unknown core families select all registered core families.
 The rules in `scripts/affected.py` are checked against current literal source and
@@ -167,9 +167,9 @@ follows the suites), keeps the platform suites. If a suite source cannot be
 read, every documentation path keeps them.
 Such a Tenfoot-only change keeps just `FESOS_GO_MODULES`, the suites that
 compile the FesOS module, when one of its paths reaches FesOS. Likewise a
-video run caused only by FogCast paths omits the Coleco/ST producer evidence
-classes, which build parts from misteross scripts alone, and keeps the
-publication suites that build a FogCast consumer. Nightly and `--full` runs keep
+video run caused only by FogCast paths omits the producer evidence
+class, which builds parts from misteross scripts alone, and keeps the
+publication suite that build a FogCast consumer. Nightly and `--full` runs keep
 everything.
 
 Documentation in a mixed change does not restore every group. The explicit
@@ -209,7 +209,7 @@ omits tests and is not exhaustive green.
 
 | Mode | Routine run | Re-included by |
 | --- | --- | --- |
-| `video` | Parent suite omits the full-device video classes `RealProducerEvidenceTests`, `NativeProducerEvidenceTests`, `STProducerEvidenceTests` (`test_factory_video_parts.py`) and `FactoryVideoPublicationTests`, `RasterFactoryVideoPublicationTests` (`test_factory_video_publication.py`); lightweight classes in the same files still run | Video producer/admission inputs (`scripts/factory_video_parts.py`, `core_catalog.py`, `core_dev_accept.py`, `core_dev.py`, `package_acceptance_isolated.py`, `recipes.py`, `bundle.py`, `artifact_cache.py`, `core-recipes.toml`), `sources/misteross`, `sources/FogCast/corepackage`, `corecatalog`, and non-test `.go` under `catalog`/`fogcast` |
+| `video` | Parent suite omits the full-device video classes `FixtureProducerEvidenceTests` (`test_factory_video_parts.py`) and `FactoryVideoPublicationTests` (`test_factory_video_publication.py`); lightweight classes in the same files still run | Video producer/admission inputs (`scripts/factory_video_parts.py`, `core_catalog.py`, `core_dev_accept.py`, `core_dev.py`, `package_acceptance_isolated.py`, `recipes.py`, `bundle.py`, `artifact_cache.py`, `core-recipes.toml`), `sources/misteross`, `sources/FogCast/corepackage`, `corecatalog`, and non-test `.go` under `catalog`/`fogcast` |
 | `media` | Parent suite omits the container drivers `ContainerImageTests`, `RealImageTests` (`test_media_image.py`), `ContainerTests`, `RealBootstrapTests` (`test_appliance.py`), `ContainerTests`, `RealCardTests` (`test_appliance_media.py`) | Image/platform/containers/profiles roots, `scripts/media*.py`, `scripts/appliance*.py`, `platform.py`, `image_toolchain.py`, `boot-media.lock.toml`, the three media test files, `sources/FogCast/appliance`, `cmd/target-image-lock` |
 | `full_race` | Host functional coverage is partitioned exactly once: the race-expensive `fogcast`/`corepackage` run all assertions non-race, and every other package runs its whole suite under `-race -short`. `fogcast`/`corepackage` additionally get concurrency-focused `-run` race instrumentation (`HOST_RACE_FOCUS`: Concurrent/Cancel/Session/Lifecycle/Stop/Target/Lock/Queued/Drain/Lease/Discovery/Watch/Input/Mesh names). Not exhaustive — full mode races every package in all three modules | Shared contracts (`sources/mister-packages`), unknown inputs and new branches select every mode; nightly schedule and manual dispatch always run all modes |
 
@@ -238,18 +238,11 @@ the full 10k-row catalog fixture locally:
 make -C sources/FogCast test GO_TEST_FLAGS=
 ```
 
-The Atari 520ST family and shared 68000 files select `make sim-fes-atari-st`,
-covering CPU/MMU, SDRAM, peripherals, media upload, expansion and all video
-modes. Shared direct/scanline parts select Coleco and Atari ST; the shared
-computer mailbox and audio units include ST. Its reused C64 system PLL and
-ZX81 AY engine select their original consumers plus ST. The addon-SDRAM
-controller selects RAM tester and ST simulations. The ST producer is
-registered, with no factory image entry; CI still runs host checks only.
+The shared 68000 selects `make sim-fes-m68000`. The Atari 520ST that uses it
+lives in [fes-atari-st](https://github.com/fes-system/fes-atari-st), whose own CI runs its simulations against the
+fes commit it pins.
 
-The local runner includes the default and OSS
-SMS/SG-1000 simulations; Coleco's aggregate includes its OSS unit/board cases,
-the CPU-bus probe and registered diagnostic-through-socket test. It
-never invokes a synthesis, placement, Quartus, image-building or deployment target.
+A core's local aggregate target never invokes a synthesis, placement, Quartus, image-building or deployment target.
 
 CI's `fpga-producer` job narrows the misteross producer suites per core
 (`scripts/fpga_producer_tests.py`). When every fpga-lane input is in a core's
@@ -265,12 +258,8 @@ tiers (`scripts/ci_simulations.py`). Pull requests and the merge queue run the
 smoke tier; the nightly regression and manual runs run the full tier. Pushes to
 `main` run no core simulations (`affected.py --no-simulations`): the pull
 request ran the changed core's smoke tier, and nightly qualification produces a
-core only after its full families pass. Coleco's full tier has 24 jobs: seven unit/board scenarios in default
-and registered OSS lanes (14 jobs), the CPU expansion probe, the diagnostic
-through the registered socket, the video-parts check and seven SGM cases. Its
-smoke tier runs 5 of those jobs: unit, unit-oss, board-graphics, diagnostic and
-sgm-integrated. Outside Coleco, the smoke matrix reduces coverage for ZX81,
-C64, Atari ST, Spectrum, PC/XT and PC/386. Other families use identical target
+core only after its full families pass. The smoke matrix reduces coverage for
+PC/XT (6 of 8 jobs) and PC/386 (3 of 10). Other families use identical target
 sets in both tiers. The full tier preserves the cases and compiler flags in the
 local aggregate commands. Each job has isolated build output; the matrix runs
 at most eight jobs concurrently.

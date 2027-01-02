@@ -31,7 +31,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		if bonded || supportedCandidate {
 			// Role 0x00: request Master/Central role for deterministic polling slots!
 			if supportedCandidate {
-				m.recordPairingAccepted(addr, kindForPeripheralCoD(cod))
+				m.recordPairingAccepted(addr, kindForPeripheralCoD(cod), isKeyboardPeripheralCoD(cod))
 			}
 			m.tracef("l2cap: conn_req accept addr=%s cod=%#06x bonded=%t", addr, cod, bonded)
 			if err := m.tr.AcceptConnectionRequest(addr, 0x00); err != nil {
@@ -56,19 +56,21 @@ func (m *Manager) handleEvent(ev []byte) {
 		outgoingGeneration := m.connectGeneration
 		outgoingKind := m.connectKind
 		outgoingName := m.connectName
+		outgoingIsKbd := m.connectIsKeyboard
 		if outgoing {
 			m.connecting = false
 			m.connectAddr = BDAddr{}
 			m.connectGeneration = 0
 			m.connectKind = controllers.KindUnknown
 			m.connectName = ""
+			m.connectIsKeyboard = false
 		}
 		canceled := m.cancelConnPending && m.cancelConnAddr == addr
 		if canceled {
 			m.cancelConnPending = false
 			m.cancelConnAddr = BDAddr{}
 		}
-		acceptedGeneration, acceptedKind, accepted := m.consumePairingAccepted(addr)
+		acceptedGeneration, acceptedKind, acceptedIsKbd, accepted := m.consumePairingAccepted(addr)
 		fromPairing := accepted || outgoing || canceled
 		pairingGeneration := uint64(0)
 		pairingKind := controllers.KindUnknown
@@ -105,6 +107,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		conn.pairingConn = !bonded && pairingGeneration != 0
 		conn.pairingGeneration = pairingGeneration
+		conn.isKeyboardConn = (outgoing && outgoingIsKbd) || (accepted && acceptedIsKbd)
 		if bonded {
 			conn.name = rec.Name
 			conn.kind = rec.Kind
@@ -150,9 +153,14 @@ func (m *Manager) handleEvent(ev []byte) {
 		m.tr.CancelACL(handle)
 		if conn := m.findConnByHandle(handle); conn != nil {
 			addr := conn.addr
+			wasLE := conn.isLE
+			m.clearPasskey(addr, false)
 			*conn = aclConn{}
 			if m.OnDisconnect != nil {
 				m.OnDisconnect(handle, addr)
+			}
+			if wasLE {
+				m.syncLEScan()
 			}
 		}
 		m.resumeInquiryIfPairing()
@@ -221,9 +229,34 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		var addr BDAddr
 		copy(addr[:], params[0:6])
-		m.tracef("l2cap: io_cap_req addr=%s", addr)
-		if err := m.tr.IOCapabilityRequestReply(addr); err != nil {
+		ioCap := hci.IOCapabilityNoInputNoOutput
+		if m.pairingActive && m.OnPasskeyNotification != nil {
+			if conn := m.findConnByAddr(addr); conn != nil && conn.isKeyboardConn {
+				ioCap = hci.IOCapabilityDisplayOnly
+			}
+		}
+		m.tracef("l2cap: io_cap_req addr=%s cap=%#02x", addr, ioCap)
+		if err := m.tr.IOCapabilityRequestReplyWithCap(addr, ioCap); err != nil {
 			m.tracef("l2cap: io_cap_reply addr=%s err=%v", addr, err)
+		}
+
+	case hci.EventUserPasskeyNotification:
+		// [0..5]=BD_ADDR [6..9]=passkey (little-endian uint32, 000000..999999)
+		if len(params) < 10 || !m.pairingActive || !m.now().Before(m.pairingUntil) {
+			return
+		}
+		var addr BDAddr
+		copy(addr[:], params[0:6])
+		passkey := binary.LittleEndian.Uint32(params[6:10])
+		if passkey > 999999 {
+			return
+		}
+		m.activePasskeyAddr = addr
+		m.activePasskey = passkey
+		m.activePasskeySet = true
+		m.tracef("l2cap: passkey_notify addr=%s passkey=%06d", addr, passkey)
+		if m.OnPasskeyNotification != nil {
+			m.OnPasskeyNotification(addr, passkey)
 		}
 
 	case hci.EventUserConfirmationRequest:
@@ -345,6 +378,7 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		var addr BDAddr
 		copy(addr[:], params[1:7])
+		m.clearPasskey(addr, false)
 		m.tracef("l2cap: ssp_complete status=%#02x addr=%s", params[0], addr)
 		if params[0] == 0 {
 			return
@@ -407,6 +441,10 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		m.requestEncryption(conn)
 
+	case hci.EventLEMeta:
+		m.handleLEMetaEvent(params)
+		m.syncTransportPolling()
+
 	case hci.EventEncryptionChange:
 		defer m.syncTransportPolling()
 		// [0]=status [1..2]=handle [3]=encryption_enabled
@@ -417,6 +455,10 @@ func (m *Manager) handleEvent(ev []byte) {
 		conn := m.findConnByHandle(handle)
 		m.tracef("l2cap: enc_change status=%#02x handle=%#04x enc=%d", params[0], handle, params[3])
 		if conn == nil || conn.secFailed {
+			return
+		}
+		if conn.isLE {
+			m.onLEEncryptionChange(conn, params[0], params[3])
 			return
 		}
 		if params[0] != 0 || params[3] == 0 {

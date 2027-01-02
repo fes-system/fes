@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -90,6 +91,7 @@ func (a *App) refreshOSImageLocked(refresh bool) {
 	}
 	svc := a.osImage
 	a.osImageLoading = true
+	gen := a.systemUpdateGen
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -99,13 +101,18 @@ func (a *App) refreshOSImageLocked(refresh bool) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.osImageLoading = false
+		defer a.finishCheckLocked(checkingOSImage, "System image", a.settingsOSImageValueLocked, err)
 		if err != nil {
 			a.osImageErr = err.Error()
+			return
+		}
+		if gen != a.systemUpdateGen {
 			return
 		}
 		a.osImageErr = ""
 		a.osImageView = view
 		a.osImageHaveView = true
+		a.moveLineLocked(&a.osImageLine, a.osImageTextLocked())
 	}()
 }
 
@@ -117,18 +124,15 @@ func (a *App) selectOSImageLocked() {
 	}
 	if !a.osImageHaveView {
 		a.refreshOSImageLocked(true)
-		a.settingsStatus = "Checking system image..."
+		a.settingsStatus = checkingOSImage
 		a.status = a.settingsStatus
 		return
 	}
-	view := a.osImageView
+	svc, view := a.osImage, a.osImageView
 	var run func(context.Context) error
-	var doing, done string
 	switch view.State {
 	case "available", "failed":
 		run = a.osImage.Download
-		doing = "Downloading system image " + view.Version + "..."
-		done = "System image " + view.Version + " is ready  ·  Select to restart"
 	case "staged":
 		if a.gameRunningLocked() {
 			a.settingsStatus = "Stop the game before restarting to update"
@@ -136,37 +140,80 @@ func (a *App) selectOSImageLocked() {
 			return
 		}
 		run = a.osImage.Apply
-		doing = "Restarting to system image " + view.Version + "..."
-		done = "Restarting..."
 	default:
 		a.refreshOSImageLocked(true)
+		a.settingsStatus = checkingOSImage
+		a.status = a.settingsStatus
 		return
 	}
 	a.osImageBusy = true
-	a.settingsStatus = doing
-	a.status = a.settingsStatus
+	a.sayLineLocked(&a.osImageLine, a.osImageTextLocked())
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
 		err := run(ctx)
+		next, nextErr := svc.Offer(ctx, false)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.osImageBusy = false
-		if err != nil {
-			a.settingsStatus = "System image: " + err.Error()
-		} else {
-			a.settingsStatus = done
+		a.systemUpdateGen++
+		if nextErr == nil {
+			a.osImageView = next
+		} else if err == nil {
+			a.osImageView.State = "staged"
 		}
-		a.status = a.settingsStatus
-		a.refreshOSImageLocked(false)
+		switch {
+		case err != nil && view.State == "staged":
+			a.settingsStatus = "System image didn't start: " + err.Error()
+			a.status = a.settingsStatus
+		case err != nil:
+			a.settingsStatus = "System image didn't download: " + err.Error()
+			a.status = a.settingsStatus
+		case view.State == "staged":
+			a.settingsStatus = "Restarting..."
+			a.status = a.settingsStatus
+		default:
+			a.sayLineLocked(&a.osImageLine, a.osImageTextLocked())
+		}
 	}()
 }
 
+// osImageProgressLocked is what the running system image download or restart
+// is doing, or "" when none runs.
+func (a *App) osImageProgressLocked() string {
+	if j, ok := a.systemJobLocked(jobKindOSImage); ok {
+		return jobPhaseText(j)
+	}
+	if !a.osImageBusy {
+		return ""
+	}
+	if a.osImageView.State == "staged" {
+		return "restarting into it"
+	}
+	return "downloading"
+}
+
+// osImageTextLocked is the system image update on the status line: its
+// download, then the restart it waits for.
+func (a *App) osImageTextLocked() string {
+	view := a.osImageView
+	if progress := a.osImageProgressLocked(); progress != "" {
+		return "System image " + view.Version + ": " + progress
+	}
+	if view.State == "staged" {
+		if view.Automatic {
+			return fmt.Sprintf("System image downloaded. Select to restart into it, or leave FES idle %d min.", int(osImageIdle/time.Minute))
+		}
+		return "System image downloaded. Select to restart into it."
+	}
+	return "System image: " + a.settingsOSImageValueLocked()
+}
+
 func (a *App) settingsOSImageValueLocked() string {
-	if a.osImageBusy {
-		return "Working..."
+	if progress := a.osImageProgressLocked(); progress != "" {
+		return a.osImageView.Version + "  ·  " + progress
 	}
 	if !a.osImageHaveView {
 		if a.osImageErr != "" {
@@ -181,18 +228,21 @@ func (a *App) settingsOSImageValueLocked() string {
 	}
 	switch view.State {
 	case "current":
+		if a.osImageUpdated {
+			return "Updated  ·  " + current + " is up to date"
+		}
 		return current + "  ·  Up to date"
 	case "available":
 		return current + "  ·  Select to download " + view.Version
 	case "staged":
 		if view.Automatic {
-			return current + "  ·  Select to restart to " + view.Version + " (or it updates when idle)"
+			return fmt.Sprintf("Waits for a restart  ·  Select to restart, or leave it idle %d min  ·  %s", int(osImageIdle/time.Minute), view.Version)
 		}
-		return current + "  ·  Select to restart to " + view.Version
+		return "Waits for a restart  ·  Select to restart  ·  " + view.Version
 	case "trial":
 		return current + "  ·  Checking the new image"
 	case "software-first":
-		return current + "  ·  " + view.Version + " needs newer kit software first"
+		return current + "  ·  " + view.Version + " needs newer FES software first"
 	case "failed":
 		return current + "  ·  " + view.Version + " did not start  ·  Select to retry"
 	default:

@@ -124,6 +124,51 @@ class NativeCoreTest(unittest.TestCase):
             os.chdir(here)
         self.assertEqual(again["assembled_commit"], record["assembled_commit"])
 
+    def test_assembles_with_multiline_family_registry(self):
+        registry = """version = 1
+families = [
+    "sources/misteross/cores/fes-c64/fes/core.toml",
+    "sources/misteross/cores/fes-zx81/fes/core.toml",  # second family
+]
+
+[[recipes]]
+core_id = "fes.menu"
+seeds = [5, 1, 2]
+"""
+        self.fes_ref = commit_tree(self.root / "fes", {native_core.REGISTRY: registry})
+        repo, commit = self.family()
+        record, out = self.assemble(repo, commit)
+        expected = registry.replace("\n]\n", '\n    "sources/misteross/cores/fes-demo/fes/core.toml",\n]\n')
+        self.assertEqual((out / native_core.REGISTRY).read_text(), expected)
+        again, _ = self.assemble(repo, commit, self.root / "repeat")
+        self.assertEqual(again["assembled_commit"], record["assembled_commit"])
+
+    def test_registry_keeps_existing_inline_form(self):
+        path = self.root / "registry.toml"
+        demo = "sources/misteross/cores/fes-demo/fes/core.toml"
+        c64 = "sources/misteross/cores/fes-c64/fes/core.toml"
+        for comma in ("", ","):
+            with self.subTest(comma=comma):
+                path.write_text(f'families = ["{c64}"{comma}] # keep ] here\n')
+                native_core._list_family(path, demo)
+                self.assertEqual(path.read_text(), f'families = ["{c64}", "{demo}"] # keep ] here\n')
+
+    def test_registry_keeps_comments_and_rejects_duplicate_families(self):
+        path = self.root / "registry.toml"
+        demo = "sources/misteross/cores/fes-demo/fes/core.toml"
+        c64 = "sources/misteross/cores/fes-c64/fes/core.toml"
+        for before in ("", f'    "{c64}"  # ] in comment\n', f'    "{c64}",\n    # suffix\n'):
+            with self.subTest(before=before):
+                path.write_text(f"version = 1\nfamilies = [\n{before}]\n")
+                native_core._list_family(path, demo)
+                text = path.read_text()
+                self.assertEqual(tomllib.loads(text)["families"], [c64, demo] if before else [demo])
+                if "#" in before:
+                    self.assertIn(before[before.index("#"):], text)
+                with self.assertRaisesRegex(native_core.AssemblyError, "already lists"):
+                    native_core._list_family(path, demo)
+                self.assertEqual(path.read_text(), text)
+
     def test_registry_without_families_gains_the_list(self):
         fes = self.root / "fes"
         (fes / "config/core-recipes.toml").write_text('version = 1\n\n[[recipes]]\ncore_id = "fes.menu"\n')
@@ -212,6 +257,24 @@ class NativeCoreTest(unittest.TestCase):
         with self.assertRaisesRegex(native_core.AssemblyError, "does not list"):
             self.smoke_rom(repo, commit, core="fes.other")
         self.assemble(repo, commit)
+
+    def test_nightly_takes_core_settings_from_the_family_at_its_pin(self):
+        import nightly_catalog
+        with_options = self.family({"cores/fes-demo/fes/options.json": '{"layout": "demo"}\n'})
+        without = self.family()
+        spec = self.root / "official.toml"
+        spec.write_text('publisher_id = "org.fes.official"\n[[cores]]\ncore_id = "fes.demo"\n')
+        cells = {("de10_nano", "fes.demo"): {"archive": "/x"}}
+        for (repo, commit), expected in ((with_options, '{"layout": "demo"}\n'), (without, None)):
+            registry = self.root / "cores.toml"
+            registry.write_text(f'version = 3\n[[cores]]\nfamily = "demo"\norigin = "native"\n'
+                                f'repo = "{repo}"\ncommit = "{commit}"\n')
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as scratch, \
+                    mock.patch.object(native_core.cores, "NATIVE_REPOSITORY", str(repo)):
+                pinned = nightly_catalog.family_options(scratch, nightly_catalog.cores.natives(registry))
+                row = nightly_catalog.nightly_spec(spec, cells, pinned_options=pinned)[0]["cores"][0]
+                path = row.get("options_file")
+                self.assertEqual(path and Path(path).read_text(), expected)
 
     def test_no_smoke_rom_without_a_file_a_rom_or_a_family(self):
         repo, commit = self.family()
@@ -361,6 +424,31 @@ class CorePlanTest(unittest.TestCase):
                 native_core.ci_plan(str(outside), commit)
         finally:
             case.tearDown()
+
+    def test_ds_tools_in_family_simulations(self):
+        # The pinned families' nightly simulations run in fes-distribution.
+        import yaml
+        workflows = Path(native_core.__file__).resolve().parents[1] / ".github/workflows"
+        for filename, job in (("core-ci.yml", "simulation"),):
+            with self.subTest(workflow=filename):
+                config = yaml.safe_load((workflows / filename).read_text())["jobs"][job]
+                self.assertIn("matrix.simulation == 'nds' && 'debian:trixie-slim' || ''", config["container"])
+                steps = config["steps"]
+                commands = [step.get("run", "") for step in steps]
+                install, = (i for i, cmd in enumerate(commands) if "binutils-arm-none-eabi" in cmd)
+                self.assertEqual(steps[install]["if"], "matrix.simulation == 'nds'")
+                self.assertEqual(install, 0)  # git must be available before checkout
+                self.assertIn("apt-get update", commands[install])
+                self.assertIn("make -C ", "\n".join(commands[install + 1:]))
+                self.assertIn("apt-get install", commands[install])
+                for package in ("git", "g++", "python3", "libsdl2-dev", "tcl", "yosys"):
+                    self.assertIn(package, commands[install].split())
+                self.assertNotIn("verilator", commands[install])
+                if job == "simulation":
+                    self.assertIn("'trixie' || 'ubuntu24'", str(steps))
+                    for step in steps:
+                        if "sudo apt-get" in step.get("run", ""):
+                            self.assertEqual(step["if"], "matrix.simulation != 'nds'")
 
     def test_reusable_workflow_assembles_at_fes_ref_and_runs_the_plan(self):
         workflow = (Path(native_core.__file__).resolve().parents[1] / ".github/workflows/core-ci.yml").read_text()

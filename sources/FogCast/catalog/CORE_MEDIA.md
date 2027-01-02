@@ -14,10 +14,13 @@ paths:
   selected object's exact size and content, and the service checks the named
   requirement against the package manifest. No BIOS/ROM bytes are stored in git.
 - CoreMedia contains MediaID and Size.
-- MaxCoreMediaBytes is protocol.MaxContentBytes (32 MiB), independent of target
-  development-media limits. CoreMediaChunkBytes is 64 KiB.
+- MaxCoreMediaBytes is protocol.MaxStreamContentBytes (256 MiB), independent of
+  target development-media limits; snapshots larger than 64 MiB spill from the
+  temp dir into the store's media directory so kits do not exhaust tmpfs RAM.
+  The allocating ImportCoreMedia helper remains capped at
+  protocol.MaxContentBytes (32 MiB). CoreMediaChunkBytes is 64 KiB.
 - ImportCoreMediaStream(ctx, size, body) returns (CoreMedia, created, error).
-  It validates an exact 1..32 MiB body into a private 0600 temporary file while
+  It validates an exact 1..256 MiB body into a private 0600 temporary file while
   hashing, before acquiring a database writer. Publication of metadata and
   chunks is atomic. Reimport verifies an existing object without overwriting it.
   Cleanup errors are returned even after commit; metadata and created still
@@ -65,6 +68,8 @@ chunks, incorrect full-chunk/tail lengths, invalid total size, and digest
 mismatch. SQL CASE expressions bound each blob before it reaches the driver.
 Entry creation and media selection use the streaming verifier in their existing
 transactions. Failed imports roll back all rows and close/remove temporary files.
+Media over 64 MiB (hard disk and CD images) is copied through a file in
+`<catalog>.media` instead of the temporary directory, which is in RAM on a kit.
 
 Schema 12 adds `slot_index` to imported expansions (0 for single-socket
 carts) and `core_entry_slot_expansions`, one card per `(game_id, slot)` for
@@ -96,8 +101,11 @@ file's page total and free pages in one read transaction. `RemoveUnusedMedia`
 deletes, under the writer transaction, every object that nothing references
 (`mediaUnreferenced`, the same rule remote-cache cleanup uses) and that was not
 imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
-that is still being created survive. SQLite keeps the freed pages for later
-imports; the file does not shrink.
+that is still being created survive. `RemoveUnusedMediaObject` applies the same
+rule to one object and refuses with `ErrCoreMediaInUse`. SQLite keeps the freed pages for
+later imports. From 32 MiB of free pages on, both removals also shrink the file
+if at most 64 MiB of it is in use, because each change of kit software copies
+the whole file within a fixed time.
 
 Schema 32 moves per-entry media selections out of `core_entries` into
 `core_entry_media` keyed by `(game_id, unit)` and scopes `core_entry_media_set`

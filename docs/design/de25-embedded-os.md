@@ -1,9 +1,8 @@
 # DE25 embedded OS (FesOS)
 
-Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-remains the backup and recovery path until FesOS meets that ADR's
-OS-contract exit gate. The implementation lives in
+Bare-metal FesOS and DE25 Linux are co-equal first-class OSes on DE25-Nano
+([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). The implementation lives in
 [`platform/embedded/fesos/`](../../platform/embedded/fesos/README.md).
 Boot-chain wiring is in
 [ARCHITECTURE.md](../../platform/embedded/ARCHITECTURE.md). Dual-boot with
@@ -11,10 +10,9 @@ Linux is [de25-dualboot.md](../de25-dualboot.md). Day-to-day build,
 boot, UART and HDMI System Shell, kit lease, catalog, content cache and
 USB-fault behaviour are in [FesOS on DE25-Nano](../fesos-guide.md).
 
-Building native Go, the CPU entry, BL31, SPL/U-Boot or flash images still
-requires the build interlock `FES_EXPERIMENTAL_DE25_EMBEDDED=1`
-(`platform/embedded/experiment.py`). Host `go test` runs need no opt-in and
-touch no hardware.
+Native Go, CPU entry, BL31, SPL/U-Boot, and image builds run directly with no
+experimental environment opt-in (Contract 5 and automated DE25 HIL are live on Powerboat).
+Host `go test` runs touch no hardware.
 
 The October 2026 feasibility study that preceded this stack is retained as
 history in the [29 October 2026 validation record](../validation/2026-10-29-de25-embedded-os/README.md)
@@ -61,8 +59,10 @@ no pipes, subshells or scripting.
   before resetting. Dual-boot panic-reboot then falls back to Linux; see
   [de25-dualboot.md](../de25-dualboot.md).
 
-SSH (`sshd/`) is opt-in and requires a hardware RNG on DE25-Nano via
-`FES/SSH.JSON`.
+SSH (`sshd/`) runs whenever a login is saved in `FES/SSH.JSON`, with developer
+mode on or off. `ssh password <new-password>` in the System Shell saves one for
+user `fes` and starts SSH at once. There is no default password. SSH requires a
+hardware RNG on DE25-Nano.
 
 ## Kit lease and diagnostics
 

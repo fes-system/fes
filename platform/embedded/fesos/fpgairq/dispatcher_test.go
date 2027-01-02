@@ -90,6 +90,42 @@ func (a *fakeGICAccess) raise(id uint32) {
 	a.mu.Unlock()
 }
 
+func TestDirectSlotIRQClaimAndRelease(t *testing.T) {
+	ctrl, acc := newFakeGIC(t, 7)
+	disp, err := New(ctrl)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ds, err := disp.OpenDirectSlot(5, Edge, 0x81000200)
+	if err != nil {
+		t.Fatalf("OpenDirectSlot: %v", err)
+	}
+	if ds.IRQ() != BaseSPI+5 || ds.TargetMPIDR() != 0x81000200 {
+		t.Fatalf("unexpected direct slot: %+v", ds)
+	}
+	if got := acc.regs64[0x1d000000+gic.GICD_IROUTER+uint64(BaseSPI+5)*8]; got != 0x200 {
+		t.Fatalf("IROUTER=%#x, want 0x200", got)
+	}
+	if _, err := disp.Open(Config{Line: 5, Trigger: Edge}); !errors.Is(err, ErrLineInUse) {
+		t.Fatalf("expected ErrLineInUse for double-claim, got %v", err)
+	}
+	if err := ds.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := ds.Close(); err != nil {
+		t.Fatalf("idempotent Close: %v", err)
+	}
+	if got := acc.regs64[0x1d000000+gic.GICD_IROUTER+uint64(BaseSPI+5)*8]; got != ctrl.PrimaryMPIDR() {
+		t.Fatalf("IROUTER after Close=%#x, want primary %#x", got, ctrl.PrimaryMPIDR())
+	}
+	// Line can be claimed again after Close.
+	db, err := disp.Open(Config{Line: 5, Trigger: Edge})
+	if err != nil {
+		t.Fatalf("Open after Close: %v", err)
+	}
+	_ = db.Close()
+}
+
 func TestDispatcherValidationAndExclusivity(t *testing.T) {
 	if _, err := New(nil); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("nil GIC err=%v", err)

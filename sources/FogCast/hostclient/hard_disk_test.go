@@ -15,13 +15,13 @@ import (
 
 func TestImportHardDiskMediaRejectsInvalidBounds(t *testing.T) {
 	client := NewClient("http://127.0.0.1:1", nil)
-	for _, size := range []int64{0, protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskPagedMaxBytes + 512} {
+	for _, size := range []int64{0, protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskLargeMaxBytes + 512} {
 		if _, err := client.ImportHardDiskMedia(context.Background(), size, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "whole 512-byte sectors") {
 			t.Fatalf("invalid size %d: %v", size, err)
 		}
 	}
-	if _, err := client.ImportCoreMedia(context.Background(), 64<<20, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Fatalf("ordinary media limit widened: %v", err)
+	if _, err := client.ImportCoreMedia(context.Background(), protocol.MaxStreamContentBytes+1, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("ordinary media limit exceeded MaxStreamContentBytes: %v", err)
 	}
 }
 

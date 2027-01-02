@@ -146,6 +146,10 @@ func (s *Service) Launch(ctx context.Context, gameID string, progress ProgressFu
 }
 
 func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress ProgressFunc) (protocol.CachedLaunchResponse, error) {
+	return s.launchOn(ctx, gameID, target, progress, nil)
+}
+
+func (s *Service) launchOn(ctx context.Context, gameID, target string, progress ProgressFunc, nds *NDSLaunchRequest) (protocol.CachedLaunchResponse, error) {
 	// Admit before Ensure so a canceled or malformed request never
 	// starts a pull. The same two checks run before the core-entry
 	// lookup when the seam is off, so that request returns before
@@ -170,13 +174,21 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 	}
 	entry, entryErr := store.CoreEntry(ctx, gameID)
+	var disc directCDSelection
 	directDisc := false
-	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
+	if nds != nil {
+		if !errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
+			return protocol.CachedLaunchResponse{}, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		disc, entryErr = s.ndsEntry(ctx, *nds)
+		entry, directDisc = disc.CoreEntry, true
+	} else if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
 		game, err := s.catalog.Game(ctx, gameID)
 		if err != nil || !protocol.IsDirectMediaPlatform(game.System) {
 			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 		}
-		entry, entryErr = s.directCDEntry(ctx, game)
+		disc, entryErr = s.directCDEntry(ctx, game)
+		entry = disc.CoreEntry
 		directDisc = true
 	}
 	if entryErr != nil {
@@ -202,7 +214,7 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, err
 	}
 	if directDisc {
-		snap.directCD = &entry
+		snap.directCD = &disc
 	} else if err := s.prepareRemoteLibraryLaunch(ctx, gameID, &snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}
@@ -460,15 +472,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 		if err != nil {
 			return protocol.Status{}, err
 		}
-		if selected.partsComposition != nil && selected.romID == "" {
-			parts, ok := client.(interface {
-				LoadLibraryPartsCore(context.Context, int64, io.Reader, string) (protocol.Status, error)
-			})
-			if !ok {
-				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
-			}
-			status, err = parts.LoadLibraryPartsCore(ctx, size, content, selected.entry.PackageID)
-		} else if selected.staticComposition != nil || selected.composition != nil || (selected.slotComposition != nil && selected.romID == "") {
+		if selected.staticComposition != nil || selected.composition != nil || (selected.slotComposition != nil && selected.romID == "") {
 			composed, ok := client.(interface {
 				LoadComposedCore(context.Context, int64, io.Reader, string) (protocol.Status, error)
 			})
@@ -481,8 +485,13 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			if !ok {
 				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
 			}
-			if gd := selected.dreamcast; gd != nil {
-				if err := stageDiskImage(ctx, machine, gd.Digest, gd.Size, gd); err != nil {
+			for _, image := range selected.nds {
+				if err := stageNDSImage(ctx, machine, image); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
+			if m3 := selected.model3; m3 != nil {
+				if err := stageDiskImage(ctx, machine, m3.Digest, m3.Size, m3); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
@@ -502,9 +511,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 				}
 			}
 			if selected.pc386 {
-				if err := s.prepareLaunchMidi(ctx, client, selected.machine); err != nil {
+				if err := s.prepareLaunchMidi(ctx, client, selected.entry.CoreID, selected.machine); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
+				s.prepareLaunchNet(selected.machine)
+				s.prepareLaunchSerial(selected.machine)
 			}
 			status, err = machine.LoadLibraryMachineCore(ctx, size, content, selected.entry.PackageID, *selected.machine)
 		} else {
@@ -518,6 +529,9 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			return protocol.Status{}, preserveCorePackageError(retainedAdmissionDiagnostic(prior, err))
 		}
 		status, err = s.reconcileLostCoreLoad(parent, client, prior, err)
+		if selected.nds != nil && err == nil {
+			return protocol.Status{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "DS launch outcome is unavailable", Phase: "recovery"}
+		}
 		if err != nil {
 			if confirmedIdleCorePackageFailure(status, err) {
 				return s.retireExecutionAfterConfirmedIdleCorePackageFailure(ctx, status, err)
@@ -529,6 +543,9 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 		return protocol.Status{}, canonicalError(protocol.CodeInternal, nil)
 	}
 
+	if selected.nds != nil && !ndsSessionMatches(status, prior) {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeUnrecognizedCore, Message: "DS session was not confirmed", Phase: "recovery"}
+	}
 	var rejection *protocol.APIError
 	if selected.entry != nil && (status.CorePackage.PackageID != selected.entry.PackageID || !selected.matchesLoadedIdentity(status.CorePackage)) {
 		rejection = &protocol.APIError{Code: protocol.CodeUnrecognizedCore, Message: "activated package differs from selected library package", Phase: "identity", Expected: selected.entry.PackageID, Observed: status.CorePackage.PackageID}
@@ -569,10 +586,18 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 	s.executionMu.Lock()
 	// Kit ownership is always per target.
 	play := targetPlay{execution: ExecutionFPGADevelopment}
-	if selected.entry != nil && recognizedPlayContract(status.CorePackage.ABI) {
-		play.execution = ExecutionFPGANative
-		play.gameID, play.system, play.coreID = selected.entry.GameID, catalog.CorePlatform, selected.entry.CoreID
-		play.packageID, play.packageGeneration = selected.entry.PackageID, status.CorePackage.Generation
+	if selected.entry != nil {
+		pkg := status.CorePackage
+		if recognizedPlayContract(pkg.ABI) {
+			play.execution = ExecutionFPGANative
+		}
+		// FileIO and subsequent status reads only report the running
+		// package. Retain the library title for per-game settings and Stop.
+		shell := protocol.MisterShellActive(pkg) && pkg.ABI.ID == protocol.MisterShellABIID && pkg.ABI.Major == 1
+		if play.execution == ExecutionFPGANative || shell {
+			play.gameID, play.system, play.coreID = selected.entry.GameID, catalog.CorePlatform, selected.entry.CoreID
+			play.packageID, play.packageGeneration = pkg.PackageID, pkg.Generation
+		}
 	}
 	status = attachSavedCoreID(status, play)
 	s.plays[keepTarget] = play
@@ -623,7 +648,9 @@ func corePackageRequestFailure(err error) error {
 	var apiErr *protocol.APIError
 	if errors.As(err, &apiErr) {
 		copy := *apiErr
-		copy.Phase = "request"
+		if !apiErr.ForUser { // the user reads a refusal as the admission it is
+			copy.Phase = "request"
+		}
 		return &copy
 	}
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: "core package request failed before dispatch", Phase: "request"}

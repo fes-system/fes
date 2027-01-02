@@ -316,6 +316,17 @@ class BootScreenTests(unittest.TestCase):
             raw[i:i + 3] = b"\0\0\0"
         self.assertFalse(boot.spectrum_48k(bytes(raw))[0])
 
+    def test_c64_accepts_the_ntsc_palette_as_a_capture_reads_it(self):
+        def ntsc(x, y, p):
+            if p[2] < 100:
+                return p
+            # Field $212E78 and border $5665B3 (c64_vic.v), a few levels low.
+            return (32, 44, 114) if boot.luma(p) < 70 else (84, 98, 174)
+        raw = edit(frame("c64-basic-ready"), ntsc)
+        ok, detail = boot.c64_basic_ready(raw)
+        self.assertTrue(ok, detail)
+        self.assertFalse(boot.c64_basic_ready(edit(raw, lambda x, y, p: tuple(c // 2 for c in p)))[0])
+
     def test_c64_refuses_text_lower_down_the_field(self):
         def text(x, y, p):
             return (112, 112, 255) if 180 <= y <= 184 and 120 <= x <= 300 and x % 3 else p
@@ -379,6 +390,56 @@ class BootScreenTests(unittest.TestCase):
         self.assertFalse(boot.pcxt_glabios_post(edit(frame("pcxt-glabios-post"), grey))[0])
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
+class AmigaDiagnosticTests(unittest.TestCase):
+    """The screens are rendered by simulations: an A500 (PAL) that passes, and an A1200 (NTSC) with a failed test."""
+    PASSED, FAILED = str(FIXTURES / "amiga-passed.png"), str(FIXTURES / "amiga-failed.png")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.size = boot.AMIGA_SIZE
+        cls.passed, cls.failed = (boot.decode(name, *cls.size) for name in (cls.PASSED, cls.FAILED))
+
+    def blank(self, raw, top, bottom):
+        """The frame with some of its lines, in 200ths of the diagnostic's picture, in the text's background."""
+        width, height = self.size
+        # A PAL frame has 286 lines, and the diagnostic's 200 start at line 42.
+        first, last = (round((42 + line) * height / 286) for line in (top, bottom))
+        out = bytearray(raw)
+        out[first * width * 3:last * width * 3] = bytes((0, 0x11, 0x77)) * (width * (last - first))
+        return bytes(out)
+
+    def test_every_test_passed(self):
+        ok, detail = boot.amiga_diagnostic(self.passed)
+        self.assertTrue(ok, detail)
+        self.assertFalse(boot.amiga_unfinished(self.PASSED))
+
+    def test_one_failed_test_on_the_screen_fails_the_core(self):
+        ok, detail = boot.amiga_diagnostic(self.failed)
+        self.assertFalse(ok)
+        self.assertIn("1 marked red", detail)
+        self.assertFalse(boot.amiga_unfinished(self.FAILED))
+
+    def test_a_screen_without_the_last_line_is_not_a_pass(self):
+        ok, detail = boot.amiga_diagnostic(self.blank(self.passed, 147, 157))
+        self.assertFalse(ok)
+        self.assertIn(boot.AMIGA_RUNNING, detail)
+
+    def test_the_last_line_alone_is_not_a_pass(self):
+        ok, detail = boot.amiga_diagnostic(self.blank(self.passed, 67, 146))
+        self.assertFalse(ok)
+        self.assertIn("only 0 tests", detail)
+
+    def test_other_screens_are_refused_and_worth_another_look(self):
+        self.assertIn("not the Amiga", boot.amiga_diagnostic(bytes(self.size[0] * self.size[1] * 3))[1])
+        self.assertTrue(boot.amiga_unfinished("/nonexistent/frame.png"))
+
+    def test_every_model_has_the_check(self):
+        for core in ("fes.amiga", "fes.amiga-cd32-ntsc"):
+            self.assertIs(boot.core_check(core), boot.amiga_diagnostic)
+        self.assertIsNone(boot.core_check("fes.amigo"))
+
+
 class CommandLineTests(unittest.TestCase):
     def run_main(self, *args):
         out = StringIO()
@@ -389,6 +450,20 @@ class CommandLineTests(unittest.TestCase):
     def test_a_core_without_a_check_says_so(self):
         code, result = self.run_main("--core", "fes.pc386", "unused.png")
         self.assertEqual((code, result["checked"]), (3, False))
+
+    def test_pce_waiting_for_a_cartridge_has_no_boot_screen(self):
+        code, result = self.run_main("--core", "mister.fes-pce")
+        self.assertEqual(code, 3)
+        self.assertEqual(result, {"core": "mister.fes-pce", "checked": False})
+
+    def test_a_registered_check_cannot_pass_without_frames(self):
+        for core in [*boot.CHECKS, "fes.amiga"]:
+            with self.subTest(core=core):
+                code, result = self.run_main("--core", core)
+                self.assertEqual((code, result["checked"]), (2, False))
+                self.assertIn("no boot frames", result["error"])
+        code, result = self.run_main("--core", "fes.pcxt-dos", "--pcxt-fes-xt")
+        self.assertEqual((code, result["checked"]), (2, False))
 
     def test_an_unreadable_frame_is_an_error_not_a_pass(self):
         if not shutil.which("ffmpeg"):

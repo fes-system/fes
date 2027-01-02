@@ -68,7 +68,7 @@ func (a *App) openHardwarePickerLocked(action rooms.Action) {
 		return err
 	}, func() {
 		s.Tapes = tapes
-		s.Status = "Choose a cassette for the next start. After starting, type LOAD \"\", then RUN."
+		s.Status = "Choose a cassette for the next start. It loads by itself."
 		if len(tapes) > 0 {
 			s.Status += " Each starter tape shows its recommended RAM."
 		}
@@ -229,7 +229,7 @@ func (a *App) importHardwareFileLocked(path string) {
 		} else {
 			slot, _ := selected.Slot(protocol.Zx81TapeUnit)
 			s.ExpectedMediaID = slot.MediaID
-			s.Status = "Cassette saved for next start. After starting, type LOAD \"\", then RUN."
+			s.Status = "Cassette saved for next start. It loads by itself."
 		}
 		if a.room != nil {
 			a.room.Resume()
@@ -326,6 +326,9 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 		s.Status = "Choose an installed " + label + ". Adding a setup does not start it."
 		if len(cores) == 0 {
 			s.Status = "No " + label + " package is installed. Browse published systems to install one."
+			if a.kitHost {
+				s.Status = label + " isn't installed. Add it in Settings › Updates › Get More."
+			}
 			if skipped > 0 {
 				s.Status = "No usable installed " + label + " package could be checked."
 			}

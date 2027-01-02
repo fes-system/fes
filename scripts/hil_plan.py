@@ -50,7 +50,6 @@ ScriptModule = _scripts.ScriptModule
 script_modules = _scripts.script_modules
 script_reads = _scripts.script_reads
 core_consumers = _scripts.core_consumers
-expansion_input_consumers = _scripts.expansion_input_consumers
 unresolved_row = _scripts.unresolved_row
 script_importers = _scripts.script_importers
 is_script_module = _scripts.is_script_module
@@ -79,18 +78,15 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
             if texts is None:
                 texts = script_texts()
             expand(row, core_consumers(row['path'], texts))
-        elif row['path'] in SHARED_CONSUMERS and row['class'] == 'overlay':
-            expand(row, [{'class': 'overlay', 'component': component, 'path': row['path']}
-                         for component in SHARED_CONSUMERS[row['path']]])
-        elif row['path'] == 'sources/misteross/toolchain.lock' and row['class'] == 'overlay':
-            if texts is None:
-                texts = script_texts()
-            expand(row, expansion_input_consumers(row['path'], texts))
         elif row['class'] != 'full' and is_script_module(row['path']):
             # A changed script also changes every producer that imports it.
             if texts is None:
                 texts = script_texts()
             expand(row, script_importers(row['path'], texts))
+        if row['class'] == 'overlay' and row['rule'] in SHARED_CONSUMERS:
+            consumers = (*row.get('consumers', ()), *SHARED_CONSUMERS[row['rule']])
+            expand(row, [{'class': 'overlay', 'component': component, 'path': row['path']}
+                         for component in consumers])
     possible = [row for row in rows if row['path'].startswith(GO_ROOTS) and
                 row['path'] not in EMBEDDED_ONLY_GO_INPUTS]
     commands, unknown = [], []

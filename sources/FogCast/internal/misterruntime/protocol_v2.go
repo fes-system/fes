@@ -82,15 +82,18 @@ type Protocol2MenuDisplay struct {
 	Focus protocol.SessionFocus `json:"focus,omitempty"`
 	// Picture is a session plane's machine picture as [x, y, width, height]
 	// inside the launcher frame, for drawing a surround around it.
-	Picture    *[4]uint16 `json:"picture,omitempty"`
-	PackageID  *string    `json:"package_id"`
-	Generation uint64     `json:"generation"`
-	Width      uint64     `json:"width"`
-	Height     uint64     `json:"height"`
-	Stride     uint64     `json:"stride"`
-	ByteCount  uint64     `json:"byte_count"`
-	SlotBytes  uint64     `json:"slot_bytes"`
-	Slots      uint64     `json:"slots"`
+	Picture *[4]uint16 `json:"picture,omitempty"`
+	// Paused is the pad button that ends an arcade game's own pause ("l"),
+	// absent while the game runs.
+	Paused     string  `json:"paused,omitempty"`
+	PackageID  *string `json:"package_id"`
+	Generation uint64  `json:"generation"`
+	Width      uint64  `json:"width"`
+	Height     uint64  `json:"height"`
+	Stride     uint64  `json:"stride"`
+	ByteCount  uint64  `json:"byte_count"`
+	SlotBytes  uint64  `json:"slot_bytes"`
+	Slots      uint64  `json:"slots"`
 	// Format is the pixel layout of the granted slots the client draws into.
 	Format            string `json:"format"`
 	DisplayedSequence uint64 `json:"displayed_sequence"`
@@ -154,7 +157,7 @@ func (client *Client) SetKeyboard(ctx context.Context, instance, packageID strin
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	return decodeProtocol2Response(line)
+	return client.decodeReply(line)
 }
 
 func (client *Client) Protocol2Status(ctx context.Context) (Protocol2Response, error) {
@@ -165,7 +168,7 @@ func (client *Client) Protocol2Status(ctx context.Context) (Protocol2Response, e
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	response, err := decodeNegotiationResponse(line)
+	response, err := client.decodeReply(line)
 	if err != nil {
 		return Protocol2Response{}, err
 	}
@@ -265,16 +268,16 @@ func (client *Client) LoadROMLinkedCore(ctx context.Context, path, packageID, ro
 }
 
 // LoadROMLinkedMachineCore launches a linked-ROM package bound to gameID's
-// per-game machine record.
-func (client *Client) LoadROMLinkedMachineCore(ctx context.Context, path, packageID, root, gameID, programmedPath string, identity corepackage.ROMLinkIdentity) (Protocol2Response, error) {
+// per-game machine record. Any initial disk belongs to that same game.
+func (client *Client) LoadROMLinkedMachineCore(ctx context.Context, path, packageID, root, gameID, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
 	if !protocol.ValidMediaGameID(gameID) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, programmedPath, "", identity, nil, nil, nil)
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, programmedPath, "", identity, initial, nil, nil, nil)
 }
 
 func (client *Client) LoadROMLinkedCoreWithInitialMedia(ctx context.Context, path, packageID, root, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
-	return client.loadROMCore(ctx, path, packageID, root, "", expansionPath, payloadPath, composition, programmedPath, "", identity, initial, nil, nil)
+	return client.loadROMCore(ctx, path, packageID, root, "", expansionPath, payloadPath, composition, programmedPath, "", identity, initial, nil, nil, nil)
 }
 
 // LoadFirmwareCore launches a package whose firmware the runtime uploads over
@@ -285,18 +288,18 @@ func (client *Client) LoadFirmwareCore(ctx context.Context, path, packageID, roo
 	if !validRuntimePath(firmwarePath) || identity.Role != protocol.FirmwareRole || (gameID != "" && !protocol.ValidMediaGameID(gameID)) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, initial, nil, nil)
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, initial, nil, nil, nil)
 }
 
 // LoadFirmwareDisksCore is LoadFirmwareCore for a library game with a hard
-// disk, floppies or both. A runtime that does not know them refuses the
+// disk, floppies or a CD. A runtime that does not know them refuses the
 // request before programming.
-func (client *Client) LoadFirmwareDisksCore(ctx context.Context, path, packageID, root, firmwarePath string, identity corepackage.ROMLinkIdentity, gameID string, disk *ataDiskRequest, floppies []floppyRequest) (Protocol2Response, error) {
+func (client *Client) LoadFirmwareDisksCore(ctx context.Context, path, packageID, root, firmwarePath string, identity corepackage.ROMLinkIdentity, gameID string, disk *ataDiskRequest, floppies []floppyRequest, cd *cdImageRequest) (Protocol2Response, error) {
 	if !validRuntimePath(root) || !validRuntimePath(firmwarePath) || identity.Role != protocol.FirmwareRole || !protocol.ValidMediaGameID(gameID) ||
-		(disk == nil && len(floppies) == 0) || (disk != nil && !disk.valid()) || !validFloppyRequests(floppies) {
+		(disk == nil && len(floppies) == 0 && cd == nil) || (disk != nil && !disk.valid()) || !validFloppyRequests(floppies) || (cd != nil && !cd.valid()) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, nil, disk, floppies)
+	return client.loadROMCore(ctx, path, packageID, root, gameID, "", "", nil, "", firmwarePath, identity, nil, disk, floppies, cd)
 }
 
 // firmwareUploadSupported reports a runtime that uploads a ROM source itself.
@@ -325,8 +328,8 @@ func romDeliverySupported(capabilities Protocol2Capabilities, descriptor corepac
 
 // loadROMCore sends one single-ROM load: a linked bitstream at programmedPath,
 // or a ROM source at firmwarePath, never both.
-func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, gameID, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath, firmwarePath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest, disk *ataDiskRequest, floppies []floppyRequest) (Protocol2Response, error) {
-	if !validInitialMediaRequest(initial) {
+func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, gameID, expansionPath, payloadPath string, composition *expansion.Composition, programmedPath, firmwarePath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest, disk *ataDiskRequest, floppies []floppyRequest, cd *cdImageRequest) (Protocol2Response, error) {
+	if !validInitialMediaRequest(initial) || (initial != nil && gameID != "" && initial.GameID != gameID) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	if !validRuntimePath(path) || (firmwarePath == "") == (programmedPath == "") || (firmwarePath == "" && !validRuntimePath(programmedPath)) || !protocol2Hex64.MatchString(packageID) || !protocol2Identifier.MatchString(identity.ROMID) || !identity.ValidFor(corepackage.Descriptor{Format: 3, ROM: &corepackage.ROM{ID: identity.ROMID, Role: identity.Role, SHA256: identity.MapSHA256, SourceSize: identity.SourceSize}}) {
@@ -371,7 +374,8 @@ func (client *Client) loadROMCore(ctx context.Context, path, packageID, root, ga
 		ROMLink        protocol2ROMLink       `json:"rom_link"`
 		ATADisk        *ataDiskRequest        `json:"ata_disk,omitempty"`
 		Floppies       []floppyRequest        `json:"floppies,omitempty"`
-	}{InitialMedia: initial, ATADisk: disk, Floppies: floppies, Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, GameID: gameID, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition, ProgrammedPath: programmedPath, FirmwarePath: firmwarePath, ROMLink: protocol2ROMLinkFromIdentity(identity)})
+		CDImage        *cdImageRequest        `json:"cd_image,omitempty"`
+	}{InitialMedia: initial, ATADisk: disk, Floppies: floppies, CDImage: cd, Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, GameID: gameID, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition, ProgrammedPath: programmedPath, FirmwarePath: firmwarePath, ROMLink: protocol2ROMLinkFromIdentity(identity)})
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}

@@ -5,9 +5,6 @@ package tenfoot
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +36,7 @@ func (s *startupReads) StartupStatus(context.Context) (menudisplay.StartupStatus
 func startupApp(t *testing.T) *App {
 	t.Helper()
 	app := newTestApp(nil, 1280, 720)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end")}), "")
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, coreRoomID, "function load() end\nfunction draw() end")}), "")
 	app.SetMenuDisplay(&gfx.MenuDisplay{})
 	app.mu.Lock()
 	app.localCores = &fakeLocalCores{}
@@ -55,8 +52,7 @@ func startupApp(t *testing.T) *App {
 }
 func startupSession() hostclient.SessionResult {
 	s := kitDisplaySession()
-	s.System = string(protocol.SystemColecoVision)
-	s.CorePackage.CoreID = colecoCoreID
+	s.CorePackage.CoreID = "fes.example-console"
 	return s
 }
 func startupObserved(s hostclient.SessionResult, available bool, focus string) menudisplay.StartupStatus {
@@ -95,7 +91,7 @@ func TestStartupDisplayAdoptsMatchingRuntimeState(t *testing.T) {
 	}
 }
 func TestStartupDisplayFailsClosedOnUncertainOrReplacedState(t *testing.T) {
-	for _, scenario := range []string{"host-error", "package-mismatch", "target-mismatch", "missing-target-id", "missing-plane", "plane-error", "changed-generation", "changed-focus", "changed-runtime-incarnation", "runtime-error", "async-room"} {
+	for _, scenario := range []string{"host-error", "package-mismatch", "target-mismatch", "missing-target-id", "missing-plane", "plane-error", "changed-generation", "changed-focus", "changed-runtime-incarnation", "runtime-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			app := startupApp(t)
 			session := startupSession()
@@ -120,11 +116,6 @@ func TestStartupDisplayFailsClosedOnUncertainOrReplacedState(t *testing.T) {
 				second.Plane.Focus = "machine"
 			case "changed-runtime-incarnation":
 				second.RuntimeStart = "replacement-process"
-			case "async-room":
-				app.SetRooms(rooms.NewIndex(nil), "")
-				session.System = ""
-				session.CorePackage.CoreID = ""
-				session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
 			}
 			reader := &startupReads{values: []menudisplay.StartupStatus{first, second}}
 			if scenario == "runtime-error" {
@@ -249,27 +240,6 @@ func TestStartupDisplayRetryBoundsEachAttempt(t *testing.T) {
 		t.Fatalf("calls=%d unfenced=%v", reader.calls, reader.sawUnfenced)
 	}
 }
-func TestStartupDisplayRetryClearsPartialAdoptionWhenRuntimeBecomesIdle(t *testing.T) {
-	app := startupApp(t)
-	app.SetRooms(rooms.NewIndex(nil), "")
-	session := startupSession()
-	session.System = ""
-	session.CorePackage.CoreID = ""
-	session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
-	active := startupObserved(session, true, "launcher")
-	idle := menudisplay.StartupStatus{State: "idle"}
-	reader := &startupReads{values: []menudisplay.StartupStatus{active, active, idle, idle}}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := app.reconcileDisplayStartupRetryWith(ctx, reader, func(context.Context) (hostclient.SessionResult, error) { return session, nil }, testStartupTarget); err != nil {
-		t.Fatal(err)
-	}
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	if app.session.State != "idle" || app.sessionDisplay != protocol.SessionDisplayClosed || app.sessionDisplayBusy || app.displaySurroundOverride != nil || app.roomDuringPlay {
-		t.Fatalf("stale partial adoption: session=%q display=%+v busy=%v", app.session.State, app.sessionDisplay, app.sessionDisplayBusy)
-	}
-}
 
 func (a *App) reconcileDisplayStartupWith(ctx context.Context, observer startupDisplayObserver, read startupSessionReader) error {
 	if a == nil || observer == nil || ctx == nil {
@@ -382,68 +352,5 @@ func TestStartupFrameVerifierRejectsChangedIncarnationAndIdentity(t *testing.T) 
 				t.Fatal("verifier prematurely released input fence")
 			}
 		})
-	}
-}
-
-func TestStartupFocusedNonColecoWaitsForDelayedPackage(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/core-packages/") {
-			http.NotFound(w, r)
-			return
-		}
-		close(entered)
-		select {
-		case <-release:
-		case <-r.Context().Done():
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"package_id":"%s","descriptor":{"core":{"id":"fes.zx81"}}}`, strings.Repeat("a", 64))
-	}))
-	t.Cleanup(server.Close)
-	app, _ := kitDisplayApp(t, server)
-	app.SetMenuDisplay(&gfx.MenuDisplay{})
-	session := kitDisplaySession()
-	session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}, zx81TapeSessionInterface()}
-	observed := startupObserved(session, true, "launcher")
-	reader := &startupReads{values: []menudisplay.StartupStatus{observed, observed}}
-	app.mu.Lock()
-	app.session = hostclient.SessionResult{}
-	app.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- app.reconcileDisplayStartupRetryWith(ctx, reader, func(context.Context) (hostclient.SessionResult, error) { return session, nil }, testStartupTarget)
-	}()
-	select {
-	case <-entered:
-	case <-ctx.Done():
-		t.Fatal("lookup did not start")
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("adopted before metadata: %v", err)
-	default:
-	}
-	app.mu.Lock()
-	busy := app.sessionDisplayBusy
-	app.mu.Unlock()
-	if !busy {
-		t.Fatal("startup fence was dropped during lookup")
-	}
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	app.mu.Lock()
-	opened, fenced := app.roomDuringPlay, app.displayStartupFenced
-	app.session = hostclient.SessionResult{}
-	app.sessionDisplayBusy = false
-	app.displayStartupFenced = false
-	app.menuDisplay = nil
-	app.mu.Unlock()
-	if !opened || !fenced {
-		t.Fatalf("opened=%v fenced=%v", opened, fenced)
 	}
 }

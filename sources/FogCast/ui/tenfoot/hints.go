@@ -89,20 +89,6 @@ func sessionChromeHint(kind InputKind, retry bool, loadTape bool, keyboardHID bo
 	return hint
 }
 
-func detailHintFor(kind InputKind, count int) string {
-	switch kind {
-	case InputKeyboard:
-		if count > 1 {
-			return "Enter launch  Esc back  Left/Right screenshots  o settings"
-		}
-		return "Enter launch  Esc back  o settings"
-	case InputMouse:
-		return "click launch  click empty back"
-	default:
-		return detailHint(count)
-	}
-}
-
 func oskHintFor(kind InputKind, page int) string {
 	switch kind {
 	case InputKeyboard:
@@ -130,6 +116,14 @@ func settingsActionHint(kind InputKind, action, extra, leave string) string {
 		hint = selectWord(kind) + " " + action + "  " + extra + "  " + backWord(kind) + " " + leave
 	}
 	return hint
+}
+
+// topBarHint names the buttons that step through the top bar.
+func topBarHint(kind InputKind) string {
+	if kind == InputKeyboard || kind == InputMouse {
+		return "[ ] menu"
+	}
+	return "LB/RB menu"
 }
 
 func settingsRemoveHint(kind InputKind, action, extra, leave string) string {
@@ -170,13 +164,9 @@ func (s Snapshot) HeaderHint() string {
 	return s.padHint(s.headerHintWords())
 }
 
-// padHint draws a hint's button words as the affinity pad's glyphs.
-func (s Snapshot) padHint(hint string) string {
-	if s.Affinity != InputGamepad {
-		return hint
-	}
-	return s.Prompts.apply(hint)
-}
+// padHint draws a hint's pad button words as the glyphs of the pad in use. A
+// keyboard or mouse hint names keys, which have none.
+func (s Snapshot) padHint(hint string) string { return s.Prompts.apply(hint) }
 
 func (s Snapshot) headerHintWords() string {
 	kind := s.Affinity
@@ -186,19 +176,8 @@ func (s Snapshot) headerHintWords() string {
 		}
 		return oskHintFor(kind, s.OSK.Page)
 	}
-	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		if s.Session.Coleco && s.Room.ID == colecoArcadeRoomID {
-			return selectWord(kind) + " choose  " + backWord(kind) + " return to session  ·  Stop to play another cartridge"
-		}
-		hint := selectWord(kind) + " choose  " + backWord(kind) + " return to session"
-		if s.Session.LoadTape {
-			media := "load tape"
-			if s.Session.MediaSelector {
-				media = "change media"
-			}
-			hint += "  " + northWord(kind) + " " + media
-		}
-		return hint + "  ·  Machine keeps running"
+	if s.PlayMenu.Open {
+		return s.PlayMenu.Hint
 	}
 	if s.GPUParked || s.Session.State == "active" || s.Session.RetryStop {
 		if s.TapePicker.Open {
@@ -208,27 +187,12 @@ func (s Snapshot) headerHintWords() string {
 			return tapePickerHint(kind)
 		}
 		hint := sessionChromeHint(kind, s.Session.RetryStop, s.Session.LoadTape, s.Session.KeyboardHID)
-		if s.Session.MediaSelector {
+		if s.Session.OverPlay {
 			hint = strings.ReplaceAll(hint, "load tape", "change media")
 		}
-		if s.Session.HardwareRoom {
+		if s.Session.PlayMenu {
 			hint = strings.Replace(hint, "  "+layoutWord(kind)+" layout", "", 1)
-			if s.Session.Coleco && !s.Session.ControlsOpen {
-				switch kind {
-				case InputKeyboard:
-					hint += "  / change cartridge  ·  Home/F12 Coleco selector"
-				case InputMouse:
-					hint += "  Gamepad Guide changes cartridge  ·  Home Coleco selector"
-				default:
-					hint += "  GUIDE change cartridge  ·  Home Coleco selector"
-				}
-			} else {
-				label := strings.ToLower(playingRoomLabel(s.Session))
-				if s.Session.MediaSelector {
-					label = "change media"
-				}
-				hint += "  " + hardwareRoomWord(s.Session, kind) + " " + label
-			}
+			hint += "  " + playMenuWord(s.Session, kind) + " menu"
 		}
 		if h := strings.TrimSpace(s.Session.InputHint); h != "" {
 			return hint + "  " + h
@@ -261,13 +225,7 @@ func (s Snapshot) headerHintWords() string {
 			return backWord(kind) + " home"
 		}
 		if copy := launchOverlayCopy(s); copy.Visible {
-			if h := strings.TrimSpace(copy.Hint); h != "" {
-				return h
-			}
-			if copy.Failed {
-				return launchOverlayFailHint(kind)
-			}
-			return launchOverlayBusyHint(kind)
+			return copy.Hint
 		}
 		if s.Room.Choice.Open {
 			if h := strings.TrimSpace(s.Room.Choice.Hint); h != "" {
@@ -288,16 +246,7 @@ func (s Snapshot) headerHintWords() string {
 			return firmwarePickerHint(kind)
 		}
 		if s.Detail.Open {
-			if s.Detail.RemoveConfirm || s.Detail.RemoveAvailable {
-				return s.Detail.Hint
-			}
-			if s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware {
-				return selectWord(kind) + " import  " + backWord(kind) + " close  " + settingsWord(kind) + " settings"
-			}
-			if s.Room.Destination.Kind == rooms.KindCore && s.Room.Destination.Confirm() == rooms.ConfirmExplain {
-				return backWord(kind) + " close  " + settingsWord(kind) + " settings"
-			}
-			return selectWord(kind) + " play  " + backWord(kind) + " close  " + settingsWord(kind) + " settings"
+			return s.Detail.Hint
 		}
 		if s.Room.ID == hardwareRoomID {
 			return selectWord(kind) + " choose  ·  Arrows / D-pad move  ·  " + backWord(kind) + " back  ·  Home button opens rooms"
@@ -311,8 +260,8 @@ func (s Snapshot) headerHintWords() string {
 	return backWord(kind) + " home"
 }
 
-// libraryDetailHint offers A only for what Confirm will do on this title.
-func libraryDetailHint(kind InputKind, count int, d rooms.Destination) string {
+// detailHint offers A only for what Confirm will do on this title.
+func detailHint(kind InputKind, count int, d rooms.Destination) string {
 	parts := []string{}
 	switch d.Confirm() {
 	case rooms.ConfirmLaunch, rooms.ConfirmLaunchKitCartridge:
@@ -321,9 +270,6 @@ func libraryDetailHint(kind InputKind, count int, d rooms.Destination) string {
 		parts = append(parts, selectWord(kind)+" import BIOS")
 	}
 	parts = append(parts, backWord(kind)+" back")
-	if kind == InputGamepad {
-		parts = append(parts, "Y search")
-	}
 	if count > 1 {
 		switch kind {
 		case InputKeyboard, InputMouse:

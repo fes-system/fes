@@ -64,6 +64,9 @@ func (r *RemoteInput) sendDesktopEventLocked(ctx context.Context, event remotein
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if event.Device == remoteinput.DeviceNDSTouch {
+		return ErrRemoteInputInvalid
+	}
 	if r.source != "" && r.source != "desktop" {
 		return ErrRemoteInputBusy
 	}
@@ -89,7 +92,10 @@ func (r *RemoteInput) sendEventModeLocked(ctx context.Context, event remoteinput
 		}
 	}
 	if event.Player > 1 || (event.Player != 0 && !r.controllerPorts) ||
-		(event.Code >= remoteinput.Keypad0 && event.Code <= remoteinput.KeypadHash && !r.keypadPorts) {
+		(event.Code >= remoteinput.Keypad0 && event.Code <= remoteinput.KeypadHash && !r.keypadPorts) ||
+		(remoteinput.SticksOnly(event) && !r.sticks) {
+		// The kit refuses a control its core does not take and ends the
+		// stream with it, so refuse here and keep the stream.
 		return ErrRemoteInputInvalid
 	}
 	if r.closed {
@@ -120,6 +126,19 @@ func (r *RemoteInput) sendEventModeLocked(ctx context.Context, event remoteinput
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// A pen contact belongs to the current launcher source. Never replay a
+	// press from a snapshot after a disconnect or source change.
+	if event.Device == remoteinput.DeviceNDSTouch {
+		if r.source != "launcher" || r.ndsGeneration == 0 || !remoteinput.ValidNDSTouch(event) {
+			return ErrRemoteInputInvalid
+		}
+		frame := r.frameForEventLocked(event, capturedAt)
+		frame.ServerMonoNS = r.ndsGeneration
+		if err := r.writeFrameLocked(ctx, frame, capturedAt); err != nil {
+			return ErrRemoteInputUnconfirmed
+		}
+		return nil
 	}
 	if err := r.inputState.Apply(event); err != nil {
 		return ErrRemoteInputInvalid

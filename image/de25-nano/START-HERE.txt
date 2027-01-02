@@ -9,8 +9,10 @@ always blinks on a new board.
 1. Put the card in the board, connect the network cable and switch it on. Wait
    a minute or two, until HPS_LED blinks slowly (one second on, one second off).
 2. On a phone or computer in the same network, open http://fes-setup.local/
-   If that name does not open, look in your router's list of devices for a name
-   that starts with fes-de25- and open its address, such as http://192.168.1.20/
+   If the page says "Checking the board", wait: the button comes by itself. If
+   that name does not open, try once more after a minute. Then look in your
+   router's list of devices for a name that starts with fes-de25- and open its
+   address, such as http://192.168.1.20/
 3. Choose "Set up this board". It takes about 5 minutes. HPS_LED blinks fast:
    do not switch the board off then, or it might not start again. Do not press
    the HPS_RST button either.
@@ -20,7 +22,29 @@ always blinks on a new board.
 FES then starts on the screen, now and from then on. If HPS_LED gives three
 short flashes, there is a problem: leave the board on and do what the page says.
 
+If HPS_LED has not blinked at all five minutes after step 1, but stays dark or
+stays on, the board could not start from the card. Nothing has been changed, so
+you can switch it off. Take the card out, push it in again until it stops, and
+switch the board on. If that does not help, write the file to another SD card
+and use that one.
+Never switch the board off while HPS_LED blinks fast.
+
 Without a network: start the board once with the card and wait for the slow
 blinking, which can take a few minutes. Switch the board off, put the card in a
 computer and change "INSTALL = no" to "INSTALL = yes" in FLASH-SETUP.TXT. Put
 the card back and switch the board on. Then go on with step 4.
+
+If the board was used with other software before
+------------------------------------------------
+That software can have put its own contents in the flash. FES never replaces
+them without asking, and saves them on the card first, in the folder "fes". The
+other software may not start any more afterwards.
+
+- If the page from step 2 offers "Replace this flash", choose that and go on
+  with step 3.
+- If FES starts but its systems do not: switch the board off, put the card in a
+  computer and change "REPLACE = no" to "REPLACE = yes" in FLASH-SETUP.TXT. Put
+  the card back and switch the board on. HPS_LED blinks fast after a few
+  minutes. Go on with step 4.
+- If the board does not start from the card at all, its flash can only be
+  repaired over the USB cable.

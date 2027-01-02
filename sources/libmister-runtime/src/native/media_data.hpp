@@ -15,7 +15,7 @@ constexpr std::uint8_t kPc386FloppyNamespaceUnit = 1;
 // A size is a format some machine's fes.media.pc-floppy drives read.
 constexpr std::uint32_t kAdfFloppyBytes = 901120;
 inline bool PcFloppySizeAdmitted(std::size_t bytes) {
-    for (std::size_t size : {163840u, 184320u, 327680u, 368640u, 737280u, 901120u, 1228800u, 1474560u, 1720320u, 2949120u})
+    for (std::size_t size : {163840u, 184320u, 327680u, 368640u, 737280u, 901120u, 1228800u, 1474560u, 1720320u, 2752512u, 2949120u})
         if (bytes == size) return true;
     return false;
 }
@@ -24,7 +24,7 @@ struct MediaDataIdentity {
     std::uint8_t unit = 0;
 };
 constexpr std::size_t kMegaDriveBackupBytes = 128 * 512;
-enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, mister_save, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
+enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, psx_memcard, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, mister_save, save_memory, atari_st, c64_disk, pcxt_floppy, zx81_tape, pc386_floppy };
 struct MediaDiskRecord {
     MediaDataIdentity identity;
     std::vector<unsigned char> bytes;

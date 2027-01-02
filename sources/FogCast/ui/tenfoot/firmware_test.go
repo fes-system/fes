@@ -104,7 +104,7 @@ func TestZX81FirmwarePickerUsesDeclaredROMSizeAndClearsAfterBinding(t *testing.T
 	app := &App{prefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}
 	app.mu.Lock()
 	app.openFirmwarePickerLocked(game)
-	if got := app.firmwarePickerSnapshotLocked().Title; got != "Import package firmware" {
+	if got := app.firmwarePickerSnapshotLocked().Title; got != "Firmware for the machine" {
 		app.mu.Unlock()
 		t.Fatalf("picker title %q", got)
 	}

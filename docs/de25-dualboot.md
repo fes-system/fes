@@ -1,9 +1,8 @@
-# DE25-Nano dual-boot (FesOS primary, Linux backup)
+# DE25-Nano dual-boot (FesOS and Linux)
 
-Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux stays
-as the backup and recovery path until FesOS meets the OS-contract exit gate
-in that ADR. Both OSes can live on one SD card. The stock Linux HPS-first
+Bare-metal FesOS and DE25 Linux are co-equal first-class OSes on DE25-Nano
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Both OSes can live on one SD card. The stock Linux HPS-first
 QSPI (`linux-boot.hps.jic`) stays in place; switching OSes does not reflash
 QSPI or need JTAG.
 
@@ -11,19 +10,11 @@ FesOS lives in [platform/embedded](../platform/embedded/README.md). Linux
 is described in [DE25-Nano Linux](de25-linux.md). The architecture overview
 is [DE25 embedded OS](design/de25-embedded-os.md).
 
-## Build interlock
-
-FesOS and dual-boot images still go through a **build interlock**, not a
-product-status flag. `platform/embedded/experiment.py` refuses the build
-unless `FES_EXPERIMENTAL_DE25_EMBEDDED=1` is set. The Makefile targets
-`de25-embedded-image`, `verify-de25-embedded-image`, `de25-dualboot-image`
-and `verify-de25-dualboot-image` call that check. Host tests and CI suites
-need no opt-in and open no physical devices.
+## Default boot OS
 
 The assembler default for `/FES/BOOT.CFG` is `--default-os linux`
-(`platform/embedded/nano/dualboot_image.py`). That is the image-assembly
-default, not a statement that Linux is the primary DE25 OS. Pass
-`--default-os fesos` when the card should boot FesOS unless overridden.
+(`platform/embedded/nano/dualboot_image.py`). Pass `--default-os fesos`
+when the card should boot FesOS unless overridden.
 
 ## Architecture
 
@@ -105,6 +96,11 @@ next=
   fes-os-select select fesos --persist --reboot # persistent default
   fes-os-select ack                              # consume next=linux manually (automatic via S31fes-dualboot)
   ```
+  `select fesos`, and `ack` at every Linux start, also make
+  `FES/BOOTSEED.BIN` if the card has FesOS but no usable seed: 32 random bytes
+  that FesOS takes its boot ID from. Without them FesOS has no network, so
+  `select fesos` refuses if it can't write them. A downloaded card never
+  carries a seed, because every card would share it.
 - **From FesOS:**
   - **UART1 serial (`ttyS0`):** Press `Ctrl-B` (`0x02`) to stop any running
     core, park MENU, write `next=linux`, quiesce SD, and issue a PSCI system
@@ -117,12 +113,11 @@ next=
 
 ## Build and verify the dual-boot SD image
 
-Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
-`mdir`), and `dosfstools` (`fsck.fat`):
+Requires `mtools` (`mcopy`, `mmd`, `mdir`), and `dosfstools` (`fsck.fat`):
 
 1. Build the EL3 trampoline (`platform/embedded/dualboot/trampoline/build.py`):
    ```sh
-   FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/dualboot/trampoline/build.py --output out/trampoline
+   python3 platform/embedded/dualboot/trampoline/build.py --output out/trampoline
    ```
 2. Build the Dual-Boot Selector U-Boot FIT
    (`platform/embedded/firmware/build_terasic_uboot.py --dualboot-selector --trampoline-build out/trampoline ...`).
@@ -131,9 +126,9 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
    `--fesos-staging`, optional `--boot-splash <path>` override or
    `--no-boot-splash` opt-out, `--default-os linux|fesos`):
    ```sh
-   FES_EXPERIMENTAL_DE25_EMBEDDED=1 make de25-dualboot-image \
+   make de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
-   FES_EXPERIMENTAL_DE25_EMBEDDED=1 make verify-de25-dualboot-image \
+   make verify-de25-dualboot-image \
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago --fesos-staging /abs/staging"
    ```
    Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` +
@@ -146,6 +141,12 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`,
    before the 2-second boot prompt so both FesOS and Linux display the
    720p60 HDMI loading screen early without changing QSPI or FesOS BL31
    containment.
+
+To pack a shareable **FesOS-first** public download card directly from an
+unprovisioned DE25 Linux card and the selector/FesOS U-Boot builds, see
+[`scripts/card_download.py`](appliance-releases.md#pack-a-card-for-public-download)
+(`--selector-uboot-build` + `--fesos-uboot-build`; defaults `--default-os` to
+`fesos`).
 
 ## Physical hardware qualification
 
@@ -224,6 +225,15 @@ FIT `/u-boot.itb` SHA-256
   ([scripts/powerboat/verify_fesos_2b.py](../scripts/powerboat/verify_fesos_2b.py))
   accepts either marker and verifies `next=""` via both `GET /v1/boot/os`
   and live `FES/BOOT.CFG` after boot.
+- **Contract 5 OS-conformance checks:**
+  `scripts/powerboat/verify_fesos_2b.py` checks all 8 OS-contract surfaces
+  ([forward plan contract 5](plans/forward-plan.md#contract-5-the-os-contract))
+  and records `score.contract5` in `verdict.json`: `load_bitstream`,
+  `map_granted_memory`, `scan_out_frame` (`GET /v1/display/frame`),
+  `read_input` (`GET/POST /v1/development/input*`), `mount_data`
+  (`GET /v1/storage/data-partition`), `select_boot_slot`, `kick_watchdog`
+  (advancing `/v1/diagnostics` kick count across core load/stop), and
+  `bring_up_network`.
 
 OS images for both paths follow update channels
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)):

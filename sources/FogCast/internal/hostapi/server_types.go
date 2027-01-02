@@ -11,12 +11,14 @@ type gameResult struct {
 	Title              string              `json:"title"`
 	System             protocol.System     `json:"system"`
 	CoreID             string              `json:"core_id,omitempty"`
+	ArcadeCore         string              `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
 	PackageID          string              `json:"package_id,omitempty"`
 	Media              []catalog.SlotMedia `json:"media,omitempty"`
 	Kind               catalog.SourceKind  `json:"kind"`
 	State              catalog.SourceState `json:"state"`
 	RootOnline         bool                `json:"root_online"`
 	ContentPrepared    bool                `json:"content_prepared"`
+	NDSCardSHA256      string              `json:"nds_card_sha256,omitempty"`
 	Execution          string              `json:"execution"`
 	Genre              string              `json:"genre,omitempty"`
 	Year               string              `json:"year,omitempty"`
@@ -51,6 +53,10 @@ type gameResult struct {
 	FirmwareReady      bool                `json:"firmware_ready,omitempty"`
 	// SlotExpansions lists a multi-socket title's selected cards and readiness.
 	SlotExpansions []protocol.SlotExpansionStatus `json:"slot_expansions,omitempty"`
+	// FavoriteCopy is where a favourite's copy on the card stands
+	// (fogcast.FavoriteCopy), set for a single game only.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is set only when a mesh execute session is installed.
 	// Nil omits the field and leaves Phase 0 composition Ready.
 	ReadyHere  *bool  `json:"ready_here,omitempty"`
@@ -60,6 +66,9 @@ type gameResult struct {
 	// Place. Empty omits the field. Codes are selected, unresolved,
 	// and fail_closed. They are not sofa copy.
 	Placement string `json:"placement,omitempty"`
+	// HiddenWhy says why the game doesn't work on the core a window asked
+	// about with hidden_on.
+	HiddenWhy string `json:"hidden_why,omitempty"`
 }
 
 type gamesResult struct {
@@ -76,6 +85,11 @@ type gameWindowResult struct {
 	Total         int            `json:"total"`
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
+	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
+	ArcadeSets []catalog.ArcadeSet `json:"arcade_sets,omitempty"`
+	// Hidden counts the games that don't work on the hidden_on core. It is
+	// absent without hidden_on.
+	Hidden *int `json:"hidden,omitempty"`
 }
 
 type collectionResult struct {

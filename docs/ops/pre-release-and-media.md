@@ -13,7 +13,8 @@ do not run a full host/image/core campaign for every ready PR.
   or OS change does not require rebuilding or qualifying every playable core.
 - Host changes use a private host. Kit agent/runtime/UI changes use
   `make kit-software` and the existing install/test/restore procedure on the
-  running image. Core changes prepare and test the affected package.
+  running image. Core changes prepare and test the affected package, with no
+  image build and no SD card ([Run a core on a kit](../run-a-core.md)).
 - Docs, tests and CI tooling need no kit deployment. Image/boot changes
   still need a boot test; use `scripts/hil_plan.py` to identify deployed
   consumers rather than treating a build-tool edit as deployed software.
@@ -54,8 +55,9 @@ room installer separation.
   Do not put another task's release in place of that baseline, require matching
   host commits, or put file overlays on a kit.
 - A build never authorizes deployment. Kits of one type are interchangeable:
-  DE10 kits A and B, DE25 kits J8G and CBL. Claim one of the required type in
-  its status file and hold the
+  DE10 kits A and B, and any DE25 kit in the live pool
+  ([Shared kits and Powerboat](shared-kits-and-powerboat.md)). Claim one of
+  the required type in its status file and hold the
   session described in [kit sharing](../../docs/kit-sharing.md). Never bypass
   another owner's lease with direct programming.
 - Report which kind of evidence you have: host-only check, hardware diagnostic,

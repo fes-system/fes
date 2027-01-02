@@ -41,7 +41,9 @@ flowchart LR
    - Mapped read-only from `DuplicateNativeCaptureWindow()` at window offset `0x00A00000`, spanning 6 MiB (`3` slots × `2 MiB`).
    - Surface row stride is `800` 32-bit words (`3,200` bytes), supporting guest active modes up to `800 x 600`.
    - Pixel format from `pc386_vga_scanout.sv` is little-endian `0x00RRGGBB` (bytes `[B, G, R, 0]`).
-   - Each 2 MiB slot's last 64 bytes (`0x1FFFC0`) hold the trailer: word `[0]` nonzero sequence counter, `[1]` `(height << 16) | width`, `[2..3]` 64-bit CRTC frame-start clock, `[4]` magic `0x31435646` (`FVC1`), `[5]` IEEE CRC32.
+   - Each 2 MiB slot's last 64 bytes (`0x1FFFC0`) hold the trailer: word `[0]` nonzero sequence counter, `[1]` capture geometry, `[2..3]` 64-bit CRTC frame-start clock, `[4]` magic `0x31435646` (`FVC1`), `[5]` IEEE CRC32.
+   - Trailer word `[1]` bit layout (backward compatible): bits `9:0` width, bit `10` interlaced, bit `11` field odd, bits `15:12` reserved zero, bits `25:16` height, bits `31:26` reserved zero. Progressive captures and older bitstreams leave bits `10` and `11` clear, so the packed value remains `(height << 16) | width`. Readers mask width and height to 10 bits.
+   - FesOS CPU HDMI keeps the progressive scaler path bit-identical when bit 10 is clear. Interlaced fields are copied out of the 3-slot ring after a sequence check, then motion-adaptive weave is used on static lines and phase-aligned bob on moving lines. Even-field line `i` lands on woven row `2i`; odd-field line `i` lands on woven row `2i+1`. Overlay refreshes reuse the last woven frame so a repeated sequence cannot fall back to bob and flicker. Stripe and beam wait for a committed frame before the first present, and again for every field once the stream is interlaced, because bits 10 and 11 are written with the commit. If a newer field is already in progress, the worker presents the newest committed field instead of dropping it. After a progressive stripe, the worker re-reads those bits at commit so a 240p to 480i switch cannot publish a field as progressive.
    - Unlike the network recording reader (`scripts/pc386_native_capture_reader.c`), `CpuHdmiWorker` skips software CRC32 hashing per frame and instead reads `trailer[0]` with acquire semantics before scaling and reloads `trailer[0]` after scaling to count/retry `slot_races`, reserving CPU cycles for scaling and future CRT effects.
 
 2. **Scanout destination (`fes_de25_session_display` via `de25-dma` ABI 3)**:
@@ -56,6 +58,14 @@ flowchart LR
 4. **Fast Kernel-Only Scanout Poll (`PollScanout`)**:
    - `LinuxDe25Menu::PollScanout` (`src/native/linux/de25_menu.cpp`) calls `Refresh(deadline)` (`FES_DE25_DMA_POLL` ioctl only), bypassing per-poll GP `ReadInfo` mailbox transactions while still updating `MenuDisplayInfo`.
    - `Hardware::PresentMenuSlotPaced` (`src/native/hardware.cpp`) shares `PresentMenuSlotInternal` with `PresentMenuSlot`, parameterizing poll sleep (`poll_us` clamped to `10..5000` us, default `100` us) and using `PollScanout`.
+
+5. **Direct frames (`FVD1`)**:
+   - A core that keeps a 1280x720 true-colour picture of its own doesn't send it through the 2 MiB slots, which hold at most `800 x 600`. The picture stays where the core draws it, and the slot carries only a trailer that says where that is. The CPU copies it 1:1 to scanout, with the Tenfoot overlay over it; scaling, CRT effects and rotation don't apply.
+   - Trailer: word `[0]` the sequence, committed last; word `[1]` and the progress words `[6..7]` zero; word `[4]` the magic `0x31445646` (`FVD1`); word `[12]` the picture's byte offset in the window; word `[13]` its stride in bytes; word `[14]` `(720 << 16) | 1280`; word `[15]` zero.
+   - The pixels are `BGRX8888`. The whole picture lies in window offsets `0x08000000-0x0FFFFFFF`, and offset and stride are multiples of 64 bytes. A trailer that breaks any of this is ignored. `fes.fabric.de25-ata-paged` keeps its page at the start of the same range, so a core with both puts its picture above that page.
+   - The core commits a trailer to the next slot whenever the picture may have changed, at most once per shown frame. A still picture needs none. For a page flip it commits the new offset. It may draw into a picture that is being copied; that tears as it would on a graphics card.
+   - Captured frames and direct frames share the slots and one rising sequence, so a core switches between them by what it commits next.
+   - `raw` network captures return the picture as `fvd1`. Linux and standalone FesOS cores have this path; PR-shell personas on FesOS don't. Kit software from before it ignores the magic and keeps the last captured picture.
 
 ### Worker Threading, Lifecycle Ownership, and CLI / Protocol 2 Control
 
@@ -230,7 +240,7 @@ Key takeaways from Run 2 silicon telemetry:
    - Any `dac_write` while a compact capture is active (`frame_open && !frame_end_pending`), any `dac_8bit != sof_dac_8bit` change, or any mid-frame blanking/unblanking transition (`capture_pixel && (b_black != sof_black)`) leaves the in-flight `FVI1` frame intact with its frozen SOF palette and bit-exact CRC32 (zero dropped frames, exact native cadence) and arms a 63-frame `FVC1` cooldown (`midframe_fallback`) during which `dac_snap`/`dac_crc` resync from `dac_cap` before cleanly returning to `FVI1`.
 2. **Runtime & Native Reader (`sources/libmister-runtime/src/linux/cpu_hdmi.{hpp,cpp}`, `scripts/pc386_native_capture_reader.c`)**:
    - `CpuHdmiScaler`, `CpuHdmiBandHelper`, and `CpuHdmiWorker` dispatch `FVC1` (`BGRX8888`), `FVI1` (`INDEX8`), and `FV56` (`RGB565`, `1600` B/row) capture frames identically across `frame`, `stripe`, and `beam` modes, expanding compact rows into L1 `src_row_` (0-LSB bit-exact with `FVC1`) before entering the NEON horizontal scalers and CRT/overlay compositors, and preserving `last_frame_palette` for paused `overlay_only_refresh`.
-   - `scripts/pc386_native_capture_reader.c` selects `FVC1` and `FVI1` slots uniformly, reads the 1 KiB palette at `trailer - 496` words (same mapped tail 4 KiB page), uses `800`-byte row stride for cache invalidation/grants/uncached `ldp` copies, and expands into pixels prior to CRC32 verification and network streaming.
+   - `scripts/pc386_native_capture_reader.c` selects `FVC1` and `FVI1` slots uniformly, reads the 1 KiB palette at `trailer - 496` words (same mapped tail 4 KiB page), uses `800`-byte row stride for cache invalidation/grants/uncached `ldp` copies, and expands into pixels prior to CRC32 verification and network streaming. Width and height are masked to 10 bits so interlaced trailer flags in bits 10 and 11 do not inflate geometry.
 
 ---
 

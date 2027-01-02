@@ -2,7 +2,8 @@
 
 A port is a fork of a MiSTer core in the fes-system organization. Its pinned
 commit (config/cores.toml in fes-system/fes) must be on the fork's protected
-`fes` branch. The fork's `fes/port.toml` holds the core's catalog metadata;
+`fes` branch. A shared fork keeps one complete project per `fes/ports/<core_id>/`.
+Each project's `fes/port.toml` holds the core's catalog metadata;
 the farm reads it at the pinned commit, never at a branch tip.
 
 The fork is fetched into a bare cache repository under the toolchain cache
@@ -19,6 +20,7 @@ import tarfile
 import tomllib
 
 PORT_FILE = "fes/port.toml"
+PORTS = "fes/ports"
 PORT_BRANCH = "fes"
 SHELL_DIRECTORY = "sys"
 METADATA_VERSION = 1
@@ -26,6 +28,7 @@ SHELL_INTERFACE = "fes.mister-shell"
 
 CORE_ID = re.compile(r"^mister\.[a-z0-9][a-z0-9-]{0,62}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+REWRITTEN = re.compile(r"FES-Upstream-Commit: ([0-9a-f]{40})")
 FORK_REPO = re.compile(r"^https://github\.com/fes-system/([A-Za-z0-9_.-]{1,100})$")
 UPSTREAM_REPO = re.compile(r"^https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$")
 IDENT = re.compile(r"^[a-z][a-z0-9_.-]{0,95}$")
@@ -75,7 +78,9 @@ def fetch(repo, commit, cache_root):
     if not (bare / "HEAD").is_file():
         bare.parent.mkdir(parents=True, exist_ok=True)
         _git("init", "--bare", "--quiet", str(bare))
-    _git("fetch", "--quiet", "--no-tags", repo, "+refs/heads/*:refs/fork/*", cwd=bare)
+    # Keep the history for both ancestry checks. Git downloads file contents
+    # on demand, so a shared fork's unrelated cores need never be fetched.
+    _git("fetch", "--quiet", "--no-tags", "--filter=blob:none", repo, "+refs/heads/*:refs/fork/*", cwd=bare)
     try:
         _git("cat-file", "-e", commit + "^{commit}", cwd=bare)
     except subprocess.CalledProcessError as error:
@@ -86,6 +91,27 @@ def fetch(repo, commit, cache_root):
     except subprocess.CalledProcessError as error:
         raise PortError(f"{commit} is not on {repo}'s {PORT_BRANCH} branch") from error
     return bare
+
+
+def project_tree(bare, commit, core_id):
+    """Git tree to use for both metadata and source, selected at the exact pin."""
+    if not CORE_ID.fullmatch(core_id):
+        raise PortError("core_id must be mister.<name>")
+    layout = _git("ls-tree", "--name-only", commit, "--", PORT_FILE, PORTS, cwd=bare).splitlines()
+    if PORTS not in layout:
+        return commit
+    if PORT_FILE in layout:
+        raise PortError(f"a fork cannot have both {PORT_FILE} and {PORTS}")
+    path = f"{PORTS}/{core_id}"
+    entry = _git("ls-tree", commit, "--", path, cwd=bare)
+    if not entry.startswith("040000 tree "):
+        raise PortError(f"{path} is not a directory at {commit}")
+    tree = entry.split()[2]
+    # git archive otherwise silently emits an empty directory for a gitlink.
+    for line in _git("ls-tree", "-r", tree, cwd=bare).splitlines():
+        if not line.startswith(("100644 blob ", "100755 blob ")):
+            raise PortError(f"{path} must be self-contained, found {line}")
+    return tree
 
 
 def read_file(bare, commit, path):
@@ -99,12 +125,17 @@ def upstream_commit(bare, commit, mirror_branch):
     """The newest upstream commit merged into the pinned commit.
 
     The mirror branch is a pure copy of upstream, so the merge base of the pin
-    and the mirror is the upstream commit the port last merged.
+    and the mirror is the upstream commit the port last merged. A mirror whose
+    history had to lose files FES may not publish has commit ids of its own:
+    each of its commits ends with the upstream id it was made from.
     """
     try:
-        return _git("merge-base", commit, f"refs/fork/{mirror_branch}", cwd=bare)
+        base = _git("merge-base", commit, f"refs/fork/{mirror_branch}", cwd=bare)
     except subprocess.CalledProcessError as error:
         raise PortError(f"pin shares no history with the {mirror_branch} mirror") from error
+    last = _git("log", "-1", "--format=%B", base, cwd=bare).splitlines()[-1:]
+    rewritten = REWRITTEN.fullmatch(last[0]) if last else None
+    return rewritten[1] if rewritten else base
 
 
 def export(bare, commit, destination):
@@ -225,13 +256,13 @@ def shell_major(metadata):
     return next(i["major"] for i in metadata["interfaces"] if i["id"] == SHELL_INTERFACE)
 
 
-def validate_tree(tree):
+def validate_tree(tree, *, core_id=None):
     """A fork checkout's port metadata, checked as the farm will read it."""
     tree = Path(tree)
     path = tree / PORT_FILE
     if not path.is_file():
         raise PortError(f"{PORT_FILE} is missing; run make port-init")
-    metadata = parse_metadata(path.read_bytes())
+    metadata = parse_metadata(path.read_bytes(), core_id=core_id)
     for required in (metadata["project"] + ".sv", "files.qip"):
         if not (tree / required).is_file():
             raise PortError(f"{required} is missing")
@@ -241,16 +272,40 @@ def validate_tree(tree):
     return metadata
 
 
+def shared_projects(tree):
+    """Check all projects in a shared fork checkout for CI, including their directory names."""
+    tree = Path(tree)
+    ports = tree / PORTS
+    if (tree / PORT_FILE).exists():
+        raise PortError(f"a fork cannot have both {PORT_FILE} and {PORTS}")
+    if (tree / "fes").is_symlink() or ports.is_symlink() or not ports.is_dir():
+        raise PortError(f"{PORTS} must be a directory")
+    projects = sorted(ports.iterdir())
+    if not projects:
+        raise PortError(f"{PORTS} is empty")
+    for project in projects:
+        if not CORE_ID.fullmatch(project.name) or not project.is_dir() or project.is_symlink():
+            raise PortError(f"expected a project directory at {PORTS}/{project.name}")
+        if any(path.is_symlink() for path in project.rglob("*")):
+            raise PortError(f"{project} must be self-contained, found a symlink")
+        validate_tree(project, core_id=project.name)
+    return projects
+
+
 if __name__ == "__main__":
     import argparse
     import sys
     parser = argparse.ArgumentParser(description="Check a port fork's fes/port.toml.")
-    parser.add_argument("command", choices=("validate",))
+    parser.add_argument("command", choices=("validate", "validate-shared"))
     parser.add_argument("--tree", default=".")
     args = parser.parse_args()
     try:
-        data = validate_tree(args.tree)
+        if args.command == "validate-shared":
+            for project in shared_projects(args.tree):
+                print(project)
+        else:
+            data = validate_tree(args.tree)
+            print(f"{data['core_id']}: {PORT_FILE} ok")
     except PortError as error:
         print("port:", error, file=sys.stderr)
         sys.exit(1)
-    print(f"{data['core_id']}: {PORT_FILE} ok")

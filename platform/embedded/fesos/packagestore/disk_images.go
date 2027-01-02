@@ -40,6 +40,10 @@ func (s *Store) DiskImagePath(sha string) string {
 	return s.activeDiskImagesRootLocked() + "/" + sha + ".img"
 }
 
+func admitStagedImageSize(size int64) bool {
+	return protocol.AdmitStagedDiskImageSize(size) || protocol.AdmitNDSCardSize(size)
+}
+
 // ProbeDiskImage reports whether a valid staged image matching sha exists.
 func (s *Store) ProbeDiskImage(ctx context.Context, sha string) (protocol.DiskImageStatus, error) {
 	if !digest(sha) {
@@ -61,7 +65,7 @@ func (s *Store) ProbeDiskImage(ctx context.Context, sha string) (protocol.DiskIm
 		}
 		return protocol.DiskImageStatus{}, err
 	}
-	if !info.Mode().IsRegular() || !protocol.AdmitStagedDiskImageSize(info.Size()) {
+	if !info.Mode().IsRegular() || !admitStagedImageSize(info.Size()) {
 		return protocol.DiskImageStatus{SHA256: sha}, nil
 	}
 	return protocol.DiskImageStatus{
@@ -196,7 +200,7 @@ func (s *Store) removeCorruptStagedLocked(ctx context.Context, target string) {
 // StageDiskImage streams a hard-disk, floppy, or CD base image to staged storage,
 // verifies exact byte count and SHA-256 digest, and evicts old MRU entries beyond StagedDiskImagesKept.
 func (s *Store) StageDiskImage(ctx context.Context, sha string, size int64, body io.Reader) (protocol.DiskImageStatus, error) {
-	if !digest(sha) || !protocol.AdmitStagedDiskImageSize(size) || body == nil {
+	if !digest(sha) || !admitStagedImageSize(size) || body == nil {
 		return protocol.DiskImageStatus{}, ErrState
 	}
 	s.mu.Lock()
@@ -290,29 +294,52 @@ func (s *Store) stageDiskImageStreamLocked(
 		}
 	}()
 
+	// Coalesce small TCP read chunks into full 256 KiB block-aligned writes so
+	// ext4 does not rewrite the inode/superblock and partial 4 KiB blocks for
+	// every incoming TCP window.
+	const diskStageWriteBytes = 256 << 10
 	hash := sha256.New()
-	chunk := make([]byte, 64<<10)
+	chunk := make([]byte, diskStageWriteBytes)
 	var total, sinceSync int64
+	buffered := 0
 	stalled := 0
+	flushChunk := func() error {
+		if buffered == 0 {
+			return nil
+		}
+		if _, writeErr := hash.Write(chunk[:buffered]); writeErr != nil {
+			return writeErr
+		}
+		if _, writeErr := sf.Write(chunk[:buffered]); writeErr != nil {
+			return s.mapStorageWriteErrLocked(writeErr)
+		}
+		sinceSync += int64(buffered)
+		buffered = 0
+		if sinceSync >= stagedDiskSyncInterval {
+			sinceSync = 0
+			if syncErr := sf.Sync(); syncErr != nil {
+				return s.mapStorageWriteErrLocked(syncErr)
+			}
+		}
+		return nil
+	}
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return protocol.DiskImageStatus{}, errors.Join(ErrTransferFailed, ctxErr)
 		}
-		n, readErr := io.LimitReader(body, size+1-total).Read(chunk)
+		remaining := size + 1 - total
+		dst := chunk[buffered:]
+		if int64(len(dst)) > remaining {
+			dst = dst[:remaining]
+		}
+		n, readErr := body.Read(dst)
 		if n > 0 {
 			stalled = 0
-			if _, writeErr := hash.Write(chunk[:n]); writeErr != nil {
-				return protocol.DiskImageStatus{}, writeErr
-			}
-			if _, writeErr := sf.Write(chunk[:n]); writeErr != nil {
-				return protocol.DiskImageStatus{}, s.mapStorageWriteErrLocked(writeErr)
-			}
 			total += int64(n)
-			sinceSync += int64(n)
-			if sinceSync >= stagedDiskSyncInterval {
-				sinceSync = 0
-				if syncErr := sf.Sync(); syncErr != nil {
-					return protocol.DiskImageStatus{}, s.mapStorageWriteErrLocked(syncErr)
+			buffered += n
+			if buffered == len(chunk) {
+				if err := flushChunk(); err != nil {
+					return protocol.DiskImageStatus{}, err
 				}
 			}
 		} else if readErr == nil {
@@ -333,6 +360,12 @@ func (s *Store) stageDiskImageStreamLocked(
 		if total > size {
 			return protocol.DiskImageStatus{}, ErrDigestMismatch
 		}
+	}
+	if total > size {
+		return protocol.DiskImageStatus{}, ErrDigestMismatch
+	}
+	if err := flushChunk(); err != nil {
+		return protocol.DiskImageStatus{}, err
 	}
 	if total < size {
 		return protocol.DiskImageStatus{}, ErrTransferFailed
@@ -440,6 +473,13 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 			_ = rm.RemoveFile(ctx, path.Join(root, name))
 			continue
 		}
+		if strings.HasPrefix(name, ".stream-") && strings.HasSuffix(name, ".tmp") {
+			fullPath := path.Join(root, name)
+			if !s.isOpenBasePathLocked(fullPath) {
+				_ = rm.RemoveFile(ctx, fullPath)
+			}
+			continue
+		}
 		entrySHA, ok := strings.CutSuffix(name, ".img")
 		if !ok || !digest(entrySHA) || entrySHA == keepSHA {
 			continue
@@ -462,6 +502,8 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 	})
 	keepEvictable := max(0, StagedDiskImagesKept-1-protectedCount)
 	for i := keepEvictable; i < len(images); i++ {
-		_ = rm.RemoveFile(ctx, path.Join(root, images[i].name))
+		imgPath := path.Join(root, images[i].name)
+		_ = rm.RemoveFile(ctx, imgPath)
+		_ = rm.RemoveFile(ctx, imgPath+discSourceSuffix)
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 func stVideoTargetFixture(t *testing.T) ([]byte, []byte, []expansion.Asset) {
 	t.Helper()
-	old, rom, _ := apple2TargetFixture(t, true)
+	old, rom, _ := slotTargetFixture(t, expansion.Apple2Slot, true)
 	reader := tar.NewReader(bytes.NewReader(old))
 	var members [][2][]byte
 	var base []byte
@@ -68,13 +68,6 @@ type stVideoTargetControl struct {
 	partsCalls int
 }
 
-func (c *stVideoTargetControl) InspectPartsCore(ctx context.Context, path, id, payload string, parts []misterruntime.PartPath, receipt expansion.PartsComposition) (misterruntime.Protocol2Response, error) {
-	return c.packageControl.InspectCore(ctx, path, id)
-}
-func (c *stVideoTargetControl) LoadPartsCore(context.Context, string, string, string, []misterruntime.PartPath, expansion.PartsComposition) (misterruntime.Protocol2Response, error) {
-	c.t.Fatal("ST firmware bypassed ROM dispatch")
-	return misterruntime.Protocol2Response{}, nil
-}
 func (c *stVideoTargetControl) LoadROMPartsComposedCore(ctx context.Context, path, id string, parts []misterruntime.PartPath, payload string, receipt expansion.PartsComposition, programmed string, link corepackage.ROMLinkIdentity) (misterruntime.Protocol2Response, error) {
 	c.partsCalls++
 	if len(parts) != 2 || parts[0].Role != "expansion" || parts[1].Role != "video" || receipt.Layout != expansion.AtariStVideoLayout {

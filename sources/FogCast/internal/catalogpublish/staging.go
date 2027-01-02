@@ -80,11 +80,9 @@ func (p *publisher) stageSnapshotBlob(snapshotPath, shaHex string, size int64, e
 	return b
 }
 
-func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte, sig string) (written, reused int, err error) {
-	sigBytes := []byte(sig + "\n")
-
+func (p *publisher) publishGeneration(outDir, indexSHA string, files []feedFile) (written, reused int, err error) {
 	if err := checkNonSymlinkOutDir(outDir); err != nil {
-		if info, statErr := os.Lstat(outDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && p.feedMatchesExistingDir(outDir, canonical, sigBytes) {
+		if info, statErr := os.Lstat(outDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && p.feedMatchesExistingDir(outDir, files) {
 			return 0, len(p.blobs), nil
 		}
 		return 0, 0, err
@@ -107,7 +105,7 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 	info, err := os.Lstat(outDir)
 	switch {
 	case err == nil && info.Mode()&os.ModeSymlink == 0:
-		if info.IsDir() && p.feedMatchesExistingDir(outDir, canonical, sigBytes) {
+		if info.IsDir() && p.feedMatchesExistingDir(outDir, files) {
 			return 0, len(p.blobs), nil
 		}
 		return 0, 0, fmt.Errorf("catalogpublish: output path %s is an existing non-symlink directory; publish to a new or symlink-managed path for atomic index+signature updates", outDir)
@@ -121,7 +119,7 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 		return 0, 0, err
 	}
 
-	if prevDir != "" && p.feedMatchesExistingDir(prevDir, canonical, sigBytes) {
+	if prevDir != "" && p.feedMatchesExistingDir(prevDir, files) {
 		return 0, len(p.blobs), nil
 	}
 
@@ -181,15 +179,14 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 		return written, reused, err
 	}
 
-	if err := writeFileAtomic(filepath.Join(genDir, "index.json"), canonical, 0o644); err != nil {
-		return written, reused, err
-	}
-	if err := writeFileAtomic(filepath.Join(genDir, "index.json.sig"), sigBytes, 0o644); err != nil {
-		return written, reused, err
+	for _, f := range files {
+		if err := writeFileAtomic(filepath.Join(genDir, f.name), f.data, 0o644); err != nil {
+			return written, reused, err
+		}
 	}
 
 	// Atomically swap the single directory symlink so readers never observe a
-	// mismatched index.json and index.json.sig pair.
+	// mismatched document and signature.
 	relTarget := filepath.Join(genRootName, filepath.Base(genDir))
 	tmpProbe, err := os.CreateTemp(parentDir, ".tmp-feed-link-*")
 	if err != nil {
@@ -268,14 +265,12 @@ func syncBlobTree(srcRoot, dstRoot string, overwrite bool) error {
 	})
 }
 
-func (p *publisher) feedMatchesExistingDir(dir string, wantIndex, wantSig []byte) bool {
-	gotIndex, err := readRegularBounded(filepath.Join(dir, "index.json"), corecatalog.MaxIndexV2Size)
-	if err != nil || !bytes.Equal(gotIndex, wantIndex) {
-		return false
-	}
-	gotSig, err := readRegularBounded(filepath.Join(dir, "index.json.sig"), maxSigBytes)
-	if err != nil || !bytes.Equal(gotSig, wantSig) {
-		return false
+func (p *publisher) feedMatchesExistingDir(dir string, files []feedFile) bool {
+	for _, f := range files {
+		got, err := readRegularBounded(filepath.Join(dir, f.name), int64(len(f.data)))
+		if err != nil || !bytes.Equal(got, f.data) {
+			return false
+		}
 	}
 	for _, b := range p.blobs {
 		if !fileMatchesDigest(filepath.Join(dir, filepath.FromSlash(b.relPath)), b.sha256, b.size) {

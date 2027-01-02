@@ -20,13 +20,18 @@ import (
 )
 
 const pceSectorBytes = 2352
-const pceSystemCardBytes = 256 << 10
+const PceSystemCardBytes = 256 << 10
+
+// maxPcePositions is how many index transitions the DE25 directory holds.
+const maxPcePositions = 28
 
 type pceCueTrack struct {
 	file           int
 	mode           uint32
 	index0, index1 int64
 	pregap         int64
+	emphasis       bool
+	indexes        []int64 // source sectors for INDEX 02 onwards
 }
 
 // PceCDImage owns the opened files for a direct media launch. Reader streams
@@ -35,6 +40,8 @@ type PceCDImage struct {
 	io.Reader
 	Size      int64
 	Digest    string
+	open      func() io.Reader // Another reader of the same stream.
+	headBytes int64            // The track table and firmware that start the stream.
 	files     []*os.File
 	closeOnce sync.Once
 	closeErr  error
@@ -75,19 +82,20 @@ type rawCDKind struct {
 	magic     string
 	biosBytes int64
 	mode2     bool
+	positions bool
 }
 
 var (
-	pceRawCD  = rawCDKind{"FESPCD2\x00", pceSystemCardBytes, false}
-	megaRawCD = rawCDKind{"FESMCD1\x00", 128 << 10, false}
-	psxRawCD  = rawCDKind{"FESPSX1\x00", 512 << 10, true}
+	pceRawCD  = rawCDKind{"FESPCD2\x00", PceSystemCardBytes, false, false}
+	megaRawCD = rawCDKind{"FESMCD1\x00", 128 << 10, false, false}
+	psxRawCD  = rawCDKind{"FESPSX1\x00", 512 << 10, true, false}
 )
 
 func parsePceCue(data []byte) ([]string, []pceCueTrack, error) {
-	return parseRawCue(data, false)
+	return parseRawCue(data, pceRawCD)
 }
 
-func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
+func parseRawCue(data []byte, kind rawCDKind) ([]string, []pceCueTrack, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	references, err := ParseReferencedMedia("disc.cue", bytes.NewReader(data))
 	if err != nil {
@@ -111,8 +119,10 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 		case "FILE":
 			name, valid := confinedMediaName(cueFileName(line))
 			index := len(files)
+			ext := strings.ToLower(path.Ext(name))
+			rawTrack := ext == ".bin" || (kind.magic == pceRawCD.magic && ext == ".img")
 			if index >= len(references) || !valid || references[index] != name ||
-				!strings.EqualFold(path.Ext(name), ".bin") || !strings.EqualFold(fields[len(fields)-1], "BINARY") ||
+				!rawTrack || !strings.EqualFold(fields[len(fields)-1], "BINARY") ||
 				(index > 0 && (len(tracks) == 0 || tracks[len(tracks)-1].file != index-1)) {
 				return fail()
 			}
@@ -131,7 +141,7 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 			case "MODE1/2352":
 				track.mode = 1
 			case "MODE2/2352":
-				if !mode2 {
+				if !kind.mode2 {
 					return nil, nil, fmt.Errorf("unsupported PC Engine CD track mode %q", fields[2])
 				}
 				track.mode = 1
@@ -139,6 +149,16 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 				return nil, nil, fmt.Errorf("unsupported PC Engine CD track mode %q", fields[2])
 			}
 			tracks = append(tracks, track)
+		case "FLAGS":
+			if !kind.positions || len(fields) != 2 || !strings.EqualFold(fields[1], "PRE") ||
+				len(tracks) == 0 || tracks[len(tracks)-1].file != len(files)-1 {
+				return fail()
+			}
+			track := &tracks[len(tracks)-1]
+			if track.mode != 0 || track.emphasis || track.index0 >= 0 || track.index1 >= 0 {
+				return fail()
+			}
+			track.emphasis = true
 		case "INDEX", "PREGAP":
 			if len(tracks) == 0 || tracks[len(tracks)-1].file != len(files)-1 {
 				return fail()
@@ -165,7 +185,19 @@ func parseRawCue(data []byte, mode2 bool) ([]string, []pceCueTrack, error) {
 					}
 					track.index1, err = cueSector(fields[2])
 				default:
-					return fail()
+					next := len(track.indexes) + 2
+					if !kind.positions || next > 99 || track.index1 < 0 || fields[1] != fmt.Sprintf("%02d", next) {
+						return fail()
+					}
+					at, parseErr := cueSector(fields[2])
+					prev := track.index1
+					if next > 2 {
+						prev = track.indexes[next-3]
+					}
+					if parseErr != nil || at <= prev {
+						return fail()
+					}
+					track.indexes = append(track.indexes, at)
 				}
 			}
 			if err != nil {
@@ -190,7 +222,8 @@ func (pceSilence) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// IsPceCDImage identifies the disc formats accepted by the PC Engine CD launch path.
+// IsPceCDImage identifies the raw disc formats shared by the DE10 PC Engine,
+// Sega CD and PlayStation launch paths. DE25 PC Engine uses a data ISO.
 func IsPceCDImage(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".cue", ".chd":
@@ -200,28 +233,108 @@ func IsPceCDImage(name string) bool {
 	}
 }
 
-func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, systemCard, pceRawCD)
+// OpenPceCD, like every opener of a CD stream here, leaves Digest empty, as
+// that takes reading the whole disc. The caller hashes the stream while it
+// copies it to the kit, and finds that copy again by SourceKey.
+func OpenPceCD(libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
+	return openRawCD(libraryRoot, discPath, systemCard, pceRawCD)
 }
 
-func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, bios, megaRawCD)
+// OpenPceCDPositions preserves the additional Q transitions understood by
+// the DE25 PCD bridge. CHD and ordinary track tables keep their original layout.
+func OpenPceCDPositions(libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
+	kind := pceRawCD
+	kind.positions = strings.EqualFold(path.Ext(discPath), ".cue")
+	return openRawCD(libraryRoot, discPath, systemCard, kind)
+}
+
+// OpenPceISO opens one read-only data track. The shell binds the ISO alone
+// to the game, so the caller reserves space for the System Card separately.
+func OpenPceISO(libraryRoot, discPath string, limit int64) (_ *PceCDImage, resultErr error) {
+	root, err := os.OpenRoot(libraryRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := openPceRegular(root, discPath)
+	if err != nil {
+		return nil, err
+	}
+	image := &PceCDImage{files: []*os.File{f}}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, image.Close())
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	image.Size = info.Size()
+	if image.Size == 0 || image.Size%2048 != 0 || image.Size > limit {
+		return nil, errors.New("PC Engine ISO requires one nonempty track of 2048-byte sectors within the disc stream limit")
+	}
+	image.open = func() io.Reader { return io.NewSectionReader(f, 0, image.Size) }
+	image.Reader = image.open()
+	return image, nil
+}
+
+func OpenMegaCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCD(libraryRoot, discPath, bios, megaRawCD)
 }
 
 // OpenPsxCD builds the FESPSX1 stream the MiSTer shell's PSX core takes: the
 // raw-CD track table, the user's 512 KiB BIOS, then the disc's sectors.
-func OpenPsxCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, bios, psxRawCD)
+func OpenPsxCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCD(libraryRoot, discPath, bios, psxRawCD)
 }
 
-func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
+func openRawCD(libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
+	open := openPceCue
 	if strings.EqualFold(path.Ext(discPath), ".chd") {
-		return openPceCHD(ctx, libraryRoot, discPath, systemCard, kind)
+		open = openPceCHD
 	}
-	return openPceCue(ctx, libraryRoot, discPath, systemCard, kind)
+	image, err := open(libraryRoot, discPath, systemCard, kind)
+	if err != nil {
+		return nil, err
+	}
+	image.headBytes = 16 + 99*12 + kind.biosBytes
+	if kind.positions {
+		image.headBytes += maxPcePositions * 8
+	}
+	return image, nil
 }
 
-func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
+// discSourceHeadBytes covers a CHD's header with its own SHA-1 of the disc,
+// and a cooked file's first sectors.
+const discSourceHeadBytes = 64 << 10
+
+// SourceKey identifies the stream without reading all of it: its track table
+// and BIOS, and the name, size, change time and first bytes of each file it
+// is made from. A disc whose files were replaced gets another key.
+func (d *PceCDImage) SourceKey(ctx context.Context) (string, error) {
+	hash := sha256.New()
+	fmt.Fprintf(hash, "fes-disc-source-v1 %d\n", d.Size)
+	if _, err := io.CopyN(hash, d.open(), min(d.Size, d.headBytes)); err != nil {
+		return "", err
+	}
+	for _, f := range d.files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(hash, "\n%q %d %d\n", info.Name(), info.Size(), info.ModTime().UnixNano())
+		if _, err := io.Copy(hash, io.NewSectionReader(f, 0, discSourceHeadBytes)); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func openPceCue(libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -240,7 +353,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 	if err := errors.Join(readErr, cue.Close()); err != nil {
 		return nil, err
 	}
-	names, tracks, err := parseRawCue(data, kind.mode2)
+	names, tracks, err := parseRawCue(data, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -268,10 +381,14 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		image.files = append(image.files, f)
 		info, err := f.Stat()
 		if err != nil || info.Size() == 0 || info.Size() > protocol.PceCDMaxBytes || info.Size()%pceSectorBytes != 0 {
-			return nil, errors.New("BIN size is not a supported number of raw CD sectors")
+			return nil, errors.New("track file size is not a supported number of raw CD sectors")
 		}
 		fileSectors[i] = info.Size() / pceSectorBytes
 	}
+	// The verified DE25 directory reserves words 100..127 for index
+	// transitions. Gap starts are implicit in the stock track table.
+	var positions []byte
+	transitions := 0
 	header := make([]byte, 16+len(tracks)*12)
 	copy(header, magic)
 	binary.LittleEndian.PutUint32(header[8:12], uint32(len(tracks)))
@@ -307,12 +424,43 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		binary.LittleEndian.PutUint32(entry, uint32(sectors))
 		binary.LittleEndian.PutUint32(entry[4:], uint32(sectors+track.pregap+track.index1-start))
 		binary.LittleEndian.PutUint32(entry[8:], track.mode)
+		if kind.positions {
+			if track.pregap+track.index1 > start {
+				transitions++
+			}
+			add := func(index int, fileSector int64) {
+				flags := uint32((i+1)<<8 | index)
+				if track.emphasis {
+					flags |= 1 << 16
+				}
+				positions = binary.LittleEndian.AppendUint32(positions, flags)
+				positions = binary.LittleEndian.AppendUint32(positions, uint32(sectors+track.pregap+fileSector-start))
+				transitions++
+			}
+			if track.emphasis {
+				add(1, track.index1)
+			}
+			for n, at := range track.indexes {
+				if at >= end {
+					return nil, fmt.Errorf("CD index outside track %d", i+1)
+				}
+				add(n+2, at)
+			}
+		}
 		dataTrack = dataTrack || track.mode == 1
 		if track.pregap != 0 {
 			spans = append(spans, section{size: track.pregap * pceSectorBytes})
 		}
 		spans = append(spans, section{image.files[1+track.file], start * pceSectorBytes, (end - start) * pceSectorBytes})
 		sectors += track.pregap + end - start
+	}
+	if len(positions) != 0 {
+		if transitions > maxPcePositions {
+			return nil, errors.New("too many PC Engine CD subchannel transitions")
+		}
+		// Older readers reject a track count larger than 99 before mounting.
+		header[9] = byte(len(positions) / 8)
+		header = append(header, positions...)
 	}
 	image.Size = int64(len(header)) + biosBytes + sectors*pceSectorBytes
 	if !dataTrack || sectors+150 >= 100*60*75 || image.Size > protocol.PceCDMaxBytes {
@@ -330,7 +478,8 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		}
 		return io.MultiReader(sections...)
 	}
-	return hashDisc(ctx, image, reader)
+	image.Reader, image.open = reader(), reader
+	return image, nil
 }
 
 func hashDisc(ctx context.Context, image *PceCDImage, reader func() io.Reader) (*PceCDImage, error) {

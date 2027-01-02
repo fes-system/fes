@@ -1,12 +1,21 @@
 package corepackage
 
-import "encoding/binary"
+import "slices"
 
 // Geometry is an opt-in extension of the raw ST image contract. Its physical
 // shape is determined by length; compressed and flux images are not admitted.
 const AtariStGeometryInterfaceID = "fes.media.atari-st-floppy-geometry"
 const AtariStGeometryMinBytes = 80 * 1 * 9 * 512
 const AtariStGeometryMaxBytes = 82 * 2 * 10 * 512
+
+// AtariStTracksInterfaceID is the optional interface of a drive that also takes
+// an image of raw tracks (amigatracks), which holds a copy-protected disk.
+// Nothing writes to one. The drive reports the limits of a sector image alone.
+const AtariStTracksInterfaceID = "fes.media.atari-st-floppy-tracks"
+
+// AtariStTrackImageBytes is such an image: 84 cylinders, 2 sides and 16 KiB for
+// each track.
+const AtariStTrackImageBytes = 84 * 2 * 16 * 1024
 
 type AtariStGeometry struct{ Tracks, Heads, Sectors int }
 
@@ -35,20 +44,24 @@ func DeclaresAtariStGeometry(d Descriptor) bool {
 	return false
 }
 
-// ValidAtariStBase checks immutable source bytes. The original 720 KiB
-// contract deliberately permits arbitrary boot sectors. Other layouts need
-// a matching BPB; durable mutable snapshots retain their admitted geometry.
-func ValidAtariStBase(data []byte, extended bool) bool {
-	if len(data) == InitialMediaBytes {
-		return true
-	}
-	if !extended {
-		return false
-	}
-	g, ok := AtariStGeometryForSize(int64(len(data)))
-	if !ok || len(data) < 28 {
-		return false
-	}
-	le := binary.LittleEndian
-	return le.Uint16(data[11:13]) == 512 && int(le.Uint16(data[19:21])) == len(data)/512 && int(le.Uint16(data[24:26])) == g.Sectors && int(le.Uint16(data[26:28])) == g.Heads
+// DeclaresAtariStTracks reports a drive that takes raw tracks.
+func DeclaresAtariStTracks(d Descriptor) bool {
+	return DeclaresAtariStGeometry(d) && slices.ContainsFunc(d.Interfaces, func(i Interface) bool {
+		return i.ID == AtariStTracksInterfaceID && i.Major == 1 && i.Minor == 0
+	})
+}
+
+// AdmitsAtariStDisk reports whether the drive of a package takes a stored disk
+// of size bytes: a sector image or one of raw tracks.
+func AdmitsAtariStDisk(d Descriptor, size int64) bool {
+	return AdmitsAtariStSize(size, DeclaresAtariStGeometry(d)) || size == AtariStTrackImageBytes && DeclaresAtariStTracks(d)
+}
+
+// AdmitsAtariStSize reports whether a package takes a raw ST image of size
+// bytes: 720 KiB, or with the geometry extension any of the twelve layouts.
+// The size alone gives the layout. A boot sector need not name it: games that
+// load by themselves keep what they like there.
+func AdmitsAtariStSize(size int64, extended bool) bool {
+	_, ok := AtariStGeometryForSize(size)
+	return size == InitialMediaBytes || extended && ok
 }

@@ -10,19 +10,19 @@ import re
 import zipfile
 
 from boards.de25nano.display import build as display
-from boards.de25nano.scanout import hdmi_inputs
 from scripts.fes_build_common import BuildError
 
 REPOSITORY = Path(__file__).resolve().parents[5]
+HDMI_CONFIG = Path(__file__).resolve().parent / 'fes_de25_scanout_hdmi_config.v'
 POLICY = 'de25-terasic-hdmi-reference-v1'
+NDS_AUDIO_POLICY = 'de25-nds-stock-pll-stereo-v1'
+NDS_RECIPE = 'boards/de25nano/producers/build_nds_package.py'
 ARCHIVE_SHA256 = 'f79f0eff3b0f9d042fdb61ddcf43efec77b0ebc13248eea100b94e47a1189b66'
 PREFIX = 'Demonstration/FPGA/HDMI_ASx4/'
 MEMBERS = {
     'Demonstration/FPGA/Golden_top/golden_top.qsf': 'de1431e72627743c7fa3ba7d6b8a833c54a28b9a3c0bfa76292126175bcea105',
     PREFIX + 'golden_top.qsf': '73dac113e3914d4b34fb1642525bbf8467e4e339cedcd1e4fcec2b5eed0eda45',
     PREFIX + 'sys_pll.ip': 'ca35f6ecd0034b3e88f51425433d2c6c02a288c863247ac02ad58b69c794df38',
-    PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v': 'b9b7c477173fee9b6cb5e3d6a6ba1122c7a0b539f205d807b1d61b22048fd391',
-    PREFIX + 'HDMI_I2C/I2C_Controller.v': '4ac2feae20095dc7287dedec70bdeb8949b086ea6ce3c3a33583063e978003ab',
 }
 # Quartus classifies the forwarded clock separately. The remaining raw output
 # findings are 29 HDMI data/control pins and the asynchronous board status LED.
@@ -59,10 +59,10 @@ def pins(text):
 
 
 def lut(text):
-    rows = re.findall(r"^\s*(\d+)\s*:\s*LUT_DATA\s*<=\s*16'h([0-9a-fA-F]{4})", text, re.M)
-    require(len(rows) == 33 and {int(n) for n, _ in rows} == set(range(33)),
+    rows = re.findall(r"^\s*(?:6'd(\d+)|default):\s*setting = 16'h([0-9a-f]{4});", text, re.M)
+    require([n for n, _ in rows] == [*map(str, range(32)), ''],
             'expected all 33 transmitter register writes')
-    return [v.lower() for _, v in sorted(rows, key=lambda r: int(r[0]))]
+    return [value for _, value in rows]
 
 
 def profile(members, *, stereo=None):
@@ -72,23 +72,20 @@ def profile(members, *, stereo=None):
     expected = pins(members[PREFIX + 'golden_top.qsf'].decode())
     require(expected == pins(members['Demonstration/FPGA/Golden_top/golden_top.qsf'].decode()),
             'HDMI example differs from the SCS golden pin assignments')
-    pll, _ = display.retarget_pll(members[PREFIX + 'sys_pll.ip'])
-    derived, _ = hdmi_inputs.derive(members[PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v'],
-                                    members[PREFIX + 'HDMI_I2C/I2C_Controller.v'])
-    config = 'fes_de25_scanout_hdmi_config.v'
-    order = 'reviewed clear-first permutation; all stock values retained'
+    config = HDMI_CONFIG.read_bytes()
+    order = 'interrupt flags cleared first'
     transmitter_audio = {}
     if stereo is not None:
-        original = sha(derived[config])
-        derived[config] = stereo.stereo_config(derived[config])
+        original = sha(config)
+        config = stereo.stereo_config(config)
         transmitter_audio['transmitter_audio'] = {
             'policy': stereo.POLICY, 'original_config_sha256': original,
-            'stereo_config_sha256': sha(derived[config])}
-        order = 'reviewed clear-first permutation; only Dreamcast stereo rows 6, 16, 17 derived'
-    return {'pins': expected, 'pll_parameters': display.pll_parameters(pll),
-            'transmitter_lut': lut(derived[config].decode()),
+            'stereo_config_sha256': sha(config)}
+        order = 'interrupt flags cleared first; only Dreamcast stereo rows 6, 16, 17 derived'
+    return {'pins': expected, 'pll_parameters': display.expected_pll(members[PREFIX + 'sys_pll.ip']),
+            'transmitter_lut': lut(config.decode()),
             'transmitter_order': order,
-            'derived_hdmi_sha256': {n: sha(data) for n, data in derived.items()},
+            'hdmi_config_sha256': sha(config),
             **transmitter_audio}
 
 
@@ -123,7 +120,7 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
                                                'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5',
-                                               'fes.ramtest', 'fes.core-pilot') or
+                                               'fes.ramtest', 'fes.core-pilot', 'fes.appcore-bench', 'fes.dreamcast-hybrid', 'fes.cdi') or
                              # Every MiSTer port shares the DE25 MiSTer shell's board (ADR 0011).
                              re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None or
                              # So does every native family's computer; fes doesn't list those it doesn't hold.
@@ -145,7 +142,7 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'project does not select the checked video PLL')
     pll = project / pll_name
     require(display.pll_parameters(pll.read_bytes()) == expected['pll_parameters'],
-            'vendor pixel PLL parameters changed')
+            'pixel PLL parameters differ from the vendor profile')
     board = project / 'fes_mailbox' / board_name
     text = board.read_text()
     clock_expr = (r'~\s*' + pixel) if board_name == 'fes_de25_scanout_board.v' else pixel
@@ -153,26 +150,25 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             len(re.findall(r'\.refclk\s*\(CLOCK0_50\)', text)) == 1 and
             len(re.findall(r'\.outclk_0\s*\(' + pixel + r'\)', text)) == 1,
             'forwarded clock/source differs from the selected vendor profile')
-    config = project / 'fes_mailbox/fes_de25_scanout_hdmi_config.v'
+    config = project / 'fes_mailbox' / HDMI_CONFIG.name
     require(lut(config.read_text()) == expected['transmitter_lut'],
-            'transmitter values/reviewed clear-first order differ')
-    require({name: sha((project / 'fes_mailbox' / name).read_bytes())
-             for name in expected['derived_hdmi_sha256']} == expected['derived_hdmi_sha256'],
-            'compiled HDMI controller/configuration differs from the checked vendor derivation')
+            'transmitter values or their order differ')
+    require(sha(config.read_bytes()) == expected['hdmi_config_sha256'],
+            'compiled HDMI setup differs from the checked source')
     paths = [project / 'golden_top.qsf', project / 'output_files/golden_top.pin', pll, board, config]
-    paths += [project / 'fes_mailbox' / name for name in expected['derived_hdmi_sha256']
-              if name != config.name]
     return {'policy': POLICY, 'archive_sha256': ARCHIVE_SHA256,
             'reference': 'Terasic rev-B resource package HDMI_ASx4 and SCS Golden_top',
             'pins': expected['pins'], 'pll_parameters': expected['pll_parameters'],
             'transmitter_lut': expected['transmitter_lut'],
             'transmitter_order': expected['transmitter_order'],
-            'derived_hdmi_sha256': expected['derived_hdmi_sha256'],
+            'hdmi_config_sha256': expected['hdmi_config_sha256'],
             'compiled_files_sha256': {p.relative_to(project).as_posix(): sha(p.read_bytes()) for p in paths},
             'independent_pcb_timing_qualified': False,
-            'acceptance_basis': ('User-selected Terasic board setup; stock pins/PLL and exact Dreamcast stereo derivation checked'
+            'acceptance_basis': ('Terasic board with stock pins and PLL and exact DS stereo derivation'
+                                 if expected.get('transmitter_audio', {}).get('policy') == NDS_AUDIO_POLICY else
+                                 'User-selected Terasic board setup; stock pins/PLL and exact Dreamcast stereo rows checked'
                                  if 'transmitter_audio' in expected else
-                                 'User-selected stock Terasic Linux/resources board setup; pins/PLL/values retained; functional clear-first order checked'),
+                                 'User-selected Terasic board setup; stock pins/PLL and transmitter values checked'),
             **({'transmitter_audio': expected['transmitter_audio']} if 'transmitter_audio' in expected else {}),
             'hardware_acceptance': False}
 
@@ -208,12 +204,40 @@ def output_findings(drc, *, timed_video=False, dreamcast_stereo=False):
     return sorted(expected)
 
 
+def nds_audio(record):
+    """The DS uses the stock audio PLL and only the three stereo transmitter writes."""
+    params = record['parameters']
+    if (params.get('core_id') != 'fes.nds' and record.get('recipe') != NDS_RECIPE and
+            params.get('audio_clock_reference_policy') != NDS_AUDIO_POLICY):
+        return False
+    expected = {'core_id': 'fes.nds', 'model': 'nds', 'programming_profile': 'de25-linux-computer-v1',
+                'standard_core': True, 'minimal_scanout': True, 'expansion_socket': False,
+                'hps_initialization': 'HPS FIRST', 'hdmi_output_policy': POLICY,
+                'system_clock_hz': 100000000, 'machine_clock_hz': 100000000,
+                'audio_clock_requested_hz': 12288000, 'audio_clock_reference_policy': NDS_AUDIO_POLICY}
+    require(record.get('recipe') == NDS_RECIPE and
+            not {'dreamcast_audio', 'dreamcast_aica_wet_dsp'} & params.keys() and
+            all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
+            'unsupported DS audio selection')
+    from boards.de25nano.dreamcast import audio
+    require(record.get('source_inputs', {}).get('boards/de25nano/dreamcast/audio.py') ==
+            sha(Path(audio.__file__).read_bytes()) == '4ad0c3139729bb4ebae79dd325cc88317c1ec3653d3c2a3f25d3b03c972bbdac',
+            'DS stereo derivation differs from captured or reviewed source')
+    return True
+
+
 def project_reference(directory, members):
     directory = Path(directory)
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
     parameters = record['parameters']
     require(parameters.get('hdmi_output_policy') == POLICY, 'build did not select the vendor board profile')
     stereo = None
+    if nds_audio(record):
+        from boards.de25nano.dreamcast import audio
+        expected = profile(members, stereo=audio)
+        expected['transmitter_audio']['policy'] = NDS_AUDIO_POLICY
+        expected['transmitter_order'] = 'interrupt flags cleared first; only DS stereo rows 6, 16, 17 derived'
+        return validate_project(directory / 'combined/hps/project', expected, 'fes.nds', standard_core=True)
     if 'dreamcast_audio' in parameters:
         from boards.de25nano.dreamcast import audio
         require(parameters['dreamcast_audio'] == audio.POLICY and

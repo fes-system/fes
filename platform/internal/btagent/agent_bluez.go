@@ -146,6 +146,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		a.configuredAdapters = map[string]struct{}{}
 		a.pendingPairingCancel = map[string]struct{}{}
 		a.pairDisconnected = map[string]bool{}
+		a.callUntil = nil
 		a.switch2PausedDiscovery = map[string]bool{}
 		a.stopPairingTimer()
 		a.pairingUntil = time.Time{}
@@ -177,6 +178,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			}
 			a.merge(path, props)
 			a.publishSnapshot()
+			a.noteDiscovered(path, props)
 			a.act(ctx, a.devices[path])
 		}
 	case "InterfacesRemoved":
@@ -188,8 +190,10 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			switch name {
 			case deviceIface:
 				a.invalidateDevice(path)
+				a.clearPasskey(path)
 				delete(a.devices, path)
 				delete(a.pairDisconnected, path)
+				delete(a.callUntil, path)
 			case adapterIface:
 				delete(a.adapters, path)
 				delete(a.configuredAdapters, path)
@@ -221,6 +225,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			}
 			a.merge(msg.Path, props)
 			a.publishSnapshot()
+			a.noteDiscovered(msg.Path, props)
 			a.act(ctx, a.devices[msg.Path])
 		}
 		if iface == adapterIface && msg.Path != "" {
@@ -379,12 +384,15 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 	}
 	what := decide(dev)
 	if what == actionIgnore {
+		if !isInputDevice(dev) && !dev.Paired && a.pairingActive(a.clock()) {
+			a.logf("ignored:"+dev.Path, "bluetooth: not pairing %s %s: class %#x, appearance %#x, %d services, not an input device", dev.Path, dev.Name, dev.Class, dev.Appearance, len(dev.UUIDs))
+		}
 		return
 	}
 	if what == actionPair && (!a.pairingActive(a.clock()) || a.isForgotten(dev) || a.adapterHasPendingPairing(path.Dir(dev.Path)) || a.pairs >= maxPairs || a.bluezOwner == "") {
 		return
 	}
-	if what == actionConnect && (a.reconnects >= maxReconnects || a.bluezOwner == "") {
+	if what == actionConnect && (!a.mayCall(dev.Path) || a.reconnects >= maxReconnects || a.bluezOwner == "") {
 		return
 	}
 	if !a.attempts.Start(dev, time.Now(), what) {
@@ -392,8 +400,9 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 	}
 	if what == actionConnect {
 		// Keep the event loop free to observe other devices while BlueZ waits
-		// for a sleeping controller. Pin calls to the current unique owner so
-		// an old attempt cannot mutate a replacement BlueZ instance.
+		// for a controller that does not answer. Pin calls to the current
+		// unique owner so an old attempt cannot mutate a replacement BlueZ
+		// instance.
 		a.reconnects++
 		workerCtx := a.reconnectCtx
 		if workerCtx == nil {

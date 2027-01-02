@@ -12,6 +12,7 @@ import (
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/host"
 	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/ndsframe"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -223,6 +224,10 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			writeError(w, http.StatusForbidden, "TARGET_MISMATCH", "launcher target does not match the selected target")
 			return
 		}
+		if r.Method == http.MethodGet && r.URL.Path == ndsframe.Path {
+			a.launcherNDSFrame(w, r, headerID)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/launcher/input" {
 			a.launcherInput(w, r, headerID)
 			return
@@ -305,7 +310,7 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 				return
 			}
 			if r.URL.Path == "/api/v1/core-media/hard-disk" && (!protocol.AdmitHardDiskImportSize(r.ContentLength) || len(r.TransferEncoding) != 0) {
-				writeError(w, http.StatusBadRequest, "BAD_REQUEST", fmt.Sprintf("launcher hard-disk import requires 1 to %d MiB in whole 512-byte sectors", protocol.AtaDiskPagedMaxBytes>>20))
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", protocol.HardDiskImportSizeMessage)
 				return
 			}
 			a.routes.ServeHTTP(w, r)
@@ -344,6 +349,11 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 		if r.Method == http.MethodPut && launcherROMSelectionPath(r.URL.Path) {
 			// The body stays the caller's exact named-ROM selection. This does
 			// not rewrite a target or move the foreground host selection.
+			a.routes.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPut && launcherHiddenGamePath(r.URL.Path) {
+			// The library's own choice for a core: it belongs to no target.
 			a.routes.ServeHTTP(w, r)
 			return
 		}

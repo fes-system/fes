@@ -19,6 +19,10 @@ const (
 	InputTypeTap uint8 = 5
 	// InputTypeTapChord carries a nonzero HID modifier mask in Reserved.
 	InputTypeTapChord uint8 = 6
+	// A DS sample is one atomic absolute position. ServerMonoNS carries
+	// the attached generation, as it does for HID taps.
+	InputDeviceNDSTouch uint8 = 3
+	InputKindNDSTouch   uint8 = 5
 	// PING and RECEIPT use the same flag bit for different purposes.
 	InputFlagReceiptRequested uint16 = 1
 	InputFlagReceiptRejected  uint16 = 1
@@ -33,14 +37,20 @@ const (
 	// the input stream open.
 	InputFlagReceiptRefused uint16 = 8
 	InputTapHoldMS          int32  = 60
-	InputCodeButtonC           uint16 = 108
-	InputCodeButtonX           uint16 = 109
-	InputCodeButtonY           uint16 = 110
-	InputCodeButtonL           uint16 = 111
-	InputCodeButtonR           uint16 = 112
-	inputMagic                        = "MSTR"
-	inputHeaderSize                   = 16
-	inputPayloadSize                  = 32
+	InputCodeButtonC        uint16 = 108
+	InputCodeButtonX        uint16 = 109
+	InputCodeButtonY        uint16 = 110
+	InputCodeButtonL        uint16 = 111
+	InputCodeButtonR        uint16 = 112
+	// A pad with sticks (fes.gamepad.analog) also has its triggers and stick
+	// clicks. Only a core that declares the interface takes these codes.
+	InputCodeButtonL2 uint16 = 113
+	InputCodeButtonR2 uint16 = 114
+	InputCodeButtonL3 uint16 = 115
+	InputCodeButtonR3 uint16 = 116
+	inputMagic               = "MSTR"
+	inputHeaderSize          = 16
+	inputPayloadSize         = 32
 )
 
 type InputHeader struct {
@@ -120,6 +130,15 @@ func DecodeInputFrame(r io.Reader, max uint32) (InputFrame, error) {
 	return f, nil
 }
 
+// NDSTouch decodes one physical 1280x720 HDMI position or a neutral release.
+func (f InputFrame) NDSTouch() (x, y int, down, ok bool) {
+	x, y = int(uint16(f.Value)), int(uint32(f.Value)>>16)
+	down = f.Code == 1
+	ok = f.Player == 0 && f.Device == InputDeviceNDSTouch && f.Kind == InputKindNDSTouch &&
+		f.Action == 2 && f.Code <= 1 && x < 1280 && y < 720 && (down || f.Value == 0)
+	return
+}
+
 func validInputFrame(f InputFrame) bool {
 	if (f.Header.Type != InputTypeInput && f.Header.Type != InputTypePing && f.Header.Type != InputTypePong && f.Header.Type != InputTypeReceipt && f.Header.Type != InputTypeTap && f.Header.Type != InputTypeTapChord) ||
 		f.Header.Session == 0 || f.Player > 3 || (f.Header.Type != InputTypeTapChord && f.Reserved != 0) {
@@ -152,6 +171,10 @@ func validInputFrame(f InputFrame) bool {
 			return f.ServerMonoNS == 0
 		}
 		return f.ServerMonoNS != 0
+	}
+	if f.Device == InputDeviceNDSTouch {
+		_, _, _, ok := f.NDSTouch()
+		return ok && f.ServerMonoNS != 0 && f.Seq != 0
 	}
 	if f.Device == 2 {
 		return f.Player == 0 && f.Kind == 4 && f.Action == 3 && f.Code <= 3

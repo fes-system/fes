@@ -85,13 +85,13 @@ class MediaTests(unittest.TestCase):
         patch.object(cold_build, 'git', return_value='f' * 40).start()
         (self.root / 'profiles').mkdir()
         # Exercise expanded selections independently of the bootstrap default.
-        # These tests deliberately mutate Pong and ZX81 payloads.
+        # These tests deliberately mutate Pong and PC 286 payloads.
         (self.root / 'profiles/native-integration-dev.toml').write_text(
             'host_os = "linux"\nhost_arch = "amd64"\nimage_variant = "native-dev"\n'
             'version = "0.1.0"\nnative_image_mode = "package-only"\ncheck_packages = true\n'
             '[[fpga_packages]]\ncore_id = "fes.menu"\n'
             '[[fpga_packages]]\ncore_id = "fes.pong"\n'
-            '[[fpga_packages]]\ncore_id = "fes.zx81"\n')
+            '[[fpga_packages]]\ncore_id = "fes.pc286"\n')
         self.output = self.root / 'out/native-integration-dev'
         self.output.mkdir(parents=True)
         self.fogcast = self.root / 'fogcast'
@@ -554,11 +554,11 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(self.runner.asserted_env['FES_IMAGE_PASSES'], str(passes))
 
     def test_package_only_media_reuses_the_complete_ordered_package_set(self):
-        second_package = self.packages['fes.zx81']
+        second_package = self.packages['fes.pc286']
         second = second_package['directory']
         second_selection = second_package['selection_path']
         for core_id, package in self.packages.items():
-            if core_id in ('fes.pong', 'fes.zx81'):
+            if core_id in ('fes.pong', 'fes.pc286'):
                 continue
             shutil.rmtree(package['directory'])
             package['selection_path'].unlink()
@@ -571,14 +571,14 @@ class MediaTests(unittest.TestCase):
             'host_os = "linux"\nhost_arch = "amd64"\nimage_variant = "native-dev"\n'
             'version = "0.1.0"\nnative_image_mode = "package-only"\ncheck_packages = true\n\n'
             '[[fpga_packages]]\ncore_id = "fes.pong"\n\n'
-            '[[fpga_packages]]\ncore_id = "fes.zx81"\n')
+            '[[fpga_packages]]\ncore_id = "fes.pc286"\n')
         self.package_ids = cold_build.selected_packages(
             tomllib.loads((self.root / 'profiles/native-integration-dev.toml').read_text()),
             'native-integration-dev')
         self.build()
-        self.assertEqual(self.runner.asserted_env['FES_PACKAGE_IDS'], 'fes.pong,fes.zx81')
-        self.assertEqual(self.runner.asserted_env['FES_ZX81_PACKAGE_DIR'], str(second))
-        self.assertEqual(self.runner.asserted_env['FES_ZX81_PACKAGE_SELECTION'],
+        self.assertEqual(self.runner.asserted_env['FES_PACKAGE_IDS'], 'fes.pong,fes.pc286')
+        self.assertEqual(self.runner.asserted_env['FES_PC286_PACKAGE_DIR'], str(second))
+        self.assertEqual(self.runner.asserted_env['FES_PC286_PACKAGE_SELECTION'],
                          str(second_selection))
         self.assertEqual(self.runner.asserted_env['TARGET_IMAGE_OUTPUT_VOLUME'], cold_build.output_volume(self.root, 'native-integration-dev'))
         self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o640)
@@ -590,7 +590,7 @@ class MediaTests(unittest.TestCase):
         (self.root / 'profiles/native-integration-dev.toml').write_text(
             'host_os = "linux"\nhost_arch = "amd64"\nimage_variant = "native-dev"\n'
             'version = "0.1.0"\nnative_image_mode = "package-only"\ncheck_packages = true\n\n'
-            '[[fpga_packages]]\ncore_id = "fes.zx81"\n\n'
+            '[[fpga_packages]]\ncore_id = "fes.pc286"\n\n'
             '[[fpga_packages]]\ncore_id = "fes.pong"\n')
         with self.assertRaisesRegex(ValueError, 'cold image receipt is missing or stale'):
             self.build()

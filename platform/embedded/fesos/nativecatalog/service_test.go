@@ -271,6 +271,7 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	// a valid room ZIP, and a valid TOML theme.
 	recipeForFCore, fcoreBytes, fcoreIns := makeTestFCore(t, "fes.zx81", "ZX81", "1.0.0", "zx81")
 	fcoreEntry := recipeForFCore
+	fcoreEntry.MediaProfile.Extensions = []string{".p", ".o"}
 	fcoreEntry.Artifact = corecatalog.ArtifactV2{
 		Kind:      corecatalog.ArtifactFCore,
 		URL:       "blobs/zx81.fcore",
@@ -442,6 +443,12 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if len(snap.Cores) != 2 {
 		t.Fatalf("got %d cores, want 2 (de10_nano filtered out): %+v", len(snap.Cores), snap.Cores)
 	}
+	// The setup rooms match the games found to a core by its file types.
+	for _, c := range snap.Cores {
+		if c.CoreID == "fes.zx81" && strings.Join(c.Extensions, " ") != ".p .o" {
+			t.Fatalf("ZX81 file types = %q", c.Extensions)
+		}
+	}
 
 	// Install .fcore core.
 	job, err := svc.InstallCore(context.Background(), "local-test", "fes.zx81")
@@ -451,12 +458,15 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if res := waitJobDone(t, svc, job.ID); res.Phase != "done" || res.PackageID != fcoreIns.PackageID {
 		t.Fatalf("fcore job = %+v", res)
 	}
+	if jobs := svc.CatalogJobs(); len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Phase != "done" {
+		t.Fatalf("jobs for the bottom bar = %+v", jobs)
+	}
 
 	cached, err := files.ReadFile(context.Background(), coreRecordsRelPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID {
+	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID || !records[0].Installed {
 		t.Fatalf("cached install records = %+v, err=%v", records, err)
 	}
 
@@ -475,6 +485,12 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	// RemoveCore delegates cleanly.
 	if err := svc.RemoveCore(context.Background(), "fes.zx81"); err != nil {
 		t.Fatal(err)
+	}
+	// Only the core that is still installed says so.
+	for _, r := range gotRecords {
+		if r.Installed != (r.Core.CoreID == "fes.c64") {
+			t.Fatalf("after removal, record = %+v", r)
+		}
 	}
 
 	// Install valid room ZIP -> unpacked, validated, persisted, callback invoked.
@@ -616,7 +632,7 @@ func TestCoreOptionsRefreshAndOfflineRestart(t *testing.T) {
 	c.Compatibility.RequiredInterfaces = []corecatalog.InterfaceContract{{ID: "fes.pcxt.machine", Major: 1}}
 	cores.installed[c.CoreID] = ins.PackageID
 	staged := []corecatalog.CoreRecord{
-		{Core: c, SourceID: "local-test", PackageID: ins.PackageID},
+		{Core: c, SourceID: "local-test", PackageID: ins.PackageID, Installed: true},
 		{Core: corecatalog.CoreV2{CoreID: "fes.zx81"}, SourceID: "builtin"},
 	}
 	c.Options = &coreoptions.Schema{
@@ -687,5 +703,25 @@ func TestCoreOptionsRefreshAndOfflineRestart(t *testing.T) {
 	defer replaced.Close()
 	if records != nil || replaced.coreRecords[c.CoreID].Core.Options != nil {
 		t.Fatal("cached settings for a replaced package displaced staged metadata")
+	}
+}
+
+// A staged held-back core is listed with no network, cache or matching
+// catalog entry: the record is marked from the installed inventory.
+func TestInstalledStagedCoresAreMarkedOffline(t *testing.T) {
+	cores := newMemCoreStore()
+	cores.installed["fes.amiga"] = strings.Repeat("a", 64)
+	var records []corecatalog.CoreRecord
+	svc := New(context.Background(), Config{
+		Cores: cores,
+		InitialCoreRecords: []corecatalog.CoreRecord{
+			{SourceID: "official", PackageID: strings.Repeat("b", 64), Core: corecatalog.CoreV2{CoreID: "fes.amiga", ReleaseScope: corecatalog.ReleaseHeldBack}},
+			{SourceID: "official", Core: corecatalog.CoreV2{CoreID: "fes.amiga-1200", ReleaseScope: corecatalog.ReleaseHeldBack}},
+		},
+		OnCoreRecordsChanged: func(next []corecatalog.CoreRecord) { records = next },
+	})
+	defer svc.Close()
+	if len(records) != 2 || !records[0].Installed || records[1].Installed {
+		t.Fatalf("records = %+v", records)
 	}
 }

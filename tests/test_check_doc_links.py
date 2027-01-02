@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.check_doc_links import broken_links, main
+from scripts.check_doc_links import broken_links, main, overview_errors
 
 
 AGENTS = Path(__file__).resolve().parents[1] / "AGENTS.md"
@@ -42,6 +42,50 @@ class CheckDocLinksTests(unittest.TestCase):
         root = self.repo({'docs/a.md': 'intro\n[gone](missing.md)\n[ok](b.md#part)\n',
                           'docs/b.md': '# Part\n'})
         self.assertEqual(broken_links(root), ['docs/a.md:2: missing.md'])
+
+    RECIPES = '[[recipes]]\ncore_id = "fes.zx81"\n[[recipes]]\ncore_id = "fes.zx81"\n'
+
+    def overview(self, page):
+        return overview_errors(self.repo({
+            'docs/what-fes-is-today.md': page,
+            'config/core-recipes.toml': self.RECIPES}))
+
+    def test_overview_matches_the_registry(self):
+        self.assertEqual(self.overview(
+            '| `fes.zx81` | ZX81 | both | Catalog |\n'
+            '| `fes.spectrum` | Spectrum | both | Catalog; built from fes-spectrum |\n'
+            '| `mister.nes` | NES |\n'), [])
+
+    def test_overview_reads_in_tree_family_files(self):
+        family = 'sources/misteross/cores/fes-toy/fes/core.toml'
+        root = self.repo({
+            'docs/what-fes-is-today.md': '| `fes.zx81` | ZX81 | both | Catalog |\n',
+            'config/core-recipes.toml': f'families = ["{family}"]\n' + self.RECIPES,
+            family: '[[recipes]]\ncore_id = "fes.toy"\n'})
+        self.assertEqual(overview_errors(root), ['fes.toy is in config/core-recipes.toml but not listed'])
+
+    def test_overview_reports_missing_extra_and_repeated_rows(self):
+        self.assertEqual(self.overview('| `fes.old` | Old | DE10 | Catalog |\n'), [
+            'fes.zx81 is in config/core-recipes.toml but not listed',
+            'fes.old is listed but not in config/core-recipes.toml'])
+        self.assertEqual(self.overview(
+            '| `fes.zx81` | ZX81 | both | Catalog |\n'
+            '| `mister.nes` | NES |\n| `mister.nes` | NES |\n'), ['mister.nes is listed twice'])
+
+    def test_overview_check_skips_absent_files(self):
+        self.assertEqual(overview_errors(self.repo({'a.md': 'x\n'})), [])
+        self.assertEqual(overview_errors(self.repo(
+            {'docs/what-fes-is-today.md': '| `mister.nes` | NES |\n'})), [])
+
+    def test_outdated_overview_fails_the_check(self):
+        root = self.repo({'docs/what-fes-is-today.md': 'nothing\n',
+                          'config/core-recipes.toml': self.RECIPES})
+        with patch.object(sys, 'argv', ['check', '--root', str(root)]):
+            with patch('sys.stderr', new_callable=StringIO) as stderr:
+                with self.assertRaises(SystemExit) as raised:
+                    main()
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn('fes.zx81', stderr.getvalue())
 
     def test_ignores_urls_anchors_and_fenced_code(self):
         root = self.repo({'a.md': '[web](https://example.com/x.md) [here](#top)\n'

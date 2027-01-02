@@ -3,6 +3,7 @@
 
 #include "de25_standard_descriptor.hpp"
 #include "native/core_package.hpp"
+#include "native/appcore_elf.hpp"
 #include "native/core_driver.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/generated/de10_nano_programming.hpp"
@@ -326,53 +327,35 @@ void TestLinkedCartridgeRejectsResetHeldMediaContracts()
 	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
 }
 
-void TestDeveloperVideoSocketCompatibility() {
- for (const auto* marker : {"fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"}) {
+// Only an Atari ST shell declares a video socket. An application core with one,
+// or any core with the retired native pixel socket, is refused.
+void TestVideoSocketCompatibility() {
  mister::CoreDescriptor d;
- d.format=2;d.core.id="fes.coleco";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{marker,1,0,false}};
+ d.format=2;d.core.id="fes.other";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true}};
  assert(mister::native::CheckCoreCompatibility(d).ok());
- // The Coleco shell is the bus it declares, not its core id.
- auto changed=d;changed.core.id="fes.other";assert(mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.erase(changed.interfaces.begin()+1);assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.format=3;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.rom.role="cartridge";changed.rom.source_size=16384;
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.format=4;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};
- assert(mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms[1].source_size=131072;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms[1].source_size=16384;changed.roms[0].role="cartridge";
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().minor=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().major=2;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces[1].major=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces[1].required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back(d.interfaces.back());assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back({std::string(marker)=="fes.fabric.video.native-pixels" ?
-  "fes.fabric.video.raster-rgb888" : "fes.fabric.video.native-pixels",1,0,false});
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back({"unknown.operational.capability",1,0,true});assert(!mister::native::CheckCoreCompatibility(changed).ok());
- if (std::string(marker)=="fes.fabric.video.native-pixels") {
-  changed=d;changed.abi={"fes.simple-game",1,0};assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ for (const auto* marker : {"fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"}) {
+  auto changed=d;changed.interfaces.push_back({marker,1,0,false});
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
  }
+ for (const auto* abi : {"fes.computer", "fes.simple-computer", "fes.simple-game"}) {
+  auto changed=d;changed.abi={abi,1,0};changed.interfaces.push_back({"fes.fabric.video.native-pixels",1,0,false});
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
  }
 }
 
-// A running application machine, such as the Coleco native shell, may carry
+// A running application machine may carry
 // the shared session plane. It needs HPS DDR and the display plane, and it is
 // never also the idle MENU's display.
 void TestApplicationSessionDisplayCompatibility()
 {
  mister::CoreDescriptor d;
- d.format=4;d.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};d.core.id="fes.coleco";
+ d.format=4;d.roms={{"machine-bios","firmware",8192,0},{"machine-cart","cartridge",16384,8192}};d.core.id="fes.other";
  d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},
-  {"fes.fabric.video.native-pixels",1,0,false},{"fes.memory.hps-ddr",1,0,true},
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.memory.hps-ddr",1,0,true},
   {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true}};
  assert(mister::native::CheckCoreCompatibility(d).ok());
- for(std::size_t i=3;i<6;++i) {
+ for(std::size_t i=1;i<4;++i) {
   auto changed=d;changed.interfaces.erase(changed.interfaces.begin()+i);
   assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
   changed=d;changed.interfaces[i].required=false;
@@ -783,6 +766,16 @@ void TestFormat6DeclarativeSlots()
 	hash.Update(payload.data(), payload.size());
 	assert(opened.package_id == mister::native::Sha256Hex(hash.Final()));
 
+	mister::native::OpenedCorePackage chip;
+	const std::string chip_slot = "\n[[firmware.slots]]\nid = \"snes_dsp1\"\nrequired = false\ndelivery = \"mister-snes-chip\"\n"
+		"\n[[firmware.slots.files]]\nrole = \"dsp1\"\ntarget_index = 128\ncandidates = [\"dsp1.rom\"]\nsizes = [8192, 10240]\n";
+	assert(open_format(6, chip_slot, &chip).ok() && chip.descriptor.firmware.slots[0].delivery == "mister-snes-chip");
+
+	mister::native::OpenedCorePackage chip_opt;
+	const std::string chip_opt_slot = "\n[[firmware.slots]]\nid = \"snes_dsp1b\"\nrequired = false\ndelivery = \"mister-snes-chip-optional\"\n"
+		"\n[[firmware.slots.files]]\nrole = \"dsp1b\"\ntarget_index = 128\ncandidates = [\"dsp1b.rom\"]\nsizes = [8192, 10240]\n";
+	assert(open_format(6, chip_opt_slot, &chip_opt).ok() && chip_opt.descriptor.firmware.slots[0].delivery == "mister-snes-chip-optional");
+
 	// Format 6 without media/firmware is also allowed.
 	mister::native::OpenedCorePackage bare;
 	assert(open_format(6, "", &bare).ok() && !bare.descriptor.has_media && !bare.descriptor.has_firmware);
@@ -803,6 +796,217 @@ void TestFormat6DeclarativeSlots()
 		mister::native::OpenedCorePackage bad_pkg;
 		assert(!open_format(6, extra, &bad_pkg).ok());
 	}
+
+	// Format-6 [cpu] slot declarations (ADR 0020) require de25_nano target.
+	auto open_de25_format = [&](int format, const std::string& extra, mister::native::OpenedCorePackage* opened) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const auto pos = manifest.find("format = 2");
+		assert(pos != std::string::npos);
+		manifest.replace(pos, 10, "format = " + std::to_string(format));
+		const auto plat = manifest.find("platform = \"de10_nano\"");
+		assert(plat != std::string::npos);
+		manifest.replace(plat, 22, "platform = \"de25_nano\"");
+		const auto dev = manifest.find("device = \"5CSEBA6U23I7\"");
+		assert(dev != std::string::npos);
+		manifest.replace(dev, 23, "device = \"A5EB013BB23BE4SCS\"");
+		manifest += extra;
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		return mister::native::OpenCorePackage(package.path, "", opened);
+	};
+
+	const std::string valid_cpu =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"off\"\n"
+		"\n[cpu.slots.eff0]\nmode = \"pipeline\"\n"
+		"routines = [\"fes.routine.usb_input\", \"fes.routine.ata_paged\", \"fes.routine.audio_fifo\"]\n"
+		"max_step_us = 250\n";
+	mister::native::OpenedCorePackage cpu_pkg;
+	assert(open_de25_format(6, valid_cpu, &cpu_pkg).ok());
+	assert(cpu_pkg.descriptor.has_cpu && cpu_pkg.descriptor.cpu.abi == "fes.appcore.v1");
+	assert(cpu_pkg.descriptor.cpu.has_slots && cpu_pkg.descriptor.cpu.slots.has_perf0 && cpu_pkg.descriptor.cpu.slots.has_eff0);
+	const auto resolved = mister::ResolveCoreCpuTopology(cpu_pkg.descriptor);
+	std::string slot_name;
+	assert(resolved.FindRoutineSlot("fes.routine.hdmi_scanout", &slot_name) && slot_name == "perf1");
+	assert(!resolved.HasRoutine("fes.routine.hdmi_helper"));
+	assert(resolved.FindRoutineSlot("fes.routine.ata_paged", &slot_name) && slot_name == "eff0");
+	assert(resolved.eff0.max_step_us == 250);
+
+	// Format 2 and DE10 must reject [cpu].
+	mister::native::OpenedCorePackage cpu_bad;
+	assert(!open_de25_format(2, valid_cpu, &cpu_bad).ok());
+	assert(!open_format(6, "\n[cpu]\nabi = \"fes.appcore.v1\"\n", &cpu_bad).ok());
+
+	const std::string bad_cpus[] = {
+		"\n[cpu]\nabi = \"fes.appcore.v2\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots]\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_scanout\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.hdmi_helper\"]\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf1]\nmode = \"off\"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_helper\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.usb_input\"]\nmax_step_us = 9\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.usb_input\"]\nmax_step_us = 2001\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf0]\nmode = \"off\"\nroutine = \"fes.routine.audio_fifo\"\n",
+	};
+	for (const std::string& extra : bad_cpus) {
+		mister::native::OpenedCorePackage bad_pkg;
+		assert(!open_de25_format(6, extra, &bad_pkg).ok());
+	}
+
+	// 3-member Format-6 package with appcore.elf and [cpu.fpga_coupling].
+	auto build_test_elf = [](const std::string& name, bool has_run, bool has_irq, bool make_wx) {
+		auto put16 = [](std::string& b, std::size_t off, std::uint16_t v) {
+			b[off] = static_cast<char>(v & 0xff);
+			b[off + 1] = static_cast<char>((v >> 8) & 0xff);
+		};
+		auto put32 = [](std::string& b, std::size_t off, std::uint32_t v) {
+			for (int i = 0; i < 4; ++i) b[off + i] = static_cast<char>((v >> (i * 8)) & 0xff);
+		};
+		auto put64 = [](std::string& b, std::size_t off, std::uint64_t v) {
+			for (int i = 0; i < 8; ++i) b[off + i] = static_cast<char>((v >> (i * 8)) & 0xff);
+		};
+		auto push_u32 = [](std::string& b, std::uint32_t v) {
+			for (int i = 0; i < 4; ++i) b.push_back(static_cast<char>((v >> (i * 8)) & 0xff));
+		};
+		auto push_u64 = [](std::string& b, std::uint64_t v) {
+			for (int i = 0; i < 8; ++i) b.push_back(static_cast<char>((v >> (i * 8)) & 0xff));
+		};
+		const std::uint64_t text_va = 0x0, ro_va = 0x1000, rw_va = 0x2000;
+		std::string text;
+		push_u32(text, 0xd503201fu); // NOP at offset 0
+		const std::uint64_t run_a = has_run ? text.size() : 0;
+		if (has_run) push_u32(text, 0xd65f03c0u);
+		const std::uint64_t irq_a = has_irq ? text.size() : 0;
+		if (has_irq) push_u32(text, 0xd65f03c0u);
+		const std::string ro = name + std::string(1, '\0');
+		std::string rw(48 + 16, '\0');
+		put32(rw, 0, 1);
+		std::string rela;
+		auto add_rela = [&](std::uint64_t off, std::uint64_t addend) {
+			push_u64(rela, off);
+			push_u64(rela, 1027u);
+			push_u64(rela, addend);
+		};
+		if (run_a) add_rela(rw_va + 16, run_a);
+		if (irq_a) add_rela(rw_va + 40, irq_a);
+		add_rela(rw_va + 48, ro_va);
+		add_rela(rw_va + 56, rw_va);
+		const std::string shstr = std::string("\0.text\0.rodata\0.data\0.rela.dyn\0.fes_appcore_exports\0.shstrtab\0", 62);
+		std::string out(0x4000, '\0');
+		out.replace(0x1000, text.size(), text);
+		out.replace(0x2000, ro.size(), ro);
+		out.replace(0x3000, rw.size(), rw);
+		const std::uint64_t off_rela = out.size();
+		out += rela;
+		const std::uint64_t off_shstr = out.size();
+		out += shstr;
+		while (out.size() % 8 != 0) out.push_back('\0');
+		const std::uint64_t shoff = out.size();
+		auto push_sh = [&](std::uint32_t nm, std::uint32_t ty, std::uint64_t fl, std::uint64_t ad,
+			std::uint64_t of, std::uint64_t sz, std::uint64_t al, std::uint64_t en) {
+			push_u32(out, nm); push_u32(out, ty); push_u64(out, fl); push_u64(out, ad);
+			push_u64(out, of); push_u64(out, sz); push_u32(out, 0); push_u32(out, 0);
+			push_u64(out, al); push_u64(out, en);
+		};
+		push_sh(0, 0, 0, 0, 0, 0, 0, 0);
+		push_sh(1, 1, 6, text_va, 0x1000, text.size(), 4, 0);
+		push_sh(7, 1, 2, ro_va, 0x2000, ro.size(), 1, 0);
+		push_sh(15, 1, 3, rw_va, 0x3000, rw.size(), 8, 0);
+		push_sh(21, 4, 0, 0, off_rela, rela.size(), 8, 24);
+		push_sh(31, 1, 3, rw_va + 48, 0x3000 + 48, 16, 8, 16);
+		push_sh(52, 3, 0, 0, off_shstr, shstr.size(), 1, 0);
+		out[0] = 0x7f; out[1] = 'E'; out[2] = 'L'; out[3] = 'F';
+		out[4] = 2; out[5] = 1; out[6] = 1;
+		put16(out, 16, 3); put16(out, 18, 183); put32(out, 20, 1);
+		put64(out, 32, 64); put64(out, 40, shoff);
+		put16(out, 52, 64); put16(out, 54, 56); put16(out, 56, 3);
+		put16(out, 58, 64); put16(out, 60, 7); put16(out, 62, 6);
+		auto put_ph = [&](std::size_t off, std::uint32_t fl, std::uint64_t fo, std::uint64_t va, std::uint64_t sz) {
+			put32(out, off, 1); put32(out, off + 4, fl); put64(out, off + 8, fo);
+			put64(out, off + 16, va); put64(out, off + 24, va);
+			put64(out, off + 32, sz); put64(out, off + 40, sz); put64(out, off + 48, 0x1000);
+		};
+		put_ph(64, make_wx ? 7u : 5u, 0x1000, text_va, text.size());
+		put_ph(120, 4u, 0x2000, ro_va, ro.size());
+		put_ph(176, 6u, 0x3000, rw_va, rw.size());
+		return out;
+	};
+	const std::string elf_ok = build_test_elf("coproc", true, true, false);
+	const std::string elf_sum = Digest(elf_ok, {elf_ok.size()});
+	auto open_appcore = [&](const std::string& elf_bytes, const std::string& cpu_toml,
+		const std::string& iface_toml, mister::native::OpenedCorePackage* opened) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		const std::string payload = ReadFile(package.path + "/core.rbf");
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		const bool inline_ifaces = iface_toml.find("[[") == std::string::npos;
+		const std::string manifest =
+			"format = 6\n" +
+			(inline_ifaces ? iface_toml : std::string()) +
+			"[core]\nid = \"fes.test\"\nname = \"Test\"\ndescription = \"Test\"\nversion = \"1.0.0\"\n"
+			"[target]\nplatform = \"de25_nano\"\ndevice = \"A5EB013BB23BE4SCS\"\nprogramming_profile = \"de25-linux-computer-v1\"\n"
+			"[payload]\nfile = \"core.rbf\"\nsize = " + std::to_string(payload.size()) + "\nsha256 = \"" + Digest(payload, {payload.size()}) + "\"\n"
+			"[abi]\nid = \"fes.core\"\nmajor = 2\nminor = 0\n" +
+			(inline_ifaces ? std::string() : iface_toml) +
+			"[build]\nid = \"" + std::string(32, 'a') + "\"\nrepository = \"https://github.com/fes-system/fes\"\nrevision = \"" + std::string(40, 'b') + "\"\nrecipe_sha256 = \"" + std::string(64, 'c') + "\"\ntoolchain = \"quartus-pro-26.3\"\n" +
+			cpu_toml;
+		package.Add("manifest.toml", manifest);
+		if (!elf_bytes.empty()) package.Add("appcore.elf", elf_bytes);
+		return mister::native::OpenCorePackage(package.path, "", opened);
+	};
+	const std::string appcore_toml =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 65536\nshared_bytes = 65536\njit_bytes = 65536\njit_exec_slots = [\"perf0\"]\n"
+		"\n[cpu.fpga_coupling]\nmmio_aperture = \"core-64k\"\nburst_window = true\ncoherent_bytes = 262144\n"
+		"\n[cpu.fpga_coupling.hps_window_slice]\noffset = 33554432\nbytes = 65536\n"
+		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
+	const std::string win_iface =
+		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n"
+		"[[interfaces]]\nid = \"fes.fabric.de25-coherent-arena\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	mister::native::OpenedCorePackage ac_pkg;
+	assert(open_appcore(elf_ok, appcore_toml, win_iface, &ac_pkg).ok());
+	assert(ac_pkg.descriptor.cpu.has_binary && ac_pkg.descriptor.cpu.has_fpga_coupling);
+	assert(ac_pkg.descriptor.cpu.fpga_coupling.fpga_irqs.size() == 1);
+	// Negative: missing hps-window interface, missing coherent-arena interface, W^X ELF, missing on_irq().
+	assert(!open_appcore(elf_ok, appcore_toml, "interfaces = []\n", &ac_pkg).ok());
+	assert(!open_appcore(elf_ok, appcore_toml,
+		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n",
+		&ac_pkg).ok());
+	const std::string elf_wx = build_test_elf("coproc", true, true, true);
+	mister::native::ParsedAppCoreELF wx_parsed;
+	assert(!mister::native::ValidateAppCoreELF(reinterpret_cast<const std::uint8_t*>(elf_wx.data()), elf_wx.size(), &wx_parsed).ok());
+	const std::string elf_noirq = build_test_elf("coproc", true, false, false);
+	const std::string appcore_noirq =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_noirq.size()) +
+		"\nsha256 = \"" + Digest(elf_noirq, {elf_noirq.size()}) + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n"
+		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
+	assert(!open_appcore(elf_noirq, appcore_noirq, "interfaces = []\n", &ac_pkg).ok());
+	// Negative Phase 3 cross-checks: jit_exec_slots on builtin slot, presenter with hdmi_scanout.
+	const std::string appcore_bad_jit_slot =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\njit_bytes = 4096\njit_exec_slots = [\"eff0\"]\n";
+	assert(!open_appcore(elf_ok, appcore_bad_jit_slot, "interfaces = []\n", &ac_pkg).ok());
+	const std::string appcore_bad_presenter =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf1]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\nscanout_role = \"presenter\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_scanout\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n";
+	assert(!open_appcore(elf_ok, appcore_bad_presenter, "interfaces = []\n", &ac_pkg).ok());
+	const std::string appcore_ok_presenter =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf1]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\nscanout_role = \"presenter\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"off\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n";
+	assert(open_appcore(elf_ok, appcore_ok_presenter, "interfaces = []\n", &ac_pkg).ok());
 }
 
 void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()
@@ -1181,6 +1385,19 @@ void TestComputerCompatibilityComposesRecognizedInterfaces()
 	assert(check(minor).ok());
 	minor.abi.minor = 2;
 	assert(check(minor).code == mister::ErrorCode::unsupported_abi);
+	auto c64 = video;
+	c64.abi.minor = 1;
+	c64.interfaces.push_back({"fes.media.c64-disk-write", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.media.c64-disk", 1, 0, true});
+	assert(check(c64).ok());
+	c64.interfaces.push_back({"fes.media.c64-tape", 1, 0, true});
+	assert(check(c64).code == mister::ErrorCode::unsupported_interface);
+	c64.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+	assert(check(c64).ok());
+	c64.abi.minor = 0;
+	assert(check(c64).code == mister::ErrorCode::unsupported_abi);
+
 	auto pcxt = video;
 	pcxt.abi.minor = 1;
 	pcxt.interfaces.push_back({"fes.media.pcxt-floppy", 1, 0, true});
@@ -1617,6 +1834,16 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==4)bad.abi.minor=0;
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
+ // Save memory is bound to the launch disc, so it needs the CD-ROM.
+ auto saves=cd;saves.interfaces.push_back({"fes.fabric.de25-save-memory",1,0,true});
+ assert(CheckDe25StandardComputerContract(saves).ok()&&CheckCoreCompatibility(saves,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=saves;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=false;
+  if(fault==2)bad.interfaces.erase(bad.interfaces.begin()+floppy+1);     // no CD-ROM
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  // fes.media.pc-floppy-adf turns the drives over to Amiga disks.
  auto adf=d;adf.interfaces.insert(adf.interfaces.begin()+floppy+1,{"fes.media.pc-floppy-adf",1,0,true});
  assert(CheckDe25StandardComputerContract(adf).ok());
@@ -1627,6 +1854,28 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==1)bad.interfaces[floppy+1].major=2;
   if(fault==2)bad.interfaces[floppy+1].required=false;
   if(fault==3)bad.interfaces.erase(bad.interfaces.begin()+floppy);       // no floppy drives
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+ // fes.media.pc-floppy-tracks lets those drives take raw tracks too.
+ auto tracks=adf;tracks.interfaces.push_back({"fes.media.pc-floppy-tracks",1,0,false});
+ assert(CheckDe25StandardComputerContract(tracks).ok()&&CheckCoreCompatibility(tracks,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=tracks;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=true;                       // older runtimes ignore it
+  if(fault==2)bad.interfaces.erase(bad.interfaces.begin()+floppy+1);     // a PC's drives
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+ // fes.fabric.de25-ata-paged-large raises the paged drive's size limit.
+ assert(De25AtaDiskMaxBytes(d)==generated::FesDe25AtaPagedMaxBytes);
+ auto large=d;large.interfaces.push_back({"fes.fabric.de25-ata-paged-large",1,0,false});
+ assert(CheckDe25StandardComputerContract(large).ok()&&De25AtaDiskMaxBytes(large)==kAtaDiskLargeMaxBytes);
+ assert(CheckCoreCompatibility(large,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=large;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=true;                       // older runtimes ignore it
+  if(fault==2)bad.interfaces.erase(bad.interfaces.begin()+paged);        // no paged drive
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
  auto capture=d;
@@ -1645,6 +1894,17 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  }
  // The pc386 window and recording marker cannot be borrowed by another machine.
  auto st=mister_test::De25AtariStDescriptor();
+ // fes.media.atari-st-floppy-tracks lets its drive take raw tracks too.
+ auto st_tracks=st;st_tracks.interfaces.push_back({"fes.media.atari-st-floppy-tracks",1,0,false});
+ assert(CheckDe25StandardComputerContract(st_tracks).ok()&&CheckCoreCompatibility(st_tracks,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=st_tracks;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=true;                       // older runtimes ignore it
+  if(fault==2)for(auto i=bad.interfaces.begin();i!=bad.interfaces.end();++i)
+   if(i->id=="fes.media.atari-st-floppy-geometry"){bad.interfaces.erase(i);break;}
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  auto with_capture=st;with_capture.interfaces.push_back(capture.interfaces.back());
  assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
@@ -1963,7 +2223,7 @@ int main()
 	TestSharedFormat3IdentityAndManifestFixtures();
 	TestFormat3IdentityAndRetainedMap();
 	TestLinkedCartridgeRejectsResetHeldMediaContracts();
-	TestDeveloperVideoSocketCompatibility();
+	TestVideoSocketCompatibility();
 	TestApplicationCompatibilityComposesInterfaces();
 	TestApplicationSessionDisplayCompatibility();
 	TestSha256StandardVectorsAndStreaming();

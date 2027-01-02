@@ -230,7 +230,7 @@ func (m *v11Model) dataLayout() (wordCount, tag uint32, valid func([]uint16) boo
 func machineValid(w []uint16) bool {
 	preset, freq := w[0], w[1]
 	switch {
-	case preset > 7 || w[2] > 1 || w[3] > 1 || w[7] != 0 || w[6] != 1:
+	case preset > 7 || w[2] > 1 || w[3] > 1 || w[7] > 2 || w[6] != 1:
 		return false
 	case freq != 0 && (preset == 0 || freq < 10 || freq > 1000):
 		return false

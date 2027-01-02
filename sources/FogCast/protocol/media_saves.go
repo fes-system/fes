@@ -2,29 +2,20 @@ package protocol
 
 import "github.com/fes-system/fes/sources/software/corepackage"
 
-// DescriptorMediaWrite reports a package that binds medium as a writable
-// floppy: the ST drive A, or the PC/XT drive A on ABI 1.1 and later. The
-// base interface and its write companion must both be required.
+// DescriptorMediaWrite requires the base unit and its write companion together.
 func DescriptorMediaWrite(d corepackage.Descriptor, medium RuntimeContract) bool {
-	base, write, pcxt, pcxtWrite := false, false, false, false
-	for _, i := range d.Interfaces {
-		if !i.Required {
-			continue
-		}
-		if i.ID == AtariStFloppyInterface().ID && i.Major == 1 && i.Minor == 0 {
-			base = true
-		}
-		if i.ID == AtariStFloppyWriteInterface().ID && i.Major == 1 && i.Minor == 0 {
-			write = true
-		}
-		if i.ID == PcxtFloppyInterface().ID && i.Major == 1 && i.Minor == 0 {
-			pcxt = true
-		}
-		if i.ID == PcxtFloppyWriteInterface().ID && i.Major == 1 && i.Minor == 0 {
-			pcxtWrite = true
-		}
+	if !ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) {
+		return false
 	}
-	return ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) && ((medium == AtariStFloppyInterface() && base && write) || (medium == PcxtFloppyInterface() && d.ABI.Minor >= ComputerExtendedMinor && pcxt && pcxtWrite))
+	switch medium {
+	case C64DiskInterface():
+		return corepackage.DeclaresWritableC64Disk(d)
+	case AtariStFloppyInterface():
+		return corepackage.DeclaresWritableAtariStFloppy(d)
+	case PcxtFloppyInterface():
+		return d.ABI.Minor >= ComputerExtendedMinor && corepackage.DeclaresWritablePcxtFloppy(d)
+	}
+	return false
 }
 
 // CoreMediaSaves reports whether what the computer writes to this media role

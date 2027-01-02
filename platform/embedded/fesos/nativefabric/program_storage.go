@@ -70,6 +70,9 @@ func (b *ProgramBackend) contentPageProvider() ProgramContentPageProvider {
 }
 
 func isFESData3UserGameEntry(e ProgramEntry) bool {
+	if isSMBUserGameEntry(e) {
+		return true
+	}
 	for _, p := range []string{e.Request.Tape.Path, e.Request.Disk.Path} {
 		if strings.HasPrefix(p, FESData3GamesRoot+"/") || strings.HasPrefix(p, FESData3DiskImagesRoot+"/") {
 			return true
@@ -78,8 +81,9 @@ func isFESData3UserGameEntry(e ProgramEntry) bool {
 	return false
 }
 
-// RefreshFESData3Games re-scans user games on FESDATA3 and atomically replaces
-// the user-game portion of b.entries while preserving base cores and non-FESDATA3 entries.
+// RefreshFESData3Games re-scans user games on FESDATA3 and configured /smb0 places
+// and atomically replaces the user-game portion of b.entries while preserving base
+// cores and non-managed entries.
 func (b *ProgramBackend) RefreshFESData3Games(ctx context.Context, store *packagestore.Store) error {
 	if b == nil || store == nil || ctx == nil {
 		return ErrProgramSession
@@ -91,16 +95,33 @@ func (b *ProgramBackend) RefreshFESData3Games(ctx context.Context, store *packag
 			baseEntries = append(baseEntries, e)
 		}
 	}
+	places := append([]string(nil), b.smbPlaces...)
 	b.viewMu.RUnlock()
 
 	refreshed, err := ReadFESData3GamesLibrary(ctx, store, baseEntries)
 	if err != nil {
 		return err
 	}
+	smbStates, smbEntries, err := scanConfiguredSMBPlaces(ctx, store, refreshed, places)
+	if err != nil {
+		return err
+	}
 	b.viewMu.Lock()
-	b.entries = refreshed
+	b.entries = smbEntries
+	b.smbPlaceStates = smbStates
 	b.viewMu.Unlock()
 	return nil
+}
+
+func scanConfiguredSMBPlaces(ctx context.Context, store *packagestore.Store, entries []ProgramEntry, places []string) ([]hostclient.GamesPlace, []ProgramEntry, error) {
+	if len(places) == 0 {
+		return nil, entries, nil
+	}
+	updated, states, err := ReadSMBGamesLibrary(ctx, store, entries, places)
+	if err != nil {
+		return nil, nil, err
+	}
+	return states, updated, nil
 }
 
 func isManagedPackageCoreEntry(e ProgramEntry) bool {
@@ -126,6 +147,7 @@ func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *package
 			baseEntries = append(baseEntries, e)
 		}
 	}
+	places := append([]string(nil), b.smbPlaces...)
 	b.viewMu.RUnlock()
 
 	refreshed, err := ReadFESData3CoreLibrary(ctx, store, baseEntries)
@@ -140,14 +162,24 @@ func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *package
 	if err != nil {
 		return err
 	}
+	smbStates, refreshed, err := scanConfiguredSMBPlaces(ctx, store, refreshed, places)
+	if err != nil {
+		return err
+	}
+	inv, err := inspectCoreInventory(ctx, store, refreshed)
+	if err != nil {
+		return err
+	}
 	b.viewMu.Lock()
+	b.coreInventory = inv
 	b.entries = refreshed
+	b.smbPlaceStates = smbStates
 	b.viewMu.Unlock()
 	return nil
 }
 
-// InstalledCorePackages returns the core_id -> package_id map of machine entries
-// currently exposed by b (including base, FESDATA3, and FAT32 selections).
+// InstalledCorePackages includes both standalone machines and the media-only
+// packages exposed to the BIOS picker (including FESDATA3 and FAT32).
 func (b *ProgramBackend) InstalledCorePackages() map[string]string {
 	out := map[string]string{}
 	if b == nil {
@@ -161,6 +193,11 @@ func (b *ProgramBackend) InstalledCorePackages() map[string]string {
 		coreID := programEntryCoreID(e)
 		if coreID != "" && e.Request.PackageID != "" {
 			out[coreID] = e.Request.PackageID
+		}
+	}
+	for _, c := range b.biosCores {
+		if _, exists := out[c.CoreID]; !exists {
+			out[c.CoreID] = c.PackageID
 		}
 	}
 	b.viewMu.RUnlock()

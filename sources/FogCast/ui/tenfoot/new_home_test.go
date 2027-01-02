@@ -33,7 +33,7 @@ func startNewHome(t *testing.T, w, h int) (*App, *roomHost) {
 	host.games = newHomeGames()
 	host.noCovers = true
 	host.recents = []hostclient.Game{host.games[0], host.games[2]}
-	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, w, h, false)
+	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeComputerCores()}, w, h, false)
 	app.SetTheme(theme.Retro())
 	app.SetKitDisplay("")
 	app.SetKitName("Bench DE25")
@@ -210,7 +210,7 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	waitFor(t, app, "new Home with the banner", func(s Snapshot) bool {
 		return s.Room.ID == "example.home" && roomTextHas(s, "Setup isn't finished")
 	})
-	app.HandleCommand(CmdUp, time.Now())
+	// Home without games puts the focus there by itself.
 	waitFor(t, app, "banner focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_resume" })
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")

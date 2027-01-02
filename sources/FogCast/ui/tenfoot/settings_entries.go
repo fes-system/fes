@@ -315,7 +315,28 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		return
 	}
 	switch cmd {
-	case CmdLeft, CmdRight:
+	case CmdSelect:
+		// The folder's choices show under it; A again hides them.
+		if a.settingsLibrariesDirty {
+			a.saveSettingsLibrariesLocked()
+			return
+		}
+		if a.settingsFolderOpen == index+1 {
+			a.settingsFolderOpen = 0
+		} else {
+			a.settingsFolderOpen = index + 1
+			a.focusSettingsRowLocked(settingsFolderChoiceID(index, settingsFolderChange))
+		}
+	case CmdSortCycle:
+		a.settingsFolderOpen = 0
+		a.removeSettingsLibraryLocked(index)
+	}
+}
+
+// cycleSettingsFolderSystemLocked moves a folder to the previous or next
+// system; A on the System row saves it.
+func (a *App) cycleSettingsFolderSystemLocked(index int, back bool) {
+	{
 		ids := a.settingsSystemChoicesLocked(a.settingsDraftLibraries[index].System)
 		if len(ids) == 0 {
 			a.settingsStatus = "no systems"
@@ -326,7 +347,7 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		if idx < 0 {
 			idx = 0
 		}
-		if cmd == CmdLeft {
+		if back {
 			idx = (idx - 1 + len(ids)) % len(ids)
 		} else {
 			idx = (idx + 1) % len(ids)
@@ -337,35 +358,18 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		}
 		a.settingsDraftLibraries[index].System = next
 		a.settingsLibrariesDirty = true
-	case CmdSelect:
-		a.openLibraryPathOSKLocked(index, false)
-	case CmdSortCycle:
-		a.removeSettingsLibraryLocked(index)
 	}
-}
-
-func (a *App) addSettingsLibraryLocked() {
-	if !a.settingsHydrated {
-		return
-	}
-	ids := a.settingsSystemIDsLocked()
-	if len(ids) == 0 {
-		a.settingsStatus = "no systems"
-		a.status = a.settingsStatus
-		return
-	}
-	a.settingsDraftLibraries = append(a.settingsDraftLibraries, hostclient.LibraryRoot{System: ids[0]})
-	a.focusSettingsRowLocked(fmt.Sprintf("library-%d", len(a.settingsDraftLibraries)-1))
-	a.openLibraryPathOSKLocked(len(a.settingsDraftLibraries)-1, true)
 }
 
 func (a *App) removeSettingsLibraryLocked(index int) {
 	if index < 0 || index >= len(a.settingsDraftLibraries) {
 		return
 	}
+	// FES stops reading the folder at once; nothing on it is touched.
 	a.settingsDraftLibraries = append(a.settingsDraftLibraries[:index], a.settingsDraftLibraries[index+1:]...)
 	a.settingsLibrariesDirty = true
 	a.clampSettingsIndexLocked()
+	a.saveSettingsLibrariesLocked()
 }
 
 func (a *App) saveSettingsLibrariesLocked() {
@@ -380,23 +384,12 @@ func (a *App) saveSettingsLibrariesLocked() {
 		}
 	}
 	libraries := cloneLibraryRoots(a.settingsDraftLibraries)
-	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries})
+	a.settingsFoldersChanged = true
+	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries, ScanInBackground: true})
 }
 
 func (a *App) settingsOSKOpenLocked() bool {
 	return a.settingsOSKKind != settingsOSKNone
-}
-
-func (a *App) openLibraryPathOSKLocked(index int, isAdd bool) {
-	if !a.settingsHydrated || index < 0 || index >= len(a.settingsDraftLibraries) {
-		return
-	}
-	a.settingsOSKKind = settingsOSKLibraryPath
-	a.settingsOSKIndex = index
-	a.settingsOSKIsAdd = isAdd
-	a.settingsOSKField = shared.TextField{Buffer: a.settingsDraftLibraries[index].Root}
-	a.settingsOSKField.OSK.Reset()
-	a.settingsOSKField.OSK.CyclePage(1)
 }
 
 func (a *App) openTargetOSKLocked(index int, kind settingsOSKKind, isAdd bool) {
@@ -431,7 +424,6 @@ func (a *App) openTargetOSKLocked(index int, kind settingsOSKKind, isAdd bool) {
 
 func (a *App) closeSettingsOSKLocked() {
 	a.settingsOSKKind = settingsOSKNone
-	a.settingsFamilyOSKSystem = ""
 	a.settingsOSKIndex = 0
 	a.settingsOSKIsAdd = false
 	a.settingsOSKField = shared.TextField{}
@@ -477,10 +469,6 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitCoreLibraryOSKLocked()
 	case settingsOSKShelfName:
 		a.submitDiskShelfNameLocked()
-	case settingsOSKLibraryPath:
-		a.submitLibraryPathOSKLocked()
-	case settingsOSKFamilyFolder:
-		a.submitFamilyFolderOSKLocked()
 	case settingsOSKTargetName:
 		a.submitTargetNameOSKLocked()
 	case settingsOSKKitName:
@@ -506,24 +494,6 @@ func (a *App) submitSettingsOSKLocked() {
 	default:
 		a.closeSettingsOSKLocked()
 	}
-}
-
-func (a *App) submitLibraryPathOSKLocked() {
-	index := a.settingsOSKIndex
-	if index < 0 || index >= len(a.settingsDraftLibraries) {
-		a.closeSettingsOSKLocked()
-		return
-	}
-	path := strings.TrimSpace(a.settingsOSKField.Buffer)
-	if path == "" {
-		a.settingsStatus = "library path is required"
-		a.status = a.settingsStatus
-		return
-	}
-	a.settingsDraftLibraries[index].Root = path
-	a.settingsLibrariesDirty = true
-	a.closeSettingsOSKLocked()
-	a.settingsStatus = ""
 }
 
 func (a *App) submitTargetNameOSKLocked() {
@@ -611,15 +581,6 @@ func (a *App) cancelSettingsOSKLocked() {
 		return
 	}
 	switch kind {
-	case settingsOSKLibraryPath:
-		if index < 0 || index >= len(a.settingsDraftLibraries) {
-			return
-		}
-		if strings.TrimSpace(a.settingsDraftLibraries[index].Root) != "" {
-			return
-		}
-		a.settingsDraftLibraries = append(a.settingsDraftLibraries[:index], a.settingsDraftLibraries[index+1:]...)
-		a.clampSettingsIndexLocked()
 	case settingsOSKTargetName:
 		if index < 0 || index >= len(a.settingsDraftTargets) {
 			return

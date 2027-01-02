@@ -11,10 +11,10 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | --- | --- | --- |
 | Port metadata: core id, project, system, label, class, media, presentation, credits, declared interfaces, licence default and overrides | the fork's `fes/port.toml` | porter |
 | Per-file licence record and SPDX expression | the fork's `fes/licenses.json`, written by the scan | porter (generated) |
-| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
+| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) | reviewed PR in fes-system/fes-distribution |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v4` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v9` | FES |
 
 ## Steps
 
@@ -26,15 +26,26 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    ask the author upstream to license them, or stop.
    It also refuses a file that a `.qip` lists as `SOURCE_FILE`, since the scan
    reads only files listed by their own kind.
+   A memory file (`.mif`, `.hex`, `.mem`) that the HDL loads by name must be
+   listed in `files.qip` as `MIF_FILE` or `HEX_FILE`, and needs a licence line of
+   its own or a `[[licence.overrides]]` entry that says where it comes from. The
+   repository's licence does not cover it: such files are often dumps of a chip
+   or a game. The scan cannot see a ROM written out as HDL code, or a name the
+   HDL puts together from parts: look for both by hand.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on
-   Actions; add topics `mister-port` and `de25`; create the lane labels
+   Actions and issues (a fork starts with both off); add topics `mister-port`
+   and `de25`; replace upstream's description with one that names FES and the
+   upstream repository; create the lane labels
    ([Repositories](../AGENTS.md#repositories)).
 3. **Scaffold.** `make port-init` on the `fes` checkout writes `fes/port.toml`
    (name and media extensions seeded from `CONF_STR`), `fes/licenses.json`,
    `fes/README.md`, the three workflow callers, and `AGENTS.md` and `CLAUDE.md`,
-   which tell Lander and other agents how PRs merge in the fork. Fill every `"todo"`, check
+   which tell Lander and other agents how PRs merge in the fork. Then put a
+   short "What FES changed" section at the top of the fork's own README, above
+   upstream's text ([example](https://github.com/fes-system/NES_MiSTer/blob/fes/README.md));
+   if upstream has only a `README.txt`, add a `README.md` that links it. Fill every `"todo"`, check
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
@@ -48,6 +59,24 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    then turned as the game's MRA says in its `rotation` tag. The core still gives
    the shape of the upright picture, and its menu should offer no turn of its
    own. Kit software from before this interface refuses the package.
+   A core whose machine has an analog stick lists
+   `{ id = "fes.gamepad.analog", major = 1, minor = 0 }`: the pad's left and
+   right stick then reach `hps_io`'s `joystick_l_analog` and
+   `joystick_r_analog`, and the `jn` line may also name `L2`, `R2`, `L3`, `R3`
+   and the right stick's directions (`RS Up`, `RS Right`, `RS Down`, `RS Left`),
+   with `/` between several controls for one core button: `RS Down/B`. Without
+   it the left stick presses the D-pad, as for every other core. Kit software
+   from before this interface refuses the package.
+   Write a `jn` line that puts each button where the machine's real pad has it.
+   FES names a pad's buttons by place: `A` is the bottom one, `B` the right, `X`
+   the left, `Y` the top. Upstream's `jn` lines name SNES places (`A` right, `B`
+   bottom, `X` top, `Y` left), so they usually need changing. The SNES port has
+   `jn,B,A,Y,X,...` for its `J1,A,B,X,Y,...`. A pad with two buttons side by
+   side takes the bottom one for its left button and the right one for its right
+   button: `jn,B,A,...` for the NES's `J1,A,B,...`.
+   An arcade game's button named `Pause` must pause on one press, run on at the
+   next, and end the pause on reset, as upstream's `pause.v` does: FES counts the
+   presses to show "Paused, press L1 to continue".
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -77,11 +106,26 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
 5. **Kit smoke** on any free DE25 kit with a freely redistributable test ROM.
+   Load the package over the network ([Run a core on a kit](run-a-core.md)); a
+   port needs no SD card and no image build.
 6. **Register.** A PR adding the port's row to `config/cores.toml`
    (`release_scope = "held-back"` until it is ready to list). Main CI fetches
    the pin and reruns the gate. The next nightly builds, qualifies and
    publishes it to nightly; stable promotion needs Deano's OK as for every
    core.
+7. **Record the games.** Every real game a kit test ran goes into the port's
+   tested file, with the result, how far the test went and the package id. The
+   [website documents the format](https://github.com/fes-system/website/blob/main/docs/tested-toml.md)
+   and holds the file (`src/data/tested-seed/<fork>.toml`) until the fork has
+   its own `fes/tested.toml`. The website rebuilds daily from the forks, so a
+   file merged there goes live without a website PR.
+
+An upstream whose history holds files FES may not publish, such as a console's
+BIOS, is not forked. Its repository starts from a copy of that history without
+them, and each commit of its `master` ends with the line
+`FES-Upstream-Commit: <id>`, from which the catalog names the upstream commit.
+Such a port has no weekly sync: its `fes/mirror.sh` rewrites a new upstream
+version ([ColecoVision](https://github.com/fes-system/ColecoVision_MiSTer)).
 
 Upstream merges arrive weekly as a PR from `master` into `fes`. Merge it with a
 merge commit, never squash or rebase: pins name commits on `fes`, and the
@@ -93,10 +137,12 @@ merge base with `master` is the upstream commit the catalog names. A merged
 A pinned port is a DE25 cell. The farm builds it with Quartus Pro 26.3
 against the MiSTer shell, qualifies it on a DE25 kit, and publishes it
 like any other core. Pins live in
-[config/cores.toml](../config/cores.toml). Native `fes.*` recipes are
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml). Native `fes.*` recipes are
 not listed there.
 
-### Pins on `main`
+### Pins
+
+The current pins are in the distribution repository's `config/cores.toml`; fes lists none.
 
 The registry is the list: a port is one `[[cores]]` row with
 `origin = "mister-port"`, `boards = ["de25-nano"]`, its fork, the pinned
@@ -106,13 +152,15 @@ sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. PSX
 launches discs
 ([core package library](../sources/FogCast/docs/core-package-library.md)).
 Neo Geo launches `.neo` cartridges and MAME set zips only with the user's own
-BIOS folder (FogCast `[firmware] neogeo_bios`); FES never ships the BIOS.
+BIOS: the `BIOS` folder of the Neo Geo games folder, which the games page fills
+from MAME's `neogeo.zip`, or FogCast `[firmware] neogeo_bios`; FES never ships the BIOS.
 
-`config/catalog-v2/official.toml` lists native `fes.*` cores. A
+The distribution's `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
 Home, first-run setup and the core catalog show `v1`
-and `v2` cores by default. **Show all cores** adds `held-back` cores.
+and `v2` cores by default, and any installed core that has a catalog entry.
+**Show all cores** adds the other `held-back` cores.
 
 ### Shell version
 
@@ -183,28 +231,34 @@ keeps the crossing's constraint in `fes/port.sdc` either way.
 
 ### Check, pin and sync
 
-Forks call the reusable workflows at tag `port-workflows-v4`:
+Forks call the reusable workflows at tag `port-workflows-v9`:
 
 | Workflow | Role |
 | --- | --- |
 | `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
-| `.github/workflows/port-pin.yml` | On push to `fes`, open a fes PR that moves the pin |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a draft PR in fes-system/fes-distribution that moves the pin (tag `port-workflows-v9` or later) |
 
-`port-ci.yml` defaults `fes_ref` to `port-workflows-v4`. Sync needs
+`port-ci.yml` defaults `fes_ref` to `port-workflows-v9`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
-`FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
+`FES_PIN_TOKEN` with write access to fes-system/fes-distribution. Merge a sync PR with a merge commit.
 
-When a newer pin PR opens here, `.github/workflows/replaced-pins.yml` closes the
-bot's older ones for the same fork. A pin PR stays open if anyone but the bot
-committed to it, or if it has a lane label.
+When a newer pin PR opens in fes-distribution, its `replaced-pins.yml` runs
+`scripts/replaced_pins.py` from the pinned fes and closes the bot's older ones
+for the same fork. A pin PR stays open if anyone but the bot committed to it,
+or if it has a lane label.
 
 Every pin needs its own package and its own kit test. The package's build
 identity covers the port's commit and its `fes/` tables, and it is compiled into
 the FPGA design: two pins never give the same bitstream, even with the same RTL.
 So collect a port's small changes into one pin.
 
-In this repository:
+The pin workflow opens its PR as a draft and lists what is left: a Codex review,
+the package and the kit test. The kit queue does not test pin PRs. Whoever
+merged the fork PR does these, marks the pin PR ready and adds `lane:lander`, or
+says in it that the pin waits for the port's next change.
+
+From a fes checkout, with `FES_DISTRIBUTION` naming a fes-distribution checkout:
 
 ```sh
 python3 scripts/cores.py check
@@ -212,7 +266,7 @@ python3 scripts/cores.py pin --repo https://github.com/fes-system/NES_MiSTer \
   --commit <commit on the fork's fes branch>
 ```
 
-`cores.py pin` rewrites one row's `commit`. The producer refuses a pin
+`cores.py pin` rewrites every row for that repository in one change. The producer refuses a pin
 that is not on the fork's `fes` branch. Main CI fetches every pin when
 `config/cores.toml` changes.
 
@@ -235,6 +289,32 @@ PORT_UPSTREAM=...` after Deano's word.
 The nightly treats a port as a DE25 cell whose recipe comes from its
 pin. The port compiles none of the native CI simulation families; its
 kit gate qualifies it.
+
+### Several arcade projects in one fork
+
+JTFRAME generates multiple MiSTer projects from one source tree. In a shared
+fork, put each complete build tree under `fes/ports/<core_id>/`. For example,
+`fes/ports/mister.jtcps1/` contains `jtframe_emu.sv`, `files.qip`, `rtl/pll.v`
+and its own `fes/port.toml`, `fes/licenses.json`, SDRAM and signoff tables.
+Keep the fork's workflow callers and agent instructions at the repository root.
+Use either this layout or a root `fes/port.toml`. A fork with both is refused.
+
+The porter generates the projects in the fork and commits their regular files,
+including the headers, initialisation data and submodule inputs they compile.
+Upstream merges must refresh them. The farm exports only the selected Git tree
+and never runs generators from a fork. Each project passes its own licence and
+shell checks and keeps its own core id, release scope, build and kit results.
+All rows for the fork must name the same commit on `fes`. A pin update therefore
+rebuilds every registered sibling. To list and validate the projects locally,
+run `python3 sources/misteross/scripts/mister_port.py validate-shared --tree <fork>`.
+Use a revision of the reusable workflow with shared-project support for both
+the caller's `uses` and `fes_ref`.
+
+### Arcade games without an MRA file
+
+An arcade port copies the `.mra` files of its games to
+`sources/FogCast/catalog/arcademra/` in the PR that pins it. A player can then
+add just the MAME zip ([how it works](../sources/FogCast/catalog/arcademra/README.md)).
 
 ### Launch
 

@@ -20,8 +20,9 @@ const (
 )
 
 // MaxROMInputSize bounds the package, source ROM, one optional single-socket
-// expansion or up to MaxSlotCards slot cards, one initial ST disk, and framing.
-const MaxROMInputSize = MaxArchiveSize + MaxSlotCards*expansion.MaxArchiveBytes + MaxUploadROMSize + 16384 + AtariStGeometryMaxBytes + 512
+// expansion or up to MaxSlotCards slot cards, one initial disk, and framing.
+// The largest admitted ST disk also bounds a 35-track C64 disk.
+const MaxROMInputSize = MaxArchiveSize + MaxSlotCards*expansion.MaxArchiveBytes + MaxUploadROMSize + 16384 + AtariStTrackImageBytes + 512
 
 // ROMInput transports source bytes only. The target derives all programmed bytes
 // using the map sealed inside Package; callers cannot supply a map or bitstream.
@@ -93,15 +94,6 @@ type preparedROMInput struct {
 func inspectROMInput(in ROMInput) (Inspection, []byte, []byte, romInputReceipt, error) {
 	p, err := prepareROMInput(context.Background(), in)
 	return p.inspection, p.base, p.mapping, p.receipt, err
-}
-
-func romLinkedPartsLayout(layout string) bool {
-	switch layout {
-	case expansion.AtariStVideoLayout, expansion.ColecoNativeVideoLayout, expansion.ColecoVideoLayout:
-		return true
-	default:
-		return false
-	}
 }
 
 func prepareROMInput(ctx context.Context, in ROMInput) (preparedROMInput, error) {

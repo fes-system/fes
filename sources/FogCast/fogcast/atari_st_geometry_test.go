@@ -3,16 +3,16 @@ package fogcast
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T) {
+func TestLiveAtariStGeometryValidatesSizeAndActiveExtension(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.Open(t.TempDir() + "/catalog.db")
 	if err != nil {
@@ -31,15 +31,7 @@ func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T
 	s.activeExecution = ExecutionFPGANative
 	b := protocol.DevelopmentMediaBinding{PackageID: id, Generation: 4, Target: "dev"}
 	for _, size := range []int{409600, 839680} {
-		data := make([]byte, size)
-		binary.LittleEndian.PutUint16(data[11:13], 512)
-		binary.LittleEndian.PutUint16(data[19:21], uint16(size/512))
-		binary.LittleEndian.PutUint16(data[24:26], 10)
-		heads := uint16(1)
-		if size == 839680 {
-			heads = 2
-		}
-		binary.LittleEndian.PutUint16(data[26:28], heads)
+		data := bytes.Repeat([]byte{0xa5}, size) // no BPB
 		good, _, err := store.ImportCoreMediaStream(ctx, int64(size), bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
@@ -49,14 +41,12 @@ func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T
 			t.Fatal("valid demo replacement failed", err)
 		}
 		calls := client.inserts
-		bad := bytes.Clone(data)
-		bad[24] ^= 1
-		broken, _, err := store.ImportCoreMediaStream(ctx, int64(size), bytes.NewReader(bad))
+		broken, _, err := store.ImportCoreMediaStream(ctx, int64(size-512), bytes.NewReader(data[512:]))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, broken.MediaID, "demo.st", b); err == nil || client.inserts != calls {
-			t.Fatal("bad BPB reached target")
+			t.Fatal("a size that is no layout reached target")
 		}
 		client.statusResult = status("ready")
 		client.statusResult.CorePackage.ActiveInterfaces = client.statusResult.CorePackage.ActiveInterfaces[:1]
@@ -64,5 +54,24 @@ func TestLiveAtariStGeometryValidatesImmutableBPBAndActiveExtension(t *testing.T
 			t.Fatal("unnegotiated geometry reached target")
 		}
 		client.statusResult = status("ready")
+	}
+	raw := bytes.Repeat([]byte{0xa5}, int(protocol.TrackImageBytes))
+	original, _, err := store.ImportCoreMediaStream(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := client.inserts
+	if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, original.MediaID, "demo.st", b); err == nil || client.inserts != calls {
+		t.Fatal("raw tracks reached a drive without them")
+	}
+	plain := status
+	status = func(state string) protocol.Status {
+		s := plain(state)
+		s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+		return s
+	}
+	client.statusResult, client.after = status("ready"), status
+	if _, err := s.ReplaceLiveMedia(ctx, protocol.AtariStFloppyUnit, original.MediaID, "demo.st", b); err != nil || !bytes.Equal(client.inserted, raw) {
+		t.Fatal("raw tracks refused", err)
 	}
 }

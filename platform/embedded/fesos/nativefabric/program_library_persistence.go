@@ -11,11 +11,15 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/model3loader"
+	"github.com/fes-system/fes/platform/de25runtime/mpu401"
+	"github.com/fes-system/fes/platform/de25runtime/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/model3"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -133,6 +137,8 @@ func apiErrorFromStore(err error, noSpaceMsg string) *protocol.APIError {
 		return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: err.Error(), Phase: "request"}
 	case errors.Is(err, packagestore.ErrDigestMismatch):
 		return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: err.Error(), Phase: "request"}
+	case errors.Is(err, packagestore.ErrInvalidSoundFont):
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont must be a valid RIFF sfbk file", Phase: "request"}
 	case errors.Is(err, packagestore.ErrNoSpace):
 		msg := err.Error()
 		if noSpaceMsg != "" {
@@ -152,7 +158,7 @@ func admitLibraryArchive(ctx context.Context, size int64, r io.Reader, expectedP
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	uploaded, err := packagestore.ParseUploadedCore(ctx, size, r)
+	uploaded, err := packagestore.ParseInspectedCore(ctx, size, r)
 	if err != nil {
 		return packagestore.UploadedSelection{}, &protocol.APIError{
 			Code:    protocol.CodeInvalidArchive,
@@ -382,6 +388,25 @@ func (t programTarget) DiskImage(ctx context.Context, sha string) (protocol.Disk
 	st, err := store.ProbeDiskImage(ctx, sha)
 	if err != nil {
 		return protocol.DiskImageStatus{}, apiErrorFromStore(err, "")
+	}
+	return st, nil
+}
+
+func (t programTarget) SoundFont(ctx context.Context, sha string) (protocol.SoundFontStatus, *protocol.APIError) {
+	if protocol.ValidateDigest(sha) != nil {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont identity is invalid", Phase: "request"}
+	}
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return protocol.SoundFontStatus{}, storeErr
+	}
+	defer unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	st, err := store.ProbeSoundFont(ctx, sha)
+	if err != nil {
+		return protocol.SoundFontStatus{}, apiErrorFromStore(err, "")
 	}
 	return st, nil
 }
@@ -654,9 +679,33 @@ func (t controllableProgramTarget) StageDiskImage(ctx context.Context, sha strin
 	return st, nil
 }
 
+func (t controllableProgramTarget) StageSoundFont(ctx context.Context, sha string, size int64, body io.Reader) (protocol.SoundFontStatus, *protocol.APIError) {
+	if protocol.ValidateDigest(sha) != nil || !protocol.AdmitSoundFontSize(size) || body == nil {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont upload is invalid", Phase: "request"}
+	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return protocol.SoundFontStatus{}, storeErr
+	}
+	defer unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	st, err := store.StageSoundFont(ctx, sha, size, body)
+	if err != nil {
+		return protocol.SoundFontStatus{}, apiErrorFromStore(err, protocol.SoundFontStorageFullMessage)
+	}
+	return st, nil
+}
+
 func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 	if !protocol.ValidMediaGameID(m.GameID) || len(m.Floppies) > 2 {
 		return false
+	}
+	if m.Model3Image != "" {
+		return m.Valid()
 	}
 	if len(m.Floppies) == 2 && m.Floppies[0].Unit == m.Floppies[1].Unit {
 		return false
@@ -665,6 +714,12 @@ func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 		return false
 	}
 	if m.CD != nil && protocol.ValidateDigest(m.CD.SHA256) != nil {
+		return false
+	}
+	if m.SoundFont != nil && (!m.SoundFont.Valid() || (m.MidiEnabled != nil && !*m.MidiEnabled)) {
+		return false
+	}
+	if m.Net != nil && !m.Net.Valid() {
 		return false
 	}
 	for _, f := range m.Floppies {
@@ -733,7 +788,7 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			if !protocol.DeclaresPcFloppy(desc) {
 				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare PC floppy drives", Phase: "request"}
 			}
-			adf := protocol.DeclaresPcFloppyAdf(desc)
+			disks := protocol.DeclaredFloppyDisks(desc)
 			seenWritable := make(map[string]struct{})
 			floppies := make([]StagedFloppyLaunch, 0, len(machine.Floppies))
 			for _, f := range machine.Floppies {
@@ -744,8 +799,8 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				if !probe.Staged {
 					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "floppy image is not staged on the kit", Phase: "admission"}
 				}
-				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, adf) {
-					return protocol.PcFloppySizeError(f.Unit, probe.Size, adf)
+				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, disks) {
+					return protocol.PcFloppySizeError(f.Unit, probe.Size, disks)
 				}
 				if !f.WriteProtected {
 					if _, dup := seenWritable[f.SHA256]; dup {
@@ -804,6 +859,200 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				SHA256: machine.CD.SHA256,
 			}
 		}
+
+		if machine.MidiEnabled != nil || machine.SoundFont != nil {
+			if !protocol.DeclaresPc386Machine(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare a pc386 machine", Phase: "request"}
+			}
+			if machine.MidiEnabled != nil && !*machine.MidiEnabled {
+				opts.Midi = &StagedMidiLaunch{Enabled: false}
+			} else if machine.SoundFont == nil {
+				opts.Midi = &StagedMidiLaunch{Enabled: true}
+			} else {
+				var sf *mpu401.SoundFont
+				_, err := store.LoadStagedSoundFont(lctx, machine.SoundFont.SHA256, func(r io.Reader, size int64) error {
+					var parseErr error
+					sf, parseErr = mpu401.LoadFromReader(r, size, mpu401.DefaultMaxSynthSampleBytes)
+					return parseErr
+				})
+				if err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont is not staged on the kit", Phase: "admission"}
+					}
+					if errors.Is(err, packagestore.ErrDigestMismatch) {
+						return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: protocol.StagedSoundFontCorruptMessage, Phase: "admission"}
+					}
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "load SoundFont: " + err.Error(), Phase: "admission"}
+				}
+				opts.Midi = &StagedMidiLaunch{Enabled: true, SoundFont: sf}
+			}
+		}
+
+		if machine.Serial != nil {
+			normSerial, serialErr := machine.Serial.Normalized()
+			if serialErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: serialErr.Error(), Phase: "request"}
+			}
+			if normSerial.Mode != "off" {
+				if !protocol.DeclaresPc386Serial(desc) {
+					return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare COM1 serial bridge", Phase: "request"}
+				}
+				if t.service.state.currentPC386SerialTransport() == nil {
+					return &protocol.APIError{Code: protocol.CodeUnavailable, Message: "host network is unavailable for pc386 serial bridge", Phase: "admission"}
+				}
+				opts.Serial = &normSerial
+			}
+		}
+
+		if machine.Net != nil {
+			normNet, netErr := machine.Net.Normalized()
+			if netErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: netErr.Error(), Phase: "request"}
+			}
+			if normNet.Mode != "off" {
+				if !protocol.DeclaresPc386Net(desc) {
+					return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare paravirt Ethernet", Phase: "request"}
+				}
+				if t.service.state.currentPC386NetHost() == nil {
+					return &protocol.APIError{Code: protocol.CodeUnavailable, Message: "host network is unavailable for pc386 Ethernet", Phase: "admission"}
+				}
+				opts.Net = &normNet
+			}
+		}
+
+		if machine.Model3Image != "" {
+			if !protocol.DeclaresModel3(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare Sega Model 3 loader", Phase: "request"}
+			}
+			probe, err := store.ProbeDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			if !probe.Staged {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image is not staged on the kit", Phase: "admission"}
+			}
+			if !protocol.AdmitModel3Size(probe.Size) {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image size is invalid", Phase: "admission"}
+			}
+			verifiedSize, err := store.VerifyStagedDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image is not staged on the kit", Phase: "admission"}
+				}
+				if errors.Is(err, packagestore.ErrDigestMismatch) {
+					return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged Model 3 image was corrupt and removed", Phase: "admission"}
+				}
+				return apiErrorFromStore(err, "")
+			}
+			ra, _, closer, err := store.OpenStagedDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			hdrBuf := make([]byte, model3.HeaderSize)
+			_, readErr := ra.ReadAt(hdrBuf, 0)
+			_ = closer.Close()
+			if readErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "read Model 3 header: " + readErr.Error(), Phase: "admission"}
+			}
+			hdr, parseErr := model3.ParseHeader(hdrBuf)
+			if parseErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: parseErr.Error(), Phase: "admission"}
+			}
+			if int64(model3.HeaderSize)+hdr.PayloadSize() != verifiedSize {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image payload length does not match header", Phase: "admission"}
+			}
+			if err := model3loader.ValidateHeader(hdr); err != nil {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: err.Error(), Phase: "admission"}
+			}
+			opts.Model3 = &StagedModel3Launch{
+				Path:   store.DiskImagePath(machine.Model3Image),
+				Size:   verifiedSize,
+				SHA256: machine.Model3Image,
+				Header: hdr,
+			}
+		} else if protocol.DeclaresModel3(desc) {
+			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 launch requires a staged FESM3R1 image", Phase: "admission"}
+		}
+
+		if machine.NDSCard != nil {
+			if !protocol.DeclaresNDS(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare Nintendo DS loader", Phase: "request"}
+			}
+			card := machine.NDSCard
+			if !card.Valid() {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "invalid Nintendo DS card binding", Phase: "request"}
+			}
+			probe, err := store.ProbeDiskImage(lctx, card.SHA256)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			if !probe.Staged {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image is not staged on the kit", Phase: "admission"}
+			}
+			if !protocol.AdmitNDSCardSize(probe.Size) {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image size is invalid", Phase: "admission"}
+			}
+			verifiedSize, err := store.VerifyStagedDiskImage(lctx, card.SHA256)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image is not staged on the kit", Phase: "admission"}
+				}
+				if errors.Is(err, packagestore.ErrDigestMismatch) {
+					return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged DS card image was corrupt and removed", Phase: "admission"}
+				}
+				return apiErrorFromStore(err, "")
+			}
+			ra, _, closer, err := store.OpenStagedDiskImage(lctx, card.SHA256)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			hdrBuf := make([]byte, cg.FesDe25NdsLoaderCardMinBytes)
+			_, readErr := ra.ReadAt(hdrBuf, 0)
+			_ = closer.Close()
+			if readErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "read DS header: " + readErr.Error(), Phase: "admission"}
+			}
+			if err := ndsloader.ValidateHeader(hdrBuf, verifiedSize); err != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "admission"}
+			}
+			launch := &StagedNDSLaunch{
+				CardPath:   store.DiskImagePath(card.SHA256),
+				CardSHA256: card.SHA256,
+				CardSize:   verifiedSize,
+				SaveBytes:  card.SaveBytes,
+			}
+			if card.System != (protocol.NDSSystem{}) {
+				loadSys := func(sha string, want int64, label string) ([]byte, *protocol.APIError) {
+					data, sysErr := store.ReadStagedDiskImage(lctx, sha, want)
+					if sysErr != nil {
+						if errors.Is(sysErr, fs.ErrNotExist) {
+							return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: label + " is not staged on the kit", Phase: "admission"}
+						}
+						if errors.Is(sysErr, packagestore.ErrDigestMismatch) {
+							return nil, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged " + label + " was corrupt and removed", Phase: "admission"}
+						}
+						return nil, apiErrorFromStore(sysErr, "")
+					}
+					if int64(len(data)) != want {
+						return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: label + " size is invalid", Phase: "admission"}
+					}
+					return data, nil
+				}
+				var apiErr *protocol.APIError
+				if launch.BIOS7, apiErr = loadSys(card.System.BIOS7, protocol.NDSBIOS7Bytes, "DS ARM7 BIOS"); apiErr != nil {
+					return apiErr
+				}
+				if launch.BIOS9, apiErr = loadSys(card.System.BIOS9, protocol.NDSBIOS9Bytes, "DS ARM9 BIOS"); apiErr != nil {
+					return apiErr
+				}
+				if launch.Firmware, apiErr = loadSys(card.System.Firmware, protocol.NDSFirmwareBytes, "DS firmware"); apiErr != nil {
+					return apiErr
+				}
+			}
+			opts.NDS = launch
+		} else if protocol.DeclaresNDS(desc) {
+			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS launch requires a staged card image", Phase: "admission"}
+		}
 		return nil
 	})
 }
@@ -829,8 +1078,8 @@ func (t controllableProgramTarget) InsertLibraryMedia(ctx context.Context, size 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, b.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(b.Unit, size, adf) {
-			return st, protocol.PcFloppySizeError(b.Unit, size, adf)
+		if disks := protocol.LiveFloppyDisks(st.CorePackage, unit); !protocol.PcFloppyDriveReads(b.Unit, size, disks) {
+			return st, protocol.PcFloppySizeError(b.Unit, size, disks)
 		}
 	}
 	data, err := readExactMedia(ctx, size, r)

@@ -106,8 +106,9 @@ type Session struct {
 	OnGamepadState       func(slot uint8, kind controllers.Kind, state controllers.State)
 	OnKeyboardReport     func(report []byte)
 	OnSlotKeyboardReport func(slot uint8, report []byte)
-	OnSlotMouseReport    func(slot uint8, dx, dy int8, buttons uint8)
-	OnSlotChanged        func(slot uint8, connected bool, kind controllers.Kind, name string)
+	OnSlotMouseReport     func(slot uint8, dx, dy int8, buttons uint8)
+	OnSlotChanged         func(slot uint8, connected bool, kind controllers.Kind, name string)
+	OnPasskeyNotification func(addr l2cap.BDAddr, passkey uint32)
 }
 
 // NewSession attaches Classic BT HIDP handling to an initialized hci.Transport.
@@ -129,6 +130,13 @@ func NewSession(tr *hci.Transport, bonds *l2cap.BondStore, now func() time.Time)
 	mgr.OnNameResolved = s.onNameResolved
 	mgr.OnHIDControl = s.onHIDControl
 	mgr.OnHIDInterrupt = s.onHIDInterrupt
+	mgr.OnHOGPReady = s.onHOGPReady
+	mgr.OnHOGPReport = s.onHOGPReport
+	mgr.OnPasskeyNotification = func(addr l2cap.BDAddr, passkey uint32) {
+		if s.OnPasskeyNotification != nil {
+			s.OnPasskeyNotification(addr, passkey)
+		}
+	}
 	return s, nil
 }
 
@@ -195,6 +203,15 @@ func (s *Session) PairingRemaining() time.Duration {
 	return s.mgr.PairingRemaining()
 }
 
+// ActivePasskey returns the current 6-digit SSP passkey to display for a
+// pairing keyboard, if one has been notified.
+func (s *Session) ActivePasskey() (l2cap.BDAddr, uint32, bool) {
+	if s == nil || s.mgr == nil {
+		return l2cap.BDAddr{}, 0, false
+	}
+	return s.mgr.ActivePasskey()
+}
+
 // DisconnectAddr disconnects an active or pending link to addr and closes its HID channels.
 func (s *Session) DisconnectAddr(addr l2cap.BDAddr) (bool, error) {
 	if s == nil || s.mgr == nil {
@@ -204,12 +221,14 @@ func (s *Session) DisconnectAddr(addr l2cap.BDAddr) (bool, error) {
 }
 
 // SetGameplayActive disables inquiry/page scan during active gameplay to avoid
-// 10–30 ms RF scan window spikes, and restores Page Scan in menu/idle.
+// 10–30 ms RF scan window spikes, stops LE scanning, and restores Page Scan
+// (and passive bonded-only LE scanning when LE bonds exist) in menu/idle.
 func (s *Session) SetGameplayActive(active bool) error {
 	var cancelErr error
 	if active && s.mgr.PairingActive() {
 		cancelErr = s.mgr.SetPairingMode(false, 0)
 	}
+	s.mgr.SetGameplayActive(active)
 	if err := s.tr.SetGameplayRadioMode(active); err != nil {
 		if cancelErr != nil {
 			return cancelErr

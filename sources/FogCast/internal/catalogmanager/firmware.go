@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 )
 
 // FirmwareKit keeps the firmware and disks a kit takes from the catalog
@@ -17,6 +17,9 @@ import (
 type FirmwareKit interface {
 	// CatalogFirmware maps each catalog object the kit holds to its version.
 	CatalogFirmware(context.Context) (map[string]string, error)
+	// FirmwareCores is the cores the kit holds a system file for, from
+	// its kit software or the catalog.
+	FirmwareCores(context.Context) (map[string]bool, error)
 	InstallCatalogFirmware(context.Context, string, []byte) error
 }
 

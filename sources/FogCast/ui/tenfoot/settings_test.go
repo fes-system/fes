@@ -1284,184 +1284,6 @@ func TestAppSettingsListsLibrariesFromGet(t *testing.T) {
 	}
 }
 
-func TestAppSettingsAddEditRemoveLibrariesAndPatch(t *testing.T) {
-	var mu sync.Mutex
-	state := map[string]any{
-		"attract_idle_seconds": 60,
-		"preferred_regions":    []string{"usa"},
-		"selected_target":      "dev",
-		"targets":              []map[string]any{{"name": "dev"}},
-		"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/library/snes"}},
-		"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
-	}
-	var patches []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path != "/api/v1/library/settings":
-			http.NotFound(w, r)
-		case r.Method == http.MethodGet:
-			mu.Lock()
-			_ = json.NewEncoder(w).Encode(state)
-			mu.Unlock()
-		case r.Method == http.MethodPatch:
-			raw, _ := io.ReadAll(r.Body)
-			mu.Lock()
-			patches = append(patches, string(raw))
-			var body map[string]any
-			_ = json.Unmarshal(raw, &body)
-			if _, ok := body["attract_idle_seconds"]; ok {
-				t.Errorf("libraries patch included idle: %s", raw)
-			}
-			if _, ok := body["targets"]; ok {
-				t.Errorf("libraries patch included targets: %s", raw)
-			}
-			if _, ok := body["selected_target"]; ok {
-				t.Errorf("libraries patch included selected_target: %s", raw)
-			}
-			for k, v := range body {
-				state[k] = v
-			}
-			_ = json.NewEncoder(w).Encode(state)
-			mu.Unlock()
-		default:
-			http.Error(w, "method", http.StatusMethodNotAllowed)
-		}
-	}))
-	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-	now := time.Now()
-	app.HandleCommand(CmdSettings, now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Settings.Open && !snap.Settings.Loading && snap.Settings.LibraryCount == 1
-	})
-	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	if !app.OSKOpen() || app.Snapshot().OSK.Prompt != "Library path" {
-		t.Fatalf("path OSK = %#v", app.Snapshot().OSK)
-	}
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/library/snes-2", now)
-	app.ConfirmSearch(now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.OSK.Open && snap.Settings.Open && settingsRowByID(t, app, "library-0").Value == "/library/snes-2"
-	})
-	focusSettingsRow(t, app, "add-library", now)
-	app.HandleCommand(CmdSelect, now)
-	if !app.OSKOpen() {
-		t.Fatal("add should open path OSK")
-	}
-	addedIndex := app.Snapshot().Settings.Index
-	if app.Snapshot().Settings.Rows[addedIndex].ID != "library-1" {
-		t.Fatalf("new library index = %d %#v", addedIndex, app.Snapshot().Settings.Rows)
-	}
-	app.HandleCommand(CmdRight, now)
-	if app.Snapshot().Settings.Index != addedIndex {
-		t.Fatalf("path OSK moved settings index: %d", app.Snapshot().Settings.Index)
-	}
-	app.TypeText("/library/nes", now)
-	app.ConfirmSearch(now)
-	focusSettingsRow(t, app, "library-1", now)
-	if settingsRowByID(t, app, "library-1").Label != "NES" {
-		app.HandleCommand(CmdRight, now)
-	}
-	if settingsRowByID(t, app, "library-1").Label != "NES" {
-		t.Fatalf("want NES, got %#v", settingsRowByID(t, app, "library-1"))
-	}
-	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSortCycle, now)
-	if app.Snapshot().Settings.LibraryCount != 1 {
-		t.Fatalf("remove draft = %d %#v", app.Snapshot().Settings.LibraryCount, app.Snapshot().Settings.Rows)
-	}
-	focusSettingsRow(t, app, "save-libraries", now)
-	app.HandleCommand(CmdSelect, now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return !snap.Settings.Busy && len(patches) == 1
-	})
-	mu.Lock()
-	got := append([]string(nil), patches...)
-	mu.Unlock()
-	if len(got) != 1 {
-		t.Fatalf("patches = %#v", got)
-	}
-	if got[0] != `{"libraries":[{"id":"","system":"nes","root":"/library/nes"}]}` && got[0] != `{"libraries":[{"id":"snes","system":"nes","root":"/library/nes"}]}` {
-		if !strings.Contains(got[0], `"libraries"`) || strings.Contains(got[0], "/library/snes") || strings.Contains(got[0], "attract_idle") {
-			t.Fatalf("libraries-only body = %q", got[0])
-		}
-	}
-	var body map[string]any
-	if err := json.Unmarshal([]byte(got[0]), &body); err != nil {
-		t.Fatal(err)
-	}
-	if len(body) != 1 {
-		t.Fatalf("patch keys = %#v", body)
-	}
-	libs, _ := body["libraries"].([]any)
-	if len(libs) != 1 {
-		t.Fatalf("libraries = %#v", body["libraries"])
-	}
-	row, _ := libs[0].(map[string]any)
-	if row["system"] != "nes" || row["root"] != "/library/nes" {
-		t.Fatalf("saved row = %#v", row)
-	}
-	if settingsRowByID(t, app, "idle").Value != "60s" || settingsRowByID(t, app, "target").Value != "dev" {
-		t.Fatalf("other rows collided: %#v", app.Snapshot().Settings.Rows)
-	}
-}
-
-func TestAppSettingsLibraryOSKDoesNotStealIdleAndTarget(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/library/settings" {
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"attract_idle_seconds": 60,
-			"preferred_regions":    []string{"usa"},
-			"selected_target":      "dev",
-			"targets":              []map[string]any{{"name": "dev"}, {"name": "spare"}},
-			"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/snes"}},
-			"systems":              []map[string]any{{"id": "snes", "label": "SNES"}},
-		})
-	}))
-	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-	now := time.Now()
-	app.HandleCommand(CmdSettings, now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Settings.Open && !snap.Settings.Loading
-	})
-	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	if !app.OSKOpen() {
-		t.Fatal("osk")
-	}
-	safe := app.Snapshot().Screen.Safe
-	app.HandleCommand(CmdSafeAreaIn, now)
-	if app.Snapshot().Screen.Safe != safe {
-		t.Fatal("safe area changed while path OSK open")
-	}
-	app.HandleCommand(CmdBack, now)
-	app.HandleCommand(CmdBack, now)
-	if app.OSKOpen() {
-		t.Fatal("empty B should close path OSK")
-	}
-	if !app.SettingsOpen() {
-		t.Fatal("settings should stay open")
-	}
-	focusSettingsRow(t, app, "idle", now)
-	app.HandleCommand(CmdRight, now)
-	if settingsRowByID(t, app, "idle").Value != "75s" {
-		t.Fatalf("idle = %q", settingsRowByID(t, app, "idle").Value)
-	}
-	focusSettingsRow(t, app, "target", now)
-	app.HandleCommand(CmdRight, now)
-	if settingsRowByID(t, app, "target").Value != "spare" {
-		t.Fatalf("target = %q", settingsRowByID(t, app, "target").Value)
-	}
-}
-
 func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1472,7 +1294,7 @@ func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 				"selected_target":      "dev",
 				"targets":              []map[string]any{{"name": "dev"}},
 				"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/library/snes"}},
-				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}},
+				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
 			})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/library/settings":
 			w.WriteHeader(http.StatusConflict)
@@ -1489,11 +1311,10 @@ func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading && snap.Settings.LibraryCount == 1
 	})
 	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/library/snes-draft", now)
-	app.ConfirmSearch(now)
-	if got := settingsRowByID(t, app, "library-0").Value; got != "/library/snes-draft" {
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
+	app.HandleCommand(CmdRight, now)
+	if got := settingsRowByID(t, app, "library-0").Label; got != "NES" {
 		t.Fatalf("draft = %q", got)
 	}
 	focusSettingsRow(t, app, "idle", now)
@@ -1505,11 +1326,8 @@ func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 	if got := settingsRowByID(t, app, "idle").Value; got != "60s" {
 		t.Fatalf("idle reverted = %q", got)
 	}
-	if got := settingsRowByID(t, app, "library-0").Value; got != "/library/snes-draft" {
-		t.Fatalf("library draft wiped = %q", got)
-	}
-	if got := settingsRowByID(t, app, "save-libraries").Value; got != "A save" {
-		t.Fatalf("save row = %q", got)
+	if got := settingsRowByID(t, app, "library-0"); got.Label != "NES" || !strings.Contains(got.Value, "A save") {
+		t.Fatalf("library draft wiped = %#v", got)
 	}
 }
 
@@ -1532,7 +1350,7 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 				"selected_target":      "dev",
 				"targets":              []map[string]any{{"name": "dev"}},
 				"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/library/snes"}},
-				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}},
+				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
 			})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/library/settings":
 			close(started)
@@ -1543,7 +1361,7 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 				"selected_target":      "dev",
 				"targets":              []map[string]any{{"name": "dev"}},
 				"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/library/snes"}},
-				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}},
+				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
 			})
 		case r.URL.Path == "/api/v1/games":
 			_ = json.NewEncoder(w).Encode(map[string]any{"games": []hostclient.Game{{ID: "g0", Title: "Game", Launchable: true}}})
@@ -1559,11 +1377,9 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading
 	})
 	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/library/first", now)
-	app.ConfirmSearch(now)
-	focusSettingsRow(t, app, "save-libraries", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
+	app.HandleCommand(CmdRight, now)
 	app.HandleCommand(CmdSelect, now)
 	select {
 	case <-started:
@@ -1575,19 +1391,14 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Settings.Open && !snap.Settings.Loading
 	})
-	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/library/second", now)
-	app.ConfirmSearch(now)
+	// The folder's choices are still shown from before.
+	focusSettingsRow(t, app, "library-0-system", now)
+	app.HandleCommand(CmdRight, now)
 	close(release)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if settingsRowByID(t, app, "library-0").Value != "/library/second" {
-			t.Fatalf("stale save overwrote draft: %q", settingsRowByID(t, app, "library-0").Value)
-		}
-		if settingsRowByID(t, app, "save-libraries").Value != "A save" {
-			t.Fatalf("stale save cleared dirty: %q", settingsRowByID(t, app, "save-libraries").Value)
+		if row := settingsRowByID(t, app, "library-0"); row.Label != "NES" || !strings.Contains(row.Value, "A save") {
+			t.Fatalf("stale save overwrote draft: %#v", row)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -1968,7 +1779,7 @@ func TestAppSettingsLibraryPatchStillOmitsTargets(t *testing.T) {
 				"selected_target":      "dev",
 				"targets":              []map[string]any{{"name": "dev", "address": "http://192.0.2.10:8182", "enabled": true, "agent_configured": true}},
 				"libraries":            []map[string]any{{"id": "snes", "system": "snes", "root": "/library/snes"}},
-				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}},
+				"systems":              []map[string]any{{"id": "snes", "label": "SNES"}, {"id": "nes", "label": "NES"}},
 			})
 			return
 		}
@@ -1993,11 +1804,9 @@ func TestAppSettingsLibraryPatchStillOmitsTargets(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading && snap.Settings.LibraryCount == 1
 	})
 	focusSettingsRow(t, app, "library-0", now)
-	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
-	app.TypeText("/library/snes-2", now)
-	app.ConfirmSearch(now)
-	focusSettingsRow(t, app, "save-libraries", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
+	app.HandleCommand(CmdRight, now)
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		mu.Lock()
@@ -2159,7 +1968,7 @@ func TestAppSettingsPairedLauncherSkipsHostSettings(t *testing.T) {
 		t.Fatalf("settings = %#v", snap.Settings)
 	}
 	// A paired kit serves no host settings, so their rows are left out.
-	for _, id := range []string{"idle", "regions", "video-profile", "target", "add-library"} {
+	for _, id := range []string{"idle", "regions", "video-profile", "target", settingsAddGamesID} {
 		if _, ok := settingsSectionOfRow(app, id); ok {
 			t.Fatalf("paired launcher lists host row %q", id)
 		}

@@ -1,7 +1,6 @@
 package tenfoot
 
 import (
-	"image"
 	"strings"
 	"testing"
 
@@ -39,7 +38,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			draw: drawLaunchOverlay,
 			set: func(snap *Snapshot) string {
 				snap.Room.Open = true
-				snap.Launch.Phase = "launching"
+				snap.Launch.Phase = "error"
 				return launchOverlayCopy(*snap).Hint
 			},
 		},
@@ -119,27 +118,14 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name: "surround hint",
-			slot: "surround-hint",
-			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, _ map[string]struct{}) {
-				drawSurround(dev, snap, labels)
-			},
-			set: func(snap *Snapshot) string {
-				snap.Surround.Picture = image.Rect(400, 100, 880, 620)
-				snap.Session.HardwareRoom = true
-				snap.Session.Title = "ZX81"
-				return playingRoomLabel(snap.Session) + " · " + hardwareRoomWord(snap.Session, snap.Affinity)
-			},
-		},
-		{
 			name: "hardware room button prompt",
 			slot: "np-hardware",
-			draw: drawHardwareRoomButton,
+			draw: drawPlayMenuButton,
 			set: func(snap *Snapshot) string {
 				snap.GPUParked = true
-				snap.Session.HardwareRoom = true
+				snap.Session.PlayMenu = true
 				snap.Session.Title = "ZX81"
-				return playingRoomLabel(snap.Session) + " · " + hardwareRoomWord(snap.Session, snap.Affinity)
+				return "Menu · " + playMenuWord(snap.Session, snap.Affinity)
 			},
 		},
 	}
@@ -195,23 +181,5 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestCheckingPromptUsesTheConnectedPadGlyphs(t *testing.T) {
-	families := []struct {
-		name   string
-		family gfx.PromptFamily
-	}{
-		{name: "PlayStation", family: gfx.PromptPlayStation},
-		{name: "Nintendo", family: gfx.PromptNintendo},
-	}
-	for _, family := range families {
-		t.Run(family.name, func(t *testing.T) {
-			snap := Snapshot{Affinity: InputGamepad, Prompts: NewPadPrompts(family.family, nil)}
-			if got, want := waitAckCopy(snap), "Still checking. Press "+snap.padHint("A")+" again once it has finished."; got != want {
-				t.Fatalf("checking prompt = %q, want %q", got, want)
-			}
-		})
 	}
 }

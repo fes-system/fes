@@ -1,8 +1,4 @@
 # Regenerated IOPLL SDC owns the 50 MHz reference and 74.25 MHz pixel clocks.
-# The pinned ADV7513 initializer toggles after 2501 reference edges, hence divide 5002.
-set hdmi_config_clock [get_registers {fes_video_inst|hdmi_config|mI2C_CTRL_CLK}]
-if {[get_collection_size $hdmi_config_clock] != 1} {error "DE25 splash I2C clock register changed"}
-create_generated_clock -name adv7513_config -source [get_ports CLOCK0_50] -divide_by 5002 $hdmi_config_clock
 
 # External open-drain SDA and ADV7513 interrupt inputs terminate at stage-0 D pins.
 foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync} {

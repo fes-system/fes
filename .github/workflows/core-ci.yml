@@ -76,6 +76,10 @@ jobs:
           persist-credentials: false
       - name: Assemble the family into fes at its fes_ref
         run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
+      - name: Install AArch64 cross-compiler for fes.appcore.v1 builds
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
       - name: Family Python tests
         env:
           TESTS: ${{ needs.plan.outputs.tests }}
@@ -89,6 +93,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.smoke != '[]'
     runs-on: ubuntu-24.04
+    # DS uses packed multidimensional arrays, supported by Yosys since 0.39.
+    container: ${{ matrix.simulation == 'nds' && 'debian:trixie-slim' || '' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -96,6 +102,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.smoke) }}
     steps:
+      - name: Nintendo DS simulation dependencies
+        if: matrix.simulation == 'nds'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git make g++ python3 perl \
+            binutils-arm-none-eabi libsdl2-dev tcl yosys zlib1g-dev zstd autoconf bison flex help2man libfl-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: family
@@ -110,6 +122,7 @@ jobs:
       - name: Assemble the family into fes at its fes_ref
         run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
       - name: Simulation build dependencies
+        if: matrix.simulation != 'nds'
         run: |
           (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
           sudo apt-get update
@@ -118,7 +131,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/fes-verilator
-          key: fes-verilator-ubuntu24-${{ runner.arch }}-${{ hashFiles('.fes-assembled/scripts/ci_verilator.sh') }}
+          key: fes-verilator-${{ matrix.simulation == 'nds' && 'trixie' || 'ubuntu24' }}-${{ runner.arch }}-${{ hashFiles('.fes-assembled/scripts/ci_verilator.sh') }}
       - name: Select the simulation compiler fes_ref pins
         run: |
           bash .fes-assembled/scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"

@@ -101,6 +101,10 @@ class BundleTest(unittest.TestCase):
         recipe = module.recipe_for("fes.pc386")
         cuda_env = {"FES_GPU_ROUTER": "CUDA", "PATH": "/usr/bin"}
         self.assertEqual(module._yosys_quartus_gpu_router(cuda_env, recipe), "CUDA")
+        self.assertEqual(module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "OFF", "PATH": "/usr/bin"}, recipe), "OFF")
+        with patch.object(module.shutil, "which", return_value=None), \
+                patch.object(module.Path, "is_file", return_value=False):
+            self.assertEqual(module._yosys_quartus_gpu_router({"PATH": "/usr/bin"}, recipe), "OFF")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             for selection_only in (True, False):
@@ -481,7 +485,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         module = self.module()
         with tempfile.TemporaryDirectory(prefix="fes quote ' space ") as temporary:
             source = Path(temporary)
-            for core in ('fes.pong', 'fes.sms', 'fes.coleco'):
+            for core in ('fes.pong', 'fes.ramtest'):
                 recipe = replace(module.recipe_for(core), cache_root=source / "cache with ' quote")
                 with patch.object(module, 'authenticate_misteross_origin'), \
                         patch.object(module.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['producer'])), \
@@ -613,6 +617,69 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
             self.assertEqual(subprocess.check_output(
                 ['git', '-C', root, 'remote', 'get-url', 'origin'], text=True).strip(), origin)
 
+    def test_only_a_committed_family_assembly_can_use_the_family_origin(self):
+        module = self.module()
+        import native_core
+        repo = "https://github.com/fes-system/fes-sample"
+        declaration = "cores/fes-sample/fes/core.toml"
+        producer = "boards/de25nano/producers/build_sample_package.py"
+        name = "boards.de25nano.producers.build_sample_package"
+        recipe = replace(module.recipe_for("fes.pc386", board="de25-nano"), core_id="fes.sample",
+                         producer_script=producer, producer_module=name)
+        pin, base = "d" * 40, "e" * 40
+        de10 = replace(recipe, board="de10-nano", producer_script="scripts/build_fes_sample.py",
+                       producer_module="scripts.build_fes_sample")
+        record = dict(family="sample", repository=repo, commit=pin, fes_ref=base,
+                      files=[declaration, producer, de10.producer_script])
+        rows = "".join(f'[[recipes]]\ncore_id="{core}"\nboard="de25-nano"\nproducer_script="{producer}"\n'
+                       f'producer_module="{name}"\n' for core in ("fes.sample", "fes.sample-ntsc"))
+        # A row without a board is a DE10 recipe.
+        rows += (f'[[recipes]]\ncore_id="fes.sample"\nproducer_script="{de10.producer_script}"\n'
+                 f'producer_module="{de10.producer_module}"\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            def assembly(directory, record):
+                top = Path(temporary) / directory
+                source = top / "sources/misteross"
+                path = source / declaration
+                path.parent.mkdir(parents=True)
+                path.write_text(f'version=1\nfamily="sample"\nfes_ref="{base}"\ncores=["fes.sample","fes.sample-ntsc"]\n'
+                                f'[de25]\nproducer="{producer}"\ninput_profile="computer"\n'
+                                '[simulations.sample]\nfull=["sim-fes-sample"]\n' + rows)
+                for owned in (de10.producer_script, producer):
+                    script = source / owned
+                    script.parent.mkdir(parents=True)
+                    script.write_text("# test producer\n")
+                if record is not None:
+                    (top / native_core.RECORD).write_text(json.dumps(record))
+                native_core._commit_output(top, repo, pin, base)
+                return top, source, script
+            top, source, script = assembly("good", record)
+            marker = top / native_core.RECORD
+            for core in ("fes.sample", "fes.sample-ntsc"):
+                module.authenticate_misteross_origin(source, replace(recipe, core_id=core))
+            module.authenticate_misteross_origin(source, de10)
+            for other in (None, replace(recipe, core_id="fes.pc386"), replace(recipe, board="de10-nano"),
+                          replace(recipe, producer_module="scripts.another")):
+                with self.assertRaises(ValueError):
+                    module.authenticate_misteross_origin(source, other)
+            for number, bad in enumerate((None, dict(record, family="other"), dict(record, commit="1" * 40),
+                                          dict(record, fes_ref="1" * 40), dict(record, files=[declaration, de10.producer_script]),
+                                          dict(record, repository="https://example.invalid/fes-sample"))):
+                with self.subTest(record=bad), self.assertRaises(ValueError):
+                    module.authenticate_misteross_origin(assembly(f"bad-{number}", bad)[1], recipe)
+            marker.write_text(json.dumps(dict(record, commit="1" * 40)))
+            with self.assertRaisesRegex(ValueError, "differs from its commit"):
+                module.authenticate_misteross_origin(source, recipe)
+            marker.write_text(json.dumps(record))
+            script.write_text("# changed producer\n")
+            with self.assertRaisesRegex(ValueError, "differs from its commit"):
+                module.authenticate_misteross_origin(source, recipe)
+            script.write_text("# test producer\n")
+            for bad in (module.FES_REPOSITORY, repo + ".git", "https://example.invalid/fes-sample"):
+                subprocess.run(["git", "-C", top, "remote", "set-url", "origin", bad], check=True)
+                with self.assertRaisesRegex(ValueError, "canonical origin"):
+                    module.authenticate_misteross_origin(source, recipe)
+
     def test_package_resolution_reuses_only_one_matching_validated_candidate(self):
         module = self.module()
         with tempfile.TemporaryDirectory() as temporary:
@@ -685,7 +752,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                 rom_map_sha = hashlib.sha256(b'rom-map').hexdigest()
                 inspected = {
                     'package_id': identity,
-                    'manifest': {'core': {'id': 'fes.coleco'}, 'format': manifest_format,
+                    'manifest': {'core': {'id': 'fes.ramtest'}, 'format': manifest_format,
                                  'payload': {'sha256': payload_sha},
                                  'build': {'revision': 'c' * 40}},
                     'manifest_sha256': hashlib.sha256(b'manifest').hexdigest(),
@@ -696,13 +763,13 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                      patch.object(module, '_inspect_package_candidate', return_value=inspected), \
                      patch.object(module, '_build_package', side_effect=AssertionError('unexpected build')):
                     resolved = module.resolve_core_package(source, 'd' * 40, source / 'selection.toml',
-                        recipe=module.recipe_for('fes.coleco'))
+                        recipe=module.recipe_for('fes.ramtest'))
                 self.assertEqual(resolved['inputs']['rom_map_sha256'], rom_map_sha)
 
     def test_package_inspection_requires_rom_map_digest_for_format_3_and_4(self):
         module = self.module()
         base = {'package_id': 'a' * 64, 'manifest_sha256': 'b' * 64, 'core_rbf_sha256': 'c' * 64}
-        recipe = module.recipe_for('fes.coleco')
+        recipe = module.recipe_for('fes.ramtest')
         for manifest_format in (3, 4):
             for with_digest in (True, False):
                 with self.subTest(format=manifest_format, rom_map_sha256=with_digest), \
@@ -734,7 +801,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
     def test_format4_inspection_program_reports_rom_map_digest(self):
         module = self.module()
         source = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        recipe = module.recipe_for('fes.coleco')
+        recipe = module.recipe_for('fes.ramtest')
         with tempfile.TemporaryDirectory() as temporary:
             create_package = r'''
 import hashlib
@@ -743,14 +810,14 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from scripts import build_fes_coleco_socket_v2 as producer
+from scripts import build_fes_ramtest as producer
 from scripts.core_package import encode_manifest, package_identity
 from scripts.export_core_package import build_identity, encode_build_record
 
 source = Path.cwd()
 output = Path(sys.argv[1])
 output.mkdir(exist_ok=True)
-payload = b"synthetic Coleco format-4 inspection fixture"
+payload = b"synthetic format-4 inspection fixture"
 payload_sha256 = hashlib.sha256(payload).hexdigest()
 source_size = 8192 + 16384
 first_destination = 32 * 7605
@@ -776,7 +843,7 @@ rom_map = {
 rom_map_bytes = (json.dumps(rom_map, sort_keys=True, separators=(",", ":")) + "\n").encode()
 rom_map_sha256 = hashlib.sha256(rom_map_bytes).hexdigest()
 recipe_path = producer.RECIPE
-abi_path = producer.factory.ABI_DEFINITION
+abi_path = producer.ABI_DEFINITION
 source_roots = sorted({recipe_path, abi_path})
 revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
 source_inputs = {
@@ -807,7 +874,7 @@ record_path.chmod(0o444)
 
 fixture = source / "tests/fixtures/core-bundle-v4/manifests/valid-basic.toml"
 manifest_fields = tomllib.loads(fixture.read_text(encoding="utf-8"))
-manifest_fields["core"].update(id="fes.coleco", name="ColecoVision", version="1.5.0")
+manifest_fields["core"].update(id="fes.ramtest", name="Fixture", version="1.5.0")
 manifest_fields["payload"].update(size=len(payload), sha256=payload_sha256)
 manifest_fields["roms"][0].update(source_size=8192, source_offset=0)
 manifest_fields["roms"][1].update(source_size=16384, source_offset=8192)
@@ -842,7 +909,7 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
                     recipe=module.recipe_for('fes.menu', board='de25-nano'))
 
         self.assertEqual(inspected['manifest']['format'], 4)
-        self.assertEqual(inspected['manifest']['core']['id'], 'fes.coleco')
+        self.assertEqual(inspected['manifest']['core']['id'], 'fes.ramtest')
         self.assertEqual(inspected['rom_map_sha256'], artifact['rom_map_sha256'])
 
     def test_package_resolution_builds_once_when_no_canonical_candidate_exists(self):
@@ -919,13 +986,12 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
         self.assertIn(selected['kind'], ('gitlink', 'module'))
         # Inspect working bytes so contributor tests also run before commit.
         # Production source selection separately enforces clean pinned inputs.
-        producer = root / 'sources/misteross/scripts/build_fes_sms_oss.py'
+        producer = root / 'sources/misteross/scripts/build_fes_ramtest.py'
         self.assertTrue(producer.is_file())
         self.assertTrue((root / 'sources/misteross/toolchain.lock').is_file())
         text = producer.read_text()
-        self.assertIn('PNR = pnr_recipe.recipe_for("fes.sms")', text)
+        self.assertIn('PNR = pnr_recipe.recipe_for("fes.ramtest")', text)
         self.assertIn('PLACER_SEEDS = tuple(PNR["seeds"])', text)
-        self.assertRegex(text, r'(?m)^SEED = PLACER_SEEDS\[0\]$')
         module = self.module()
         # Probe this working module's CLI, authentication and lock contract,
         # without building tools or claiming committed-artifact acceptance.

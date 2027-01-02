@@ -4,7 +4,11 @@
 
 Never rebase, force-push, or amend pushed commits on any PR branch or main. Update a PR branch by merging main into it. Don't push to a PR branch you weren't asked to work on.
 
+Running a core never needs a new SD card or OS image. Send its `.fcore` package over the network to a kit that is already running: [Run a core on a kit](docs/run-a-core.md). Don't build an image or write a card to try a core.
+
 GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Details: [Shared GPUs](docs/ops/shared-gpus.md). Every Quartus run holds the Quartus lease. For a pushed commit, dispatch with `python3 scripts/quartus_jobs.py remote --edition lite|pro --host auto -- ...` from `sources/misteross` so a host with a free slot and the memory for the job can take it. Use `quartus_jobs.py run` only for uncommitted bytes, a manual `quartus_sh`, or a job that must stay on this host (`--stay` when the tree or outputs are local). See [Quartus hosts](docs/design/quartus-hosts.md). The pool is the host file (`$FES_QUARTUS_POOL_FILE`, else `~/.config/fes/quartus-pool.toml`, else `/etc/fes/quartus-pool.toml`); the in-repo table is only the fallback, and an unlisted host is refused.
+
+Every Verilator build and simulation on a listed build host goes through the Verilator queue. For a pushed commit, dispatch with `python3 scripts/verilator_jobs.py remote --host auto -- ...` from `sources/misteross` so a host with Verilator, a free slot and the memory for the job can take it. Use `verilator_jobs.py run` only for uncommitted bytes, a local tree, or a job that must stay on this host (`--stay` when the tree or outputs are local). Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat or the other listed hosts. See [Verilator hosts](docs/design/verilator-hosts.md). `fes-hetzner` is preferred when it has Verilator and capacity; Verilator 5.032 is installed at `/usr/local/bin/verilator` there, and `pick` still skips a host that has no `verilator`.
 
 Nobody kills a GPU job, and nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 

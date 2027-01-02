@@ -28,12 +28,13 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
@@ -972,7 +973,7 @@ func TestProgramServicePRShellStatusStopAndMultiInput(t *testing.T) {
 		t.Fatalf("expected return command from Ctrl+Alt+Esc, got %+v", frame.Commands)
 	}
 
-	// POST /v1/stop routes via /api/v1/session/stop -> PRShellStopToIdle.
+	// POST /v1/stop routes through the same bound stop as Tenfoot.
 	if st, apiErr := target.Stop(ctx); apiErr != nil || st.State != protocol.StateIdle {
 		t.Fatalf("target.Stop st=%+v err=%v", st, apiErr)
 	}
@@ -1287,6 +1288,16 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 	if err := f.s.SetHdmiPrShell(store, sess, func(context.Context, *stdimage.RGBA) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	backend, err := NewProgramBackend(f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := hostclient.NewClient("http://native.invalid", &http.Client{Transport: backend})
+	source := newFakeMultiSource()
+	multi, err := NewProgramMultiInputPlatform(&programInputBase{}, backend, source, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
 	frame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
 	frame.Pix[0], frame.Pix[3] = 255, 255
 	menuPlatform, err := NewProgramMenuPlatform(f.s, &programInputBase{}, func() *stdimage.RGBA { return frame })
@@ -1342,8 +1353,38 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 	}
 
 	// Session display focus + ProgramMenuPlatform.Present routes Tenfoot frames into CPU-HDMI overlay.
-	if apiErr := f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, binding); apiErr != nil {
-		t.Fatalf("SetSessionDisplay(focused): %v", apiErr)
+	play, err := client.Session(ctx)
+	if err != nil || play.ID == "" || play.Target != "de25-nano" || play.TargetID == "" {
+		t.Fatalf("Tenfoot PR session: %+v, %v", play, err)
+	}
+	foreign := play
+	foreign.ID += "-stale"
+	if _, err := client.SetSessionDisplayForSession(ctx, foreign, protocol.SessionDisplayFocused); err == nil {
+		t.Fatal("foreign session opened the overlay")
+	}
+	if _, err := client.SetSessionDisplayForSession(ctx, play, protocol.SessionDisplayFocused); err != nil {
+		t.Fatalf("SetSessionDisplayForSession(focused): %v", err)
+	}
+	multiNext(t, multi, "focus PR overlay")
+	source.pads(usbhub.GamepadUpdate{State: usb.GamepadState{Hat: -1}, HomePressed: true})
+	multiNext(t, multi, "Home in PR overlay", tenfoot.CmdHome)
+	hw.mu.Lock()
+	hw.gpExchanges = nil
+	hw.mu.Unlock()
+	if err := multi.TapGuestKey(ctx, binding.PackageID, binding.Generation, 0x1f, 2); err != nil {
+		t.Fatal(err)
+	}
+	hw.mu.Lock()
+	var keys [][3]uint32
+	for _, ex := range hw.gpExchanges {
+		if ex[0] == cg.FesComputerOpcodeKeyboardHid {
+			keys = append(keys, ex)
+		}
+	}
+	hw.mu.Unlock()
+	const key = cg.FesComputerOpcodeKeyboardHid
+	if !slices.Equal(keys, [][3]uint32{{key, 8, 2}, {key, 1, 1 << 15}, {key, 1, 0}, {key, 8, 0}}) {
+		t.Fatalf("PR keyboard chord and release: %x", keys)
 	}
 	if !f.s.SessionDisplayFocused() {
 		t.Fatal("expected SessionDisplayFocused true")
@@ -1376,12 +1417,36 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 		t.Fatalf("CpuHdmi(start custom) = (%+v, %v)", cSt, apiErr)
 	}
 
-	// Rejected precheck switch (atari_st missing firmware) restores CPU-HDMI with custom config.
+	// Rejected precheck switch (atari_st missing firmware) restores CPU-HDMI
+	// with custom config and leaves the keyboard in control of input.
+	if _, err := client.SetSessionDisplayForSession(ctx, play, protocol.SessionDisplayFocused); err != nil {
+		t.Fatal(err)
+	}
 	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st"}); apiErr == nil {
 		t.Fatal("expected rejected switch to atari_st without firmware")
 	}
+	if !f.s.SessionDisplayFocused() {
+		t.Fatal("rejected switch returned input to the guest")
+	}
 	if cSt, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "status"}, binding); apiErr != nil || cSt.State != "running" || cSt.Scale != "nearest" || cSt.CRT != "scanlines" {
 		t.Fatalf("expected CPU-HDMI restored with custom config after rejected switch, got (%+v, %v)", cSt, apiErr)
+	}
+
+	// If the same persona survives but its worker cannot restart, keep
+	// physical input fenced and decline taps from the invisible keyboard.
+	open := f.s.state.prShellCpuHdmiBackendOpen
+	f.s.state.prShellCpuHdmiBackendOpen = func(context.Context, *programService) (cpuhdmi.Backend, error) {
+		return nil, errors.New("display unavailable")
+	}
+	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "switch", Persona: "atari_st"}); apiErr == nil {
+		t.Fatal("expected second switch rejection")
+	}
+	if !f.s.SessionDisplayFocused() || !errors.Is(multi.TapGuestKey(ctx, binding.PackageID, binding.Generation, 0x28, 0), ErrProgramSession) {
+		t.Fatal("input escaped the fence after a failed worker restart")
+	}
+	f.s.state.prShellCpuHdmiBackendOpen = open
+	if _, apiErr := f.s.CpuHdmi(ctx, protocol.CpuHdmiRequest{Action: "start"}, binding); apiErr != nil {
+		t.Fatalf("worker recovery: %v", apiErr)
 	}
 
 	// If stopCpuHdmi fails (e.g. canceled context before worker confirms exit),
@@ -1446,6 +1511,16 @@ func TestProgramServiceHdmiPrShellCpuHdmiAndSessionDisplay(t *testing.T) {
 		t.Fatalf("expected CodeBusy for SetSessionDisplay on legacy persona, got %v", apiErr)
 	}
 
+	replacement, err := client.Session(ctx)
+	if err != nil || replacement.ID == play.ID || replacement.CorePackage == nil || replacement.CorePackage.Generation != legacyBind.Generation {
+		t.Fatalf("cached session does not follow the PR switch: %+v %v", replacement, err)
+	}
+	if result, err := client.StopExpectedStamped(ctx, play, hostclient.ClientStamp{}); err != nil || result.ErrorCode != "SESSION_CHANGED" {
+		t.Fatalf("old play failed to reject the replacement persona: %+v %v", result, err)
+	}
+	if result, err := client.StopExpectedStamped(ctx, replacement, hostclient.ClientStamp{}); err != nil || result.State != "idle" || result.ErrorCode != "" {
+		t.Fatalf("bound PR Stop failed: %+v %v", result, err)
+	}
 	if _, apiErr := f.s.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "shutdown"}); apiErr != nil {
 		t.Fatalf("shutdown: %v", apiErr)
 	}

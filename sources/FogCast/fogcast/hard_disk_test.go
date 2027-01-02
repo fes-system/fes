@@ -92,6 +92,10 @@ func TestHardDiskImportReportsGeometry(t *testing.T) {
 	if source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytes); source != nil || !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest || !strings.Contains(apiErr.Message, "255 heads") {
 		t.Fatalf("255-head launch %+v %v", source, err)
 	}
+	// The player reads the reason, not the code's general words.
+	if message, _ := SafeTargetDiagnostic(apiErr); !strings.HasPrefix(message, "the hard disk image can't start as it is: the partition table was written for 255 heads") {
+		t.Fatalf("255-head launch says %q", message)
+	}
 	override := protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}
 	if entry, err = store.SetCoreEntryDiskGeometry(ctx, entry.GameID, pkg, refused.MediaID, &override); err != nil {
 		t.Fatal(err)
@@ -101,6 +105,34 @@ func TestHardDiskImportReportsGeometry(t *testing.T) {
 		t.Fatalf("override launch %+v %v", source, err)
 	}
 	_ = source.Close()
+}
+
+// An Amiga's rigid disk block need not be in the first sector.
+func TestAmigaHardDiskGetsACoveringGeometry(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s := &Service{catalog: store}
+	image := make([]byte, 4<<20)
+	copy(image[2*512:], "RDSK")
+	image[len(image)-1] = 1
+	want := protocol.DiskGeometry{Cylinders: 16, Heads: 16, SectorsPerTrack: 32}
+	media, _, err := s.ImportHardDiskMedia(ctx, int64(len(image)), bytes.NewReader(image))
+	if err != nil || media.Geometry == nil || *media.Geometry != want {
+		t.Fatalf("import %+v %v", media, err)
+	}
+	slot := catalog.SlotMedia{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: media.MediaID}
+	source, err := s.readHardDisk(ctx, slot, nil, protocol.AtaDiskLargeMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if data, err := io.ReadAll(source.reader); err != nil || source.disk.Geometry != want || !bytes.Equal(data, image) {
+		t.Fatalf("launch %+v, %d bytes, %v", source.disk, len(data), err)
+	}
 }
 
 func TestHardDiskLaunchGeometryAndStaging(t *testing.T) {

@@ -119,7 +119,6 @@ class TamagoCIRunnerTests(unittest.TestCase):
             self.assertEqual([s['step'] for s in steps], [
                 'build-de25-nano-probe', 'build-de25-nano-all', 'build-de25-nano-tenfoot-serial'
             ])
-            self.assertEqual(calls[0][2]['FES_EXPERIMENTAL_DE25_EMBEDDED'], '1')
             self.assertIn('--board', calls[0][1])
             self.assertIn('de25-nano', calls[0][1])
             self.assertIn('-tags=de25nano', calls[1][1])
@@ -144,7 +143,6 @@ class TamagoCIRunnerTests(unittest.TestCase):
 
             self.assertEqual([s[0] for s in seen], ['qemu-probe', 'qemu-tenfoot'])
             for _, cmd, env in seen:
-                self.assertEqual(env['FES_EXPERIMENTAL_DE25_EMBEDDED'], '1')
                 self.assertEqual(env['GOMODCACHE'], str((out / 'mod').resolve()))
                 self.assertIn('--board', cmd)
                 self.assertIn('qemu', cmd)
@@ -162,10 +160,13 @@ class TamagoCIRunnerTests(unittest.TestCase):
             result = fesos_ci.run_host_vet(ROOT, host_go='go')
 
         self.assertEqual(result['step'], 'host-go-vet')
-        self.assertEqual(seen[0][0], 'host-go-vet')
+        self.assertEqual([item[0] for item in seen], ['de25runtime-go-vet', 'host-go-vet'])
         self.assertEqual(seen[0][1], ['go', 'vet', './...'])
-        self.assertEqual(seen[0][2], ROOT / 'platform/embedded/fesos')
+        self.assertEqual(seen[0][2], ROOT / 'platform/de25runtime')
         self.assertEqual(seen[0][3]['GOWORK'], 'off')
+        self.assertEqual(seen[1][1], ['go', 'vet', './...'])
+        self.assertEqual(seen[1][2], ROOT / 'platform/embedded/fesos')
+        self.assertEqual(seen[1][3]['GOWORK'], 'off')
 
     def test_default_qemu_programs_cover_all_standalone_suites(self):
         for expected in ('probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',

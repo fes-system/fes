@@ -11,12 +11,14 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type fakeFirmwareKit struct {
 	held      map[string]string
+	cores     map[string]bool
 	installed map[string][]byte
 	reads     int
 	fail      error
@@ -29,6 +31,10 @@ func (f *fakeFirmwareKit) CatalogFirmware(context.Context) (map[string]string, e
 		out[k] = v
 	}
 	return out, nil
+}
+
+func (f *fakeFirmwareKit) FirmwareCores(context.Context) (map[string]bool, error) {
+	return f.cores, nil
 }
 
 func (f *fakeFirmwareKit) InstallCatalogFirmware(_ context.Context, id string, archive []byte) error {
@@ -90,13 +96,33 @@ func firmwareSource(t *testing.T, archive func(corecatalog.FirmwareV2) []byte, e
 }
 
 func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
-	base, fws := firmwareSource(t, nil,
+	base, fws := firmwareSource(t, func(fw corecatalog.FirmwareV2) []byte {
+		if fw.Kind != bundledfirmware.KindSoundFont {
+			return firmwareArchive(t, fw)
+		}
+		image := append([]byte("RIFF\x10\x00\x00\x00sfbk"), []byte("soundfont body")...)
+		sum := sha256.Sum256(image)
+		data, err := bundledfirmware.Archive(bundledfirmware.Firmware{
+			Manifest: bundledfirmware.Manifest{
+				Format: bundledfirmware.Format, Kind: fw.Kind, ID: fw.ID, Name: fw.Name, Version: fw.Version,
+				CoreID: fw.CoreID, File: "TimGM6mb.sf2", Size: int64(len(image)), SHA256: hex.EncodeToString(sum[:]),
+				Licence: fw.Licence, LicenceName: fw.LicenceName, Notice: "Test notice.",
+				Origins: []bundledfirmware.Location{{URL: "https://example.invalid/sf.tar.gz", SHA256: strings.Repeat("a", 64)}},
+			},
+			Image: image,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	},
 		corecatalog.FirmwareV2{ID: "emutos-192us", Kind: "firmware", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Version: "1.4"},
 		corecatalog.FirmwareV2{ID: "amstrad-spectrum-48k", Kind: "firmware", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Version: "1"},
 		corecatalog.FirmwareV2{ID: "freedos-xt-360", Kind: "disk", CoreID: "fes.pcxt-dos", Version: "1.4"},
+		corecatalog.FirmwareV2{ID: "timgm6mb", Kind: "soundfont", CoreID: "fes.pc386", Version: "1.3"},
 	)
 	idx := corecatalog.IndexV2{
-		Cores:    []corecatalog.CoreV2{{CoreID: "fes.atari-st"}, {CoreID: "fes.spectrum"}, {CoreID: "fes.pcxt-dos"}},
+		Cores:    []corecatalog.CoreV2{{CoreID: "fes.atari-st"}, {CoreID: "fes.spectrum"}, {CoreID: "fes.pcxt-dos"}, {CoreID: "fes.pc386"}},
 		Firmware: fws,
 	}
 	kit := &fakeFirmwareKit{held: map[string]string{"amstrad-spectrum-48k": "1"}, installed: map[string][]byte{}}
@@ -108,10 +134,10 @@ func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
 		jobs:     map[string]*jobEntry{},
 	}
 	// The PC/XT is not installed; the Spectrum's ROM is already held.
-	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.atari-st": "p1", "fes.spectrum": "p2"}, ""); err != nil {
+	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.atari-st": "p1", "fes.spectrum": "p2", "fes.pc386": "p3"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(kit.installed) != 1 || kit.installed["emutos-192us"] == nil {
+	if len(kit.installed) != 2 || kit.installed["emutos-192us"] == nil || kit.installed["timgm6mb"] == nil {
 		t.Fatalf("installed %v", kit.installed)
 	}
 	if kit.reads != 1 {
@@ -123,6 +149,17 @@ func TestRecordInstalledCoresInstallsMissingFirmware(t *testing.T) {
 	kit.fail = errors.New("disk full")
 	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.atari-st": "p1"}, ""); err == nil {
 		t.Fatal("a failed firmware install was not reported")
+	}
+}
+
+func TestFirmwareItemsSayWhatTheKitHolds(t *testing.T) {
+	idx := corecatalog.IndexV2{Firmware: []corecatalog.FirmwareV2{{ID: "a", CoreID: "fes.x"}, {ID: "b", CoreID: "fes.x"}, {ID: "c", CoreID: "fes.y"}}}
+	got := firmwareItems(idx, "fes.x", map[string]string{"a": "1"})
+	if len(got) != 2 || got[0].State != rooms.CatalogFirmwareHeld || got[1].State != rooms.CatalogFirmwareMissing {
+		t.Fatalf("known: %+v", got)
+	}
+	if got := firmwareItems(idx, "fes.x", nil); got[0].State != "" || got[1].State != "" {
+		t.Fatalf("not known: %+v", got)
 	}
 }
 

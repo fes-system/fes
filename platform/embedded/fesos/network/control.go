@@ -320,5 +320,8 @@ func (c *linkController) resume(parent context.Context, confirm, verifyStopped f
 	}
 	c.paused = false
 	c.link.state.paused.Store(false)
+	if c.link.engine != nil {
+		c.link.engine.interruptBackoff()
+	}
 	return nil
 }

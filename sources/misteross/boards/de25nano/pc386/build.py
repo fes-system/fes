@@ -12,8 +12,9 @@ machine clock (model_clocks.py):
   elaboration sets pc386_system's I486 parameter to 1, which the DE10's 386
   seal leaves at 0, and pc386_system ties x87_present to 0, as on the DE10.
 - 486dx: the DE25's i486DX (#2135; i486dx/derive.py): fes_i486dx_cpu, the
-  integer core's DE25-only derivation with an 8 KiB two-way L1I and 16 KiB four-way L1D and no
-  load forwarding, with the 486 identity and the 387 on (X87_PRESENT = 1).
+  integer core's DE25-only derivation with an 8 KiB two-way L1I, 16 KiB four-way
+  L1D, load forwarding, and 32-bit scaled-index late forwarding, with the 486
+  identity and the 387 on (X87_PRESENT = 1).
 The parameters are Yosys top parameters and the DX's files are outside the
 DE10's CPU closure, so no shared source changes and the DE10 netlist does not
 move.
@@ -56,7 +57,8 @@ F2SDRAM_SIM_FIFO_INSTANCE = "write_rsp_fifo"
 RESPONSE_FIFO_OPTIONAL_MODEL_KEYS = ("CHANNEL_WIDTH", "ERROR_WIDTH", "USE_FILL_LEVEL")
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
-MODELS = {"486sx": None, "486dx": None}
+WINDOW_GUARD = BOARD + "machine/window_guard.py"
+MODELS = {"486dx": None, "486sx": None}
 # pc386_system's CPU identity parameter (fes_i386_cpu I486): the 486, both models.
 I486 = 1
 # pc386_system's VBE (docs/pc386-machine-design.md, VBE; #2217): Bochs DISPI and the
@@ -106,11 +108,13 @@ def assignments(model=None):
 # The parent's reviewed digest is per model (model_clocks.py): at every clock
 # the parent is this file with only that interconnect's module name changed.
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
-               "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v",
-               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
-               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv")
-# The DE25 HPS window's control block and contract header, shared with the other DE25 machines.
-WINDOW_FILES = ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
+               "fes_de25_pc386_standard_hw.tcl",
+               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv",
+               "generated/fes_pc386_serial.vh", "pc386_uart_bridge.sv",
+               "generated/fes_pc386_net.vh", "pc386_net_bridge.sv")
+# The DE25 HPS window, its arbiter, control block and contract header, shared with the other DE25 machines.
+WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
+                "fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -381,8 +385,7 @@ DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
-           {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
-            "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
+           {WINDOW_GUARD, "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
            {MISTEROSS + path for path in (sealer.FIRMWARE_LOCK, sealer.LOCK, "scripts/yosys_netlist.py",
                                           "scripts/pc386_quartus.py", "scripts/fit_i386_device.py")})
@@ -452,7 +455,7 @@ def guest_rates(model=None):
 
 
 def selected(model=None):
-    """The model a call builds: the first (486sx) when none is named. An unknown model is refused, so a
+    """The model a call builds: the first (486dx) when none is named. An unknown model is refused, so a
     model is never built as another."""
     model = model or next(iter(MODELS))
     if model not in MODELS:
@@ -624,6 +627,9 @@ def elaboration(sources, model=None):
     system, derived["pc386_system.sv"] = derive.retarget_system(
         sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
+    uart, derived["pc386_uart.sv"] = derive.retarget_uart(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_uart.sv"])
+    io_dec, derived["pc386_io.sv"] = derive.retarget_io(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_io.sv"])
+    port2, derived["pc386_port2.sv"] = derive.retarget_port2(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_port2.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
     vga, derived["pc386_vga.sv"] = derive.retarget_vga(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga.sv"])
@@ -632,6 +638,9 @@ def elaboration(sources, model=None):
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
+             "pc386_uart.sv": uart, "pc386_io.sv": io_dec, "pc386_port2.sv": port2,
+             "pc386_uart_bridge.sv": sources[BOARD + "pc386/pc386_uart_bridge.sv"],
+             "pc386_net_bridge.sv": sources[BOARD + "pc386/pc386_net_bridge.sv"],
              "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
              "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
@@ -649,10 +658,11 @@ def elaboration(sources, model=None):
     return files, cpu, derived
 
 
-def component_files(sources, model=None):
+def component_files(sources, model=None, *, mlab_to_m20k=None):
     """The machine's own component files for a model; the board adds the shared shell."""
     model = selected(model)
-    spectrum = board.module(sources, BOARD + "spectrum/derive.py", "pc386_selected_transport")
+    if mlab_to_m20k is None:
+        mlab_to_m20k = (model == DX_MODEL)
     files = {}
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
@@ -661,9 +671,13 @@ def component_files(sources, model=None):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     machine_files, cpu, derived = elaboration(sources, model)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
+    if mlab_to_m20k:
+        machine_files["pc386_ram.sv"], derived["pc386_ram.sv"] = derive.retarget_ram(
+            sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ram.sv"])
     guard = "fes_hps_ddr_guard.v"
-    files[guard], derived[guard] = derive.retarget_window_guard(
-        sources[MISTEROSS + "cores/fes-common/rtl/" + guard])
+    window = board.module(sources, WINDOW_GUARD, "pc386_selected_window_guard")
+    files[guard], derived[guard] = window.retarget_window_guard(
+        sources[MISTEROSS + "cores/fes-common/rtl/" + guard], writedata_m20k=mlab_to_m20k)
     files["pc386_system.v"], prepared = machine_netlist(
         sources, machine_files, model, cpu, **({"fes_bios": True} if FES_BIOS else {}))
     derived["pc386_system.v"] = {"front_end": "yosys-seal-netlist", "guest_rates": guest_rates(model),
@@ -673,8 +687,6 @@ def component_files(sources, model=None):
     if model == DX_MODEL:
         derived["pc386_system.v"].update(model=model, X87_PRESENT=1, cpu=dx.TOP, x87={"x87_present": "X87_PRESENT = 1"},
                                          forks={upstream: fork for upstream, (fork, _) in dx.FORKS.items()})
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = spectrum.transport(
-        sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
 

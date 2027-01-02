@@ -126,6 +126,10 @@ func (r *Instance) coresTable(cores []localcores.Core) *lua.LTable {
 		row.RawSetString("needs", lua.LString(c.Needs))
 		row.RawSetString("launchable", lua.LBool(c.Launchable))
 		row.RawSetString("cartridge", lua.LBool(c.Cartridge))
+		row.RawSetString("hard_disk", lua.LBool(c.HardDisk))
+		if c.FirmwareSize > 0 {
+			row.RawSetString("firmware_size", lua.LNumber(c.FirmwareSize))
+		}
 		row.RawSetString("block", lua.LString(c.Block))
 		inputs := r.L.NewTable()
 		for _, name := range c.Inputs {

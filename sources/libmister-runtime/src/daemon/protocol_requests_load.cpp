@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "daemon/protocol_internal.hpp"
+#include "native/pc386_serial.hpp"
+#include "native/pc386_net.hpp"
 
 #include <utility>
 
@@ -95,10 +97,10 @@ Error ParseLibraryFloppies(const json::Value& root, const json::Value& floppies,
 Error ParseLibraryCdImage(const json::Value& cd, Request* parsed)
 {
 	Error error;
-	const char* keys[] = {"path", "size", "base_media_id"};
-	if (cd.type != json::Type::object || !HasOnly(cd, keys, 3, &error))
+	const char* keys[] = {"path", "size", "base_media_id", "data_root"};
+	if (cd.type != json::Type::object || !HasOnly(cd, keys, 4, &error))
 		return Invalid("invalid launch CD image");
-	const std::string *path = nullptr, *base = nullptr;
+	const std::string *path = nullptr, *base = nullptr, *media_root = nullptr;
 	if (!StringMember(cd, "path", &path, &error) ||
 		!StringMember(cd, "base_media_id", &base, &error))
 		return error;
@@ -107,6 +109,11 @@ Error ParseLibraryCdImage(const json::Value& cd, Request* parsed)
 		!BoundedInteger(size, native::generated::FesComputerAtapiCdMinBytes,
 			native::generated::FesComputerAtapiCdMaxBytes))
 		return Invalid("invalid launch CD image path, digest or size");
+	if (Find(cd, "data_root")) {
+		if (!StringMember(cd, "data_root", &media_root, &error)) return error;
+		if (!Path(*media_root)) return Invalid("invalid launch CD save root");
+		parsed->cd_image.data_root = *media_root;
+	}
 	parsed->cd_image.path = *path;
 	parsed->cd_image.base_media_id = *base;
 	parsed->cd_image.size = static_cast<std::uint64_t>(size->integer_value);
@@ -138,11 +145,80 @@ Error ParseLibraryMidi(const json::Value& midi, Request* parsed)
 	return {};
 }
 
+Error ParseLibrarySerial(const json::Value& serial, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"mode", "remote", "listen_port", "turbo_baud"};
+	if (serial.type != json::Type::object || !HasOnly(serial, keys, 4, &error))
+		return Invalid("invalid serial configuration");
+	Pc386SerialConfig cfg;
+	const std::string* mode = nullptr;
+	if (!StringMember(serial, "mode", &mode, &error))
+		return Invalid("serial.mode must be string");
+	cfg.mode = *mode;
+	if (const auto* remote = Find(serial, "remote")) {
+		if (remote->type != json::Type::string)
+			return Invalid("serial.remote must be string");
+		cfg.remote = remote->string_value;
+	}
+	if (const auto* listen_port = Find(serial, "listen_port")) {
+		if (!BoundedInteger(listen_port, 0, 65535))
+			return Invalid("serial.listen_port must be 0..65535");
+		cfg.listen_port = static_cast<std::uint16_t>(listen_port->integer_value);
+	}
+	if (const auto* turbo = Find(serial, "turbo_baud")) {
+		if (turbo->type != json::Type::boolean)
+			return Invalid("serial.turbo_baud must be boolean");
+		cfg.turbo_baud = turbo->boolean_value;
+	}
+	std::string validation_error;
+	if (!native::ValidatePc386SerialConfig(cfg, &validation_error))
+		return Invalid(validation_error);
+	parsed->serial = std::move(cfg);
+	parsed->has_serial = true;
+	return {};
+}
+
+Error ParseLibraryNet(const json::Value& net, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"mode", "remote", "listen_port", "mac"};
+	if (net.type != json::Type::object || !HasOnly(net, keys, 4, &error))
+		return Invalid("invalid net configuration");
+	Pc386NetConfig cfg;
+	const std::string* mode = nullptr;
+	if (!StringMember(net, "mode", &mode, &error))
+		return error;
+	cfg.mode = *mode;
+	if (const auto* remote = Find(net, "remote")) {
+		if (remote->type != json::Type::string)
+			return Invalid("net.remote must be string");
+		cfg.remote = remote->string_value;
+	}
+	if (const auto* port = Find(net, "listen_port")) {
+		if (!BoundedInteger(port, 0, 65535))
+			return Invalid("net.listen_port must be 0..65535");
+		cfg.listen_port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	if (const auto* mac = Find(net, "mac")) {
+		if (mac->type != json::Type::string)
+			return Invalid("net.mac must be string");
+		cfg.mac = mac->string_value;
+	}
+	std::string err;
+	if (!native::ValidatePc386NetConfig(cfg, &err))
+		return Invalid(err);
+	parsed->net = std::move(cfg);
+	parsed->has_net = true;
+	return {};
+}
+
 Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
 {
 	// The prepared base image of a fes.media.ata-disk package and its
 	// game's chunk-delta root; it binds to the request's game_id.
-	// DE25 paged ATA packages accept up to 2 GiB and optional BIOS
+	// DE25 paged ATA packages accept up to 2 GiB, or 128 GiB less a sector
+	// with fes.fabric.de25-ata-paged-large, and optional BIOS
 	// CMOS 39h translation (0=none, 1=lba, 2=large, 3=rechs);
 	// PrepareAtaDisk enforces the active package's exact limit.
 	Error error;
@@ -166,17 +242,17 @@ Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Requ
 		translation = static_cast<std::uint8_t>(trans->integer_value);
 	}
 	if (!Path(*path) || !Path(*media_root) || !PackageID(*base) || !Find(root, "game_id") ||
-		!BoundedInteger(size, 0, native::generated::FesDe25AtaPagedMaxBytes) ||
+		!BoundedInteger(size, 0, native::kAtaDiskLargeMaxBytes) ||
 		!BoundedInteger(cylinders, 0, 0xffff) || !BoundedInteger(heads, 0, 0xffff) ||
 		!BoundedInteger(sectors, 0, 0xffff) ||
 		!native::ValidAtaDiskGeometry(static_cast<std::uint64_t>(size->integer_value),
 			static_cast<std::uint32_t>(cylinders->integer_value),
 			static_cast<std::uint32_t>(heads->integer_value),
 			static_cast<std::uint32_t>(sectors->integer_value),
-			native::generated::FesDe25AtaPagedMaxBytes, translation))
+			native::kAtaDiskLargeMaxBytes, translation))
 		return Invalid("invalid ATA disk paths, identity or geometry");
 	parsed->has_ata_disk = true;
-	parsed->ata_disk = {*path, static_cast<std::uint32_t>(size->integer_value), *base, *media_root,
+	parsed->ata_disk = {*path, static_cast<std::uint64_t>(size->integer_value), *base, *media_root,
 		static_cast<std::uint16_t>(cylinders->integer_value),
 		static_cast<std::uint16_t>(heads->integer_value),
 		static_cast<std::uint16_t>(sectors->integer_value), translation};
@@ -195,8 +271,8 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 	if (machine) {
 		const auto* settings = Find(root, "machine");
 		const char* const keys[] = {"preset", "frequency", "code_profile", "turbo",
-			"sb_base", "sb_irq", "sb_dma"};
-		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 7, &error))
+			"sb_base", "sb_irq", "sb_dma", "gameport"};
+		if (settings->type != json::Type::object || !HasOnly(*settings, keys, 8, &error))
 			return Invalid("invalid pc386 machine settings");
 		std::uint16_t* destinations[] = {&parsed->settings.machine.preset,
 			&parsed->settings.machine.frequency, &parsed->settings.machine.code_profile,
@@ -207,6 +283,12 @@ Error ParseCoreSettingsUpdate(const json::Value& root, bool machine, bool pcxt_m
 			if (!BoundedInteger(value, 0, 0xffff))
 				return Invalid("invalid pc386 machine settings");
 			*destinations[i] = static_cast<std::uint16_t>(value->integer_value);
+		}
+		const auto* gameport = Find(*settings, "gameport");
+		if (gameport != nullptr) {
+			if (!BoundedInteger(gameport, 0, 0xffff))
+				return Invalid("invalid pc386 machine settings");
+			parsed->settings.machine.gameport = static_cast<std::uint16_t>(gameport->integer_value);
 		}
 		parsed->settings.pc386 = true;
 	} else if (pcxt_machine) {
@@ -267,37 +349,6 @@ Error ParseSingleExpansionPathsAndTuple(const json::Value& root, const std::stri
 Error ParseAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
 {
 	return ParseLibraryAtaDisk(root, disk, parsed);
-}
-
-Error ParsePartsCoreRequest(const json::Value& root, const std::string& operation, Request* parsed)
-{
-	Error error;
-	const bool library = operation == "load_parts_library_core";
-	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
-		"parts", "payload_path", "composition", "data_root"};
-	if (!HasOnly(root, fields, library ? 8 : 7, &error)) return error;
-	if (library) {
-		const std::string* data_root = nullptr;
-		if (!StringMember(root, "data_root", &data_root, &error)) return error;
-		if (!Path(*data_root)) return Invalid("invalid library parts core-data root");
-		parsed->data_root = *data_root;
-	}
-	const std::string *path = nullptr, *id = nullptr, *payload = nullptr;
-	if (!StringMember(root, "package_path", &path, &error) ||
-		!StringMember(root, "package_id", &id, &error) ||
-		!StringMember(root, "payload_path", &payload, &error))
-		return error;
-	if (!Path(*path) || !Path(*payload) || !PackageID(*id))
-		return Invalid("invalid developer parts paths or package identity");
-	error = ReadPartsComposition(root, *id, &parsed->composition_request);
-	if (!error.ok()) return error;
-	parsed->composition_request.payload_path = *payload;
-	parsed->package_path = *path;
-	parsed->package_id = *id;
-	parsed->operation = library ? Operation::load_parts_library_core :
-		operation == "load_parts_core" ?
-		Operation::load_parts_core : Operation::inspect_parts_core;
-	return {};
 }
 
 Error ParseComposedCoreRequest(const json::Value& root, const std::string&, Request* parsed)
@@ -365,6 +416,10 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 	const bool two_sources = Find(root, "rom_links") != nullptr;
 	const bool slots = Find(root, "expansions") != nullptr;
 	const bool parts = Find(root, "parts") != nullptr;
+	// A single linked ROM and indexed cards can share a library game's
+	// model settings. Neither field may be supplied on its own.
+	const bool slot_game = composed && slots && !parts && !two_sources &&
+		(Find(root, "game_id") || Find(root, "data_root"));
 	// A launch-time upload names the ROM source in place of a linked
 	// bitstream: one source, no composition.
 	const bool upload = Find(root, "firmware_path") != nullptr;
@@ -375,27 +430,32 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		programmed_key, two_sources ? "rom_links" : "rom_link", "initial_media"};
 	const char* with_root[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", programmed_key, two_sources ? "rom_links" : "rom_link",
-		"initial_media", "game_id", "ata_disk", "floppies"};
+		"initial_media", "game_id", "ata_disk", "floppies", "cd_image"};
 	const char* with_cart[] = {"protocol", "operation", "package_path", "package_id",
 		parts ? "parts" : slots ? "expansions" : "expansion_path",
 		"payload_path", "composition", "programmed_path",
-		two_sources ? "rom_links" : "rom_link", "initial_media"};
+		two_sources ? "rom_links" : "rom_link", "initial_media", "data_root", "game_id"};
 	const char* const* fields = plain;
 	unsigned count = 7;
 	// Only an uploaded ROM leaves room for the disks of a library game.
-	if (library) { fields = with_root; count = upload ? 11 : 9; }
-	if (composed) { fields = with_cart; count = 10; }
+	if (library) { fields = with_root; count = upload ? 12 : 9; }
+	if (composed) { fields = with_cart; count = slot_game ? 12 : 10; }
 	if (!HasOnly(root, fields, count, &error)) return error;
 	const auto* disk = Find(root, "ata_disk");
 	const auto* floppies = Find(root, "floppies");
-	if ((disk || floppies) && Find(root, "initial_media"))
-		return Invalid("a firmware load cannot combine initial_media with ata_disk or floppies");
+	const auto* cd = Find(root, "cd_image");
+	if ((disk || floppies || cd) && Find(root, "initial_media"))
+		return Invalid("a firmware load cannot combine initial_media with ata_disk, floppies or cd_image");
 	if (disk) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
 	}
 	if (floppies) {
 		error = ParseLibraryFloppies(root, *floppies, parsed);
+		if (!error.ok()) return error;
+	}
+	if (cd) {
+		error = ParseLibraryCdImage(*cd, parsed);
 		if (!error.ok()) return error;
 	}
 	if (const auto* initial = Find(root, "initial_media")) {
@@ -410,15 +470,17 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 			!StringMember(*initial, "base_media_id", &base, &error))
 			return error;
 		const auto* initial_size = Find(*initial, "size");
-		const bool pcxt_size = initial_size && initial_size->type == json::Type::integer &&
-			initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes;
+		const bool fixed_size = initial_size && initial_size->type == json::Type::integer &&
+			(initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes ||
+			 initial_size->integer_value == native::generated::FesComputerC64DiskBytes ||
+			 initial_size->integer_value == native::kAtariStTrackImageBytes);
 		const bool st_size = BoundedInteger(initial_size,
 			native::generated::FesComputerAtariStFloppyGeometryMinBytes,
 			native::generated::FesComputerAtariStFloppyGeometryMaxBytes) &&
 			native::InferAtariStGeometry(static_cast<std::uint32_t>(initial_size->integer_value));
 		if (!Path(*path) || !Path(*data_root) || !PackageID(*base) || game->empty() || game->size() > 256 ||
 			!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
-			(!pcxt_size && !st_size))
+			(!fixed_size && !st_size))
 			return Invalid("invalid initial disk paths, identity or geometry");
 		if (!IsValidGameSlug(*game))
 			return Invalid("invalid initial disk game identity");
@@ -466,7 +528,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		}
 	}
 	parsed->operation = Operation::load_rom_core;
-	if (library) {
+	if (library || slot_game) {
 		const std::string* root_path = nullptr;
 		if (!StringMember(root, "data_root", &root_path, &error) || !Path(*root_path))
 			return Invalid("invalid initialized core data root");
@@ -474,6 +536,8 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 			if (two_sources || game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
 				return Invalid("invalid core-data game identity");
 			parsed->game_id = game->string_value;
+		} else if (slot_game) {
+			return Invalid("slotted core data requires a game identity");
 		}
 		if (parsed->has_initial_media && !parsed->game_id.empty() &&
 			parsed->initial_media.binding.game_id != parsed->game_id)
@@ -630,14 +694,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	if (update && machine + pcxt_machine + machine_model > 1)
 		return Invalid("settings update carries one machine layout");
 	const bool load = operation == "load_library_core";
-	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi")))
-		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image or midi");
+	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "serial") || Find(root, "net")))
+		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi, serial or net");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
 		machine_model ? "machine_model" : pcxt_machine ? "pcxt_machine" : machine ? "machine" : "paddle_speed"};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
-		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "initial_media"};
-	if (!(load ? HasOnly(root, load_fields, 11, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
+		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "serial", "net", "initial_media"};
+	if (!(load ? HasOnly(root, load_fields, 13, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
 		return error;
 	if (const auto* initial = Find(root, "initial_media")) {
 		error = ParseLibraryInitialMedia(*initial, parsed);
@@ -655,6 +719,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		error = ParseLibraryMidi(*midi, parsed);
 		if (!error.ok()) return error;
 	}
+	if (const auto* serial = Find(root, "serial")) {
+		error = ParseLibrarySerial(*serial, parsed);
+		if (!error.ok()) return error;
+	}
+	if (const auto* net = Find(root, "net")) {
+		error = ParseLibraryNet(*net, parsed);
+		if (!error.ok()) return error;
+	}
 	if (const auto* disk = Find(root, "ata_disk")) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
@@ -665,7 +737,7 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		parsed->game_id = game->string_value;
 	}
 	if (parsed->has_initial_media &&
-		(parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
+		(parsed->has_net || parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const std::string *path = nullptr, *id = nullptr, *data_root = nullptr;
 	if (!StringMember(root, "package_path", &path, &error) ||

@@ -49,10 +49,6 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(any('/sim/' in root or root.endswith('/sim') for root in roots))
         self.assertFalse(any(root.startswith('cores/fes-common/sim') for root in roots))
 
-    def test_session_display_closures_exclude_menu_producer(self):
-        manifest = load_manifest()
-        check_session_display_closure(self, manifest, 'build_fes_zx81_oss')
-
     def test_pcxt_quartus_captures_the_complete_core_and_board_inputs(self):
         from scripts import build_fes_pcxt_quartus as producer
         roots = producer.source_roots(ROOT)
@@ -159,14 +155,11 @@ class ManifestTests(unittest.TestCase):
                 self.assertIs(type(source_roots_for_producer('__main__', pins)), list)
 
     def test_declared_inputs_stay_in_audited_roots(self):
-        from scripts.build_fes_coleco_socket_v2 import VIDEO_INPUTS, NATIVE_VIDEO_INPUTS
-        for inputs in (VIDEO_INPUTS, NATIVE_VIDEO_INPUTS):
-            roots = source_roots_for_producer('build_fes_coleco_socket_v2', inputs)
-            self.assertIsInstance(roots, AuditedRoots)
-            for path in inputs:
-                self.assertTrue(any(path == r or path.startswith(r + '/') for r in roots), path)
-        roots = source_roots_for_producer('build_fes_coleco_socket_v2', VIDEO_INPUTS)
-        self.assertIn('cores/fes-common/generated/fes_video_part.vh', roots)
+        from scripts.build_fes_pong import PINNED_INPUTS
+        roots = source_roots_for_producer('build_fes_pong', PINNED_INPUTS)
+        self.assertIsInstance(roots, AuditedRoots)
+        for path in PINNED_INPUTS:
+            self.assertTrue(any(path == r or path.startswith(r + '/') for r in roots), path)
         self.assertEqual(roots, sorted(roots))
 
     def test_minimize_and_derive(self):

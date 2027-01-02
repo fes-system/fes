@@ -1013,6 +1013,18 @@ class QuakeBenchmarkTests(unittest.TestCase):
                  mock.patch.object(smoke, "AudioRecorder", side_effect=AssertionError("should not record HDMI audio")):
                 runner.doom("doom", native=False)
             self.assertEqual(receipt["checks"]["doom_e1m1"]["audio"], "skipped_network_capture")
+            self.assertEqual(receipt["checks"]["doom_e1m1"]["midi_music"], "general_midi_330h")
+            self.assertEqual(
+                runner.dos_command.call_args_list,
+                [
+                    mock.call("cd doom"),
+                    mock.call("copy default.cfg gm.cfg"),
+                    mock.call("echo snd_musicdevice 8 >> gm.cfg"),
+                    mock.call("echo snd_mport 816 >> gm.cfg"),
+                    mock.call("echo music_volume 12 >> gm.cfg"),
+                    mock.call("doom -config gm.cfg"),
+                ],
+            )
             with self.assertRaisesRegex(RuntimeError, r"fes\.capture\.pc386-native"):
                 runner.sample_quake_audio("nosound", 0)
 

@@ -7,6 +7,8 @@ import "unsafe"
 
 func cpuHdmiOverlayConvertEntry() uintptr
 func cpuHdmiCompositeBandEntry() uintptr
+func cpuHdmiCompositeFullFrameEntry() uintptr
+func cpuHdmiCopyEntry() uintptr
 func cpuHdmiScaleBandEntry() uintptr
 
 // RegisterCpuHdmiHostBuffer is a no-op on bare-metal FesOS targets.

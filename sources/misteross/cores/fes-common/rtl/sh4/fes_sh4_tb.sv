@@ -36,7 +36,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
     logic [3:0] pvr_mem_mask;
     logic [15:0] unused_pvr_mem_pack_mask;
-    logic [511:0] unused_pvr_mem_pack_data;
+    logic [127:0] unused_pvr_mem_pack_data;
     logic unused_hint_valid, unused_bin_select, unused_texture_select;
     logic [28:0] unused_hint_address;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
@@ -143,23 +143,22 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic check_warm_loop = 0, check_alias_load = 1;
 
     logic unused_restart_pending, unused_restart, unused_core_read_line, unused_ext_read_line;
-    logic [1:0] mem_io_page;
-    assert property (@(posedge clk) valid |->
-        mem_io_page == {&addr[31:24] && addr[19:8] == 12'h800,
-                         (&addr[31:24] && ~|addr[19:8]) ||
-                         addr[31:12] inside {20'hff900, 20'hff940}});
+    logic mem_io_page;
+    assert property (@(posedge clk) valid |-> mem_io_page == (&addr[31:24] && ~|addr[17:12]));
     logic [31:0] unused_tap_data;
     logic [223:0] unused_core_victim;
     logic [14:0] unused_core_preview;
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
               .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .sq_draining(1'b0), .sq_bus_edge(1'b1), .sq_tap_index('0), .sq_tap_data(unused_tap_data),
+        .mem_double(1'b0), .mem_second('0),
         .mem_preview(unused_core_preview), .mem_victim(unused_core_victim),
         .clk, .reset, .peripheral_restart_ready(1'b1),
         .peripheral_restart_pending(unused_restart_pending), .peripheral_restart(unused_restart), .standby(1'b0), .standby_ready(1'b0),
         .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0),
         .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
+        .mem_dcache_ready(ready),
         .mem_sq_ready(ready), .mem_addr(addr), .mem_io_page, .mem_wstrb(wstrb), .mem_wdata(wdata),
         .mem_rvalid(rvalid), .mem_rdata(rdata), .mem_r_last(1'b1), .mem_read_line(unused_core_read_line),
         .retired, .retired_pc, .fault, .fault_pc
@@ -174,11 +173,17 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [32:0] unused_trace_fb_register;
     logic [3:0] unused_trace_video_events;
     logic [95:0] unused_trace_c2dma;
-    logic unused_narrow, unused_bundle;
+    logic unused_held;
+    logic [23:0] unused_held_addr;
+    logic unused_read_aligned, unused_narrow, unused_bundle;
+    logic [3:0] unused_map;
     logic [223:0] unused_victim;
     logic [14:0] unused_preview;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
-        .ext_mem_narrow(unused_narrow), .ext_mem_pair(1'b0), .ext_mem_first('0),
+        .ext_mem_held(unused_held), .ext_mem_held_addr(unused_held_addr),
+        .ext_mem_read_aligned(unused_read_aligned),
+        .ext_mem_map(unused_map), .ext_mem_narrow(unused_narrow), .ext_mem_pair(1'b0), .ext_mem_first('0), .ext_mem_partner('0),
+        .ext_mem_full(1'b0), .ext_mem_payload('0),
         .ext_mem_preview(unused_preview), .ext_mem_victim(unused_victim), .ext_mem_bundle(unused_bundle),
         .pvr_row_inflight(1'b0), .pvr_row_retire(1'b0), .pvr_region_offer(1'b0),
         .pvr_texture_offer(1'b0), .pvr_region_line_tag('0),
@@ -198,7 +203,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .pvr_hint_valid(unused_hint_valid), .pvr_hint_address(unused_hint_address), .pvr_hint_taken(1'b0),
         .pvr_bin_select(unused_bin_select), .pvr_texture_select(unused_texture_select),
         .pvr_bin_pending(1'b0), .pvr_bin_done(1'b0), .pvr_bin_unretired(1'b0),
-        .pvr_mem_pack_data(unused_pvr_mem_pack_data), .pvr_mem_pack_mask(unused_pvr_mem_pack_mask),
+        .pvr_mem_pack_next(2'd0), .pvr_mem_pack_prefetch(2'd0), .pvr_mem_pack_data(unused_pvr_mem_pack_data), .pvr_mem_pack_mask(unused_pvr_mem_pack_mask),
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .texture_line('0), .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0), .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
         .pvr_render_update, .pvr_render_word, .pvr_render_data, .pvr_ta_progress, .pvr_ta_next_opb, .pvr_ta_itp_current,
         .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),
@@ -215,14 +220,14 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .maple_tx_valid, .maple_tx_last, .maple_cancel, .maple_tx_ready, .maple_port, .maple_tx_operation,
         .maple_tx_data, .maple_system_control(unused_maple_system_control),
         .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
-        .gd_dma_active, .gd_dma_read, .gd_dmarq, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
+        .gd_dma_active, .gd_dma_read, .gd_dmarq, .gd_rx_valid, .gd_task_ready(1'b0), .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
         .g1_config_write(unused_g1_config_write), .g1_config_word(unused_g1_config_word), .g1_config_data(unused_g1_config_data),
         .g2_hardware_trigger, .g2_valid, .g2_write, .g2_pio, .g2_last, .g2_mask,
         .g2_channel, .g2_address, .g2_wdata,
         .g2_ready, .g2_rdata, .g2_timeout, .g2_ds_timeout(unused_g2_ds_timeout), .g2_tr_timeout(unused_g2_tr_timeout),
         .g2_modem_timeout(unused_g2_modem_timeout), .g2_modem_wait(unused_g2_modem_wait),
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
-        .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
+        .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_line_done(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
         .ext_mem_addr(unused_ext_mem_addr), .ext_mem_wdata(unused_ext_mem_wdata), .ext_mem_rdata(32'b0),
         .clk, .cpu_clk(clk), .reset(bram_reset), .rtc_tick(bram_rtc_tick), .irq_level(4'b0), .irq_event(12'b0),
@@ -527,6 +532,20 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         start_bus();
         expect_stop(3, 3);
         assert (dut.gpr[1] == 5 && retire_count == 3) else $fatal(1, "Jump slot did not retire");
+
+        // SH7091 also accepts a zero word as a NOP, including in a JMP slot.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he30c); // MOV #0x0c,R3
+        emit('h02, 'h0018); // SETT
+        emit('h04, 'h0000);
+        emit('h06, 'h432b); // JMP @R3
+        emit('h08, 'h0000);
+        emit('h0c, 'h7301); // ADD #1,R3
+        emit('h0e, 'h0001); // Reserved
+        start_bus();
+        expect_stop(1, 'h0e);
+        assert (retire_count == 6 && dut.gpr[3] == 13 && dut.t)
+            else $fatal(1, "Zero word changed state or interrupted the jump");
 
         // A forwarded condition must be sampled before the slot changes T.
         // On the untaken path both the slot and the next op stay sequential.

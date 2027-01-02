@@ -892,3 +892,40 @@ func TestExtendPairingKeepsTheOpenWindow(t *testing.T) {
 		t.Fatalf("a shorter extend cut the window to %v", a.pairingUntil)
 	}
 }
+
+// A device that has paired leaves the window open for the next one: a
+// keyboard and a mouse pair in one go.
+func TestPairingWindowStaysOpenOncePaired(t *testing.T) {
+	const pad = "/org/bluez/hci0/dev_11_22_33_44_55_66"
+	for _, tc := range []struct {
+		name       string
+		connectErr error
+	}{
+		{name: "paired and connected"},
+		{name: "paired but not connected", connectErr: errors.New("timeout")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1_700_000_000, 0)
+			a := &agent{
+				bluezOwner:       ":1.1",
+				adapters:         map[string]adapterInfo{},
+				devices:          map[string]devInfo{pad: {Path: pad, Address: "11:22:33:44:55:66", Name: "DualSense", Paired: true, Connected: tc.connectErr == nil}},
+				attempts:         newAttempts(),
+				pairDisconnected: map[string]bool{},
+				logged:           map[string]time.Time{},
+				pairs:            1,
+				pairingUntil:     now.Add(30 * time.Second),
+				now:              func() time.Time { return now },
+			}
+			a.initSwitch2()
+			a.finishPair(context.Background(), pairResult{dev: a.devices[pad], owner: ":1.1", connectErr: tc.connectErr})
+			st := a.snapshot()
+			if !st.PairingActive {
+				t.Fatal("the window closed")
+			}
+			if st.PairedAddress != "11:22:33:44:55:66" {
+				t.Fatalf("paired address = %q", st.PairedAddress)
+			}
+		})
+	}
+}

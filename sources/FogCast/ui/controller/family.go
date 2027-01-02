@@ -12,13 +12,17 @@ const (
 	FamilyXbox
 	FamilyPlayStation
 	FamilyNintendo
+	// Sony pads before the DualSense, which print other words beside the
+	// touchpad or PS button.
+	FamilyDualShock4
+	FamilyDualShock3
 )
 
 func (f Family) String() string {
 	switch f {
 	case FamilyXbox:
 		return "xbox"
-	case FamilyPlayStation:
+	case FamilyPlayStation, FamilyDualShock4, FamilyDualShock3:
 		return "playstation"
 	case FamilyNintendo:
 		return "nintendo"
@@ -35,6 +39,12 @@ func (d Device) Family() Family {
 	case 0x045e:
 		return FamilyXbox
 	case 0x054c:
+		switch d.Product {
+		case 0x05c4, 0x09cc, 0x0ba0:
+			return FamilyDualShock4
+		case 0x0268:
+			return FamilyDualShock3
+		}
 		return FamilyPlayStation
 	case 0x057e:
 		return FamilyNintendo
@@ -48,7 +58,9 @@ func (d Device) Family() Family {
 		words  []string
 	}{
 		{FamilyXbox, []string{"xbox", "x-box", "xinput", "x-input"}},
-		{FamilyPlayStation, []string{"playstation", "dualshock", "dualsense", "ps3", "ps4", "ps5"}},
+		{FamilyDualShock4, []string{"ps4", "dualshock 4", "playstation 4"}},
+		{FamilyDualShock3, []string{"ps3", "dualshock 3", "playstation 3"}},
+		{FamilyPlayStation, []string{"playstation", "dualshock", "dualsense", "ps5"}},
 		{FamilyNintendo, []string{"nintendo", "switch", "joy-con"}},
 	} {
 		for _, w := range m.words {

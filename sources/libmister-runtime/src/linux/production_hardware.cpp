@@ -8,9 +8,13 @@
 #include "native/core_driver.hpp"
 #include "native/fes_gp.hpp"
 #include "native/de25_core_driver.hpp"
+#include "native/de25_nds_loader.hpp"
+#include "native/de25_model3_loader.hpp"
 #include "native/de25_mister_shell.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
+#include "native/linux/de25_nds_mmio.hpp"
+#include "native/linux/de25_model3_mmio.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
 #include "native/linux/de25_pr_bridge_mmio.hpp"
@@ -104,6 +108,7 @@ public:
 	void SetFaultSink(HardwareFaultSink*) override {}
 	HardwareResult LoadIdle() override { return {reason_, false, ""}; }
 	Error DuplicateNativeCaptureWindow(int*) override { return reason_; }
+	Error DuplicateCoherentArenaFd(int* out) override { if (out) *out = -1; return reason_; }
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override { return reason_; }
 	Error InspectCorePackage(const std::string&, const std::string&,
@@ -194,6 +199,10 @@ public:
             fpga_.reset(de25_fpga_);
             de25_menu_driver_.reset(new native::De25MenuCoreDriver(*de25_menu_));
             dreamcast_driver_.reset(new native::De25DreamcastCoreDriver(*de25_menu_, dreamcast_mmio_, clock_));
+            de25_nds_mmio_.reset(new native::De25NdsMmio(nds_mmio_));
+            nds_loader_.reset(new native::De25NdsLoader(*de25_nds_mmio_, clock_));
+            de25_model3_mmio_.reset(new native::De25Model3Mmio(model3_mmio_));
+            model3_loader_.reset(new native::De25Model3Loader(*de25_model3_mmio_, clock_));
             de25_video_.reset(new native::De25VideoBringup);
             idle = de25_video_.get(); video = de25_video_.get();
             display = de25_menu_.get(); memory = de25_menu_.get();
@@ -219,6 +228,12 @@ public:
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
             de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get(), mister_shell_driver_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
+        if (nds_loader_) {
+            hardware_->SetNdsLoader(nds_loader_.get());
+        }
+        if (model3_loader_) {
+            hardware_->SetModel3Loader(model3_loader_.get());
+        }
         if (de25_pr_bridge_driver_) {
             hardware_->SetPrShellDriver(de25_pr_bridge_driver_.get());
         }
@@ -257,6 +272,7 @@ public:
  Error ShareMenuWindow(int* fd) override {return hardware_->ShareMenuWindow(fd);}
  Error CaptureMenuFrame(CapturedFrame* result) override {return hardware_->CaptureMenuFrame(result);}
  Error DuplicateNativeCaptureWindow(int* fd) override {return hardware_->DuplicateNativeCaptureWindow(fd);}
+ Error DuplicateCoherentArenaFd(int* fd) override {return hardware_->DuplicateCoherentArenaFd(fd);}
  Error MenuBackSlot(std::uint8_t* slot) const override {return hardware_->MenuBackSlot(slot);}
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
  Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlotPaced(slot,poll_us,info);}
@@ -264,6 +280,8 @@ public:
  Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
  Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
  Error CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,std::uint8_t* rotation) override {return hardware_->CpuHdmiPictureShape(arx,ary,rotation);}
+ std::string PausedButton() const override {return hardware_->PausedButton();}
+ PadActions GamepadActions() const override { return hardware_->GamepadActions(); }
  Error SetDisplayRefresh(std::uint32_t hz) override {
   if (!de25_menu_) return Hardware::SetDisplayRefresh(hz);
   return de25_menu_->SetRefresh(hz, clock_.NowMs() + timeouts_.core_io_ms);
@@ -356,10 +374,15 @@ public:
 	}
 	Error PreparePc386Floppies(AdmittedCorePackage* package, const std::vector<InitialComputerMedia>& floppies) override
 	{ return hardware_->PreparePc386Floppies(package, floppies); }
-	Error PreparePc386Cd(AdmittedCorePackage* package, const Pc386CdImage& cd_image) override
-	{ return hardware_->PreparePc386Cd(package, cd_image); }
+	Error PreparePc386Cd(AdmittedCorePackage* package, const std::string& game_id,
+		const Pc386CdImage& cd_image) override
+	{ return hardware_->PreparePc386Cd(package, game_id, cd_image); }
 	Error PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi) override
 	{ return hardware_->PreparePc386Midi(package, midi); }
+	Error PreparePc386Net(AdmittedCorePackage* package, const Pc386NetConfig& net) override
+	{ return hardware_->PreparePc386Net(package, net); }
+	Error PreparePc386Serial(AdmittedCorePackage* package, const Pc386SerialConfig& serial) override
+	{ return hardware_->PreparePc386Serial(package, serial); }
 	Error PrepareInitialComputerMedia(AdmittedCorePackage* package, const InitialComputerMedia& media) override
 	{ return hardware_->PrepareInitialComputerMedia(package, media); }
 	Error RefreshInitialComputerMedia(AdmittedCorePackage* package) override
@@ -408,6 +431,10 @@ public:
 	{ return hardware_->QueueDreamcastFrame(result); }
 	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
 	{ return hardware_->PrepareDreamcast(package, files); }
+	Error PrepareNds(AdmittedCorePackage* package, const NdsLaunchFiles& files) override
+	{ return hardware_->PrepareNds(package, files); }
+	Error PrepareModel3(AdmittedCorePackage* package, const Model3LaunchFiles& files) override
+	{ return hardware_->PrepareModel3(package, files); }
 
 	Error RecheckProgrammedBitstream(AdmittedCorePackage* package) override
 	{ return hardware_->RecheckProgrammedBitstream(package); }
@@ -426,6 +453,10 @@ public:
 		std::uint16_t keypad) override
 	{
 		return hardware_->SetController(port, buttons, keypad);
+	}
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes) override
+	{
+		return hardware_->SetAnalogController(port, buttons, axes);
 	}
 	Error SetComputerKeyboard(std::uint64_t matrix) override
 	{
@@ -446,6 +477,10 @@ public:
 	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge) override
 	{
 		return hardware_->LoadComputerMediaStream(path, size, cartridge);
+	}
+	Error SetNdsTouch(unsigned x, unsigned y, bool down) override
+	{
+		return hardware_->SetNdsTouch(x, y, down);
 	}
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override
 	{
@@ -824,6 +859,12 @@ private:
     std::unique_ptr<native::De25MenuCoreDriver> de25_menu_driver_;
     native::LinuxMmio dreamcast_mmio_;
     std::unique_ptr<native::De25DreamcastCoreDriver> dreamcast_driver_;
+    native::LinuxMmio nds_mmio_;
+    std::unique_ptr<native::De25NdsMmio> de25_nds_mmio_;
+    std::unique_ptr<native::De25NdsLoader> nds_loader_;
+    native::LinuxMmio model3_mmio_;
+    std::unique_ptr<native::De25Model3Mmio> de25_model3_mmio_;
+    std::unique_ptr<native::De25Model3Loader> model3_loader_;
     std::unique_ptr<native::De25MisterShellCoreDriver> mister_shell_driver_;
     std::unique_ptr<native::De25VideoBringup> de25_video_;
     native::LinuxInput input_device_;

@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -470,11 +472,11 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/library/local-core-entry":
 			var req struct {
-				PackageID string `json:"package_id"`
-				GameID    string `json:"game_id"`
+				PackageIDs []string `json:"package_ids"`
+				GameID     string   `json:"game_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req.PackageID != packageID || req.GameID != "cartridge" {
+			if req.PackageIDs[0] != packageID || req.GameID != "cartridge" {
 				t.Errorf("preparation request = %+v", req)
 			}
 			prepares.Add(1)
@@ -499,7 +501,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false, false, protocol.KitHostModel{})
 	app.mu.Unlock()
 	select {
 	case <-started:
@@ -507,7 +509,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		t.Fatal("host preparation did not start")
 	}
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false, false, protocol.KitHostModel{})
 	app.mu.Unlock()
 	close(release)
 	select {
@@ -517,6 +519,67 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		}
 	case <-time.After(testwait.Timeout):
 		t.Fatal("prepared host entry was not launched")
+	}
+}
+
+// A disc is copied to the kit before its entry is made, with the progress in
+// the menu's status line.
+func TestKitHostCopiesTheDiscBeforeItsEntry(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	note := func(step string) {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, step)
+	}
+	release, launched := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/session/disc":
+			_, _ = w.Write([]byte(`{"game_id":"cd32-disc","done_bytes":42,"total_bytes":100}`))
+		case "POST /api/v1/session/disc":
+			note("disc")
+			<-release
+			w.WriteHeader(http.StatusNoContent)
+		case "POST /api/v1/library/local-core-entry":
+			note("entry")
+			_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "fes.amiga-cd32", PackageID: strings.Repeat("b", 64)})
+		case "GET /api/v1/games/prepared":
+			_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Game", State: "available", RootOnline: true, Launchable: true})
+		case "POST /api/v1/session/launch":
+			note("launch")
+			_, _ = w.Write([]byte(`{"state":"active"}`))
+			close(launched)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	defer app.Stop()
+	app.kitHost = true
+	app.mu.Lock()
+	app.startKitHostEntryLocked([]string{strings.Repeat("b", 64)}, "cd32-disc", "Disc", true, false, protocol.KitHostModel{})
+	app.mu.Unlock()
+	status := ""
+	for deadline := time.Now().Add(testwait.Timeout); !strings.Contains(status, "42%") && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		app.mu.Lock()
+		status = app.status
+		app.mu.Unlock()
+	}
+	if !strings.Contains(status, "42%") {
+		t.Errorf("status %q shows no progress", status)
+	}
+	close(release)
+	select {
+	case <-launched:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("the disc was not launched")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(order, []string{"disc", "entry", "launch"}) {
+		t.Errorf("order %v", order)
 	}
 }
 
@@ -744,10 +807,10 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v1/library/local-core-entry":
 					var req struct {
-						PackageID string `json:"package_id"`
-						GameID    string `json:"game_id"`
+						PackageIDs []string `json:"package_ids"`
+						GameID     string   `json:"game_id"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageID != tc.wantPackage || req.GameID != tc.wantGame {
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageIDs[0] != tc.wantPackage || req.GameID != tc.wantGame {
 						t.Errorf("prepare request %+v: %v", req, err)
 					}
 					requests <- "prepare"
@@ -780,7 +843,10 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			}
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			defer app.Stop()
-			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			app.SetCoreRecords([]corecatalog.CoreRecord{
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.sms", System: "sms", Origin: corecatalog.OriginFESNative}},
+				{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}},
+			})
 			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID, Cartridge: true}, {CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}, {CoreID: "fes.zx81", PackageID: zxPackage}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
 			app.HandleCommand(CmdSelect, time.Now())
@@ -792,6 +858,91 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 					}
 				case <-time.After(testwait.Timeout):
 					t.Fatalf("waiting for %s; status=%q destination=%+v", want, app.Snapshot().Status, app.Snapshot().Room.Destination)
+				}
+			}
+		})
+	}
+}
+
+// A system installed after the launcher read its inventory (first-run setup,
+// Get More) starts a cartridge from the system view on the first press. A
+// refused start says why on that view.
+func TestSystemViewStartsACartridgeOnACoreInstalledSinceTheInventoryRead(t *testing.T) {
+	nesPackage := strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		name    string
+		now     []localcores.Core
+		listErr error
+		want    string // the refusal, empty when the game starts
+	}{
+		{"installed since", []localcores.Core{{CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}}, nil, ""},
+		{"still missing", nil, nil, "No NES core is installed."},
+		{"unreadable", nil, localcores.ErrUnavailable, "Could not check the installed cores. Press Start again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan string, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/library/local-core-entry":
+					var req struct {
+						PackageIDs []string `json:"package_ids"`
+						GameID     string   `json:"game_id"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					requests <- "prepare " + req.GameID + " " + req.PackageIDs[0]
+					_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "mister.nes", PackageID: nesPackage})
+				case "/api/v1/games/prepared":
+					_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Game", State: "available", RootOnline: true, Launchable: true})
+				case "/api/v1/session/launch":
+					requests <- "launch"
+					_, _ = w.Write([]byte(`{"state":"active"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			pack := testRoomPack(t, coreRoomID, `
+function load() destination.set{kind="game",label="Game",matches={{id="cartridge",title="Game",system="nes",state="available",launchable=false}}} end
+function on_input(cmd) if cmd == "select" then session.launch_cartridge("cartridge", "mister.nes") return true end end
+function draw() end`)
+			room, err := rooms.New(pack, rooms.Options{Width: 1280, Height: 720})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer room.Close()
+			if err := room.Load(); err != nil {
+				t.Fatal(err)
+			}
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+			defer app.Stop()
+			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
+			local := &fakeLocalCores{}
+			app.SetKitLocal(local, &fakePadFeed{})
+			app.kitHost, app.room = true, room
+			local.mu.Lock()
+			local.cores, local.listErr = tc.now, tc.listErr
+			local.mu.Unlock()
+			room.Input("select")
+			app.mu.Lock()
+			app.applyRoomActionsLocked()
+			app.mu.Unlock()
+			if tc.want != "" {
+				waitFor(t, app, "the refusal in the footer", func(s Snapshot) bool { return roomFooterStatus(s) == tc.want })
+				select {
+				case got := <-requests:
+					t.Fatalf("refused start sent %q", got)
+				default:
+				}
+				return
+			}
+			for _, want := range []string{"prepare cartridge " + nesPackage, "launch"} {
+				select {
+				case got := <-requests:
+					if got != want {
+						t.Fatalf("got %s, want %s", got, want)
+					}
+				case <-time.After(testwait.Timeout):
+					t.Fatalf("waiting for %s; status=%q", want, app.Snapshot().Status)
 				}
 			}
 		})
@@ -844,6 +995,60 @@ func TestCartridgeCorePlaysASecondSystemByItsFileTypes(t *testing.T) {
 		app.Stop()
 		if !monoOK || mono != pkg || color != tc.color || named != tc.color || other {
 			t.Fatalf("%v: gb=%v gbc=%v named=%v gba=%v", tc.extensions, monoOK, color, named, other)
+		}
+	}
+}
+
+// With the catalog's rows, a CD32 disc goes to the CD32 and a floppy to the
+// Amiga 1200, though both cores are of the system "amiga".
+func TestCartridgeCoreSortsAmigaDiscsFromFloppies(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	defer app.Stop()
+	row := func(id string, extensions ...string) corecatalog.CoreRecord {
+		return corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+			CoreID: id, System: "amiga", Origin: corecatalog.OriginFESNative,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: extensions},
+		}}
+	}
+	app.SetCoreRecords([]corecatalog.CoreRecord{row("fes.amiga-1200", ".adf"), row("fes.amiga-cd32", ".iso", ".cue")})
+	a1200, cd32 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.localInstallKnown = true
+	app.localCartridges = map[string]string{"fes.amiga-1200": a1200, "fes.amiga-cd32": cd32}
+	if pkg, ok := app.cartridgeCoreLocked("amiga-cd32"); !ok || pkg != cd32 {
+		t.Errorf("disc: %q, %v", pkg, ok)
+	}
+	if pkg, ok := app.cartridgeCoreLocked("amiga"); !ok || pkg != a1200 {
+		t.Errorf("floppy: %q, %v", pkg, ok)
+	}
+	if _, ok := app.cartridgePackageLocked("fes.amiga-cd32", "amiga"); ok {
+		t.Error("the CD32 was offered a floppy")
+	}
+	if _, ok := app.cartridgePackageLocked("fes.amiga-1200", "amiga-cd32"); ok {
+		t.Error("the Amiga 1200 was offered a disc")
+	}
+}
+
+// Play offers the host every installed core of the game's system, the one the
+// player chose first: only the host knows which of them take the file.
+func TestCartridgeCoresPutTheChosenCoreFirst(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	defer app.Stop()
+	row := func(id string) corecatalog.CoreRecord {
+		return corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, System: "amiga", Origin: corecatalog.OriginFESNative}}
+	}
+	app.SetCoreRecords([]corecatalog.CoreRecord{row("fes.amiga"), row("fes.amiga-1200"), row("fes.amiga-600")})
+	a500, a1200, a600 := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.localInstallKnown = true
+	app.localCartridges = map[string]string{"fes.amiga": a500, "fes.amiga-1200": a1200, "fes.amiga-600": a600}
+	for chosen, want := range map[string][]string{
+		"": {a500, a1200, a600}, "fes.amiga-600": {a600, a500, a1200}, "fes.gone": {a500, a1200, a600},
+	} {
+		if got := app.cartridgeCoresLocked("amiga", chosen); !slices.Equal(got, want) {
+			t.Errorf("chosen %q: %v", chosen, got)
 		}
 	}
 }

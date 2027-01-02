@@ -110,6 +110,9 @@ func launchOverlayPanel(snap Snapshot) (rectI, bool) {
 	panelH := 172
 	if copy.Failed {
 		panelH = 196
+		if n := len(launchOverlayReasonLines(copy.Reason, panelW)); n > 1 {
+			panelH += (n - 1) * launchReasonStep
+		}
 	}
 	x := g.contentLeft() + (g.contentWidth()-panelW)/2
 	y := g.contentTop() + (g.contentHeight()-panelH)/2
@@ -149,7 +152,10 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if !snap.Room.Choice.Open {
 		return listPanel{}, false
 	}
-	rows := len(snap.Room.Choice.Rows)
+	return choicePanel(snap, len(snap.Room.Choice.Rows), snap.Room.Choice.Index, 0), true
+}
+
+func choicePanel(snap Snapshot, rows, index, statusLines int) listPanel {
 	if rows < 1 {
 		rows = 1
 	}
@@ -161,7 +167,7 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := retroListGeometry(snap, false, 0, 44)
+	headerH, footerH, rowH := retroListGeometry(snap, false, statusLines, 44)
 	visible := rows
 	if visible > 6 {
 		visible = 6
@@ -172,7 +178,7 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if y < g.contentTop()+8 {
 		y = g.contentTop() + 8
 	}
-	start := snap.Room.Choice.Index - visible/2
+	start := index - visible/2
 	if start < 0 {
 		start = 0
 	}
@@ -182,7 +188,7 @@ func roomChoicePanel(snap Snapshot) (listPanel, bool) {
 	if start < 0 {
 		start = 0
 	}
-	return listPanel{X: x, Y: y, W: panelW, H: panelH, HeaderH: headerH, FooterH: footerH, RowH: rowH, Start: start, Visible: visible}, true
+	return listPanel{X: x, Y: y, W: panelW, H: panelH, HeaderH: headerH, FooterH: footerH, RowH: rowH, Start: start, Visible: visible}
 }
 
 func firmwarePickerPanel(snap Snapshot) (listPanel, bool) {
@@ -243,7 +249,16 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := retroListGeometry(snap, true, 2, 52)
+	footerLines := 2
+	if snap.TapePicker.KeyboardHint != "" {
+		footerLines++ // separate shortcut line on the retro picker
+	}
+	headerH, footerH, rowH := retroListGeometry(snap, true, footerLines, 52)
+	if machineMediaPanel(snap) {
+		headerH = 174
+		footerH = 98
+		rowH = 48
+	}
 	visible := rows
 	if visible > 8 {
 		visible = 8

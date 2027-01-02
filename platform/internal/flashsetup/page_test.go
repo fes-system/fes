@@ -2,7 +2,6 @@ package flashsetup
 
 import (
 	"context"
-	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -145,32 +144,34 @@ func TestPageOffersNothingWhenItMustNot(t *testing.T) {
 	}
 }
 
-func question(name string, kind uint16) []byte {
-	q := []byte{7, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0}
-	for _, label := range strings.Split(name, ".") {
-		q = append(append(q, byte(len(label))), label...)
+func TestPageOffersToReplaceUnknownContents(t *testing.T) {
+	p := NewPage("fes-setup.local")
+	p.Show(View{State: Unknown, CanInstall: true})
+	body := ask(p, "GET", "/", "fes-setup.local", "", nil).Body.String()
+	for _, words := range []string{"Replace this flash", "saved on the card first", "may not start any more"} {
+		if !strings.Contains(body, words) {
+			t.Fatal(words, "is missing in", body)
+		}
 	}
-	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(append(q, 0), kind), 1)
-}
-
-func TestNameReply(t *testing.T) {
-	address := net.IPv4(192, 168, 1, 9).To4()
-	reply := nameReply(question("FES-setup.local", 1), "fes-setup.local", address, false)
-	if reply == nil || string(reply[len(reply)-4:]) != string(address) || reply[2] != 0x84 || reply[7] != 1 {
-		t.Fatal(reply)
-	}
-	if simple := nameReply(question("fes-setup.local", 1), "fes-setup.local", address, true); simple[0] != 7 || simple[1] != 9 || simple[5] != 1 {
-		t.Fatal(simple)
-	}
-	if nameReply(question("other.local", 1), "fes-setup.local", address, false) != nil || nameReply(question("fes-setup.local", 28), "fes-setup.local", address, false) != nil {
-		t.Fatal("answered a question for something else")
+	if strings.Contains(body, "Set up this board") {
+		t.Fatal("the button does not say what it does")
 	}
 }
 
-func FuzzNameReply(f *testing.F) {
-	f.Add(question("fes-setup.local", 1))
-	f.Add([]byte{0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 63})
-	f.Fuzz(func(t *testing.T, query []byte) {
-		nameReply(query, "fes-setup.local", net.IPv4(1, 2, 3, 4).To4(), true)
-	})
+func TestPageDuringTheCheck(t *testing.T) {
+	p := NewPage("fes-setup.local")
+	p.Show(View{Step: "Reading the flash", Percent: 40})
+	body := ask(p, "GET", "/", "fes-setup.local", "", nil).Body.String()
+	for _, words := range []string{"Checking the board", "Reading the flash", `value="40"`, `http-equiv="refresh"`} {
+		if !strings.Contains(body, words) {
+			t.Fatal(words, "is missing in", body)
+		}
+	}
+	if strings.Contains(body, "<button") || tokenPattern.MatchString(body) || len(p.tokens) != 0 {
+		t.Fatal("a button before the check ended")
+	}
+	ask(p, "POST", "/start", "fes-setup.local", "token=", map[string]string{"Origin": "http://fes-setup.local"})
+	if begun(p) || p.Now().Working {
+		t.Fatal("started before the check ended")
+	}
 }

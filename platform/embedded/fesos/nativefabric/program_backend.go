@@ -10,13 +10,15 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -50,6 +52,28 @@ type programPlay struct {
 	Flight     string `json:"flight_id"`
 }
 
+// A PR persona runs while the ordinary program service stays Ready. Its
+// package identifies the shell and its generation distinguishes each switch.
+func prShellPlay(owner uint64, packageID string, generation uint64) programPlay {
+	return programPlay{
+		ID:     fmt.Sprintf("nano-pr-%016x-%d", owner, generation),
+		Target: "de25-nano", TargetID: fmt.Sprintf("%016x", owner),
+		PackageID: packageID, Generation: generation,
+	}
+}
+
+func (b *ProgramBackend) activePlay(v ProgramServiceStatus) programPlay {
+	if v.State == ProgramRunning {
+		return b.play
+	}
+	if v.State == ProgramReady {
+		if _, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			return prShellPlay(v.Owner, pkgID, gen)
+		}
+	}
+	return programPlay{}
+}
+
 // ProgramBackend is an in-process Tenfoot HTTP transport over the actual native
 // ProgramService. The caller transfers exclusive frontend ownership of a Ready
 // service and keeps it rooted until reboot. It is not a network listener or a
@@ -77,9 +101,23 @@ type ProgramBackend struct {
 	catalog         []*ProgramInstall
 	catalogBytes    int
 	stagedError     error
-	c64Disks        *ProgramC64DiskSet
+	c64Disks          *ProgramC64DiskSet
+	amigaDisks        map[uint8]amigaInsertedDisk
+	amigaDiskSHACache map[string]string
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
+	networkShares   NetworkShareProvider
+	gamesPlaces     GamesPlacesProvider
+	biosFolders     BIOSFoldersProvider
+	smbPlaces       []string
+	smbPlaceStates  []hostclient.GamesPlace
+	hiddenSaveMu    sync.Mutex
+	hiddenGames     map[string]map[string]bool
+	hiddenGamesSave func(context.Context, []byte) error
+	hiddenCRCCache  map[string]uint32
+	biosSizes       map[string][]int64
+	missingBIOS     []string
+	coreInventory
 	gameCovers      map[string]string
 	artwork         map[string]ProgramArtworkAsset
 	pendingMu       sync.Mutex
@@ -87,6 +125,86 @@ type ProgramBackend struct {
 	devModeMu       sync.RWMutex
 	getDevMode      func(context.Context) (ProgramDevModeState, error)
 	setDevMode      func(context.Context, bool, bool) (ProgramDevModeState, error)
+}
+
+// SetBIOSSizes stores the latest scanned BIOS file sizes per system for
+// GET /api/v1/library/hardware.
+func (b *ProgramBackend) SetBIOSSizes(sizes map[string][]int64) {
+	if b == nil {
+		return
+	}
+	cloned := make(map[string][]int64, len(sizes))
+	for k, v := range sizes {
+		if len(v) > 0 {
+			cloned[k] = slices.Clone(v)
+		}
+	}
+	b.viewMu.Lock()
+	if len(cloned) == 0 {
+		b.biosSizes = nil
+	} else {
+		b.biosSizes = cloned
+	}
+	b.viewMu.Unlock()
+}
+
+// SetMissingBIOS stores the core IDs whose required system BIOS is missing for
+// GET /api/v1/library/hardware.
+func (b *ProgramBackend) SetMissingBIOS(cores []string) {
+	if b == nil {
+		return
+	}
+	var cloned []string
+	if len(cores) > 0 {
+		cloned = slices.Clone(cores)
+	}
+	b.viewMu.Lock()
+	b.missingBIOS = cloned
+	b.viewMu.Unlock()
+}
+
+// RefreshCoreDescriptors reads the selection and manifest snapshot under
+// the caller's storage lease. The picker and local inventory change together.
+func (b *ProgramBackend) RefreshCoreDescriptors(ctx context.Context, store *packagestore.Store) error {
+	if b == nil || ctx == nil || store == nil {
+		return ErrProgramSession
+	}
+	inv, err := inspectCoreInventory(ctx, store, b.MachineEntries())
+	if err != nil {
+		return err
+	}
+	b.viewMu.Lock()
+	b.coreInventory = inv
+	b.viewMu.Unlock()
+	return nil
+}
+
+// CoreDescriptors returns a copy of the cached core package descriptors.
+func (b *ProgramBackend) CoreDescriptors() []corepackage.Descriptor {
+	if b == nil {
+		return nil
+	}
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	return slices.Clone(b.descriptors)
+}
+
+// MachineEntries returns a copy of the backend's machine catalog entries.
+func (b *ProgramBackend) MachineEntries() []ProgramEntry {
+	if b == nil {
+		return nil
+	}
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	var out []ProgramEntry
+	for _, e := range b.entries {
+		if programEntryKind(e) == "machine" {
+			e.Request.Sources = append([]packagestore.Source(nil), e.Request.Sources...)
+			e.Request.Parts = append([]packagestore.Part(nil), e.Request.Parts...)
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // SetDevModeHandlers wires GET/PUT /api/v1/kit/dev-mode for Tenfoot Settings.
@@ -317,6 +435,8 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			pkg.PadActions = cps.PadActions
+			pkg.Gamepad = cps.Gamepad
 			for _, iface := range cps.ActiveInterfaces {
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
 					ID:    iface.ID,
@@ -324,13 +444,23 @@ func (b *ProgramBackend) snapshot() map[string]any {
 					Minor: iface.Minor,
 				})
 			}
+			if len(cps.MediaUnits) > 0 {
+				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
+			}
+			pkg.PersistenceMode = cps.PersistenceMode
 		}
 		wire["core_package"] = pkg
+		if sys := b.service.MisterDirectSystem(); sys != "" {
+			wire["media_system"] = sys
+		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
+		b.describeAmigaDisk(v, pkg, wire)
 	}
 	if v.State == ProgramReady {
 		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
+			play := prShellPlay(v.Owner, pkgID, gen)
+			wire["id"], wire["target"], wire["target_id"] = play.ID, play.Target, play.TargetID
 			pkg := &hostclient.SessionCorePackage{
 				CoreID:     desc.Core.ID,
 				PackageID:  pkgID,
@@ -385,8 +515,10 @@ func (b *ProgramBackend) cached() map[string]any {
 		if _, _, _, _, ok := b.service.prShellCoreStatus(); ok {
 			return b.snapshot()
 		}
-	} else if wire["core_package"] != nil && b.service.Status().State == ProgramReady {
-		if _, _, _, _, ok := b.service.prShellCoreStatus(); !ok {
+	} else if wire["core_package"] != nil {
+		// A direct persona switch can replace one active play with another
+		// without an intervening idle observation by Tenfoot.
+		if v := b.service.Status(); v.State == ProgramReady && wire["id"] != b.activePlay(v).ID {
 			return b.snapshot()
 		}
 	}
@@ -412,10 +544,25 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if response, handled, err := b.c64DiskRequest(r); handled {
 		return response, err
 	}
+	if response, handled, err := b.amigaDiskRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.sessionRouteRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
 		return response, err
 	}
 	if response, handled, err := b.storageRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.networkSharesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.gamesPlacesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.biosFoldersRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {
@@ -480,6 +627,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)
 		}
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/library/hidden-games/") {
+		return b.handleHiddenGame(r)
 	}
 	if r.Method == http.MethodPut && path == "/api/v1/kit/dev-mode" {
 		return b.handleDevMode(r)
@@ -558,6 +708,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		Expected    *programPlay `json:"expected_session"`
 		Retain      bool         `json:"retain_lease"`
 		ReleaseIdle bool         `json:"release_idle"`
+		// Load asks the host to type a computer's load command. FesOS doesn't
+		// type it yet (issue 1667), so the player does.
+		Load bool `json:"load"`
 	}
 	// Token validation rejects duplicate keys, including nested play identity.
 	if len(bytes.TrimSpace(data)) > 0 {
@@ -621,11 +774,17 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if body.Game != "" {
 			return programError(r, 400, "INVALID_REQUEST", "stop does not select a game")
 		}
-		if body.Expected != nil && *body.Expected != b.play {
-			return programError(r, 409, "STALE_SESSION", "displayed play has changed")
+		play := b.activePlay(v)
+		expected := play
+		if v.State == ProgramReady && play.ID == "" {
+			// A failed save can leave the ordinary play awaiting a flush.
+			expected = b.play
+		}
+		if body.Expected != nil && (expected.ID == "" || *body.Expected != expected) {
+			return programError(r, 409, "SESSION_CHANGED", "displayed play has changed")
 		}
 		if body.ReleaseIdle {
-			if v.State != ProgramReady || body.Expected != nil {
+			if v.State != ProgramReady || play.ID != "" || body.Expected != nil {
 				return programError(r, 409, "NOT_IDLE", "native service is not idle")
 			}
 		} else if v.State == ProgramRunning {
@@ -644,10 +803,13 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 				return programError(r, 409, code, err.Error())
 			}
 		} else if v.State == ProgramReady {
-			if prActive, _, _, _ := b.service.PRShellInputState(); prActive {
+			if play.ID != "" {
 				err := b.withInputPaused(r.Context(), func() error {
-					return b.service.PRShellStopToIdle(r.Context())
+					return b.service.stopPRShellPlay(r.Context(), play)
 				})
+				if errors.Is(err, ErrProgramSession) {
+					return programError(r, 409, "SESSION_CHANGED", "displayed play has changed")
+				}
 				if err != nil {
 					return programError(r, 409, "NATIVE_RETURN_FAILED", err.Error())
 				}
@@ -773,13 +935,8 @@ func (b *ProgramBackend) handleSessionDisplay(r *http.Request) (*http.Response, 
 	}
 	defer b.unlockAndPublish()
 
-	v := b.service.Status()
-	_, _, _, _, prActive := b.service.prShellCoreStatus()
-	if v.State == ProgramRunning {
-		if sessionIDs[0] != b.play.ID || binding.Target != b.play.Target || binding.TargetID != b.play.TargetID {
-			return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
-		}
-	} else if !(v.State == ProgramReady && prActive) {
+	play := b.activePlay(b.service.Status())
+	if sessionIDs[0] != play.ID || binding.Target != play.Target || binding.TargetID != play.TargetID {
 		return programError(r, 409, string(protocol.CodeBusy), protocol.SessionDisplayIdentityError().Message)
 	}
 	if apiErr := b.service.SetSessionDisplay(r.Context(), display, binding); apiErr != nil {

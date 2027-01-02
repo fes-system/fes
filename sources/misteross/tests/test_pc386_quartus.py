@@ -281,6 +281,11 @@ class GpuRouterTest(unittest.TestCase):
         self.assertEqual((cuda["gpu_router"], cuda["hip_architectures"], cuda["expected_configuration"],
                           cuda["cache_root"], cuda["lock_path"]),
                          ("CUDA", "unused", {"nextpnr": "cuda-lane"}, Path("/cache"), ROOT / quartus.LOCK))
+        off = self.authenticate(gpu_router="OFF", cache_root=Path("/cache"))
+        self.assertEqual((off["gpu_router"], off["hip_architectures"], off["expected_configuration"],
+                          off["cache_root"], off["lock_path"]),
+                         ("OFF", "unused", {"nextpnr": "gpu-router=OFF; hip-architectures=unused"},
+                          Path("/cache"), ROOT / quartus.LOCK))
 
 class LockstepGateTest(unittest.TestCase):
     """The sealer's --lockstep-report gate (#1581 S5)."""

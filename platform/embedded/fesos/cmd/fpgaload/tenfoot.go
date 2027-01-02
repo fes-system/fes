@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,26 +24,28 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/fesos/bt/l2cap"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+	"github.com/fes-system/fes/platform/embedded/fesos/smbclient"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
+	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -113,6 +116,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var sshProv *sshd.Provisioning
 	var devMode storagepolicy.DevModeSettings
 	var wiredCfg *network.WiredConfig
+	var initialSMBCfg smbclient.ShareConfig
+	var initialSMBPresent bool
+	var initialSMBPlaces []string
+	var initialBIOSFolders []string
+	var initialHiddenGames map[string]map[string]bool
 	if err == nil && programVolume != nil {
 		var sshErr error
 		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
@@ -131,6 +139,45 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		} else if cfgSrc != "default" {
 			fmt.Printf("FES_NATIVE_NETWORK_CFG_LOADED src=%s mode=%s\n", cfgSrc, loadedCfg.Mode)
 			wiredCfg = &loadedCfg
+		}
+		var smbCfgErr error
+		initialSMBCfg, initialSMBPresent, smbCfgErr = smbclient.LoadConfig(programVolume)
+		if smbCfgErr != nil {
+			fmt.Printf("FES_NATIVE_SMB_WARN err=%q\n", smbCfgErr)
+		}
+		if rawPlaces, readErr := fs.ReadFile(programVolume, nativefabric.SMBPlacesConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeSMBPlaces(rawPlaces); decErr == nil {
+				initialSMBPlaces = decoded
+			} else {
+				fmt.Printf("FES_NATIVE_SMB_PLACES_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_SMB_PLACES_WARN err=%q\n", readErr)
+		}
+		if rawBIOSDirs, readErr := fs.ReadFile(programVolume, nativefabric.BIOSFoldersConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeBIOSFolders(rawBIOSDirs); decErr == nil {
+				initialBIOSFolders = decoded
+				extraRels := make([]string, 0, len(decoded))
+				for _, full := range decoded {
+					if _, rel, ok := nativefabric.NormalizeBIOSFolderPath(full); ok && rel != "" {
+						extraRels = append(extraRels, rel)
+					}
+				}
+				nativefabric.SetExtraBIOSRoots(extraRels)
+			} else {
+				fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", readErr)
+		}
+		if rawHidden, readErr := fs.ReadFile(programVolume, nativefabric.HiddenGamesConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeHiddenGames(rawHidden); decErr == nil {
+				initialHiddenGames = decoded
+			} else {
+				fmt.Printf("FES_NATIVE_HIDDEN_GAMES_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_HIDDEN_GAMES_WARN err=%q\n", readErr)
 		}
 	}
 	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
@@ -243,6 +290,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				fmt.Printf("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=%d workers=%d a76=%d duration_us=%d\n",
 					selfRes.CasesPassed, selfRes.OnlineWorkers, selfRes.CortexA76Count, selfRes.DurationUS)
 			}
+			if acRes, acErr := smp.SelfTestAppCoreOnHardware(workerPool, activeGIC); acErr != nil {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=fail err=%v\n", acErr)
+			} else {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",
+					acRes.CasesPassed, acRes.DurationUS)
+			}
 			bandConverter = workerPool
 			shutdownWorkers = sync.OnceFunc(func() {
 				if shutdownErr := workerPool.Shutdown(); shutdownErr != nil {
@@ -255,7 +308,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		emitter := newProgramMenuEmitter(uartIRQ, expectedVerifyMenuArena == "1")
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, GIC: activeGIC, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
 				Observe: emitter.Observe,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { serial.DrainTX(); time.Sleep(200 * time.Microsecond) }}}})
@@ -384,7 +437,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer stopWatchdog()
 	if firmwarePRSession != nil && wdtSup != nil {
-		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
+		firmwarePRSession.SetFirmwareWatchdogKick(func() error {
+			if err := wdtSup.KickNow(); err != nil {
+				if errors.Is(err, wdt.ErrNotRunning) {
+					return prshell.ErrWatchdogNotRunning
+				}
+				return err
+			}
+			return nil
+		})
 	}
 	if programService != nil && wdtSup != nil {
 		programService.SetWatchdogKick(wdtSup.KickNow)
@@ -512,16 +573,76 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
 	var cpStorage *contentPageStorage
+	var storageHandler nativefabric.ProgramStorageHandler
 	if programStorageCtrl != nil && programStorageCtrl.WritableExt4() && store != nil {
 		cpStorage = newContentPageStorage(programStorageCtrl, store, nativeProgramBackend)
+		storageHandler = cpStorage
 		nativeProgramBackend.SetStorageHandler(cpStorage)
 	} else if programStorageCtrl != nil {
+		storageHandler = programStorageCtrl
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
 	stopContentPage := func() {}
+	if cpStorage != nil {
+		_, _ = cpStorage.InstalledDescriptors(context.Background())
+		cpStorage.OnBIOSUpdated(context.Background())
+	} else if store != nil {
+		// Read-only cards still need their system rows and the Storage hint.
+		_ = programService.RunWithStorage(context.Background(), func(ctx context.Context) error {
+			return nativeProgramBackend.RefreshCoreDescriptors(ctx, store)
+		})
+	}
+	var smbMgr *smbclient.Manager
+	if iface != nil {
+		smbMgr = smbclient.NewManager(smbclient.Config{
+			DialTCP: iface.DialTCP,
+			Resolve: func(rCtx context.Context, host string) ([]netip.Addr, error) {
+				return iface.ResolveA(rCtx, host, network.DNSConfig{})
+			},
+			OpenUDP: func(localPort uint16) (smbclient.UDPSocket, error) {
+				conn, err := iface.OpenUDP(localPort)
+				if err != nil {
+					return nil, err
+				}
+				return smbUDPConnAdapter{conn: conn}, nil
+			},
+			SubnetBroadcast: func() (netip.Addr, bool) {
+				return subnetBroadcastForCIDR(iface.Address())
+			},
+			BeginBulkTransfer: programService.BeginBulkTransfer,
+		})
+		defer func() { _ = smbMgr.Close() }()
+	}
+	var shareProvider *contentPageShares
+	if smbMgr != nil {
+		if programWritableVol != nil {
+			if mountErr := programWritableVol.AttachReadOnlyMount(nativefabric.SMBMountPrefix, dynamicSMBMount{mgr: smbMgr}); mountErr != nil {
+				fmt.Printf("FES_NATIVE_SMB_MOUNT_WARN err=%q\n", mountErr)
+			}
+		}
+		shareProvider = newContentPageShares(smbMgr, programService, lease, nativeProgramBackend, store)
+		shareProvider.LoadPlaces(initialSMBPlaces)
+		nativeProgramBackend.SetNetworkShares(shareProvider)
+		nativeProgramBackend.SetGamesPlaces(shareProvider)
+	}
+	var saveHiddenGames func(context.Context, []byte) error
+	if programWritableVol != nil && programService != nil {
+		saveHiddenGames = func(saveCtx context.Context, raw []byte) error {
+			return runWithShellStorage(saveCtx, programService, lease, func(rCtx context.Context) error {
+				return writeShellFATFile(rCtx, nativefabric.HiddenGamesConfigPath, raw)
+			})
+		}
+	}
+	nativeProgramBackend.SetHiddenGamesStore(initialHiddenGames, saveHiddenGames)
 	if iface != nil && cpStorage != nil {
+		var cpShares contentpage.SharesProvider
+		if shareProvider != nil {
+			cpShares = shareProvider
+		}
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
 			Storage: cpStorage,
+			BIOS:    cpStorage,
+			Shares:  cpShares,
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
@@ -564,15 +685,19 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,
 		devMode:        devCtrl,
+		smbClient:      smbMgr,
+		storageHandler: storageHandler,
 	}
-	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
-	if devCtrl != nil {
-		devCtrl.SetSSHManager(sshMgr)
+	// SSH follows the saved login alone; developer mode does not change it.
+	warnSSH := func(err error) { fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err) }
+	sshMgr := sshd.NewManager(func(prov sshd.Provisioning) (func(), error) {
+		return startProgramSSH(context.Background(), prov, shellDeps)
+	}, warnSSH)
+	shellRuntime.setSSHManager(sshMgr)
+	if sshErr := sshMgr.Apply(sshProv); sshErr != nil {
+		warnSSH(sshErr)
 	}
-	if sshErr := sshMgr.Sync(devMode.Enabled); sshErr != nil {
-		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
-	}
-	defer sshMgr.Stop()
+	defer sshMgr.Close()
 	if devCtrl != nil {
 		nativeProgramBackend.SetDevModeHandlers(
 			func(gCtx context.Context) (nativefabric.ProgramDevModeState, error) {
@@ -645,10 +770,23 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 		len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 	app.EnableNativeLocalCores()
+	if cpStorage != nil {
+		// Share the publish lock with the games page when it is running.
+		// Local picks also work without a listener, network or PIN.
+		var biosStore *contentpage.BIOSStore
+		if srv := activeContentPage.Load(); srv != nil {
+			biosStore = srv.BIOSStore
+		} else {
+			biosStore = contentpage.NewBIOSStore(cpStorage, cpStorage)
+		}
+		nativeProgramBackend.SetBIOSFolders(newNativeBIOSFoldersProvider(programService, lease, biosStore, cpStorage, initialBIOSFolders))
+		app.SetNativeBIOSStore(biosStore)
+	}
 	allCores := startup.Preferences.ResolveAllCores(true)
 	app.SetAllCores(allCores)
 	if paired {
 		app.SetNativeSessionDisplay(true, programService.SessionDisplayPicture)
+		app.SetRunningMachineModel(programService.RunningMachineModel)
 	}
 	targetID := ""
 	if startup.Agent != nil {
@@ -673,10 +811,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	app.SetKitDefaultName(func() string {
 		if iface != nil {
 			if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
-				return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+				return fmt.Sprintf("FES %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
 			}
 		}
-		return "FES Kit"
+		return "FES"
 	})
 	uiHomeRoom = startup.Preferences.NativeHomeRoom()
 	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
@@ -816,6 +954,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			if err == nil {
 				err = app.SetPlayerPortController(multiPlatform)
 			}
+			if err == nil && paired {
+				app.SetGuestKeyTap(multiPlatform.TapGuestKey)
+				app.SetProgrammingKeyboard(programService.ProgrammingPicture, multiPlatform.ProgrammingKeys)
+			}
 			platform = multiPlatform
 		default:
 			platform, err = nativefabric.NewProgramInputPlatform(serialPlatform, nativeProgramBackend, &sharedProgramKeyboard{programKeyboardSource, &sharedInputMetrics})
@@ -847,6 +989,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					state.Owner, state.Generation, visible, activity.Cycles, state.DiskSHA256)
 			})
 		}
+		menu.SetFrameRevision(renderDevice.Revision)
 		platform = menu
 		display = "fpga-menu"
 	}
@@ -868,8 +1011,31 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		return device.Framebuffer(), "tenfoot"
 	})
 	platform = capturePlatform{inner: platform, capture: frameCapture, fb: device.Framebuffer}
-	startProgramLocalShell(app, shellDeps, uartIRQ)
+	localVFS := startProgramLocalShell(app, shellDeps, uartIRQ)
+	if srv := activeContentPage.Load(); srv != nil {
+		srv.SetMaintenance(buildProgramContentMaintenance(shellDeps, localVFS))
+	}
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s home_room=%s entries=%d\n", display, inputMode, startup.PreferencesMode, uiHomeRoom, len(startup.Entries))
+	if smbMgr != nil && initialSMBPresent && initialSMBCfg.AutoMount {
+		go func(cfg smbclient.ShareConfig) {
+			mCtx, mCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer mCancel()
+			if st, mErr := smbMgr.Mount(mCtx, cfg); mErr != nil {
+				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=false share=%q err=%q\n", cfg.Share, mErr)
+			} else {
+				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=true share=%q ro=%t\n", st.Share, st.ReadOnly)
+				if shareProvider != nil && len(initialSMBPlaces) > 0 {
+					// Give the initial SMB library scan its own lifetime so large
+					// shares are not cancelled by the 20s mount timeout.
+					scanCtx, scanCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					if refErr := shareProvider.refreshLibrary(scanCtx); refErr != nil {
+						fmt.Printf("FES_NATIVE_SMB_REFRESH_WARN op=automount err=%q\n", refErr)
+					}
+					scanCancel()
+				}
+			}
+		}(initialSMBCfg)
+	}
 	stopPrefsCheckpoint := func() {}
 	if store != nil && store.Shared() && startup.Preferences != nil {
 		prefsCtx, prefsCancel := context.WithCancel(context.Background())

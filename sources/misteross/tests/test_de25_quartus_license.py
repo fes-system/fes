@@ -13,8 +13,7 @@ import unittest
 from unittest import mock
 
 from boards.de25nano.producers import (build_menu_package as menu,
-                                       build_mister_port_package as port,
-                                       build_zx81_package as zx81)
+                                       build_mister_port_package as port)
 from scripts.functional_execution import execution_digest
 
 
@@ -25,8 +24,10 @@ def _isolated_license_env(home, extra=None):
 
 
 class QuartusLicenseTests(unittest.TestCase):
-    def test_both_producers_snapshot_explicit_bytes_without_ambient_settings(self):
-        for producer in (menu, zx81, port):
+    producers = (menu, port)  # a core family runs these over its own producer
+
+    def test_producers_snapshot_explicit_bytes_without_ambient_settings(self):
+        for producer in self.producers:
             with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 source = root / 'selected.dat'
@@ -75,7 +76,7 @@ class QuartusLicenseTests(unittest.TestCase):
             self.assertNotEqual(execution_digest(inputs[1]), execution_digest(changed))
 
     def test_no_explicit_file_keeps_controlled_default_and_ignores_ambient_license(self):
-        for producer in (menu, zx81, port):
+        for producer in self.producers:
             with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 user_home = root / 'user-home'
@@ -88,7 +89,7 @@ class QuartusLicenseTests(unittest.TestCase):
                 self.assertEqual(normalized['HOME'], '<private-build-home>')
 
     def test_omitted_license_file_discovers_host_default_before_home_scrub(self):
-        for producer in (menu, zx81, port):
+        for producer in self.producers:
             with self.subTest(producer=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 user_home = root / 'user-home'

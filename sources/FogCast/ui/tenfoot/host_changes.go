@@ -11,8 +11,10 @@ import (
 // hostChanges tracks the library changes this launcher has sent and not yet
 // had answered. A kit that is its own host can take half a minute over one
 // (a new Atari ST disk took 27 s), and a status read sent meanwhile can time
-// out. A room then keeps the last hardware snapshot it read rather than
-// reporting the computer unavailable because of a change of our own.
+// out. A disc or hard disk that is copied to the kit before a launch keeps the
+// host busy in the same way. A room then keeps the last hardware snapshot it
+// read rather than reporting the computer unavailable because of a change of
+// our own.
 type hostChanges struct {
 	mu       sync.Mutex
 	inFlight int
@@ -74,7 +76,8 @@ func (c *hostChanges) hardwareDuring(m hostChangeMark) (hostclient.HardwareSnaps
 }
 
 // hostChangeTransport counts library changes while the host handles them.
-// Reads, session control and UI events are not library changes.
+// Reads, UI events and session control, except for the copy of a disc, are not
+// library changes.
 type hostChangeTransport struct {
 	base    http.RoundTripper
 	changes *hostChanges
@@ -95,6 +98,9 @@ func isLibraryChange(req *http.Request) bool {
 		return false
 	}
 	path := req.URL.Path
+	if path == "/api/v1/session/disc" {
+		return true
+	}
 	for _, prefix := range []string{"/api/v1/library/", "/api/v1/core-media", "/api/v1/core-expansions", "/api/v1/core-catalog"} {
 		if strings.HasPrefix(path, prefix) {
 			return true

@@ -4,10 +4,6 @@ This guide explains how the Linux-free DE25-Nano stack is constructed today:
 its boot chain, privilege boundaries, Go package delegation, core launch/return
 lifecycle, and QEMU vs DE25-Nano board split.
 
-> **Opt-in status:** Building native Go, entry, BL31, U-Boot or flash images
-> requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`. Host Go tests and CI suites need
-> no opt-in and touch no hardware.
-
 ---
 
 ## 1. Boot Chain and Privilege Levels
@@ -167,6 +163,26 @@ flowchart LR
 | Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `FATPackageStore`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`, plus `SNTPSyncer` on `cmd/fpgaload`) + `shell`/`sshd` (opt-in SSH server, simple shell, SCP & SFTP v3, `FES/SSH.JSON`, hardware RNG required on Nano) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4, periodic `SNTPSyncer`) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`/`ssh_port`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
 | Board & core services | `board` (`de25nano` / `qemuvirt`), `arm64map`, `gic`, `dmaops`, `fpgairq`, `wdt`, `rtc`, `psci`, `serial` | ARMv8 sysregs, GIC-600/GICv3, MMIO, EL3 PSCI/SMCs | All packages above |
 
+### Local BIOS files
+
+Tenfoot also needs the BIOS of consoles that require game media. At startup
+and after a package change, the native backend checks the selected MiSTer
+packages in the FAT32 store and the FESDATA3 library. The manifest must match
+the selected core ID and the DE25 shell contract. A matching FAT32 selection
+takes precedence. These packages appear in the local inventory with their
+original `mister.*` IDs. They have no standalone launch entry. Only the normal
+loader can admit a package for execution.
+
+On DE25, `cmd/fpgaload` connects Tenfoot's `NativeBIOSStore` to
+`contentpage.BIOSStore` when FESDATA3 is writable. The picker can browse
+`games`, `BIOS` and `firmware` on that partition. It snapshots directory
+entries and reads the selected file under the SD lease, then releases the
+lease before matching or writing. FogCast's shared picker checks the file
+against the installed packages. The store writes each matching part to a
+temporary file in the system's BIOS folder and publishes it under the same
+lock as a games page upload. It then refreshes the backend's BIOS inventory.
+Local selection works without a network or a running games page.
+
 ---
 
 ## 3. Core Launch, Play, and Return Flow
@@ -227,6 +243,64 @@ sequenceDiagram
   BE->>USB: ResumePolling() for Tenfoot navigation
   BE-->>UI: Ready (MENU restored)
 ```
+
+Standard DE25 mailbox cores upload firmware while held. The transfer gets
+one control interval per 16 KiB of ROM, rounded up. Each acknowledgement
+still has its own single-interval and poll limits. The enclosing launch
+deadline covers all phases. The fetch observation records ROM bytes, limit
+and elapsed time separately so the remaining controls share their original
+interval even with a multi-bank ROM.
+
+### In-play keyboard and display ownership
+
+On DE25 with paired MENU and multi-input, Guide, F12 or a one-second hold of
+Select alone opens the play menu over a session with a session display, and
+over ZX81 with CPU HDMI running. Its Keyboard row needs a HID keyboard. Tenfoot draws the layout on the same
+1280×720 plane that shows the surround during play. A short Select still goes
+to the guest. Home and the configured Stop chord retain their gameplay roles.
+
+For cores with `fes.machine.model`, Tenfoot gets the running model through
+`ProgramService.RunningMachineModel`. The service remembers the model the
+core accepted under reset after title and media overrides. A fresh launch
+without a restore starts at model zero. The lookup checks the running core,
+package and generation against the cached session view. It reads no settings
+and sends no mailbox commands during gameplay.
+
+While Tenfoot has focus, the input poller neutralizes the guest and routes
+physical keyboard and gamepad events to the UI. The local
+[`TapGuestKey`](fesos/nativefabric/program_guest_key.go) callback can then
+send one deliberate HID tap. It verifies the active package, generation,
+keyboard interface and focus under the same locks that serialize physical
+input, display changes and core replacement. A chord asserts modifiers first.
+After a 50 ms press, or sooner on cancellation, it sends all keys up.
+An uncertain transfer goes through the input fault path.
+
+For Programming mode, open the keyboard (X if the media picker appears)
+and press **F** on USB or **Y** on a pad. Use the same controls for **Full
+screen**. Tenfoot remembers each machine separately. During play, the HID
+poller mirrors successful guest keyboard writes before any controller
+mappings. The keyboard shows held chords, a short pulse for taps and the
+last key with its shifted legend. The mirror clears on focus and generation
+changes. Device disconnects follow the hub's merged keyboard report, so
+unplugging one device preserves the keys still held on the others.
+
+The CPU-HDMI worker scales the complete guest raster above the keyboard
+to 640×480 on Spectrum, 720×540 on ZX81 or 768×544 on C64. This doubles
+the C64 PAL raster in both directions. The NTSC raster uses the same
+viewport and vertical filter. Raw capture stays at the source resolution.
+Each changed overlay and its picture rectangle are published together.
+The worker snapshots the pixels once per revision so a subsequent
+keypress cannot change a frame halfway through scanout. Fixed scanout
+and other machines keep their ordinary display controls.
+
+The standard DE25 ZX81 board echoes its CPU-HDMI mode (1 for full width,
+3 for packed 960, 0 for release). FesOS selects that encoding from the
+bound ZX81 package and requires the exact echo. Spectrum uses 3, 7 and 0
+with a zero acknowledgement. Neither path retries a failed command.
+
+A running HDMI+PR persona reports a Tenfoot session ID that includes the boot
+owner and persona generation. A switch invalidates the previous display,
+keyboard and Stop bindings even if the package ID stays the same.
 
 ---
 
@@ -343,5 +417,5 @@ Every subsystem in `platform/embedded/` obeys four consistent rules:
 | `platform/embedded/entry/` | Freestanding AArch64 EL2→EL1 gzip ELF loader | [entry/README.md](entry/README.md) |
 | `platform/embedded/firmware/` | Contained EL3 TF-A BL31 patches, SiP services, master stop/drain, C/RTL verifiers | [firmware/README.md](firmware/README.md) |
 | `platform/embedded/nano/` | Host-side matched boot-chain builders, SD/QSPI image assemblers, recovery, JTAG gate & trace observers | [nano/README.md](nano/README.md), [nano/launcher.md](nano/launcher.md) |
-| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [fesos/runtimeadmission/README.md](fesos/runtimeadmission/README.md) |
+| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [de25runtime/runtimeadmission/README.md](../de25runtime/runtimeadmission/README.md) |
 | `platform/embedded/fesos/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [fesos/README.md](fesos/README.md) |

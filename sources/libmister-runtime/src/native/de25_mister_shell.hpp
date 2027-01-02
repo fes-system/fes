@@ -8,6 +8,8 @@
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
 #include "native/mister_keyboard.hpp"
+#include "native/mister_megacd.hpp"
+#include "native/mister_pce_cd.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
 
@@ -167,6 +169,11 @@ std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
 // GBA cores leave the last game's battery RAM in place unless a save loads;
 // MisterSaveImage reads as erased RAM past its end.
 std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std::uint8_t>& game);
+// The agent stages some bound streams larger than a ComputerMediaSnapshot.
+// Read the exact file whole under the port's own limit. The caller verifies
+// the game digest before passing any bytes to the core.
+Error ReadBoundMisterMedia(const std::string& path, std::uint32_t size, std::uint32_t maximum,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* stream);
 // A MiSTer port's boot ROMs ahead of its file, as Main_MiSTer sends a core's
 // boot.rom (index 0) to boot3.rom (0xC0) before the user picks a game. The
 // host builds the stream from the user's own firmware ([firmware.mister]):
@@ -187,6 +194,12 @@ constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMis
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
 	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
 	kMisterShellPadR = 0x800;
+// What a pad with sticks adds (fes.gamepad.analog): four more buttons, and the
+// right stick pushed past half way as four controls a jn line may name, for a
+// core whose machine has buttons where a pad has its second stick.
+constexpr std::uint32_t kMisterShellPadL2 = 0x1000, kMisterShellPadR2 = 0x2000, kMisterShellPadL3 = 0x4000,
+	kMisterShellPadR3 = 0x8000, kMisterShellPadRightStickUp = 0x10000, kMisterShellPadRightStickRight = 0x20000,
+	kMisterShellPadRightStickDown = 0x40000, kMisterShellPadRightStickLeft = 0x80000;
 // Main_MiSTer's players the shell passes on, one FES controller port each.
 constexpr std::uint8_t kMisterShellPorts = 2;
 // One setting of the core's own menu: O (or o, the upper 32 bits) in its
@@ -212,9 +225,17 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 // Main_MiSTer maps a pad; without a jn line the J1 names are matched, up to a
 // bracket, with LT and RT as L and R. A J1 button named "-" takes no jn entry.
 // An arcade game's MRA brings its own button names and defaults in place of the
-// core's J1 and jn lines.
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+// core's J1 and jn lines. A jn entry may also name L2, R2, L3, R3 and the right
+// stick's directions (RS Up, RS Right, RS Down, RS Left), and several controls
+// for one core button with "/" between them: "RS Down/B".
+std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names = "", const std::string& button_defaults = "");
+// The map entry of the button an arcade game calls Pause, or zeros when it has
+// none on an ordinary pad button. Every such core pauses on one press and runs
+// on at the next, and a reset ends the pause.
+std::pair<std::uint32_t, std::uint32_t> MisterPauseButton(const std::string& config,
+	const std::string& button_names,
+	const std::vector<std::pair<std::uint32_t, std::uint32_t>>& joystick);
 
 // The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
 // fes.mister-shell. Identify proves the shell, the core magic and a
@@ -233,6 +254,10 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	// One player's pad: port 0 is the core's joystick 0, port 1 its joystick 1.
 	Error SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, std::uint64_t deadline);
+	// The same with sticks, for a core that declares fes.gamepad.analog: the
+	// left stick is the core's joystick_l_analog, the right its joystick_r_analog.
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes,
+		std::uint64_t deadline);
 	// The core's PS/2 keyboard. A later step sends what its FIFO had no room for.
 	Error SetKeyboardHid(const KeyboardHidRows&, std::uint64_t deadline) override;
 	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
@@ -259,6 +284,16 @@ public:
 	// runs the game; a worker serves it until the core is held.
 	Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* backup,
 		std::uint64_t deadline) override;
+	// The PCE drive in RTL reads a data ISO or a mixed-mode disc from slot 0.
+	Error LoadPceDisc(const std::vector<std::uint8_t>& card, std::unique_ptr<MisterPceDisc>,
+		std::uint64_t deadline);
+	// Mount the CD BIOS and internal backup RAM, then serve CDD and CDDA.
+	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
+	// A 32X cartridge takes the Mega-CD port's cartridge bus, without the
+	// CD drive, internal backup RAM or a save file.
+	Error Load32XCartridge(const std::vector<std::uint8_t>& bytes, const std::string& base_media_id,
+		std::uint64_t deadline);
 	// The PSX core's disc (mister_psx.hpp): mounts it as Main_MiSTer's
 	// psx_mount_cd does, then serves its SD and heartbeat requests from a
 	// worker until the core is held or the session ends.
@@ -274,6 +309,10 @@ public:
 	// register read, so it does not wait for a lifecycle call. An arcade
 	// game's own turn replaces the rotation the core reports, not its shape.
 	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
+	// The pad button that ends the arcade game's pause ("a", "l", "start"), or
+	// empty while it is not paused. Any thread may ask.
+	std::string PausedButton() const;
+ PadActions GamepadActions() const override;
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -324,6 +363,7 @@ private:
 	void StartSd();
 	void RunSd();
 	void StopSd();
+	Error RetireMedia(std::uint64_t deadline);
 	void SetAudioRunning(bool running);
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
@@ -347,18 +387,33 @@ private:
 	bool file_sent_ = false;
 	// The launched game's MisterArcadeLoad::turn, read by the presenter.
 	std::atomic<std::uint8_t> turn_{0};
-	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> joystick_;
+ // Status can be read while the FileIO thread owns the device.
+ std::shared_ptr<const PadActions> pad_actions_;
+ void SetJoystickMap(const std::string& names = "", const std::string& defaults = "");
+	// The arcade game's Pause button, which ports hold it, and its pad bit
+	// while the game is paused.
+	std::pair<std::uint32_t, std::uint32_t> pause_{};
+	std::array<bool, kMisterShellPorts> pause_held_{};
+	std::atomic<std::uint32_t> paused_{0};
+	// The core declares fes.gamepad.analog, and the stick words each port has.
+	bool analog_ = false;
+	struct Sticks { bool known = false; std::uint16_t left = 0, right = 0; };
+	std::array<Sticks, kMisterShellPorts> sticks_{};
+	Error SendPad(std::uint8_t port, std::uint32_t buttons, const ControllerAxes& axes, std::uint64_t deadline);
 	MisterKeyboard keyboard_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;
 	// What the core's SD slots reach, at most one of them, and its worker.
 	std::unique_ptr<MisterPsxDisc> psx_;
+	std::unique_ptr<MisterMegaCd> megacd_;
 	std::unique_ptr<MisterSaveImage> save_;
 	// A core reads its save before it runs the game. That load is over at the
 	// first pause after a read, or at a write.
 	bool save_loaded_ = false;
 	std::uint64_t save_read_ms_ = 0;
+	std::unique_ptr<MisterPceDisc> pce_disc_;
 	std::unique_ptr<MisterDiskImage> disk_;
 	// The save disk_ was launched with; empty for none.
 	std::vector<std::uint8_t> disk_save_;

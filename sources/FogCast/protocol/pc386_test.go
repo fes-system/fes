@@ -157,8 +157,59 @@ func TestInferDiskGeometryPaged2GiB(t *testing.T) {
 			}
 		})
 	}
+	// AmigaVision's disk: no master boot record, 19,914 cylinders, and nothing
+	// past its last one.
+	const large = 19914 * 16 * 63 * 512
+	got, err := InferDiskGeometryFor(mbr(), large, AtaDiskLargeMaxBytes)
+	if err != nil || got.Cylinders != 19914 || got.Heads != 16 || got.SectorsPerTrack != 63 || got.ValidFor(large, AtaDiskPagedMaxBytes) {
+		t.Fatalf("large disk geometry %+v %v", got, err)
+	}
+	if got, err := InferDiskGeometryFor(mbr(), AtaDiskLargeMaxBytes, AtaDiskLargeMaxBytes); err != nil || got.Cylinders != 65535 {
+		t.Fatalf("largest disk geometry %+v %v", got, err)
+	}
+	if AdmitAtaDiskSizeFor(AtaDiskLargeMaxBytes+512, AtaDiskLargeMaxBytes) || !AdmitHardDiskImportSize(large) || AdmitHardDiskImportSize(AtaDiskLargeMaxBytes+512) || !AdmitStagedDiskImageSize(large) {
+		t.Fatal("large disk size bounds")
+	}
 	if _, err := InferDiskGeometryFor(mbr(), AtaDiskPagedMaxBytes+512, AtaDiskPagedMaxBytes); err == nil {
 		t.Fatal("accepted > 2 GiB disk")
+	}
+}
+
+// Kickstart 3.1 reads an Amiga disk by cylinder, so a sector past the last
+// whole cylinder cannot be read.
+func TestAmigaDiskGeometryCoversTheImage(t *testing.T) {
+	const mib = 1 << 20
+	disk := func(sector int) []byte {
+		start := make([]byte, DiskStartBytes)
+		copy(start[sector*int(AtaDiskSectorBytes):], "RDSK")
+		return start
+	}
+	for _, tc := range []struct {
+		start    []byte
+		size     int64
+		maxBytes int64
+		want     DiskGeometry
+	}{
+		{disk(0), 64 * mib, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 256, Heads: 16, SectorsPerTrack: 32}},
+		{disk(15), 64 * mib, AtaDiskPagedMaxBytes, DiskGeometry{Cylinders: 256, Heads: 16, SectorsPerTrack: 32}},
+		{disk(0), 2048 * mib, AtaDiskPagedMaxBytes, DiskGeometry{Cylinders: 8192, Heads: 16, SectorsPerTrack: 32}},
+		{disk(0), 100 * 1008 * 512, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 100, Heads: 16, SectorsPerTrack: 63}},
+		{disk(0), 19914 * 1008 * 512, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 19914, Heads: 16, SectorsPerTrack: 63}},
+		{disk(0), AtaDiskLargeMaxBytes, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 65535, Heads: 16, SectorsPerTrack: 63}},
+		// Not an Amiga disk: as before.
+		{make([]byte, DiskStartBytes), 64 * mib, AtaDiskLargeMaxBytes, DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}},
+	} {
+		got, err := InferDiskGeometryFor(tc.start, tc.size, tc.maxBytes)
+		if err != nil || got != tc.want || !got.ValidFor(tc.size, tc.maxBytes) {
+			t.Errorf("%d bytes: got %+v %v, want %+v", tc.size, got, err, tc.want)
+		}
+	}
+	// Any other whole number of MiB up to 8 GiB is covered to its last sector.
+	for size := int64(mib); size <= 8192*mib; size += 7 * mib {
+		g, err := InferDiskGeometryFor(disk(1), size, AtaDiskLargeMaxBytes)
+		if covered := int64(g.Cylinders) * int64(g.Heads) * int64(g.SectorsPerTrack) * AtaDiskSectorBytes; err != nil || covered != size {
+			t.Fatalf("%d bytes: %+v covers %d, %v", size, g, covered, err)
+		}
 	}
 }
 
@@ -169,6 +220,13 @@ func TestMachineSettings(t *testing.T) {
 	good := MachineSettings{Preset: 3, Frequency: 250, CodeProfile: 1, Turbo: 1, SBBase: 0x240, SBIRQ: 5, SBDMA: 1}
 	if parsed, ok := ParseMachineSettings(good.String()); !ok || parsed != good || !good.Valid() {
 		t.Fatalf("round trip %+v %v", parsed, ok)
+	}
+	withGameport := MachineSettings{Preset: 3, Frequency: 250, CodeProfile: 1, Turbo: 1, SBBase: 0x240, SBIRQ: 5, SBDMA: 1, Gameport: 2}
+	if withGameport.String() != "3,250,1,1,576,5,1,2" {
+		t.Fatalf("gameport header %q", withGameport.String())
+	}
+	if parsed, ok := ParseMachineSettings(withGameport.String()); !ok || parsed != withGameport || !withGameport.Valid() {
+		t.Fatalf("gameport round trip %+v %v", parsed, ok)
 	}
 	bad := []MachineSettings{
 		{Preset: 8, SBBase: 0x220, SBIRQ: 7, SBDMA: 1},
@@ -181,6 +239,7 @@ func TestMachineSettings(t *testing.T) {
 		{SBBase: 0x220, SBIRQ: 9, SBDMA: 1},
 		{SBBase: 0x220, SBIRQ: 4, SBDMA: 1},
 		{SBBase: 0x220, SBIRQ: 7, SBDMA: 3},
+		{SBBase: 0x220, SBIRQ: 7, SBDMA: 1, Gameport: 3},
 	}
 	for _, m := range bad {
 		if m.Valid() {
@@ -192,7 +251,7 @@ func TestMachineSettings(t *testing.T) {
 			t.Errorf("IRQ %d refused", irq)
 		}
 	}
-	for _, header := range []string{"0,0,0,0,544,7", "0,0,0,0,544,7,1,0", "0,0,0,0,0544,7,1", "0,0,0,0,544,7,-1", "0,0,0,0,544,7,70000"} {
+	for _, header := range []string{"0,0,0,0,544,7", "0,0,0,0,544,7,1,0,0", "0,0,0,0,0544,7,1", "0,0,0,0,544,7,-1", "0,0,0,0,544,7,70000"} {
 		if _, ok := ParseMachineSettings(header); ok {
 			t.Errorf("%q parsed", header)
 		}

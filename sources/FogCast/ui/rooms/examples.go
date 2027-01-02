@@ -11,7 +11,7 @@ var examplesFS embed.FS
 // ExamplePrefix is the stable namespace of the built-in room IDs.
 const ExamplePrefix = "example."
 
-// Examples returns Home, Systems, setup packs and the Coleco Arcade (example.coleco-arcade) browser.
+// Examples returns Home, Systems and setup packs.
 func Examples() []Pack {
 	sub, err := fs.Sub(examplesFS, "examples")
 	if err != nil {

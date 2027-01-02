@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -8,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -152,13 +155,77 @@ class De25CoreRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "logs").mkdir()
-            for core, code in (("fes.c64", 0), ("mister.nes", 0), ("mister.neogeo", 3)):
+            for core, code in (("fes.c64", 0), ("mister.nes", 0), ("mister.neogeo", 3), ("fes.model3", 3)):
                 run = subprocess.run(
                     ["bash", "-c", f"CORE_IDS=({core}); HIL_GAMES=$D/{core}; {staging}"], capture_output=True, text=True,
-                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(ROOT / "scripts"), FES_DE25_BIOS=str(root)))
+                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(ROOT / "scripts"),
+                             FES_DE25_GAMES=str(root), FES_DE25_BIOS=str(root)))
                 self.assertEqual(run.returncode, code, run.stdout + run.stderr)
-            self.assertIn("sp-s2.sp1", run.stdout)
+            self.assertIn("vf3.zip", run.stdout)
             self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
+
+    def test_model3_smoke_scans_and_selects_staged_game(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index('python3 - "$SMOKE_DRIVER" <<\'PY\'')
+        start = source.index("\n", start) + 1
+        patcher = source[start:source.index("\nPY\n", start)]
+        base_hilcore = "\n".join((
+            "import json, os, subprocess, sys, time",
+            "from pathlib import Path",
+            'ORIGIN = "http://127.0.0.1:8787"',
+            "R = {'checks': {}}",
+            "PKG = Path('/tmp/core.fcore')",
+            "TARGET = 'de25'",
+            "VID = '/dev/null'",
+            "FOGCAST = '/bin/false'",
+            "OUT = Path(os.environ['TEST_OUT'])",
+            "FR = OUT / 'fr'; FR.mkdir(parents=True, exist_ok=True)",
+            "EVENTS = []",
+            "def grab(name, attempts=1, settle_bad_shas=None): return {'w': 496, 'h': 384, 'center_sha': name, 'bright_frac': 0.5}",
+            "def core_video_ready(frame, bad, home): return bool(frame)",
+            "def check(name, ok, detail=''): R['checks'][name] = bool(ok)",
+            "def cli(name, *args): EVENTS.append(('cli', name, list(args))); return {'package_id': 'a' * 64}",
+            "def req(path, label, data=None):",
+            "    EVENTS.append(('req', path, label, data))",
+            "    if path.startswith('/api/v1/games?'):",
+            "        return {'games': [{'id': 'clone-id', 'system': 'model3', 'relative_path': 'vf3.zip#vf3a'},",
+            "                          {'id': 'parent-id', 'system': 'model3', 'relative_path': 'vf3.zip'}]}",
+            "    if path == '/api/v1/library/core-entries': return {'game_id': 'bare-id', 'core_id': os.environ['C_CORE_ID']}",
+            "    return {'state': 'idle'}",
+            "def kit(cmd): return 0, '\"phase\":\"idle\"'",
+            "def run():",
+            "    title = 'HILQ'; bad = []",
+            '    s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
+            '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid',
+            '    if False:\n        pass\n    else:\n        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]',
+            '    for rom in []:',
+            '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)',
+            '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)',
+            '    ok = core_video_ready(s1, bad, {(HOME or {}).get("center_sha")})',
+            '    check("core_video", ok, f"{s1} / {s2} (bright_frac info only)")',
+            '    rc, lc = kit("curl -s -m5 --unix-socket /run/fogcast/local-control.sock http://local-control/v1/local/status")',
+            '    check("idle_after_stop", \'"phase":"idle"\' in lc, lc[:160])',
+            '    if True:',
+            '        s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
+            "    R['game_id'] = game; R['events'] = EVENTS",
+            "run()",
+            "(OUT / 'result.json').write_text(json.dumps(R))",
+        )) + "\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            driver = root / "hil-de25-core.py"
+            driver.write_text(base_hilcore)
+            subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
+            for core_id, expect_game, expect_scan in (("fes.model3", "parent-id", True), ("fes.zx81", "bare-id", False)):
+                with self.subTest(core_id=core_id):
+                    out = root / core_id
+                    out.mkdir()
+                    env = {**os.environ, "C_API": "http://127.0.0.1:19789", "C_CORE_ID": core_id,
+                           "C_KIT": "D25", "C_PKG": "/tmp/core.fcore", "TEST_OUT": str(out)}
+                    subprocess.run(["python3", str(driver)], check=True, env=env)
+                    result = json.loads((out / "result.json").read_text())
+                    self.assertEqual(result["game_id"], expect_game)
+                    self.assertEqual(any(e[0] == "cli" and e[2] == ["scan"] for e in result["events"]), expect_scan)
 
     def test_only_a_native_package_asks_its_family_for_a_smoke_rom(self) -> None:
         source = DRIVER.read_text()
@@ -293,7 +360,14 @@ class De25CoreRestoreTests(unittest.TestCase):
             "FR.mkdir(parents=True, exist_ok=True)",
             "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
             "def grab(name, attempts=1, settle_bad_shas=None):",
-            "    return FRAMES_BY_NAME.get(name)",
+            "    frame = FRAMES_BY_NAME.get(name)",
+            "    if frame and 'lit' in frame:",
+            "        x, y, w, h = frame['lit']",
+            "        draw = f'drawbox=x={x}:y={y}:w={w}:h={h}:color=white:t=fill' if w else 'null'",
+            "        subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',",
+            "                        f\"color=black:s={frame['w']}x{frame['h']},format=rgb24,{draw}\",",
+            "                        '-frames:v', '1', str(FR / (name + '.png'))], check=True)",
+            "    return frame",
             "def core_video_ready(frame, bad, home): return bool(frame)",
             "def check(name, ok, detail=''):",
             "    R['checks'][name] = bool(ok)",
@@ -325,16 +399,29 @@ class De25CoreRestoreTests(unittest.TestCase):
             root = Path(temporary)
             driver = root / "hil-de25-core.py"
             driver.write_text(base_hilcore)
+            # This minimal driver lacks the game-entry anchor. Other cores may
+            # still use it, but Rush'n Attack must fail rather than skip media.
+            missing = subprocess.run(["python3", "-c", patcher, str(driver)],
+                                     env={**os.environ, "FES_HIL_PATCH_CORES": "mister.rshnatk"},
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("HIL smoke core-entry declaration changed", missing.stderr)
             subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
 
-            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
-            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
-            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000", "bright_frac": 0.0}
+            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073, "lit": [900, 500, 120, 60]}
+            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927, "lit": [0, 0, 1920, 1080]}
+            # Home on the Systems tab without machines: a lit tab bar above a page
+            # whose middle half is black.
+            empty_page = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 40, 1920, 60]}
+            black = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 0, 0, 0]}
+            unsaved = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
             core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250", "bright_frac": 0.0754}
 
             cases = (
                 ("splash", splash, splash, True, True),
                 ("full_menu", full_menu, full_menu, True, True),
+                ("empty_page", empty_page, empty_page, True, True),
+                ("frame_not_saved", unsaved, unsaved, False, False),
                 ("black_frames", black, black, False, False),
                 ("black_after_stop", splash, black, True, False),
                 ("capture_failed", None, None, False, False),
@@ -533,6 +620,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'HEAD=0123456789abcdef',
                     'PASS=1',
                     'RESTORE=0',
+                    'BASE_SW=bundle',
+                    'software_settled() { :; }',
                     'PKGS=(/tmp/test.fcore)',
                     'PKG_SHAS=(deadbeef)',
                     'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
@@ -1113,7 +1202,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
     def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
-        # de25-baseline-auto.sh and hil-de25-watch.sh run a copy at
+        # hil-de25-watch.sh runs a copy at
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
         # directory, not scripts/. The copy must find the checkout helper
         # and refuse a missing one before the kit claim.
@@ -1128,7 +1217,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         def run(case: str, files: dict[str, str], *, override: Path | None = None,
                 broken_checkout: bool = False,
-                package_head: str | None = None) -> subprocess.CompletedProcess[str]:
+                package_head: str | None = None, clone: bool = False) -> subprocess.CompletedProcess[str]:
             root = Path(tempfile.mkdtemp(prefix=f"fes-de25-deployed-{case}-"))
             self.addCleanup(shutil.rmtree, root, True)
             checkout = root / "wt"
@@ -1141,10 +1230,11 @@ class De25CoreRestoreTests(unittest.TestCase):
             deployed_dir.mkdir()
             # Nothing beside the copy, and nothing in its parent, is the helper.
             self.assertFalse((deployed_dir.parent / "de25_menu_ready.py").exists())
-            old_root = "ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116"
+            old_root = "ROOT=/home/deano/hil-assets/de25-source"
             script = DRIVER.read_text()
             self.assertIn(old_root, script)
             (deployed_dir / "hil-de25-core.sh").write_text(script.replace(old_root, f"ROOT={root}", 1))
+            shutil.copy(DRIVER.with_name("de25-source-clone.sh"), deployed_dir)
             # The base choice has its own test; these checkouts have no kernel record.
             (deployed_dir / "de25_sw_base.py").write_text(f"print({str(root / 'no-base')!r})\n")
             tools = root / "bin"
@@ -1162,6 +1252,11 @@ class De25CoreRestoreTests(unittest.TestCase):
                 env["HIL_DE25_MENU_SCRIPTS"] = str(override)
             if package_head is not None:
                 env["FES_NIGHTLY_SOFTWARE_HEAD"] = head
+            if clone:
+                # The source clone is gone: GitHub is this checkout, moved aside.
+                checkout.rename(root / "github")
+                env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{root / 'github'}.insteadOf",
+                           GIT_CONFIG_VALUE_0="https://github.com/fes-system/fes.git")
             result = subprocess.run(
                 ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
                  "D25", "398", package_head or head, str(root / "build"), str(evidence)],
@@ -1180,6 +1275,12 @@ class De25CoreRestoreTests(unittest.TestCase):
         recorded = (found.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
         self.assertEqual(Path(recorded.split("=", 1)[1]), (found.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
         self.assertTrue((found.evidence / "logs/kit-software-build.log").is_file())  # type: ignore[attr-defined]
+
+        # A cleanup took the source clone away: the runner makes it again.
+        again = run("cloned", modules, clone=True)
+        self.assertIn("exact-head managed DE25 kit-software build failed", again.stdout)
+        self.assertTrue((again.root / "wt/.git").exists())  # type: ignore[attr-defined]
+        self.assertEqual(list(again.root.glob("clone.*")), [])  # type: ignore[attr-defined]
 
         # A nightly's older package: the software comes from the named newer commit.
         older = run("older-package", modules, package_head="b" * 40)
@@ -1260,6 +1361,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                 'HEAD=0123456789abcdef',
                 'PASS=1',
                 'RESTORE=0',
+                'BASE_SW=bundle',
+                'software_settled() { :; }',
                 'PKGS=(/tmp/test.fcore)',
                 'PKG_SHAS=(deadbeef)',
                 'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
@@ -1423,6 +1526,7 @@ class De25RestoreRecheckTests(unittest.TestCase):
                 f'MENU_SCRIPTS={ROOT / "scripts"}', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
                 "KIT=D25", "KIT_ID=de25-j8g", "SERIAL=TRWU8J8G",
                 "BASE_SW=bundle", "SOFTWARE_CLI=(true)", "PASS=1", "RESTORE=0", "CLAIMED=1",
+                'software_settled() { :; }',
                 "PKGS=(/tmp/test.fcore)", "PKG_SHAS=(deadbeef)",
                 'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
                 'curl() { echo curl >> "$D/logs/calls.log"; }',
@@ -1455,6 +1559,54 @@ class De25RestoreRecheckTests(unittest.TestCase):
         start = source.index(PRECHECK_MARKER)
         last = source.index("if ! before_check; then", start)
         return source[start:source.index("\nfi\n", last) + 4]
+
+    def test_restore_cannot_release_an_unconfirmed_selection(self) -> None:
+        # Even with an active baseline, a clean snapshot and a ready MENU,
+        # the supervisor could still have a replacement pending.
+        segment = 'software_settled() { return 1; }\n' + self.epilogue()
+        result, ledger, _, verdict = self.run_segment(segment, kit_state(), [kit_state()])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("RESTORE_INCOMPLETE", ledger)
+        self.assertIn("after_activation", ledger)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_digest_alone_cannot_authorize_candidate_smoke(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index("SW_READY=0")
+        end = source.index("# MENU is a volatile development-core", start)
+        # No kit or host operations. Exercise the real decision with one
+        # poll and matching host health and runtime digest throughout.
+        segment = source[start:end].replace("/home/deano/lander-hilq/kits/kssh", "runtime_sha")
+        self.assertNotIn("/home/deano/", segment)
+        fixtures = r"""
+set -euo pipefail
+D=$PWD FES_SOURCE=$PWD SW_BUNDLE_ID=candidate SW_RUNTIME_SHA=matching
+SOFTWARE_CLI=(software) SW_BUNDLE=stub KIT=mock API=unused PR=1
+mkdir -p out logs sources/FogCast
+fail(){ echo "$*" >&2; }
+seq(){ echo 1; }
+sleep(){ :; }
+timeout(){ shift; "$@"; }
+runtime_sha(){ echo matching; }
+software(){ if [ "$2" = status ]; then echo "$STATE"; fi; }
+python3(){
+  case "$1" in
+    */snapshot.py) echo '{"host_health":{"target":{"software":{"active_bundle":"candidate"}}}}' >"$4";;
+    */de25_kit_software.py) test "$(cat "$D/out/runtime-active.sha256")" = matching;;
+    *) return 1;;
+  esac
+}
+"""
+        for selected, active, pending, want in (
+            ("candidate", "candidate", None, "1"), ("other", "candidate", None, "0"),
+            ("candidate", "other", None, "0"), ("candidate", "candidate", {"phase": "applying"}, "0"),
+        ):
+            with self.subTest(selected=selected, active=active, pending=pending), tempfile.TemporaryDirectory() as d:
+                state = {"selected": selected, "pending": pending, "active_bundle": active}
+                result = subprocess.run(["bash", "-c", fixtures + segment + '\necho "$SW_READY"'],
+                                        env=dict(os.environ, STATE=json.dumps(state)), cwd=d,
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), want, result.stderr)
 
     def test_settling_lease_is_rechecked_and_released(self) -> None:
         # The SA2 and ZX81 runs: the first snapshot still saw a held lease.
@@ -1581,6 +1733,35 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
+    def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
+        import urllib.request
+
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = ast.parse(source[start:source.index("\nPY\n", start)])
+        assignment = next(n for n in patcher.body if isinstance(n, ast.Assign)
+                          and any(isinstance(t, ast.Name) and t.id == "http_grab_wrapper" for t in n.targets))
+        wrapper = ast.literal_eval(assignment.value)
+        with tempfile.TemporaryDirectory() as tmp:
+            physical_grab = mock.Mock(return_value="physical")
+            scope = {"grab": physical_grab, "VID": "/dev/video0", "ORIGIN": "http://kit",
+                     "FR": Path(tmp), "os": os, "time": time, "subprocess": subprocess,
+                     "log": lambda *args: None}
+            exec(wrapper, scope)
+            opener = mock.Mock()
+            opener.open.side_effect = OSError("capture unavailable")
+            with mock.patch.dict(os.environ, {"C_CORE_ID": "mister.rshnatk"}), \
+                    mock.patch.object(urllib.request, "build_opener", return_value=opener), \
+                    mock.patch.object(time, "sleep"):
+                self.assertEqual(scope["grab"]("00-home"), "physical")
+                for name in ("10-core", "11-core"):
+                    self.assertIsNone(scope["grab"](name))
+                self.assertTrue(opener.open.called)
+                for call in opener.open.call_args_list:
+                    self.assertEqual(call.args[0].full_url, "http://kit/api/v1/session/frame?source=raw&format=png")
+                self.assertEqual(physical_grab.call_count, 1)
+
     def test_network_core_video_ready_accepts_native_dimensions(self) -> None:
         source = DRIVER.read_text()
         marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
@@ -1635,6 +1816,9 @@ class De25RestoreRecheckTests(unittest.TestCase):
         hdmi_vid = "/dev/v4l/by-id/usb-hdmi-capture-video-index0"
 
         cases = (
+            ("rushn_diagnostic", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1", "bright_frac": 0.9369, "settled": True}, True),
+            ("rushn_diagnostic_hdmi", "mister.rshnatk", hdmi_vid, {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1", "bright_frac": 0.9369, "settled": True}, True),
+            ("rushn_black", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "1c71ec6b184ef378", "bright_frac": 0.0, "settled": True}, True),
             ("spectrum_net_native_ok", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, True),
             ("spectrum_net_zero_width", "fes.spectrum", net_vid, {"w": 0, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, False),
             ("spectrum_net_unsettled", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": False}, False),
@@ -1667,6 +1851,7 @@ class De25RestoreRecheckTests(unittest.TestCase):
                         **os.environ,
                         "C_API": "http://127.0.0.1:19789",
                         "C_CORE_ID": core_id,
+                        "C_GAME_TOOL": str(ROOT / "scripts/powerboat/de25_hil_games.py"),
                         "C_KIT": "D25",
                         "C_PKG": "/tmp/core.fcore",
                         "TEST_VID": vid,
@@ -1681,6 +1866,25 @@ class De25RestoreRecheckTests(unittest.TestCase):
                     subprocess.run(["python3", str(driver)], check=True, env=env)
                     checks = json.loads((out / "checks.json").read_text())
                     self.assertIs(checks["core_video"], expected)
+                    if core_id == "mister.rshnatk":
+                        self.assertIs(checks["rshnatk_diagnostic_frame"], label.startswith("rushn_diagnostic"))
+
+    def test_amiga_smoke_waits_for_the_diagnostics_result(self) -> None:
+        source = DRIVER.read_text()
+        first = source.index('        if core_id == "fes.amiga" or')
+        block = textwrap.dedent(source[first:source.index("        frames = [str(FR", first)])
+        for core_id, looks in (("fes.amiga-1200-ntsc", 3), ("fes.amiga", 0), ("fes.zx81", 3)):
+            with self.subTest(core_id=core_id, looks=looks), tempfile.TemporaryDirectory() as tmp:
+                left, grabbed = [looks], []
+
+                def unfinished(_frame):
+                    left[0] -= 1
+                    return left[0] >= 0
+                with mock.patch("runpy.run_path", return_value={"amiga_unfinished": unfinished}):
+                    exec(block, {"core_id": core_id, "tool": "tool", "time": time, "FR": Path(tmp),
+                                 "names": ("10-core", "11-core"), "grab": lambda *args: grabbed.append(args)})
+                # Each look that isn't final takes both frames again: three looks, so three rounds.
+                self.assertEqual(len(grabbed), 2 * looks if core_id != "fes.zx81" else 0)
 
     def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
         source = DRIVER.read_text()

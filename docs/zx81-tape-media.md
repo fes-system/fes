@@ -136,7 +136,9 @@ is retired for day-to-day.
 Locked 2026-09-22. Deano confirmed every product pick listed here
 (including who types `LOAD ""` and former open picks 2–6). Implementation
 PRs do not reopen them without changing this document. No product picks
-remain open.
+remain open. On 2027-01-01 Deano changed who types `LOAD ""` for a tape that
+is in the deck when the title starts from the menu: the host does
+(Decision 8).
 
 ### 1. User journey
 
@@ -157,8 +159,7 @@ Concrete living-room loop:
    the blob committed (`media_ready`). Arming is allowed anytime the session
    is `active` and the tape-loader is not already copying (Decision 8).
 5. When the user wants BASIC load, **they type `LOAD ""` on the ZX81
-   keyboard** after the overlay reports armed. No host matrix inject
-   (Decision 8). Arming is not LOAD-only: the same mid-session media path may
+   keyboard** after the overlay reports armed (Decision 8). Arming is not LOAD-only: the same mid-session media path may
    feed an already-running program that loads data without BASIC `LOAD ""`.
    `SAVE "NAME"` is a separate product: the ROM save is captured into the
    host library and listed in the cassette picker. It does not become ear-bit
@@ -225,8 +226,8 @@ blob only and the cap stays 16 KiB.
 
 **Timing ownership (locked):**
 
-- **Host** owns when bytes are staged and when commit is requested. Host does
-  **not** type `LOAD ""` for v1.
+- **Host** owns when bytes are staged and when commit is requested. Host
+  types `LOAD ""` only for the tape a title starts with from the menu.
 - **Runtime** owns the mailbox exchange and abort/error surfaces.
 - **FPGA** owns consumption pacing when the tape-loader runs (today: BASIC
   `LOAD` at `$0347`). Later non-LOAD consumers of the same armed mailbox are
@@ -267,7 +268,7 @@ bind. Development loads stay volatile; library context stays explicit.
 - Analog ear-in, microphone, or real cassette audio
 - TZX / TAP / pulse-level playback
 - Attract / screensaver integration
-- Host matrix inject of `LOAD ""` (user types it when using BASIC load)
+- Host typing of `LOAD ""` for a tape changed mid-session
 - Conflating tape with machine-ROM splice or expansion carts
 - Kit HDMI catalog tape browser
 - Main_MiSTer ioctl tape, FIFO, or protocol-1 paths
@@ -297,8 +298,11 @@ off `game_id` / session status; composition facts stay host-internal.
 
 All former open product picks. Locked.
 
-- **Who types `LOAD ""`.** The user types it on the ZX81 keyboard after the
-  overlay reports armed. **No host matrix inject for v1.**
+- **Who types `LOAD ""`.** For the primary tape of a title started from the
+  menu, the host types it once BASIC is ready (Deano, 2027-01-01; see
+  [Loading the medium in the drive](../sources/FogCast/docs/ARCHITECTURE.md#loading-the-medium-in-the-drive)).
+  For a tape changed mid-session, the user types it after the overlay
+  reports armed: BASIC may be busy with a program.
 - **Arming is not LOAD-only.** The same mid-session media path may be used
   when a running program loads data without BASIC `LOAD ""`. Sofa chrome
   arms the deck / mailbox; it must not assume every consumption is BASIC
@@ -366,7 +370,7 @@ are not open product picks.
 | [`sources/FogCast/docs/launch-composition.md`](../sources/FogCast/docs/launch-composition.md) | Phase 3 removable media vocabulary |
 | [`docs/core-media-evolution.md`](core-media-evolution.md) | Blob vs blob-stream; capacity |
 | [`docs/idle-menu-rooms.md`](idle-menu-rooms.md) | One sofa renderer; no kit catalog growth |
-| [`sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv`](../sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv) | ZX81 `$0347` LOAD intercept; ZX80 `$0207` stores at `tape_addr` with no +8 |
+| [`cores/fes-zx81/rtl/zx81_machine.sv`](https://github.com/fes-system/fes-zx81/blob/main/cores/fes-zx81/rtl/zx81_machine.sv) | ZX81 `$0347` LOAD intercept; ZX80 `$0207` stores at `tape_addr` with no +8 |
 | [`sources/libmister-runtime/src/native/fes_gp.cpp`](../sources/libmister-runtime/src/native/fes_gp.cpp) | Today’s hold-reset `LoadMedia` |
 | [`sources/FogCast/fogcast/zx81_rom.go`](../sources/FogCast/fogcast/zx81_rom.go) | Launch-time ROM splice (not tape) |
 

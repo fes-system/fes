@@ -27,19 +27,19 @@ func (f *floppySource) Close() error {
 	return nil
 }
 
-func validatePcFloppyUnitSize(unit uint8, size int64, adf bool) error {
+func validatePcFloppyUnitSize(unit uint8, size int64, disks protocol.FloppyDisks) error {
 	if !protocol.PcFloppyUnit(unit) {
 		return protocol.MediaUnitRequestError()
 	}
-	if !protocol.PcFloppyDriveReads(unit, size, adf) {
-		return protocol.PcFloppySizeError(unit, size, adf)
+	if !protocol.PcFloppyDriveReads(unit, size, disks) {
+		return protocol.PcFloppySizeError(unit, size, disks)
 	}
 	return nil
 }
 
 // readLaunchFloppy opens a floppy slot's image for its explicit drive (A: or
-// B:) of a machine whose drives hold Amiga disks (adf) or PC ones.
-func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia, adf bool) (*floppySource, error) {
+// B:) of a machine whose drives take disks.
+func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia, disks protocol.FloppyDisks) (*floppySource, error) {
 	if slot.Role != protocol.FloppyRole || !protocol.PcFloppyUnit(slot.Unit) || protocol.ValidateDigest(slot.MediaID) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -54,7 +54,7 @@ func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia, 
 	if media.MediaID != slot.MediaID {
 		return nil, joinClose(canonicalError(protocol.CodeInternal, nil), reader)
 	}
-	if err := validatePcFloppyUnitSize(slot.Unit, media.Size, adf); err != nil {
+	if err := validatePcFloppyUnitSize(slot.Unit, media.Size, disks); err != nil {
 		return nil, joinClose(err, reader)
 	}
 	return &floppySource{floppy: protocol.StagedFloppy{Unit: slot.Unit, SHA256: media.MediaID, Size: media.Size}, reader: reader}, nil
@@ -88,7 +88,7 @@ func launchFloppiesInserted(status protocol.Status, machine protocol.LibraryMach
 
 func launchFloppyMissingError() *protocol.APIError {
 	return &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Phase: "recovery",
-		Message: "the kit started the machine without its launch floppy; update the kit software"}
+		Message: "FES started the machine without its launch floppy; update the FES software"}
 }
 
 // EjectPcFloppy empties pc386's A: or B:. The runtime saves a writable disk

@@ -41,11 +41,12 @@ func TestMediaStreamCapabilityFrozenBounds(t *testing.T) {
 
 func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 	for _, tc := range []struct {
-		name, profile string
-		max           uint32
-		size          int64
-		bound         bool
-		want          bool
+		name, profile, core string
+		ext                 string
+		max                 uint32
+		size                int64
+		bound               bool
+		want                bool
 	}{
 		{name: "standard declared maximum", profile: "fes-gp-v1", max: 32768, size: 32768, want: true},
 		{name: "standard clamps larger runtime maximum", profile: "fes-gp-v1", max: 4 << 20, size: 32768, want: true},
@@ -56,6 +57,15 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 		{name: "PC Engine full disc", profile: "mister-pce-v1", max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
 		{name: "PC Engine disc requires a content binding", profile: "mister-pce-v1", max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, want: false},
 		{name: "PC Engine disc respects advertised maximum", profile: "mister-pce-v1", max: 1 << 20, size: (1 << 20) + 1, bound: true, want: false},
+		{name: "DE25 PC Engine mixed disc", core: MisterFesPCECore, profile: MisterShellProfile, ext: "pcd", max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
+		{name: "DE25 PC Engine ISO", core: MisterFesPCECore, profile: MisterShellProfile, ext: "iso", max: uint32(PceCDMaxBytes), size: 20 + 256<<10 + 2048, bound: true, want: true},
+		{name: "DE25 PC Engine ISO needs read-only drive", core: MisterFesPCECore, profile: MisterShellProfile, ext: "iso", max: 36 << 20, size: 20 + 256<<10 + 2048, bound: true, want: false},
+		{name: "DE25 PC Engine mixed disc needs read-only drive", core: MisterFesPCECore, profile: MisterShellProfile, ext: "pcd", max: 36 << 20, size: 1 << 20, bound: true, want: false},
+		{name: "DE25 PC Engine unbound disc", core: MisterFesPCECore, profile: MisterShellProfile, ext: "pcd", max: uint32(PceCDMaxBytes), size: 1 << 20, want: false},
+		{name: "DE25 PC Engine HuCard on older kit", core: MisterFesPCECore, profile: MisterShellProfile, ext: "pce", max: 36 << 20, size: 1 << 20, bound: true, want: true},
+		{name: "DE25 PC Engine disc capacity excludes HuCards", core: MisterFesPCECore, profile: MisterShellProfile, ext: "pce", max: uint32(PceCDMaxBytes), size: 37 << 20, bound: true, want: false},
+		{name: "DE25 Sega CD bound disc", core: MisterMegaCDCore, profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
+		{name: "DE25 Sega CD always requires a binding", core: MisterMegaCDCore, profile: MisterShellProfile, max: uint32(PceCDMaxBytes), size: 16 << 10, want: false},
 		{name: "Sega CD bound disc", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
 		{name: "Sega CD requires a binding even for small media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: 16 << 10, want: false},
 		{name: "Sega CD rejects oversized media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes + 1, bound: true, want: false},
@@ -85,6 +95,7 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 				PackageID:          packageID,
 				Generation:         1,
 				ProgrammingProfile: tc.profile,
+				CoreID:             tc.core,
 				ABI:                RuntimeContract{ID: "fes.simple-computer", Major: 1},
 				ActiveInterfaces: []RuntimeInterface{
 					{ID: "fes.media.blob", Major: 1},
@@ -93,7 +104,7 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 				MediaStream: &MediaStreamCapability{Interface: MediaStreamInterface(), MinBytes: 1, MaxBytes: tc.max, ChunkBytes: 512},
 			}
 			status := Status{State: StateActive, Development: true, CorePackage: p}
-			binding := DevelopmentMediaBinding{Stream: true, PackageID: packageID, Generation: 1}
+			binding := DevelopmentMediaBinding{Stream: true, PackageID: packageID, Generation: 1, Extension: tc.ext}
 			if tc.bound {
 				binding.GameID, binding.BaseMediaID = "pcecd-disc", packageID
 			}

@@ -88,7 +88,7 @@ func (p *ContentPage) installStarterGame(r *http.Request, id string, data []byte
 	}
 	platform, ok := catalog.DefaultPlatforms().Lookup(system)
 	if !allowed || !ok {
-		return StarterGameInstalled{}, http.StatusBadRequest, "UNKNOWN_SYSTEM", fmt.Errorf("this kit has no games folder for %s", game.System)
+		return StarterGameInstalled{}, http.StatusBadRequest, "UNKNOWN_SYSTEM", fmt.Errorf("this FES has no games folder for %s", game.System)
 	}
 	name, err := contentFileName(game.File, platform)
 	if err != nil {

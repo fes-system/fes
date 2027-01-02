@@ -90,7 +90,13 @@ DMA API's IOVA allocator instead of attaching a second allocator to the DMA
 domain. The entire returned range must fit the SDM's 512 MiB address window;
 allocation or range failure returns an error without publishing a buffer.
 The manager orders coherent writes before submission and does not apply a
-second streaming mapping. Buffer return still requires the existing firmware
+second streaming mapping. While `use_dma_mem` is enabled,
+`stratix10_svc_async_send` refuses commands carrying `payload` or
+`payload_output` buffers with `-EOPNOTSUPP`, `stratix10_svc_send` refuses
+`COMMAND_MBOX_SEND_CMD` output buffers with `-EOPNOTSUPP`, and
+`stratix10_get_physical_address` warns and refuses to call `virt_to_phys()` on
+coherent allocations. Buffer-free async commands (such as hwmon reads) and
+synchronous FPGA configuration continue normally. Buffer return still requires the existing firmware
 completion path; uncertain transfers retain their storage. Unknown frees warn
 without corrupting the global buffer list, and teardown leaves the DMA API's
 domain under framework ownership.
@@ -129,6 +135,20 @@ The pinned SMMUv3 and Agilex5 clock drivers already disable bind attributes.
 The clock source remains unchanged. The SMMUv3 changes described below are
 source-bound and default off. No timing, DMA translation or hardware qualification
 check is waived.
+
+## Bluetooth events through a USB hub
+
+The profile also patches the `dwc2` USB host driver. A Bluetooth adapter is a
+full speed device behind the board's high speed hub, so each packet needs a
+start split and then a complete split that fetches it. For interrupt endpoints
+the hub keeps the packet for a few microframes only. `dwc2` needs an interrupt
+handled within 125 us for each step, and when it is late the packet is gone.
+`btusb` then reads the following HCI events from the wrong place, and command
+replies or flow control credits go missing.
+
+The patched driver runs the adapter's HCI event endpoint with bulk splits,
+whose result the hub holds until it is fetched. A timer keeps the endpoint to
+its polling interval. Other interrupt endpoints are unchanged.
 
 ## Checked SDM containment candidate
 

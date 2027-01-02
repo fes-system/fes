@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -149,7 +150,7 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 	floppies := []floppyRequest{
 		{Unit: 1, Path: DiskImageRoot + "/" + strings.Repeat("d", 64) + ".img", Size: 1474560, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)},
 		{Unit: 2, Path: DiskImageRoot + "/" + strings.Repeat("e", 64) + ".img", Size: 1228800, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("e", 64), WriteProtected: true}}
-	_, _ = client.LoadLibraryMachineCore(ctxShort, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", disk, nil, floppies, nil, nil)
+	_, _ = client.LoadLibraryMachineCore(ctxShort, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", disk, nil, floppies, nil, nil, nil, nil)
 	requests := fixture.wait(t)
 	if len(requests) < 4 {
 		t.Fatalf("requests %v", requests)
@@ -186,7 +187,7 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 		{Path: disk.Path, Size: 64<<20 + 1, BaseMediaID: disk.BaseMediaID, DataRoot: MediaDataRoot, Cylinders: 130, Heads: 16, SectorsPerTrack: 63},
 		{Path: disk.Path, Size: 64 << 20, BaseMediaID: disk.BaseMediaID, DataRoot: MediaDataRoot, Cylinders: 131, Heads: 16, SectorsPerTrack: 63},
 	} {
-		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", bad, nil, nil, nil, nil); err != errInvalidRuntimeRequest {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", bad, nil, nil, nil, nil, nil, nil); err != errInvalidRuntimeRequest {
 			t.Errorf("sent %+v: %v", bad, err)
 		}
 	}
@@ -194,7 +195,28 @@ func TestMachineRequestsCarryGameAndDisk(t *testing.T) {
 	wrongDrive = append(wrongDrive, floppies[0])
 	wrongDrive[1].Unit = 2
 	for _, bad := range [][]floppyRequest{{floppies[0], floppies[0]}, wrongDrive, {floppies[0], floppies[1], floppies[1]}} {
-		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, bad, nil, nil); err != errInvalidRuntimeRequest {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, bad, nil, nil, nil, nil); err != errInvalidRuntimeRequest {
+			t.Errorf("sent %+v: %v", bad, err)
+		}
+	}
+	for _, bad := range []*serialRequest{
+		{Mode: "bogus"},
+		{Mode: "off", TurboBaud: true},
+		{Mode: "tcp_client", Remote: "127.0.0.1"},
+		{Mode: "tcp_listen", ListenPort: 0},
+	} {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, nil, nil, nil, bad, nil); err != errInvalidRuntimeRequest {
+			t.Errorf("sent %+v: %v", bad, err)
+		}
+	}
+	for _, bad := range []*netRequest{
+		{Mode: "bogus"},
+		{Mode: "off", Mac: "02:00:00:00:00:01"},
+		{Mode: "nat", Remote: "127.0.0.1:213"},
+		{Mode: "ipx_client"},
+		{Mode: "udp_l2", ListenPort: 3000},
+	} {
+		if _, err := client.LoadLibraryMachineCore(ctx, "/tmp/package", fixturePackageID, CoreDataRoot, "ultima-vi", nil, nil, nil, nil, nil, nil, bad); err != errInvalidRuntimeRequest {
 			t.Errorf("sent %+v: %v", bad, err)
 		}
 	}
@@ -282,15 +304,105 @@ func TestDiskImageStoreVerifiesReusesAndEvicts(t *testing.T) {
 		old := time.Now().Add(-time.Duration(10-fill) * time.Minute)
 		_ = os.Chtimes(filepath.Join(root, sha+".img"), old, old)
 	}
-	entries, _ := os.ReadDir(root)
-	if len(entries) != diskImagesKept {
-		t.Fatalf("kept %d images", len(entries))
+	for _, suffix := range []string{".img", ".img.chunks"} {
+		if kept, _ := filepath.Glob(filepath.Join(root, "*"+suffix)); len(kept) != diskImagesKept {
+			t.Fatalf("kept %d files *%s", len(kept), suffix)
+		}
 	}
 	if _, ok := r.stagedDiskImage(names[len(names)-1]); !ok {
 		t.Fatal("the image just staged was evicted")
 	}
 	if _, ok := r.stagedDiskImage(sha); ok {
 		t.Fatal("the least recently used image was kept")
+	}
+}
+
+// The runtime's de25_ata_paged_test has the same image and list.
+func TestDiskImageStoreWritesTheChunkList(t *testing.T) {
+	root := t.TempDir()
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(root))
+	data := make([]byte, 1<<20+512)
+	for i := range data {
+		data[i] = byte(i*7 + i>>9)
+	}
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	orphan := filepath.Join(root, strings.Repeat("a", 64)+".img.chunks")
+	if err := os.WriteFile(orphan, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StageDiskImage(t.Context(), sha, int64(len(data)), iotest.OneByteReader(bytes.NewReader(data))); err != nil {
+		t.Fatal(err)
+	}
+	list, err := os.ReadFile(chunkListPath(r.diskImagePath(sha)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256.Sum256(list); hex.EncodeToString(got[:]) != "d933af04a1a100803f134dfa9f37504b4961bbd7ad60fb3e8554c14739a980c8" {
+		t.Fatalf("chunk list %x", got)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatal("a chunk list without its image was kept")
+	}
+	r.removeCorruptStagedDisk(&ataDiskRequest{Path: r.diskImagePath(sha), BaseMediaID: sha})
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
+func TestLargeStagedDiskReachesTheRuntimeRequest(t *testing.T) {
+	root := t.TempDir()
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(root))
+	sha := strings.Repeat("a", 64)
+	const size = 19914 * 16 * 63 * 512
+	image, err := os.Create(r.diskImagePath(sha))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(image.Truncate(size), image.Close()); err != nil {
+		t.Fatal(err)
+	}
+	machine := &protocol.LibraryMachineBinding{GameID: "game", Disk: &protocol.StagedDisk{SHA256: sha,
+		Geometry: protocol.DiskGeometry{Cylinders: 19914, Heads: 16, SectorsPerTrack: 63}}}
+	disk, apiErr := r.resolveStagedDisk(machine, protocol.AtaDiskLargeMaxBytes)
+	if apiErr != nil || disk.Size != size || !disk.valid() {
+		t.Fatalf("disk %+v %v", disk, apiErr)
+	}
+	if _, apiErr := r.resolveStagedDisk(machine, protocol.AtaDiskPagedMaxBytes); apiErr == nil {
+		t.Fatal("a core without the large interface took the image")
+	}
+}
+
+func TestDiskImagesMakeRoomByAge(t *testing.T) {
+	images := []stagedImage{{size: 10}, {size: 20}, {size: 40}}
+	for _, tc := range []struct {
+		free, need int64
+		want       int
+	}{{50, 50, 3}, {50, 51, 2}, {50, 90, 2}, {50, 91, 1}, {50, 120, 0}, {50, 121, -1}} {
+		if got := imagesThatFit(images, tc.free, tc.need); got != tc.want {
+			t.Fatalf("free %d need %d keeps %d, want %d", tc.free, tc.need, got, tc.want)
+		}
+	}
+}
+
+// The running core keeps its image open, so removing it frees nothing: the
+// upload is refused before it starts, not when the card is full.
+func TestDiskImageStagingMeasuresTheSpaceItMade(t *testing.T) {
+	r := NewRuntime(nil, "", time.Millisecond, time.Second, WithDiskImageRoot(t.TempDir()))
+	stage := func(fill byte) *protocol.APIError {
+		data := bytes.Repeat([]byte{fill}, 1<<20)
+		sum := sha256.Sum256(data)
+		_, err := r.StageDiskImage(context.Background(), hex.EncodeToString(sum[:]), int64(len(data)), bytes.NewReader(data))
+		return err
+	}
+	if err := stage(1); err != nil {
+		t.Fatal(err)
+	}
+	measure := diskImageSpace
+	defer func() { diskImageSpace = measure }()
+	diskImageSpace = func(string) (int64, bool) { return diskImageHeadroom, true }
+	if err := stage(2); err == nil || err.Code != protocol.CodeCacheFull {
+		t.Fatalf("staged on a full card: %v", err)
 	}
 }
 
@@ -310,7 +422,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	a, b := stage(1474560, 1), stage(1228800, 2)
 	machine := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{
 		{Unit: protocol.PcFloppyUnitA, SHA256: a}, {Unit: protocol.PcFloppyUnitB, SHA256: b, WriteProtected: true}}}
-	requests, err := r.resolveStagedFloppies(machine, false)
+	requests, err := r.resolveStagedFloppies(machine, protocol.PcDisks)
 	if err != nil || len(requests) != 2 || requests[0].Path != r.diskImagePath(a) || requests[0].Size != 1474560 ||
 		requests[0].DataRoot != MediaDataRoot || requests[1].Unit != 2 || !requests[1].WriteProtected || !requests[1].valid() {
 		t.Fatal(requests, err)
@@ -318,7 +430,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	// Formats under the hard disk's 1 MiB minimum stage and resolve too.
 	small := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{
 		{Unit: protocol.PcFloppyUnitA, SHA256: stage(737280, 3)}, {Unit: protocol.PcFloppyUnitB, SHA256: stage(368640, 4)}}}
-	if requests, err := r.resolveStagedFloppies(small, false); err != nil || len(requests) != 2 ||
+	if requests, err := r.resolveStagedFloppies(small, protocol.PcDisks); err != nil || len(requests) != 2 ||
 		requests[0].Size != 737280 || requests[1].Size != 368640 {
 		t.Fatal(requests, err)
 	}
@@ -329,23 +441,23 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	}
 	// A: cannot read the 1.2M disk, and an unstaged disk is refused.
 	wrong := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: b}}}
-	if _, err := r.resolveStagedFloppies(wrong, false); err == nil || !strings.Contains(err.Message, "put it in B:") {
+	if _, err := r.resolveStagedFloppies(wrong, protocol.PcDisks); err == nil || !strings.Contains(err.Message, "put it in B:") {
 		t.Fatal(err)
 	}
 	absent := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: strings.Repeat("9", 64)}}}
-	if _, err := r.resolveStagedFloppies(absent, false); err == nil {
+	if _, err := r.resolveStagedFloppies(absent, protocol.PcDisks); err == nil {
 		t.Fatal("unstaged floppy resolved")
 	}
 	// An Amiga's drives both read an ADF and no PC disk, and a PC's read no ADF.
 	adf := stage(int(protocol.AdfBytes), 5)
 	amiga := &protocol.LibraryMachineBinding{GameID: "workbench", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitB, SHA256: adf}}}
-	if requests, err := r.resolveStagedFloppies(amiga, true); err != nil || len(requests) != 1 || !requests[0].valid() {
+	if requests, err := r.resolveStagedFloppies(amiga, protocol.AdfDisks); err != nil || len(requests) != 1 || !requests[0].valid() {
 		t.Fatal(requests, err)
 	}
-	if _, err := r.resolveStagedFloppies(amiga, false); err == nil {
+	if _, err := r.resolveStagedFloppies(amiga, protocol.PcDisks); err == nil {
 		t.Fatal("ADF resolved for a PC drive")
 	}
-	if _, err := r.resolveStagedFloppies(small, true); err == nil {
+	if _, err := r.resolveStagedFloppies(small, protocol.AdfDisks); err == nil {
 		t.Fatal("PC disk resolved for an Amiga drive")
 	}
 	// A staged copy that no longer matches its digest is removed.
@@ -353,7 +465,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	corrupt := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: a}}}
-	if _, err := r.resolveStagedFloppies(corrupt, false); err == nil || err.Message != protocol.StagedFloppyCorruptMessage {
+	if _, err := r.resolveStagedFloppies(corrupt, protocol.PcDisks); err == nil || err.Message != protocol.StagedFloppyCorruptMessage {
 		t.Fatal(err)
 	}
 	if _, staged := r.stagedDiskImage(a); staged {

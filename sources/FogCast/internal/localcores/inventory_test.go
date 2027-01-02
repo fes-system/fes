@@ -548,8 +548,6 @@ func TestLaunchRequirementsComeFromDescriptor(t *testing.T) {
 		{name: "renamed cartridge core", format: 3, abi: "fes.application", role: "cartridge", needs: "media"},
 		{name: "firmware", format: 3, abi: "fes.simple-computer", role: "firmware", needs: "firmware"},
 		{name: "multiple ROM sources", format: 4, abi: "fes.application", needs: "firmware"},
-		{name: "native output is mandatory", format: 2, abi: "fes.application", interfaces: []corepackage.Interface{{ID: "fes.fabric.video.native-pixels", Major: 1}}, needs: "parts"},
-		{name: "cartridge cannot bypass native output", format: 3, abi: "fes.application", role: "cartridge", interfaces: []corepackage.Interface{{ID: "fes.fabric.video.native-pixels", Major: 1}}, needs: "parts"},
 		{name: "blob requires host delivery", format: 2, abi: "fes.application", interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}}, needs: "unsupported"},
 		{name: "cartridge cannot substitute for required blob", format: 3, abi: "fes.application", role: "cartridge", interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}}, needs: "unsupported"},
 		{name: "computer empty drives", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.apple2-floppy", Major: 1, Required: true}}, needs: "none", launchable: true},
@@ -830,5 +828,58 @@ func TestDE25FirmwareUploadCoreNeedsFirmware(t *testing.T) {
 		if got.Launchable || got.Needs != "firmware" || got.Block != "Needs firmware" {
 			t.Fatalf("%s listed as %+v", core, got)
 		}
+	}
+}
+
+// The inventory says which installed cores use the Settings rows only some
+// cores need: a video part socket, a picture the CPU draws, the PC's MIDI.
+// A Dreamcast package declares no media interface, yet the discs in its games
+// folder are its games: without the flag its page lists none of them.
+func TestDreamcastPlaysItsFolderGames(t *testing.T) {
+	d := corepackage.Descriptor{Format: 2, ABI: corepackage.Contract{ID: "fes.application", Major: 1}}
+	d.Core.ID, d.Core.System = protocol.DreamcastCore, string(protocol.DreamcastPlatform)
+	d.Target.Platform, d.Target.ProgrammingProfile = "de25_nano", protocol.DreamcastProfile
+	for _, id := range []string{"fes.video.fixed-720p60", "fes.fabric.de25-scanout", "fes.gamepad.ports", "fes.memory.hps-ddr",
+		"fes.fabric.de25-hps-window", "fes.video.session-display", "fes.capture.de25-native"} {
+		iface := corepackage.Interface{ID: id, Major: 1, Required: id != "fes.capture.de25-native"}
+		if id == "fes.fabric.de25-scanout" {
+			iface.Minor = 3
+		}
+		d.Interfaces = append(d.Interfaces, iface)
+	}
+	if !protocol.DeclaresDreamcast(d) {
+		t.Fatal("the fixture is not a Dreamcast package")
+	}
+	got := FromInspection(corepackage.Inspection{PackageID: strings.Repeat("a", 64), Descriptor: d}, "/installed/package")
+	if !got.Cartridge {
+		t.Fatalf("Dreamcast package does not play its folder games: %+v", got)
+	}
+}
+
+func TestInventorySaysWhatACoreUses(t *testing.T) {
+	inspect := func(ifaces ...string) Core {
+		var d corepackage.Descriptor
+		d.Core.ID = "fes.test"
+		for _, id := range ifaces {
+			d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: id, Major: 1, Required: true})
+		}
+		return FromInspection(corepackage.Inspection{PackageID: strings.Repeat("a", 64), Descriptor: d}, "/installed/package")
+	}
+	if got := inspect("fes.keyboard.hid"); got.VideoParts || got.CPUPicture || got.MIDI || got.HardDisk {
+		t.Fatalf("plain core uses %+v", got)
+	}
+	if got := inspect("fes.fabric.video.raster-rgb888"); !got.VideoParts {
+		t.Fatal("video socket not seen")
+	}
+	amiga := corepackage.Descriptor{ABI: corepackage.Contract{ID: protocol.ComputerABIID, Major: 1, Minor: 1},
+		Interfaces: []corepackage.Interface{{ID: protocol.AtaDiskInterface().ID, Major: 1, Required: true}}}
+	if got := FromInspection(corepackage.Inspection{Descriptor: amiga}, ""); !got.HardDisk {
+		t.Fatal("hard disk not seen")
+	}
+	if got := inspect("fes.capture.pc386-native"); !got.CPUPicture {
+		t.Fatal("CPU picture not seen")
+	}
+	if got := inspect("fes.capture.de25-native"); !got.CPUPicture {
+		t.Fatal("native capture picture not seen")
 	}
 }

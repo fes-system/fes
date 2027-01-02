@@ -86,6 +86,16 @@ artifact caches default to the primary FES checkout's `out/cache`; an absolute
 own mutable outputs. One parent build operates in a checkout at a time; do not
 have every worker rebuild the full image or run the same expensive simulation.
 
+Verilator builds and simulations on a listed build host go through the
+Verilator queue. For a pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a
+local tree, or a job that must stay on this host (`--stay` when the tree or
+outputs are local). Do not run raw unleased `verilator` or `V*` simulation
+binaries on Powerboat or the other listed hosts. Multi-target remote
+simulations still use `python3 scripts/sim_jobs.py remote`. See
+[Verilator hosts](design/verilator-hosts.md).
+
 Ordinary kit tests require the existing target lease. Coordinate disruptive
 maintenance under [kit sharing](kit-sharing.md), preserve the exact device
 qualification and authorization, and report cleanup and release. A passing
@@ -127,9 +137,11 @@ to a new commit, imported layout or assembled image. The designated kit and its
 operating instructions remain in FogCast's
 [development guide](../sources/FogCast/docs/DEVELOPMENT.md).
 
-For kit selection, route DE25 package, runtime, board and image changes to Kit
-D25 (`de25-j8g`, serial `TRWU8J8G`) under the [DE25 kit HIL
-guide](de25-kit-hil.md). Route DE10 changes to Kit A or B. A DE10 HIL result
+A core is tested by loading its package on a running kit, with no SD card and no
+image build ([Run a core on a kit](run-a-core.md)). Route DE25 changes to any
+free DE25 kit under the [DE25 kit HIL guide](de25-kit-hil.md), and DE10 changes
+to Kit A or B. [Let the queue pick
+it](ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit). A DE10 HIL result
 cannot replace DE25 PASS on the exact head, and a DE25 run does not satisfy a
 DE10 hardware gate.
 

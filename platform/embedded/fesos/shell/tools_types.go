@@ -263,11 +263,10 @@ type SSHConfigSummary struct {
 	Username       string
 	HasPassword    bool
 	AuthorizedKeys int
-	DevMode        bool
-	DevModeKnown   bool
 }
 
-// SSHOps holds optional FES/SSH.JSON inspection and update callbacks.
+// SSHOps holds optional FES/SSH.JSON inspection and update callbacks. An update
+// also changes the running server.
 type SSHOps struct {
 	Status      func(ctx context.Context) (SSHConfigSummary, error)
 	Enable      func(ctx context.Context, username, password string, port uint16) error
@@ -293,4 +292,85 @@ type BootRollbackResult struct {
 	SHA256       string
 	TrialCleared bool
 	Rebooting    bool
+}
+
+// SMBMountRequest specifies one SMB2/SMB3 share mount or saved config request.
+type SMBMountRequest struct {
+	Share     string
+	Username  string
+	Password  string
+	Domain    string
+	ReadOnly  bool
+	AutoMount bool
+	Save      bool
+}
+
+// SMBSavedConfig summarizes saved FES/SMB.JSON without exposing the password.
+type SMBSavedConfig struct {
+	Share       string
+	Username    string
+	Domain      string
+	HasPassword bool
+	ReadOnly    bool
+	AutoMount   bool
+}
+
+// SMBStatus summarizes the active /smb0 mount and optional saved config.
+type SMBStatus struct {
+	Mounted     bool
+	MountPath   string
+	Share       string
+	Username    string
+	Domain      string
+	HasPassword bool
+	ReadOnly    bool
+	LastError   string
+	Saved       *SMBSavedConfig
+}
+
+// SMBOps holds optional /smb0 mount/unmount and FES/SMB.JSON persistence callbacks.
+type SMBOps struct {
+	Status  func(ctx context.Context) (SMBStatus, error)
+	Mount   func(ctx context.Context, req SMBMountRequest) (SMBStatus, error)
+	Unmount func(ctx context.Context) error
+	Save    func(ctx context.Context, req SMBMountRequest) (SMBSavedConfig, error)
+	Clear   func(ctx context.Context) error
+}
+
+// StorageSummary describes the FESDATA3 partition and unused staged temp files.
+type StorageSummary struct {
+	Available       bool
+	Action          string
+	CanExpand       bool
+	Reason          string
+	PartitionIndex  int
+	CurrentBytes    uint64
+	TargetBytes     uint64
+	DiskBytes       uint64
+	ExpandableBytes uint64
+	DiskTotalBytes  uint64
+	DiskFreeBytes   uint64
+	CleanupAvail    bool
+	UnusedObjects   int64
+	UnusedBytes     int64
+}
+
+// StorageExpandResult summarizes a FESDATA3 expand or create action.
+type StorageExpandResult struct {
+	Action  string
+	Storage StorageSummary
+}
+
+// StorageCleanupResult summarizes removal of unused staged upload temp files.
+type StorageCleanupResult struct {
+	DeletedObjects int64
+	DeletedBytes   int64
+	Storage        StorageSummary
+}
+
+// StorageOps holds optional FESDATA3 status, expand, and temp-file cleanup callbacks.
+type StorageOps struct {
+	Status  func(ctx context.Context) (StorageSummary, error)
+	Expand  func(ctx context.Context) (StorageExpandResult, error)
+	Cleanup func(ctx context.Context) (StorageCleanupResult, error)
 }

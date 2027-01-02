@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package nativefabric
 
-import "github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+import "github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 
 const usbInspectionProfile = "usb-only-hps-inspection"
 

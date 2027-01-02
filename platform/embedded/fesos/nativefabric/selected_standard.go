@@ -8,17 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
 
 const (
@@ -296,10 +297,18 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		ActivationReceiptSHA256: r.ROMReceiptSHA256,
 		ProgrammedSHA256:        r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
+		coherentArena:    hasCoherentArena,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,
@@ -456,6 +465,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		tape = selection.Tape()
 	}
 	var media0BaseSHA string
+	media0Ext := strings.TrimPrefix(strings.ToLower(path.Ext(selection.TapeRequest().Path)), ".")
 	if len(tape) != 0 && isCoreV2 {
 		declaresStorage := false
 		for _, iface := range d.Interfaces {
@@ -492,10 +502,19 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 				break
 			}
 		}
-		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
-			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+		var cartridge mistershell.Cartridge
+		var err error
+		if d.Core.ID == protocol.MisterN64Core {
+			if !declaresBlob || int64(len(tape)) > int64(mistershell.N64MaximumBytes) {
+				return nil, errors.New("native fabric: MiSTer shell N64 initial media requires declared fes.media.blob within 64 MiB")
+			}
+			cartridge, err = mistershell.ParseCartridgeLimit(tape, mistershell.N64MaximumBytes)
+		} else {
+			if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
+				return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+			}
+			cartridge, err = mistershell.ParseCartridge(tape)
 		}
-		cartridge, err := mistershell.ParseCartridge(tape)
 		if err != nil {
 			return nil, err
 		}
@@ -514,12 +533,20 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		ProgrammingProfile: d.Target.ProgrammingProfile,
 		ProgrammedSHA256:   r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
 		misterShell:      !dreamcast && !isCoreV2,
 		coreV2:           isCoreV2,
+		coherentArena:    hasCoherentArena,
 		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,
@@ -536,6 +563,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		computerRaw:   shell.raw,
 		descriptor:    d,
 		tape:          tape,
+		media0Ext:     media0Ext,
 		media0BaseSHA: media0BaseSHA,
 	}
 	if dreamcast {
@@ -614,12 +642,14 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit0) != int(cg.FesComputerC64DiskBytes) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: C64 initial media requires a declared 35-track D64 unit")
 			}
-			disk = unit0
-			media1Fmt = packagestore.C64DiskFormat
-			media1BaseSHA = media0BaseSHA
-			media0BaseSHA = ""
+			// In the standard service these two buffers are indexed by
+			// mailbox unit. A C64 keeps its disk and its save key on unit 0.
+			tape = unit0
+			media0Fmt = unit0Fmt
 		case packagestore.AtariStFloppyFormat:
-			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit0)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+			geom := capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0
+			rawTracks := len(unit0) == int(computer.AtariStTrackImageBytes) && corepackage.DeclaresAtariStTracks(d)
+			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || (!computer.AtariStSizeAdmitted(uint32(len(unit0)), geom) && !rawTracks) {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
 			}
 			tape = unit0
@@ -679,9 +709,9 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			disk = unit1
 			media1Fmt = unit1Fmt
 			media1BaseSHA = sha256HexBytes(unit1)
-		case packagestore.C64DiskFormat:
-			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit1) != int(cg.FesComputerC64DiskBytes) {
-				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 D64 unit-1 media")
+		case packagestore.C64TapeFormat:
+			if capabilities&cg.FesComputerCapabilityMediaC64Tape == 0 || !protocol.ValidC64Tape(unit1) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 TAP unit-1 media")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt

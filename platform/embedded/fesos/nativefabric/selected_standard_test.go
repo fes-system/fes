@@ -28,16 +28,17 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -266,9 +267,11 @@ type standardMockPort struct {
 	gpo     uint32
 	gpi     uint32
 	held    bool
+	onHold  func()
 	fetches uint32
 
 	// Firmware upload state
+	onFirmwareWord  func()
 	fwBegin         [2]uint16
 	fwExpectedBytes uint32
 	fwState         uint16
@@ -289,6 +292,7 @@ type standardMockPort struct {
 
 	// ATA disk state
 	ataSectors   uint32
+	ataPrepared  bool
 	ataCommitted bool
 
 	// PC floppy units 1..2 state
@@ -337,6 +341,8 @@ type standardMockPort struct {
 	snapMajor  uint16
 	snapMinor  uint16
 	kbEvents   int
+
+	snapshotBatches int
 }
 
 func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID string, dataCount uint16) *standardMockPort {
@@ -430,6 +436,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		resp = p.idWord(index)
 	case cg.FesComputerOpcodeExecution:
 		p.held = arg == uint16(cg.FesComputerExecutionHoldReset)
+		if p.held && p.onHold != nil {
+			p.onHold()
+		}
 		if !p.held {
 			p.fetches++
 		}
@@ -447,6 +456,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			}
 		}
 	case cg.FesFirmwareUploadOpcodeData:
+		if p.onFirmwareWord != nil {
+			p.onFirmwareWord()
+		}
 		p.fwBuf = append(p.fwBuf, byte(arg), byte(arg>>8))
 	case cg.FesFirmwareUploadOpcodeCommit:
 		size := int(uint32(p.fwBegin[0]) | uint32(p.fwBegin[1])<<16)
@@ -572,7 +584,10 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		unit := index / cg.FesComputerDiskCommitWordCount
 		field := index % cg.FesComputerDiskCommitWordCount
 		if unit == 0 {
-			if index == 0 {
+			if !p.ataPrepared {
+				errFlag = true
+				resp = uint16(cg.FesComputerErrorInvalidState)
+			} else if index == 0 {
 				p.ataSectors = uint32(arg)
 			} else if index == 1 {
 				p.ataSectors |= uint32(arg) << 16
@@ -581,8 +596,13 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			p.pcFloppies[unit].commitWords[field] = arg
 		}
 	case cg.FesComputerOpcodeDiskControl:
-		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
-			p.ataCommitted = true
+		if index == cg.FesComputerAtaDiskUnit {
+			switch uint32(arg) {
+			case cg.FesComputerDiskControlPrepare:
+				p.ataPrepared, p.ataCommitted = true, false
+			case cg.FesComputerDiskControlCommit:
+				p.ataPrepared, p.ataCommitted = false, true
+			}
 		} else if index == cg.FesComputerAtapiCdUnit {
 			p.atapiCd.controls = append(p.atapiCd.controls, uint32(arg))
 			switch uint32(arg) {
@@ -648,6 +668,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		field := index % cg.FesComputerMediaInfoStride
 		if int(unit) < len(p.mediaUnits) {
 			minB, maxB := p.mediaMin, p.mediaMax
+			if unit == 1 && p.caps&cg.FesComputerCapabilityMediaC64Tape != 0 {
+				minB, maxB = cg.FesComputerC64TapeMinBytes, cg.FesComputerC64TapeMaxBytes
+			}
 			if maxB == 0 {
 				minB, maxB = 512, 3<<20
 			}
@@ -805,6 +828,288 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		p.gpi |= cg.FesComputerAckMask
 	}
 	return nil
+}
+
+func TestDE25RunningMachineModel(t *testing.T) {
+	for _, tc := range []struct {
+		core, profile, pick string
+		want                uint16
+	}{
+		{"fes.zx81", "fes-zx81", "ts1500", 3},
+		{"fes.c64", "fes-c64", "c64c-ntsc", 5},
+		{"fes.spectrum", "", "", 2}, // The medium selects the +3.
+	} {
+		t.Run(tc.core, func(t *testing.T) {
+			ctx := t.Context()
+			r, _ := mixedMenuTest(t)
+			f := r.f
+			loader, err := f.loader.WithDE25StandardCores()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease := &sharedTestLease{r: f.lease.r}
+			lease.r.Shared = true
+			store, err := packagestore.New(&rwStandardFS{MapFS: f.files.files}, lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.s.state.loader, f.s.state.store = loader, store
+			spec, _ := runtimeadmission.FindDE25StandardCore(tc.core)
+			minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(tc.core)
+			if tc.core == "fes.c64" {
+				// Add the family core's interfaces to the single-model fixture.
+				spec.Interfaces = append(slices.Clone(spec.Interfaces),
+					runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfacePersistenceWordsID, Major: 1, Required: true},
+					runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMachineModelID, Major: 1, Required: true})
+				spec.ABIMinor, minor = 1, 1
+				caps |= cg.FesComputerCapabilityPersistenceWords | cg.FesComputerCapabilityMachineModel
+			}
+			port := newStandardMockPort(f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+			port.fwExpectedBytes = uint32(spec.FirmwareBytes[0])
+			port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+			f.cpu.port = port
+			f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: f.cpu, port: port}
+			var tape packagestore.TapeRequest
+			if tc.core == "fes.spectrum" {
+				sna := makeStandardSNA48()
+				tape = packagestore.TapeRequest{Path: FESData3GamesRoot + "/spectrum-plus3/game.sna", Format: packagestore.SpectrumSnapshotFormat,
+					SHA256: fmt.Sprintf("%x", sha256.Sum256(sna)), Size: int64(len(sna))}
+				f.files.files[tape.Path] = &fstest.MapFile{Data: sna}
+				port.mediaMin, port.mediaMax = cg.FesComputerSpectrumTapeMinBytes, cg.FesComputerSpectrumTapeMaxBytes
+			}
+			req, files, _, _ := standardPackageFixture(t, loader, spec, 0, tape, packagestore.TapeRequest{})
+			for path, data := range files {
+				f.files.files[path] = &fstest.MapFile{Data: data}
+			}
+			prefs := &ProgramPreferences{}
+			if err := f.s.AttachPreferences(prefs); err != nil {
+				t.Fatal(err)
+			}
+			if tc.profile != "" {
+				record := machineOptionRecord(t, tc.profile, tc.core, req.PackageID)
+				b := &ProgramBackend{service: f.s, entries: []ProgramEntry{{ID: "title", Request: req}}}
+				b.SetCoreOptionRecords([]corecatalog.CoreRecord{record})
+				var profiles coreoptions.Profiles
+				pinOption(t, &profiles, b.CoreOptionTargets()[0], coreoptions.Game, "model", tc.pick)
+				writeOptionProfiles(t, prefs, profiles)
+			}
+			session, err := f.s.launchEntry(ctx, 0, ProgramEntry{ID: "title", Request: req})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen := session.Generation()
+			writeOptionProfiles(t, prefs, nil) // A next-launch edit cannot change this session.
+			if got, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen); !ok || got != tc.want || port.dataWords[0] != got {
+				t.Fatalf("model %d, known %t, committed %d, want %d", got, ok, port.dataWords[0], tc.want)
+			}
+			if _, ok := f.s.RunningMachineModel("other", req.PackageID, gen); ok {
+				t.Fatal("model visible to another core")
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, "other", gen); ok {
+				t.Fatal("model visible to another package")
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen+1); ok {
+				t.Fatal("model visible to another generation")
+			}
+			if _, err := f.s.Return(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := f.s.RunningMachineModel(tc.core, req.PackageID, gen); ok {
+				t.Fatal("model still available after Stop")
+			}
+			if tc.core == "fes.zx81" {
+				clear(port.dataWords[:])
+				raw := files[req.Path]
+				up, err := packagestore.ParseUploadedCore(ctx, int64(len(raw)), bytes.NewReader(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				next, err := f.s.LaunchUploaded(ctx, f.s.Status().Generation, up, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, ok := f.s.RunningMachineModel(tc.core, req.PackageID, next.Generation()); !ok || got != 0 {
+					t.Fatalf("fresh volatile launch got %d, known %t", got, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestDE25StandardFirmwareBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wordDelay time.Duration
+		holdDelay time.Duration
+		wantError string
+	}{
+		{"slow upload", 250 * time.Millisecond, 400 * time.Millisecond, ""},
+		{"aggregate control deadline", 250 * time.Millisecond, 500 * time.Millisecond, "limit=1s"},
+		{"firmware deadline", 375 * time.Millisecond, 0, "limit=3s"},
+		{"individual acknowledgement deadline", time.Second, 0, "reason=ack-deadline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := mixedMenuTest(t)
+			f := r.f
+			loader, err := f.loader.WithDE25StandardCores()
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, _ := runtimeadmission.FindDE25StandardCore("fes.c64")
+			req, files, rom, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+			for k, v := range files {
+				f.files.files[k] = &fstest.MapFile{Data: v}
+			}
+			minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(spec.ID)
+			port := newStandardMockPort(f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+			port.fwExpectedBytes = uint32(len(rom))
+			port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+			f.cpu.port = port
+			f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: f.cpu, port: port}
+			f.s.state.loader = loader
+
+			// The two Holds bracket the upload. Advance time on eight separate
+			// word acknowledgements so a slow transfer can still meet each ACK.
+			now := time.Unix(100, 0)
+			f.s.state.limits.Now = func() time.Time { return now }
+			port.onHold = func() { now = now.Add(tc.holdDelay) }
+			port.onFirmwareWord = func() {
+				if len(port.fwBuf) < 16 {
+					now = now.Add(tc.wordDelay)
+				}
+			}
+			_, err = f.s.Launch(t.Context(), 0, req)
+			o, ok := f.s.FetchObservation()
+			if tc.wantError != "" {
+				if !errors.Is(err, computer.ErrLimit) || !strings.Contains(err.Error(), tc.wantError) ||
+					!errors.Is(err, ErrProgramRetired) || ok || port.fetches != 0 {
+					t.Fatalf("want %q before Run with service retired, got err=%v observation=%v runs=%d", tc.wantError, err, ok, port.fetches)
+				}
+				return
+			}
+			if err != nil || !ok || port.fetches != 1 || !bytes.Equal(port.firmware, rom) {
+				t.Fatalf("firmware launch failed: err=%v observation=%v runs=%d", err, ok, port.fetches)
+			}
+			if o.FirmwareBytes != uint32(len(rom)) || o.FirmwareLimitNS != int64(3*time.Second) ||
+				o.FirmwareElapsedNS != int64(8*tc.wordDelay) || o.ControlElapsedNS != int64(2*tc.holdDelay) ||
+				o.ElapsedNS != o.ControlElapsedNS+o.FirmwareElapsedNS || o.LimitNS != int64(4*time.Second) {
+				t.Fatalf("incorrect firmware or control budget: %+v", o)
+			}
+		})
+	}
+}
+
+func TestDE25StandardC64DiskSaveAndIndependentTape(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := &rwStandardFS{MapFS: r.f.files.files}
+	lease := &sharedTestLease{r: r.f.lease.r}
+	lease.r.Shared = true
+	store, err := packagestore.New(mem, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := r.f.s
+	svc.state.loader, svc.state.store = loader, store
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+	if !ok {
+		t.Fatal("missing C64 contract")
+	}
+	disk := bytes.Repeat([]byte{0x64}, int(cg.FesComputerC64DiskBytes))
+	tape := []byte("C64-TAPE-RAW\x01\x00\x00\x00\x03\x00\x00\x00\x30\x38\x45")
+	input := func(path, format string, data []byte) packagestore.TapeRequest {
+		mem.MapFS[path] = &fstest.MapFile{Data: data}
+		return packagestore.TapeRequest{Path: path, Format: format, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, int(spec.FirmwareBytes[0]),
+		input("FES/WORK.D64", packagestore.C64DiskFormat, disk),
+		input("FES/TITLE.TAP", packagestore.C64TapeFormat, tape))
+	for k, v := range files {
+		mem.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	backend, err := NewProgramBackend(svc, []ProgramEntry{{ID: "lab", Title: "C64 BASIC", Request: req}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(op, data string) {
+		t.Helper()
+		request, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/"+op, strings.NewReader(data))
+		resp, err := backend.RoundTrip(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(resp.Body)
+			t.Fatalf("%s: %d %s", op, resp.StatusCode, buf)
+		}
+	}
+	launch := func() *standardMockPort {
+		t.Helper()
+		minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(spec.ID)
+		p := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+		p.fwExpectedBytes = uint32(spec.FirmwareBytes[0])
+		p.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+		p.mediaMin, p.mediaMax = cg.FesComputerC64DiskBytes, cg.FesComputerC64DiskBytes
+		p.snapTag = uint16(cg.FesComputerC64DiskLayoutTag)
+		p.snapMajor = uint16(cg.FesComputerC64DiskLayoutMajor)
+		p.snapMinor = uint16(cg.FesComputerC64DiskLayoutMinor)
+		r.f.cpu.port = p
+		r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: p}
+		post("launch", `{"game_id":"lab"}`)
+		status := svc.Status()
+		if status.TapeSHA256 != sha256HexBytes(tape) || status.TapeBytes != len(tape) ||
+			status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) || status.DiskBytes != len(disk) {
+			t.Fatalf("wrong disk or tape at launch: %+v", status)
+		}
+		if fetch, ok := svc.FetchObservation(); !ok || int(fetch.DiskBytes) != len(disk) || int(fetch.TapeBytes) != len(tape) {
+			t.Fatalf("wrong transfer lengths: %+v", fetch)
+		}
+		if !bytes.Equal(p.mediaUnits[1].data, tape) {
+			t.Fatal("initial tape was lost")
+		}
+		return p
+	}
+	p := launch()
+	if !bytes.Equal(p.mediaUnits[0].data, disk) {
+		t.Fatal("initial D64 was lost")
+	}
+	last := len(disk) - 1
+	p.mediaUnits[0].dirty = true
+	p.mediaUnits[0].data[last] = 0xfe
+	post("media/eject", `{"unit":1}`)
+	if status := svc.Status(); status.TapeSHA256 != "" || status.DiskSHA256 != sha256HexBytes(disk) {
+		t.Fatal("tape ejection cleared the wrong digest")
+	}
+	other := bytes.Clone(tape)
+	other[len(other)-1] = 0x55
+	post("media/swap", fmt.Sprintf(`{"unit":1,"format":%q,"data_base64":%q}`, packagestore.C64TapeFormat, base64.StdEncoding.EncodeToString(other)))
+	if !bytes.Equal(p.mediaUnits[1].data, other) || !p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("tape replacement disturbed the unsaved disk")
+	}
+	if p.snapshotBatches != 0 {
+		t.Fatal("tape change read the disk snapshot")
+	}
+	post("media/save", `{"unit":0}`)
+	if p.snapshotBatches != 342 || p.snapOffset != uint32(len(disk))-256 || p.snapLen != 256 {
+		t.Fatalf("D64 batches=%d final chunk=%d+%d", p.snapshotBatches, p.snapOffset, p.snapLen)
+	}
+	if status := svc.Status(); status.TapeSHA256 != sha256HexBytes(other) || status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) {
+		t.Fatal("new tape and saved disk have wrong digests")
+	}
+	if p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("D64 save did not resume the drive")
+	}
+	post("stop", "{}")
+	p = launch()
+	if disk[last] != 0x64 || p.mediaUnits[0].data[last] != 0xfe || !bytes.Equal(p.mediaUnits[0].data[:last], disk[:last]) {
+		t.Fatal("disk snapshot was truncated, lost or overwrote the base image")
+	}
+	post("stop", "{}")
 }
 
 func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {
@@ -1003,6 +1308,10 @@ func (b *batchedStandardCPU) WithSpectrumROMBatch(base uint64, send func(compute
 func (b *batchedStandardCPU) WithHeldMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
 }
+func (b *batchedStandardCPU) WithC64SnapshotBatch(base uint64, read func(computer.IO) error) error {
+	b.port.snapshotBatches++
+	return read(b.port)
+}
 func (b *batchedStandardCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
 }
@@ -1035,11 +1344,16 @@ func (f *fakeWindowIO) Write32(offset uint32, value uint32) {
 type fakeWindowMem struct {
 	mu  sync.Mutex
 	buf []byte
+	// onSlice runs before the host gets the memory.
+	onSlice func(offset, length uint64)
 }
 
 func (m *fakeWindowMem) Slice(offset, length uint64) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.onSlice != nil {
+		m.onSlice(offset, length)
+	}
 	return m.buf[offset : offset+length], nil
 }
 
@@ -1321,6 +1635,9 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 
 	if resp := postJSON("/api/v1/session/launch", `{"game_id":"spec-sna48"}`); resp.StatusCode != 200 {
 		t.Fatalf("spec-sna48 launch failed: %d", resp.StatusCode)
+	}
+	if _, ok := svc.RunningMachineModel(specSpec.ID, reqSpec48.PackageID, svc.Status().Generation); ok {
+		t.Fatal("single-model package reported a machine setting")
 	}
 	if len(specPort.mediaUnits[0].data) < 8 || string(specPort.mediaUnits[0].data[:4]) != "ZXRS" {
 		t.Fatalf("expected .sna to convert to ZXRS stream, got %x", specPort.mediaUnits[0].data[:min(8, len(specPort.mediaUnits[0].data))])
@@ -1858,6 +2175,12 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 	adfSpec.Interfaces = append(slices.Clone(pcp5Spec.Interfaces),
 		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Minor: 0, Required: true})
 	testDE25PersistentPCFloppySaveAndRestore(t, adfSpec, bytes.Repeat([]byte{0xad}, int(protocol.AdfBytes)))
+
+	// 8. And with raw tracks.
+	tracksSpec := adfSpec
+	tracksSpec.Interfaces = append(slices.Clone(adfSpec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1, Minor: 0})
+	testDE25PersistentPCFloppySaveAndRestore(t, tracksSpec, bytes.Repeat([]byte{0xad}, int(protocol.TrackImageBytes)))
 }
 
 func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmission.DE25StandardCore, floppy144 []byte) {
@@ -1937,11 +2260,43 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 1760 || flA.cylinders != 80 || flA.heads != 2 || flA.spt != 11 {
 			t.Fatalf("ADF geometry %+v", flA)
 		}
+		// Session snapshot must project MediaUnits so Tenfoot sees DF0:/DF1: as live removable drives.
+		snapBefore, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok || !hostclient.RemovableMediaCapable(snapBefore) {
+			t.Fatalf("ADF session snapshot not removable-media capable: %+v", snapBefore)
+		}
+		liveBefore := hostclient.LiveMediaUnits(snapBefore)
+		if len(liveBefore) != 2 ||
+			liveBefore[0].Unit != protocol.PcFloppyUnitA || liveBefore[0].State != protocol.MediaUnitReady ||
+			liveBefore[1].Unit != protocol.PcFloppyUnitB || liveBefore[1].State != protocol.MediaUnitEmpty ||
+			liveBefore[0].MinBytes != uint32(protocol.AdfBytes) || liveBefore[0].MaxBytes != uint32(protocol.AdfBytes) ||
+			hostclient.LiveMediaUnitLabel(liveBefore[0]) != "Floppy DF0:" ||
+			hostclient.LiveMediaUnitLabel(liveBefore[1]) != "Floppy DF1:" {
+			t.Fatalf("unexpected ADF LiveMediaUnits before DF1 swap: %+v", liveBefore)
+		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, 1228800), true); !errors.Is(err, computer.ErrArgument) {
 			t.Fatalf("PC disk in an Amiga drive: %v", err)
 		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, floppy144, true); err != nil || !mockPort.pcFloppies[protocol.PcFloppyUnitB].committed {
 			t.Fatalf("ADF in DF1: %v", err)
+		}
+		snapAfter, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok {
+			t.Fatalf("missing core_package after DF1 swap")
+		}
+		liveAfter := hostclient.LiveMediaUnits(snapAfter)
+		if len(liveAfter) != 2 || liveAfter[0].State != protocol.MediaUnitReady || liveAfter[1].State != protocol.MediaUnitReady {
+			t.Fatalf("unexpected ADF LiveMediaUnits after DF1 swap: %+v", liveAfter)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.TrackImageBytes), true); !errors.Is(err, computer.ErrArgument) {
+			t.Fatalf("raw tracks in a drive for ADF images: %v", err)
+		}
+	} else if len(floppy144) == int(protocol.TrackImageBytes) {
+		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 5376 || flA.cylinders != 84 || flA.heads != 2 || flA.spt != 32 {
+			t.Fatalf("raw track geometry %+v", flA)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); err != nil {
+			t.Fatalf("ADF beside raw tracks: %v", err)
 		}
 	} else if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); !errors.Is(err, computer.ErrArgument) {
 		t.Fatalf("ADF in a PC drive: %v", err)
@@ -2177,5 +2532,197 @@ func TestDE25AtapiCdLifecycleAndGuestLock(t *testing.T) {
 	}
 	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
 		t.Fatal("expected HPS window released after stop")
+	}
+}
+
+// saveMemoryCore answers fes.fabric.de25-save-memory from the core's side.
+type saveMemoryCore struct {
+	win      []byte
+	memory   []byte
+	sequence uint32
+	restored uint32
+}
+
+func (c *saveMemoryCore) put(offset, value uint32) {
+	beat := c.win[cg.FesDe25SaveMemoryWindowOffset+offset:]
+	clear(beat[8:16])
+	binary.LittleEndian.PutUint64(beat, uint64(value)<<32|uint64(cg.FesDe25SaveMemoryMagic))
+}
+
+func (c *saveMemoryCore) get(offset uint32) uint32 {
+	beat := binary.LittleEndian.Uint64(c.win[cg.FesDe25SaveMemoryWindowOffset+offset:])
+	if uint32(beat) != cg.FesDe25SaveMemoryMagic {
+		return 0
+	}
+	return uint32(beat >> 32)
+}
+
+// poll runs whenever the host looks at a control record.
+func (c *saveMemoryCore) poll(offset uint64) {
+	switch uint32(offset) - cg.FesDe25SaveMemoryWindowOffset {
+	case cg.FesDe25SaveMemoryOfferOffset:
+		c.put(cg.FesDe25SaveMemoryOfferOffset, uint32(len(c.memory)))
+	case cg.FesDe25SaveMemoryReadyOffset:
+		if c.restored = c.get(cg.FesDe25SaveMemoryRestoreOffset); c.restored == 0 {
+			return
+		}
+		if c.restored == cg.FesDe25SaveMemoryRestoreImage {
+			copy(c.memory, c.win[cg.FesDe25SaveMemoryWindowOffset+cg.FesDe25SaveMemoryRestoreImageOffset:])
+		}
+		c.put(cg.FesDe25SaveMemoryReadyOffset, c.restored)
+	}
+}
+
+func (c *saveMemoryCore) write(at int, value byte) {
+	c.memory[at] = value
+	c.sequence++
+	offset := cg.FesDe25SaveMemoryEvenImageOffset
+	if c.sequence&1 != 0 {
+		offset = cg.FesDe25SaveMemoryOddImageOffset
+	}
+	copy(c.win[cg.FesDe25SaveMemoryWindowOffset+offset:], c.memory)
+	c.put(cg.FesDe25SaveMemoryHeadOffset, c.sequence)
+}
+
+// A machine with a CD drive and save memory, as the Amiga CD32: each library
+// game and disc keeps its own image.
+func TestDE25SaveMemoryPerGameAndDisc(t *testing.T) {
+	ctx := context.Background()
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+	store, _ := newLibraryTestStore(t, r, r.f.files.files)
+	r.f.s.state.store = store
+
+	spec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	spec.Interfaces = append(slices.Clone(spec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: cg.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true},
+		runtimeadmission.DE25StandardInterface{ID: protocol.SaveMemoryInterfaceID, Major: 1, Minor: 0, Required: true})
+	req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	pkg := files[req.Path]
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	port := newStandardMockPort(r.f.cpu.computerCPU, minor, caps|cg.FesComputerCapabilityMediaAtapiCd, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	port.dataTag = uint16(cg.FesComputerPc386MachineTag)
+	port.dataMajor = computer.Pc386MachineLayout.Major
+	port.dataMinor = computer.Pc386MachineLayout.Minor
+	r.f.cpu.port = port
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: port}
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	core := &saveMemoryCore{win: winMem.buf}
+	winMem.onSlice = func(offset, length uint64) {
+		if length == 16 {
+			core.poll(offset)
+		}
+	}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := r.f.s.SetHPSWindowOpener(func(_ context.Context, gen uint64, _ uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.f.s.AttachPreferences(&ProgramPreferences{}); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+	disc := func(fill byte) string {
+		image := bytes.Repeat([]byte{fill}, 4*int(protocol.AtapiCdSectorBytes))
+		sha := sha256HexBytes(image)
+		if _, err := target.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	one, two := disc(1), disc(2)
+	launch := func(game, sha string) *protocol.APIError {
+		core.memory, core.sequence, core.restored = bytes.Repeat([]byte{0xff}, 1024), 0, 0
+		_, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(pkg)), bytes.NewReader(pkg), req.PackageID,
+			protocol.LibraryMachineBinding{GameID: game, CD: &protocol.StagedCD{SHA256: sha, Size: 4 * int64(protocol.AtapiCdSectorBytes)}})
+		return apiErr
+	}
+	record := func(game, sha string) protocol.MediaRecord {
+		rec, err := store.InspectMediaRecord(ctx, protocol.MediaRecordIdentity{CoreID: "fes.pc386", GameID: game, BaseMediaID: sha})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	run := func(game, sha string, restored uint32, play func()) {
+		t.Helper()
+		if apiErr := launch(game, sha); apiErr != nil {
+			t.Fatalf("launch %s: %+v", game, apiErr)
+		}
+		if core.restored != restored {
+			t.Fatalf("%s: restore %d, want %d", game, core.restored, restored)
+		}
+		if play != nil {
+			play()
+		}
+		if _, apiErr := target.Stop(ctx); apiErr != nil {
+			t.Fatalf("stop %s: %+v", game, apiErr)
+		}
+	}
+
+	blank, image := cg.FesDe25SaveMemoryRestoreBlank, cg.FesDe25SaveMemoryRestoreImage
+	run("oscar", one, blank, nil)
+	if rec := record("oscar", one); rec.State != protocol.MediaRecordAbsent {
+		t.Fatalf("a game that never saved has a record: %+v", rec)
+	}
+	run("oscar", one, blank, func() { core.write(3, 0x41) })
+	run("oscar", one, image, func() {
+		if core.memory[3] != 0x41 || core.memory[4] != 0xff {
+			t.Fatalf("restored % x", core.memory[:8])
+		}
+		core.write(4, 0x42)
+		core.write(5, 0x43)
+	})
+	kept := record("oscar", one).Revision
+	run("oscar", one, image, func() {
+		if !bytes.Equal(core.memory[3:6], []byte{0x41, 0x42, 0x43}) {
+			t.Fatalf("restored % x", core.memory[:8])
+		}
+	})
+	if got := record("oscar", one).Revision; got != kept {
+		t.Fatalf("an unchanged image was stored again: %s, was %s", got, kept)
+	}
+	run("oscar", two, blank, nil)
+	run("diggers", one, blank, nil)
+	// A save that ends just before the machine is held counts too.
+	run("diggers", one, blank, func() {
+		port.onHold = func() { port.onHold = nil; core.write(9, 0x55) }
+	})
+	run("diggers", one, image, func() {
+		if core.memory[9] != 0x55 {
+			t.Fatalf("restored % x", core.memory[:16])
+		}
+	})
+	// A record of another size stops the launch and stays.
+	id := protocol.MediaRecordIdentity{CoreID: "fes.pc386", GameID: "other", BaseMediaID: one}
+	revision, err := store.SaveMediaRecord(ctx, id, packagestore.LayoutSaveMemory, protocol.MediaRecordAbsent, make([]byte, 2048))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apiErr := launch("other", one); apiErr == nil || record("other", one).Revision != revision {
+		t.Fatalf("a record of another size: %+v", apiErr)
 	}
 }

@@ -197,6 +197,73 @@ struct CoreFirmwareDeclaration {
 	std::vector<CoreFirmwareSlot> slots;
 };
 
+struct CoreCpuSlot {
+	std::string mode;
+	std::string routine;
+	std::vector<std::string> routines;
+	std::uint32_t max_step_us = 0;
+	std::string scanout_role;
+};
+
+struct CoreCpuBinary {
+	std::string file;
+	std::uint64_t size = 0;
+	std::string sha256;
+	std::uint64_t scratch_bytes = 0;
+	std::uint64_t shared_bytes = 0;
+	std::uint64_t jit_bytes = 0;
+	std::vector<std::string> jit_exec_slots;
+};
+
+struct CoreCpuHpsWindowSlice {
+	std::uint64_t offset = 0;
+	std::uint64_t bytes = 0;
+};
+
+struct CoreCpuFpgaIrq {
+	std::uint32_t line = 0;
+	std::string target;
+	std::string trigger;
+	std::string mode;
+};
+
+struct CoreCpuFpgaCoupling {
+	std::string mmio_aperture;
+	bool burst_window = false;
+	bool has_hps_window_slice = false;
+	CoreCpuHpsWindowSlice hps_window_slice;
+	std::uint64_t coherent_bytes = 0;
+	std::vector<CoreCpuFpgaIrq> fpga_irqs;
+};
+
+struct CoreCpuSlots {
+	bool has_perf1 = false;
+	CoreCpuSlot perf1;
+	bool has_perf0 = false;
+	CoreCpuSlot perf0;
+	bool has_eff0 = false;
+	CoreCpuSlot eff0;
+};
+
+struct CoreCpuDeclaration {
+	std::string abi;
+	bool has_slots = false;
+	CoreCpuSlots slots;
+	bool has_binary = false;
+	CoreCpuBinary binary;
+	bool has_fpga_coupling = false;
+	CoreCpuFpgaCoupling fpga_coupling;
+};
+
+struct ResolvedCoreCpuTopology {
+	CoreCpuSlot perf1;
+	CoreCpuSlot perf0;
+	CoreCpuSlot eff0;
+
+	bool FindRoutineSlot(const std::string& routine, std::string* slot_name) const;
+	bool HasRoutine(const std::string& routine) const;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -215,7 +282,78 @@ struct CoreDescriptor {
 	CoreMediaDeclaration media;
 	bool has_firmware = false;
 	CoreFirmwareDeclaration firmware;
+	bool has_cpu = false;
+	CoreCpuDeclaration cpu;
 };
+
+inline bool CoreCpuSlotHasRoutine(const CoreCpuSlot& slot, const std::string& routine)
+{
+	if (slot.mode == "exclusive") return slot.routine == routine;
+	if (slot.mode == "pipeline") {
+		for (const auto& item : slot.routines) {
+			if (item == routine) return true;
+		}
+	}
+	return false;
+}
+
+inline CoreCpuSlot ResolveCoreCpuSlotWithDefaultStep(const CoreCpuSlot& slot)
+{
+	CoreCpuSlot out = slot;
+	if (out.mode == "pipeline" && out.max_step_us == 0) out.max_step_us = 100;
+	return out;
+}
+
+inline bool ResolvedCoreCpuTopology::FindRoutineSlot(const std::string& routine, std::string* slot_name) const
+{
+	if (CoreCpuSlotHasRoutine(perf1, routine)) {
+		if (slot_name) *slot_name = "perf1";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(perf0, routine)) {
+		if (slot_name) *slot_name = "perf0";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(eff0, routine)) {
+		if (slot_name) *slot_name = "eff0";
+		return true;
+	}
+	return false;
+}
+
+inline bool ResolvedCoreCpuTopology::HasRoutine(const std::string& routine) const
+{
+	return FindRoutineSlot(routine, nullptr);
+}
+
+inline ResolvedCoreCpuTopology ResolveCoreCpuTopology(const CoreDescriptor& descriptor)
+{
+	ResolvedCoreCpuTopology out;
+	const bool has_slots = descriptor.has_cpu && descriptor.cpu.has_slots;
+	if (has_slots && descriptor.cpu.slots.has_perf1) {
+		out.perf1 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf1);
+	} else {
+		out.perf1.mode = "exclusive";
+		out.perf1.routine = "fes.routine.hdmi_scanout";
+	}
+	if (has_slots && descriptor.cpu.slots.has_eff0) {
+		out.eff0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.eff0);
+	} else {
+		out.eff0.mode = "pipeline";
+		out.eff0.routines = {"fes.routine.usb_input", "fes.routine.audio_fifo"};
+		out.eff0.max_step_us = 100;
+	}
+	if (has_slots && descriptor.cpu.slots.has_perf0) {
+		out.perf0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf0);
+	} else if (CoreCpuSlotHasRoutine(out.perf1, "fes.routine.hdmi_scanout") ||
+		CoreCpuSlotHasRoutine(out.eff0, "fes.routine.hdmi_scanout")) {
+		out.perf0.mode = "exclusive";
+		out.perf0.routine = "fes.routine.hdmi_helper";
+	} else {
+		out.perf0.mode = "off";
+	}
+	return out;
+}
 
 struct SupportedInterface {
 	std::string id;
@@ -253,11 +391,14 @@ struct InitialComputerMedia {
     MediaDataBinding binding;
 };
 
-// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a pc386 launch.
+// Optional read-only ATAPI CD-ROM image (.iso or .cue) staged for a launch.
 struct Pc386CdImage {
     std::string path;
     std::string base_media_id;
     std::uint64_t size = 0;
+    // The media-data root of the machine's save memory, for a package that
+    // declares fes.fabric.de25-save-memory. Empty otherwise.
+    std::string data_root;
 };
 
 // Optional MPU-401 General MIDI synthesizer settings for a pc386 launch.
@@ -266,6 +407,24 @@ struct Pc386CdImage {
 struct Pc386MidiConfig {
     bool enabled = true;
     std::string soundfont_path;
+};
+
+// Optional DE25 pc386 COM1 serial bridge configuration (fes.fabric.pc386-serial).
+// mode: "off", "modem", "tcp_client", or "tcp_listen".
+struct Pc386SerialConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    bool turbo_baud = false;
+};
+
+// Optional DE25 pc386 paravirt Ethernet configuration (fes.fabric.pc386-net).
+// mode: "off", "nat", "ipx_client", "ipx_server", or "udp_l2".
+struct Pc386NetConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    std::string mac;
 };
 
 // One removable-media unit of an active fes.computer generation. Limits and
@@ -297,6 +456,9 @@ struct CoreOptionChange {
 	unsigned id = 0, value = 0;
 };
 
+// Logical pad control and the name of the core button it drives.
+using PadActions = std::vector<std::pair<std::string, std::string>>;
+
 struct Capabilities {
 	std::uint32_t rom_linking = 0;
 	std::vector<std::string> programming_profiles;
@@ -307,6 +469,7 @@ struct Capabilities {
 	MediaStreamCapability media_stream;
 	// Observed units of the active fes.computer generation, ascending by unit.
 	std::vector<MediaUnitCapability> media_units;
+	PadActions pad_actions;
 };
 
 // fes.keyboard.hid 1.0: rows 0..7 hold Keyboard/Keypad usages 16r..16r+15,
@@ -399,7 +562,7 @@ struct ActiveCorePackage {
 	CoreStaticComposition static_composition;
 };
 
-// fes.pc386.machine 1.0 settings, words 0..6 of its record.
+// fes.pc386.machine 1.0 settings, words 0..7 of its record.
 struct Pc386MachineSettings {
 	std::uint16_t preset = 0;
 	std::uint16_t frequency = 0;
@@ -408,6 +571,7 @@ struct Pc386MachineSettings {
 	std::uint16_t sb_base = 0x220;
 	std::uint16_t sb_irq = 7;
 	std::uint16_t sb_dma = 1;
+	std::uint16_t gameport = 0;
 };
 
 // fes.pcxt.machine 1.0 settings, words 0..1 of its record.
@@ -466,7 +630,7 @@ struct MediaDataInspection {
 // root that holds its game's chunk delta.
 struct AtaDiskImage {
 	std::string path;
-	std::uint32_t size = 0;
+	std::uint64_t size = 0;
 	std::string base_media_id;
 	std::string data_root;
 	std::uint16_t cylinders = 0;
@@ -593,6 +757,8 @@ struct MenuDisplayStatus {
  // machine, as a surround does.
  MenuRect picture;
  bool launcher_focus=false;
+ // The pad button that ends an arcade game's own pause, empty when it runs.
+ std::string paused;
  std::uint32_t displayed_sequence=0,underflows=0;
  // The grant also covers the blitter's command lists and texture heap, and
  // blitter_minor is the menu-blitter minor the firmware declares, which says
@@ -665,6 +831,13 @@ struct Status {
 // The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
 // Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
 constexpr std::uint16_t kControllerButtonMask = 0xfff;
+// fes.gamepad.analog 1.0: a snapshot with sticks. It adds L2, R2, L3 and R3
+// from bit 12 and four axes: left X, left Y, right X, right Y, each from
+// -kControllerAxisMaximum to kControllerAxisMaximum, right and down positive.
+constexpr std::uint16_t kControllerAnalogButtonMask = 0xffff;
+constexpr std::size_t kControllerAxisCount = 4;
+constexpr std::int16_t kControllerAxisMaximum = 32767;
+using ControllerAxes = std::array<std::int16_t, kControllerAxisCount>;
 
 struct InputRecipe {
 	std::uint8_t player_count = 0;
@@ -702,6 +875,10 @@ public:
 	const CorePackageInfo& info() const { return info_; }
 	virtual CoreComposition composition() const { return {}; }
 	virtual CoreStaticComposition static_composition() const { return {}; }
+	virtual const std::vector<std::uint8_t>& appcore_elf_bytes() const {
+		static const std::vector<std::uint8_t> kEmpty;
+		return kEmpty;
+	}
 
 protected:
 	explicit AdmittedCorePackage(CorePackageInfo info)
@@ -738,7 +915,7 @@ struct CapturedAudioChunk {
 struct CapturedFrame {
 	Error error;
 	std::string source;         // "raw", "display", or "menu"
-	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", or "bgrx8888"
+	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", "fvd1", or "bgrx8888"
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
@@ -758,6 +935,28 @@ struct DreamcastLaunchFiles {
     // A staged library image already contains firmware and the complete TOC.
     std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
+};
+
+struct NdsLaunchFiles {
+    static bool ValidSaveBytes(std::uint32_t bytes)
+    {
+        return bytes == 512 || bytes == 8192 || bytes == 65536 || bytes == 262144 ||
+               bytes == 524288 || bytes == 1048576;
+    }
+
+    std::string image_path;
+    std::uint32_t save_bytes = 0;
+    std::string firmware_path;
+    std::string bios7_path;
+    std::string bios9_path;
+    std::string data_root;
+    std::string game_id;
+};
+
+struct Model3LaunchFiles {
+    std::string image_path;
+    std::string data_root;
+    std::string game_id;
 };
 
 enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };
@@ -832,6 +1031,12 @@ public:
  // Internal capture setup, never exported through the daemon API. The caller
  // owns the returned descriptor; it is for the trusted installed reader only.
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
+ // Returns a caller-owned duplicate of the active held-granted coherent arena
+ // FD (or *out == -1 when no coherent arena is active).
+ virtual Error DuplicateCoherentArenaFd(int* out) {
+  if (out) *out = -1;
+  return {};
+ }
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
@@ -872,6 +1077,10 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The pad button that ends the active arcade game's pause ("a", "l",
+ // "start"), or empty while it is not paused. Any thread may ask.
+ virtual std::string PausedButton() const { return {}; }
+ virtual PadActions GamepadActions() const { return {}; }
  // The picture shape the active core asks for, as upstream's VIDEO_ARX and
  // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
  virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {
@@ -961,15 +1170,25 @@ public:
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
 	// Optional pc386 ATAPI CD-ROM launch disc (unit 3), attached while held.
-	virtual Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&)
+	virtual Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&)
 	{ return {ErrorCode::unsupported_interface, "pc386 ATAPI CD-ROM unavailable", "admission"}; }
 	// Optional pc386 MPU-401 General MIDI synth configuration.
 	virtual Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 MIDI unavailable", "admission"}; }
+	// Optional DE25 pc386 COM1 serial bridge configuration.
+	virtual Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 serial is unavailable", "admission"}; }
+	// Optional DE25 pc386 paravirt Ethernet configuration.
+	virtual Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 net is unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
+    virtual Error PrepareNds(AdmittedCorePackage*, const NdsLaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "DS loader unavailable", "admission"}; }
+    virtual Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "Model 3 loader unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
 	{ return {ErrorCode::unsupported_interface, "initial computer media unavailable", "admission"}; }
 	virtual Error RefreshInitialComputerMedia(AdmittedCorePackage*)
@@ -1030,6 +1249,11 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "controller ports are unavailable", "input"};
 	}
+	// A snapshot with sticks, for a core that declares fes.gamepad.analog.
+	virtual Error SetAnalogController(std::uint8_t, std::uint16_t, const ControllerAxes&)
+	{
+		return {ErrorCode::unsupported_interface, "analog controller ports are unavailable", "input"};
+	}
 	virtual Error SetComputerKeyboard(std::uint64_t)
 	{
 		return {ErrorCode::unsupported_interface,
@@ -1057,6 +1281,11 @@ public:
 	virtual Error SendMouseRelative(std::int16_t, std::int16_t, std::uint8_t)
 	{
 		return {ErrorCode::unsupported_interface, "relative mouse is unavailable", "input"};
+	}
+	// Native lower LCD coordinates, already mapped by the presenter.
+	virtual Error SetNdsTouch(unsigned, unsigned, bool)
+	{
+		return {ErrorCode::unsupported_interface, "DS stylus is unavailable", "input"};
 	}
 	virtual Error SetKeyboardHid(const KeyboardHidRows&)
 	{
@@ -1214,6 +1443,8 @@ public:
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
 	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const;
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -1244,6 +1475,10 @@ public:
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
+    Error LoadNdsCore(const std::string& directory, const std::string& package_id,
+        const NdsLaunchFiles&);
+    Error LoadModel3Core(const std::string& directory, const std::string& package_id,
+        const Model3LaunchFiles&);
 	Error LoadCore(const std::string& directory,
 		const std::string& expected_package_id, const InitialComputerMedia* initial_media = nullptr);
 	// The game ID keys a fes.computer package's per-game record.
@@ -1252,10 +1487,10 @@ public:
 		const InitialComputerMedia* initial_media = nullptr,
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
-		const Pc386MidiConfig* midi = nullptr);
+		const Pc386MidiConfig* midi = nullptr,
+		const Pc386SerialConfig* serial = nullptr,
+		const Pc386NetConfig* net = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);
 	Error LoadInitializedCore(const std::string&, const std::string&, const std::string&, const std::string&);
 	Error LoadInitializedLibraryCore(const std::string&, const std::string&, const std::string&,
 		const std::string&, const std::string&);
@@ -1264,13 +1499,16 @@ public:
 	Error LoadROMCore(const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
 	// game_id keys the per-game record of a machine that keeps one.
 	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr, const std::string& game_id = "");
-	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
+	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&,
+		const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr,
+		const std::string& data_root = "", const std::string& game_id = "");
 	// Launch-time firmware upload: `firmware_path` is the ROM source the link
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,
 		const std::string& data_root, const std::string& firmware_path, const CoreROMLink&,
 		const InitialComputerMedia* = nullptr, const std::string& game_id = "",
-		const AtaDiskImage* disk = nullptr, const std::vector<InitialComputerMedia>* floppies = nullptr);
+		const AtaDiskImage* disk = nullptr, const std::vector<InitialComputerMedia>* floppies = nullptr,
+		const Pc386CdImage* cd_image = nullptr);
 	Error LoadROMsCore(const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLinks&);
@@ -1293,6 +1531,9 @@ public:
 		std::uint64_t matrix);
 	Error SetController(const std::string& package_id, std::uint64_t generation,
 		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad);
+	// The same with sticks (fes.gamepad.analog): buttons may hold bits 12-15.
+	Error SetController(const std::string& package_id, std::uint64_t generation,
+		std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, const ControllerAxes& axes);
 	// Launch-time hold-reset primary bind (optional package/generation when unbound).
 	Error LoadComputerMedia(const std::string& path);
 	Error LoadComputerMedia(const std::string& path, const std::string& expected_package_id,
@@ -1308,6 +1549,9 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
+	// Absolute stylus snapshot on the physical 1280x720 HDMI surface.
+	Error SetNdsTouch(const std::string& instance, const std::string& package_id,
+		std::uint64_t generation, unsigned x, unsigned y, bool down);
 	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.

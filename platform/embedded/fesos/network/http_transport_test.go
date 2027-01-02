@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -57,6 +58,10 @@ type noopDMADev struct {
 func (d noopDMADev) Err() error { return nil }
 
 func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, cleanup func()) {
+	return setupLnetoPairWithConfigs(t, nil, nil)
+}
+
+func setupLnetoPairWithConfigs(t *testing.T, cfgA, cfgB *gnet.LnetoConfig) (linkA *Link, linkB *Link, ctrlA *Controller, cleanup func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -67,11 +72,11 @@ func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, 
 	devB := noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x02}, in: aToB, out: bToA}}
 
 	var err error
-	linkA, err = NewLink(nil, devA, "192.0.2.10/24", "02:11:22:33:44:01", "")
+	linkA, err = NewLink(cfgA, devA, "192.0.2.10/24", "02:11:22:33:44:01", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkB, err = NewLink(nil, devB, "192.0.2.20/24", "02:11:22:33:44:02", "")
+	linkB, err = NewLink(cfgB, devB, "192.0.2.20/24", "02:11:22:33:44:02", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +102,62 @@ func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, 
 	return linkA, linkB, ctrlA, func() {
 		cancel()
 		wg.Wait()
+	}
+}
+
+func TestHTTPServerReceivesCoreSizedUploadWithBoardTCPWindow(t *testing.T) {
+	linkServer, linkClient, _, cleanup := setupLnetoPairWithConfigs(t, interfaceLnetoConfig(), nil)
+	defer cleanup()
+
+	const uploadSize = 1_626_112 // FesOS DE25 HIL's ZX81 package archive.
+	payload := make([]byte, uploadSize)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256(payload)
+	gotDigest := make(chan [32]byte, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/development/core/inspect", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		gotDigest <- sha256.Sum256(body)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	srv, err := NewHTTPServer(linkServer, ServerConfig{Port: 8081, Handler: mux, MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	client, err := NewHTTPClient(linkClient, TransportConfig{DialTimeout: 5 * time.Second, ClientTimeout: 15 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Post("http://192.0.2.10:8081/v1/development/core/inspect", "application/octet-stream", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upload status = %d, want %d", resp.StatusCode, http.StatusNoContent)
+	}
+	select {
+	case got := <-gotDigest:
+		if got != wantDigest {
+			t.Fatalf("received upload digest = %x, want %x", got, wantDigest)
+		}
+	case <-ctx.Done():
+		t.Fatal("server did not finish reading the upload before deadline")
 	}
 }
 
@@ -1062,5 +1123,102 @@ func TestAcceptedConnPinPreventsReuseWhileWrapperOpen(t *testing.T) {
 	hammerWG.Wait()
 	if err != nil || string(buf[:n]) != "pong2" {
 		t.Fatalf("cli2.Read = (%q, %v), want (%q, nil)", string(buf[:n]), err, "pong2")
+	}
+}
+
+// A new connection over the limit gets the place of an idle one, or of one that
+// finishes soon.
+func TestHTTPServerFindsPlaceForNewConnection(t *testing.T) {
+	linkServer, linkClient, _, cleanup := setupLnetoPair(t)
+	defer cleanup()
+	held, release := make(chan struct{}, 4), make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hold", func(w http.ResponseWriter, r *http.Request) { held <- struct{}{}; <-release })
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {})
+	srv, err := NewHTTPServer(linkServer, ServerConfig{Port: 8080, Handler: mux, MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	get := func(path string) error { // each call over its own connection
+		client, err := NewHTTPClient(linkClient, TransportConfig{DialTimeout: 5 * time.Second, ClientTimeout: 10 * time.Second})
+		if err != nil {
+			return err
+		}
+		resp, err := client.Get("http://192.0.2.10:8080" + path)
+		if err != nil {
+			return err
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.Body.Close() // the connection stays open, idle
+	}
+
+	for range 4 {
+		if err := get("/health"); err != nil {
+			t.Fatalf("with idle connections: %v", err)
+		}
+	}
+	done := make(chan error, 3)
+	hold := func() { go func() { done <- get("/hold") }(); <-held }
+	hold()
+	hold()
+	if n := srv.Stats().RejectedConns; n != 0 {
+		t.Fatalf("%d connections refused", n)
+	}
+
+	time.AfterFunc(300*time.Millisecond, func() { release <- struct{}{} })
+	if err := get("/health"); err != nil {
+		t.Fatalf("while a connection finishes: %v", err)
+	}
+	hold()
+	if err := get("/health"); err == nil || srv.Stats().RejectedConns == 0 {
+		t.Fatalf("no place, but not refused: %v", err)
+	}
+	close(release)
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := srv.Stats().ActiveConns; n > 2 {
+		t.Fatalf("%d connections, limit 2", n)
+	}
+}
+
+// slowConn is a connection to a client that is gone: closing it takes long.
+type slowConn struct {
+	net.Conn
+	closing chan struct{}
+}
+
+func (c *slowConn) Close() error { close(c.closing); select {} }
+
+func TestPlaceOfGoneClientIsFreeAtOnce(t *testing.T) {
+	for name, wrap := range map[string]func(net.Conn) net.Conn{
+		"plain": func(c net.Conn) net.Conn { return c },
+		"TLS":   func(c net.Conn) net.Conn { return tls.Server(c, &tls.Config{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &HTTPServer{places: make(chan struct{}, 1), idle: map[net.Conn]time.Time{}}
+			s.places <- struct{}{}
+			s.activeConns.Store(1)
+			gone := &slowConn{closing: make(chan struct{})}
+			s.connState(wrap(&trackedConn{Conn: gone, server: s}), http.StateIdle)
+			began := time.Now()
+			if !s.takePlace(nil) || time.Since(began) > serverPlaceWait/2 {
+				t.Fatalf("the place was not free at once (%v)", time.Since(began))
+			}
+			if n := s.activeConns.Load(); n != 0 {
+				t.Fatalf("%d connections still count", n)
+			}
+			if name == "plain" {
+				<-gone.closing
+			}
+		})
 	}
 }

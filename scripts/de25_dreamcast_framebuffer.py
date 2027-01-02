@@ -53,19 +53,36 @@ def menu_screen(ocr):
 
     A first-run setup step counts when the header's step tabs are read: "SETUP"
     together with at least two of "1 CONTROLS", "2 NETWORK", "3 UPDATE",
-    "4 START" and "5 READY". A room error does not.
+    "4 GAMES", "5 SYSTEMS" and "6 READY" (older kit software reads "4 START"
+    and "5 READY"). A room error does not.
     """
     text = ' '.join(ocr.lower().split())
     if re.search(r'room failed|script exceeded|callback:|budget .?elapsed|deadline exceeded', text):
         raise ValueError('MENU shows a room error')
-    tabs = sum(1 for tab in (r'1\s*controls', r'2\s*network', r'3\s*update', r'4\s*start', r'5\s*ready')
-               if re.search(r'\b' + tab + r'\b', text))
+    tab_names = (r'1\s*controls', r'2\s*network', r'3\s*update', r'4\s*(?:start|games)',
+                 r'5\s*(?:ready|systems)', r'6\s*ready')
+    tabs = sum(1 for tab in tab_names if re.search(r'\b' + tab + r'\b', text))
     if re.search(r'\bsetup\b', text) and tabs >= 2:
         return 'setup'
     if re.search(r'\bfes\b', text) and re.search(r'(?im)^\s*home\s*$', ocr):
         return 'home'
     # Home navigation on the Library screen, as the restore check accepts it.
     if re.search(r'(?im)^\s*fes[\s|]+library\s*$', ocr) and re.search(r'\bhome\b', text):
+        return 'home'
+    # Home reopens on the last tab. OCR can miss the highlighted SYSTEMS
+    # label, so match its category rail and controls without naming any core.
+    words = set(text.split())
+    if ({'fes', 'games', 'settings', 'computers', 'consoles', 'handhelds', 'arcade', 'utilities'} <= words
+            and 'get more' in text and 'a open' in text and 'lb/rb tab' in text):
+        return 'home'
+    # The Games tab of Home has no Home label. On an empty kit the
+    # highlighted FES and GAMES text can disappear from the transcript,
+    # and OCR can drop the trailing period on "No games here yet.".
+    # Accept either the idle empty banner or the unfinished-setup banner.
+    if (('play something and it appears here.' in text
+         or 'finish setup to tell fes where your games are' in text)
+            and 'no games here yet' in text
+            and {'systems', 'settings', 'search', 'favourites', 'recent'} <= words):
         return 'home'
     return None
 

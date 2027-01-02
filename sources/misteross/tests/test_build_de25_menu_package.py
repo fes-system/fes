@@ -41,6 +41,28 @@ class DE25MenuPackageTests(unittest.TestCase):
         text = re.sub(r'(?m)^Status:\s*FAIL', 'Status:\t\tPASS', text)
         return re.sub(r'(?m)^Number of violations:\s*\d+', 'Number of violations:\t0', text)
 
+    def test_ds_compile_only_retains_raw_rules_and_cannot_admit_without_fitted_reviews(self):
+        from boards.de25nano.scanout import vendor_reference
+        identifications = (dict(parameters=dict(core_id='fes.nds'), recipe=producer.RECIPE),
+                           dict(parameters={}, recipe=vendor_reference.NDS_RECIPE),
+                           dict(parameters=dict(audio_clock_reference_policy=vendor_reference.NDS_AUDIO_POLICY),
+                                recipe=producer.RECIPE))
+        for record in identifications:
+            with self.subTest(record=record):
+                (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+                self.write_reports()
+                evidence = producer.timing_evidence(self.root)
+                self.assertEqual(evidence['unreviewed_failed_rules'], 4)
+                self.assertEqual(evidence['reviewed_findings'], [])
+                self.assertFalse(evidence['package_timing_admission'])
+                self.write_reports(signoff=self.passing_signoff())
+                evidence = producer.timing_evidence(self.root)
+                self.assertEqual(evidence['unreviewed_failed_rules'], 0)
+                self.assertFalse(evidence['package_timing_admission'])
+                with patch.object(producer.async_inputs, 'verify', return_value={}):
+                    with self.assertRaisesRegex(producer.BuildError, 'requires all clock'):
+                        producer.timing_evidence(self.root, async_review=self.root)
+
     def test_actual_compiler_report_preserves_all_four_failed_rule_families(self):
         evidence = producer.timing_evidence(self.root)
         self.assertEqual(evidence['signoff_rules'], 85)
@@ -139,9 +161,9 @@ class DE25MenuPackageTests(unittest.TestCase):
                 with self.assertRaises(producer.BuildError):
                     producer.timing_evidence(self.root)
 
-    def async_reports(self, directory, name='de25_menu_async_inputs.json.gz'):
+    def async_reports(self, directory):
         fixture = json.loads(gzip.decompress((Path(__file__).parent /
-            'fixtures' / name).read_bytes()))
+            'fixtures/de25_async_inputs.json.gz').read_bytes()))
         directory.mkdir(parents=True, exist_ok=True)
         for name, text in fixture.items():
             (directory / name).write_text(text)
@@ -186,18 +208,18 @@ class DE25MenuPackageTests(unittest.TestCase):
         self.async_reports(directory)
         proof = producer.async_inputs.review_reports(directory)
         self.assertEqual(set(proof), {'HDMI_I2C_SDA', 'HDMI_TX_INT'})
-        self.assertEqual(proof['HDMI_I2C_SDA']['timing']['hold']['slack_ns'], '0.102')
+        self.assertEqual(proof['HDMI_I2C_SDA']['timing']['hold']['slack_ns'], '0.138')
         self.assertEqual(proof['HDMI_TX_INT']['modeled_worst_case_mtbf_years'], 'Greater than 1 Billion')
         mutations = [
             ('inventory.tsv', 'HDMI_I2C_SDA\tinput-fanout\tfes_video_inst|hdmi_sda_sync[0]',
              'HDMI_I2C_SDA\tinput-fanout\tfes_video_inst|hdmi_sda_sync[0],unreviewed_consumer'),
             ('inventory.tsv', 'HDMI_TX_INT\tstage0-fanout\tfes_video_inst|hdmi_int_sync[1]',
              'HDMI_TX_INT\tstage0-fanout\tunreviewed_consumer'),
-            ('inventory.tsv', 'fes_video_inst|hdmi_config|u0|ACK3', 'other_ack'),
-            ('inventory.tsv', 'fes_video_inst|hdmi_config|LUT_INDEX[5]', 'other_state'),
-            ('inventory.tsv', 'FF_X74_Y10_N28', 'FF_X75_Y10_N28'),
-            ('hdmi_sda_sync-setup.rpt', '; 19.590 ', '; -0.001 '),
-            ('hdmi_sda_sync-hold.rpt', '; 0.102 ', '; NaN '),
+            ('inventory.tsv', 'fes_video_inst|hdmi_config|nacked', 'other_ack'),
+            ('inventory.tsv', 'fes_video_inst|hdmi_config|done', 'other_state'),
+            ('inventory.tsv', 'FF_X114_Y20_N19', 'FF_X115_Y20_N19'),
+            ('hdmi_sda_sync-setup.rpt', '; 19.496 ', '; -0.001 '),
+            ('hdmi_sda_sync-hold.rpt', '; 0.138 ', '; NaN '),
             ('hdmi_int_sync-setup.rpt', 'No SDC Exception on Path', 'False Path'),
             ('hdmi_int_sync-hold.rpt', 'Snapshot:\n    final', 'Snapshot:\n    synthesized'),
             ('metastability.rpt', '; Yes ', '; No '),
@@ -282,23 +304,25 @@ class DE25MenuPackageTests(unittest.TestCase):
                               ('|busy', '|busy,' + reader + 'state[0]~DUPLICATE'),
                               ('|sda_sample', '|sda_sample,' + reader + 'busy~DUPLICATE'),
                               (reader + 'busy,', ''),
-                              ('hdmi_config|u0|ACK2', 'hdmi_config|u0|ACK4')):
+                              ('hdmi_config|nacked', 'hdmi_config|sda')):
             with self.subTest(mutation=after):
                 self.assertIn(before, fitted)
                 inventory.write_text(fitted.replace(before, after))
                 with self.assertRaises(producer.BuildError):
                     review(directory, edid=True)
 
-    def test_actual_fit_with_ack_copies_keeps_only_the_reviewed_logical_consumers(self):
+    def test_register_copies_of_the_reviewed_consumers_are_accepted(self):
         directory = self.root.parent / 'reports'
-        fixture = self.async_reports(directory, 'de25_menu_async_inputs_ack_copies.json.gz')
-        proof = producer.async_inputs.review_reports(directory)
-        self.assertIn('fes_video_inst|hdmi_config|u0|ACK1~DUPLICATE', proof['HDMI_I2C_SDA']['consumers'])
-        self.assertIn('fes_video_inst|hdmi_config|u0|ACK3~DUPLICATE', proof['HDMI_I2C_SDA']['consumers'])
-        for bad in ('ACK4~DUPLICATE', 'ACK1~DUPLICATE_OTHER'):
-            (directory / 'inventory.tsv').write_text(fixture['inventory.tsv'].replace('ACK1~DUPLICATE', bad))
-            with self.assertRaises(producer.BuildError):
-                producer.async_inputs.review_reports(directory)
+        inventory = self.async_reports(directory)['inventory.tsv']
+        for name, port in (('nacked', 'HDMI_I2C_SDA'), ('done', 'HDMI_TX_INT')):
+            node = 'fes_video_inst|hdmi_config|' + name
+            (directory / 'inventory.tsv').write_text(inventory.replace(node, f'{node},{node}~DUPLICATE'))
+            proof = producer.async_inputs.review_reports(directory)
+            self.assertEqual(proof[port]['consumers'], [node, node + '~DUPLICATE'])
+            for bad in ('fes_video_inst|hdmi_config|other~DUPLICATE', node + '~DUPLICATE_OTHER'):
+                (directory / 'inventory.tsv').write_text(inventory.replace(node, f'{node},{bad}'))
+                with self.assertRaises(producer.BuildError):
+                    producer.async_inputs.review_reports(directory)
 
     def test_source_artifact_database_and_report_substitution_invalidate_review(self):
         hps = self.prepare_async_fit()

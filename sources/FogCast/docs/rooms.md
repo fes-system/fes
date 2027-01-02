@@ -172,6 +172,7 @@ Define any of these globals:
 | `on_input(cmd) -> bool` | a command name (below); return `true` when consumed. `settings` and `home` are never delivered. A room can still offer Settings by publishing an allowlisted action destination (below). FES owns **Back** after overlays (Details / choice / launch); unconsumed `back` is not required for leave |
 | `on_hover(id)` / `on_activate(id)` | pointer over / primary click on a region registered with `gfx.hit` |
 | `on_text(str)` | characters typed on a physical keyboard while `room.text_input(true)` is on |
+| `on_place(place)` | on the Home room, when LB/RB or a click on the top bar comes to its GAMES or SYSTEMS tab: `place` is `"games"` or `"systems"` |
 | `on_resume()` | when the launcher returns to this room after a play session or a nested room (the room instance is suspended, not reloaded, while a nested room is open) |
 | `on_resize(w, h)` | when the safe content box changes (safe-area nudge); `room.width`/`room.height` are already updated |
 | `unload()` | when the room closes |
@@ -180,7 +181,8 @@ Command names: `up down left right select back stop search tab tab_prev
 filter_prev filter_next sort favorite view_prev view_next view_picker
 layout_cycle filters details`. While a room is focused, Y / North is Details
 (the launcher opens the shared game-info panel) and is not delivered as
-`search`. A room that publishes no destination gets Y as `details` first, and
+`search`. A selection with nothing to confirm (no destination, or an
+`unresolved` one that is not Checking) gives the room Y as `details` first, and
 the launcher acts only when `on_input` returns false; a room with
 `room.modal(true)` gets Back and Y as `back` and `details`. Keyboard `i` is Details. A pointer tap on the compact destination
 strip is the same Details path. `search` still arrives from `/` or `f`
@@ -197,12 +199,19 @@ preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
 `room.kit_name()` (the kit's name from Settings › About, empty when the
-launcher is not a kit's own display), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
+launcher is not a kit's own display), `room.hint(text)` (`text` with each button
+word that opens a prompt (`A`, `B`, `X`, `Y`, `LB`, `RB`, `START`, `SELECT`,
+`D-pad`, as in `"A Play   LB/RB Tab"`) drawn as the glyph on the pad in use, or on the last
+one used while a keyboard or mouse is in use or that pad sleeps;
+`retro.footer` applies it. When the player picks up another kind of pad,
+`room.presented` turns false so the next draw paints again), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf`,
-`adf` (true when its floppy drives take Amiga disks),
+`adf` (true when its floppy drives take Amiga disks), `disc`
+(true when its system's games are discs),
 `maker`, `year`, `system`, `systems` (every system the core plays, its own
-first), `origin`, `core_class`,
+first), `origin`, `origin_name` (the project the core comes from, such as FES,
+MiSTer or JTCORES, read from the catalog entry's source), `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
 `step`, `steps` and `id` (`controllers`, `network`, `update`, `start`,
@@ -325,21 +334,25 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 
 | call | callback |
 | --- | --- |
-| `library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `platforms` is a list and keeps the games of any system in it. `core_ids` restricts results to prepared core-package entries with those core IDs; `core_entry_kind` (`machine` or `title`) to machine entries or titles of them. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
-| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `favorites_only`, `played_only`). `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. `editions` lists each edition of a title as its own row instead of one row per title. |
+| `library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family, count_only}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `platforms` is a list and keeps the games of any system in it. `core_ids` restricts results to prepared core-package entries with those core IDs; `core_entry_kind` (`machine` or `title`) to machine entries or titles of them. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
+| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `around`, `favorites_only`, `played_only`). `around`, a game id, answers with the `limit`-sized page that holds that game (see `offset`), or the slice asked for when it is not listed. `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. `editions` lists each edition of a title as its own row instead of one row per title. With `platform = "arcade"` and `core_ids`, the slice holds only the games whose MRA names one of those cores, and `arcade_sets` lists `{title, file}` for each MAME zip a built-in MRA of those cores reads. `hidden_on`, a core id, leaves out the games known not to work on that core and those the player hid there; the page's `hidden` counts them and is nil from a host that can't hide games. `show_hidden` lists them too, each with its reason in `hidden_why`. |
+| `library.set_hidden(game_id, core_id, on[, fn(ok, err)])` | hides one game in the lists of one core, or with `on` false keeps it there although FES knows that it doesn't work |
 | `library.set_favorite(game_id, on[, fn(ok, err)])` | marks or clears one game as a favourite (the `favorites` collection) |
 | `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
 | `library.collections(fn(collections, err))` | `{id, name}` |
-| `library.game(id, fn(game, err))` | one game. A cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
+| `library.game(id, fn(game, err)[, {fresh = true}])` | one game. `fresh` always asks the host; only then can the row have `favorite_copy`, how it stands with the copy of a network share's favourite on the card (`ready`, `copying` with `favorite_copy_percent`, `waiting`, `no_space`, `failed`, or `""`). Otherwise a cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
 | `library.folders_state(fn(state, err))` | `{libraries, suggestions, scan}` when the launcher provides `FolderScanServices` (host-local launchers). |
 | `library.save_folders(roots, fn(result, err))` | saves `{id, system, root}` rows and returns `{libraries}`; only the embedded `example.setup-folders` room can call it. Settings › Games folders saves through Tenfoot. |
 | `library.start_scan(fn(scan, err))` | starts an async library scan and returns `{generation, running, started_at, completed_at, error, roots, by_system}`. |
-| `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. |
+| `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. `listing` is set, with `listing_files` so far, while a games place is listed for the first time. |
+| `library.games_folders(systems)` | opens Settings › Games folders on those systems (`{"gb", "gbc"}`) and resumes the room when it closes. |
 
 Home-family response conversion runs in batches; the callback still receives
-one complete result. Home and setup reduce its title counts across bounded
-updates, while machine readiness comes from `hardware.computers` independently.
+one complete result. With `home_family` and `count_only` set, the worker
+returns the number of matching titles, each edition counted, in place of the
+array.
+Home and setup use this form. Machine readiness comes from `hardware.computers` independently.
 
 Game tables: `id, title, system, game_key, core_id, package_id, media_id, media_role, genre, year, region, state, series,
 launchable, launch_block, favorite, play_count, last_played_at,
@@ -357,7 +370,7 @@ titles by search (`q`) at load rather than hard-coding ids; `pong` and core
 entries are the stable exceptions.
 
 Platform `tags` classify hardware (`cpu:z80`, `vdp:tms9918-family`,
-`handheld`, ...) from `internal/systems/table.go`; they also appear in
+`handheld`, ...) from `systems/table.go`; they also appear in
 `GET /api/v1/platforms`.
 
 ### `destination`
@@ -373,6 +386,8 @@ core_id, launchable, block, needs, inputs, query, platform, matches,
 resolving, missing, pending, status, explain, models, details, kicker, note,
 note_by}` publishes one location. `kicker` is a short line above the title
 ("Continue").
+On a `game`, `core_id` is the core the player chose for a scanned file: Play
+tries it first, then the other installed cores of the game's system.
 `inputs` lists required input devices (`keyboard`, `mouse`; anything else
 is ignored) so FES can say so before Play. A pad is not listed: its
 presence does not establish a mapping. With `resolving=true`, `status`
@@ -480,10 +495,17 @@ and an allowlisted action runs or explains why it cannot. Needs a choice
 opens an edition list unless a household edition preference
 is saved for that query and platform, Missing says to add the game to a
 games folder in Settings, Checking and Unavailable show honest copy (Unavailable also opens Details). Confirm
-during Checking is acknowledged ("Still checking. Press A again once it
-has finished.") and is not queued: a queued Confirm could start whatever the
-finished list focuses, which the player has not seen. The acknowledgement
-clears when the destination stops Checking. A kit
+during Checking is acknowledged ("Still checking. It opens as soon as that is
+done.") and kept for that item: once the item is checked, the launcher carries
+it out. It is dropped if another item is selected, anything else is pressed or
+30 seconds pass, so it can't start something the player has not seen.
+
+What a press leaves in the status line is also shown in a bar above the footer
+of a room with `destination_panel = "none"`, until the next press or for 8
+seconds. A select that the room does not handle (`on_input` returns false)
+on a destination with nothing to confirm shows that destination's `status`.
+A room's own legend names only the buttons that do something where the focus
+is. A kit
 lease held by another session is applied to each candidate before viable
 choices are counted. A lone leased option is Unavailable
 with the copy "In use" / "Someone else is playing on this machine. You can play
@@ -507,8 +529,10 @@ a launch is not Completed.
 On a host launcher `kit` is nil. When the launcher injects a client,
 `kit.cores(function(rows, err) end)` lists installed cores on a later tick;
 `kit.cores({core_ids = {...}}, fn)` lists only those cores.
-Each row is `{package_id, core_id, name, abi, needs, launchable, cartridge, block, inputs}`;
-`cartridge` is true for a package that boots one cartridge image;
+Each row is `{package_id, core_id, name, abi, needs, launchable, cartridge, hard_disk, block, inputs}`;
+`hard_disk` is true for a machine with a hard disk the player chooses an image for;
+`cartridge` is true for a package that starts a game from its games folder (a
+cartridge image, tape, disk or disc);
 `abi` is the package's ABI id (`fes.computer`, `fes.application`).
 Planned v1 and v2 cores, including PC/XT and PC 386, are shown by default.
 Show all cores adds held-back cores; a room also retains the core it was opened
@@ -539,6 +563,8 @@ An older agent omits `inputs`.
   (a library row with `kit_cartridge`) on that installed kit core, which must
   boot one cartridge image (`kit.cores` `cartridge`) and play the game's
   system. The kit host prepares the entry; elsewhere it does nothing but say why.
+  A third argument, one of the core's `machine_models` (`{value, label}`), is
+  the model of a family core to start it on.
 - `session.stop(snapshot.session)` requests the ordinary Stop/save path;
   `session.open_tape(snapshot.session)`
   opens the live tape or disk picker only for an eligible active session.
@@ -552,12 +578,16 @@ An older agent omits `inputs`.
   otherwise the built-in Home. In a room visited during play,
   Back returns to the playing view without stopping it. The visible Hardware
   room button, physical keyboard Home and controller Select/View (held for a
-  second on a kit) return to the active system workbench (or the Sinclair specialist workbench); a
-  Coleco session without live media returns to `example.coleco-arcade`.
+  second on a kit) return to the running core's page (or the Sinclair workshop).
   Held computer keys are released before menu input.
+- `rooms.place(id)` opens one of the launcher's places on the top bar:
+  `"games"` or `"systems"` (Home, on that tab), `"catalog"` (Get More) or
+  `"settings"`. Get More and Settings open over Home, so Back returns there.
 - `rooms.open(id, {game_id=..., core_id=...})` opens a nested room (Back returns
   here and calls `on_resume`). The optional selection is exposed as
-  `room.initial_game_id` and `room.initial_core_id`. `rooms.back()` and
+  `room.initial_game_id` and `room.initial_core_id`. `room.initial_model` is
+  true when a family destination set with `model = true` opened the room: it is
+  for that core, not for its family. `rooms.back()` and
   `rooms.list()` navigate or list rooms.
 - `store.get(key[, default])` / `store.set(key, value)` persist strings,
   numbers, booleans and plain tables per room in
@@ -628,6 +658,10 @@ expected_media_id=...})` opens the next-start media picker for that slot.
 shelf: the disks made here and the game disks with saved changes. The package
 is the installed one a new disk is made for. It may be opened during play;
 the host refuses changes that need the computer stopped.
+`hardware.core_settings({core_id=..., game_id=..., title=...})` opens Settings ›
+Core settings on that core, with the title chosen in the room, and comes back to
+the room. `hardware.has_settings(core_id)` reports a core that has any.
+
 `hardware.open_expansions({game_id=..., core_id=..., package_id=...})` opens
 manifest-derived sockets and exact-package cards. Importing and fitting are
 separate actions. These setup actions require an idle machine; live media uses
@@ -637,10 +671,12 @@ observed session binding.
 `session.change_disk(snapshot.session, media_id, media_name [, unit])` puts one
 library medium in the running machine's drive through the live media change,
 by its media ID and the file name it was imported under: the core screen's Next
-disk. The session's `media_names` table maps unit number to the last confirmed
+disk. A PC or Amiga floppy drive takes it through the floppy insert instead,
+with the game's saved changes to that disk. The session's `media_names` table maps unit number to the last confirmed
 basename put in during play (and `media_name` continues to report unit 0);
 `media_units` lists the running core's live-changeable `{unit, interface, state,
-label}` slots. Game rows carry `media` as a list of `{unit, role, media_id,
+label, media_id?}` slots, where `media_id` is the library disk in a drive that
+keeps its changes. Game rows carry `media` as a list of `{unit, role, media_id,
 name, more}` slots, where `more` lists `{media_id, media_name}` for disks 2 to N
 in that slot.
 `hardware.firmware_info({core_id=..., family_id=..., family_label=...,
@@ -666,11 +702,10 @@ directory separators inside the pack (`require "lib.paths"` →
 | --- | --- |
 | `systems` | Registered model labels and family navigation (`families`, `family_by_core`); package manifests determine admission |
 | `families` | Home and first-run setup's shared computer order and readiness (`list`, `load(on_change)`, `reload`, `settled`, `state`, `tile`, `games`, `details`, `publish`, `on_kit`) plus shared art, colours and header (`grounds`, `hash`, `ground`, `mark`, `plain_mark`, `chip`, `outline`) |
-| `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports; a game with a scanned cartridge waits for `kit.cores`); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
-| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure` (remembered per face, size and text), `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) |
+| `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, origin_name, port, ready, word}`, FES native before ports; a game with a scanned cartridge waits for `kit.cores`); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store; a room that keeps rows on show calls `update()` from its own `update()` and loads them again when it returns true (the kit's cartridge cores changed), and `expire()` when the installed cores may have |
+| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure` (remembered per face, size and text), `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) `top_bar(g, here, routes, opts)` draws the launcher's top bar, `places()` lists its places and `step_place(here, delta)` names the next one for LB/RB. |
 | `setup` | First-run setup chrome on the `retro` grid: `grid`, `frame` (clear, background, header with the step tabs, footer legend and kit name; `chrome` is the same without the clear, for a `gfx.segment` run), `prepare` (measure the tabs and buttons ahead of a draw), `title`, `panel`, `wrap` (remembered), `text`, `buttons`, `chip`, `mark`, `kit_name` |
 | `widgets.core_screen` | The system view for one machine: model row, machine card, drive, games and a Y menu. Call the returned function; the machine comes from `room.initial_core_id` |
-| `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |
 | `widgets.list` | focusable scrolling rows: `new{x,y,w,h,row_h,items,id}`, `input(cmd)`, `selected()`, `set_items`, `on_hover/on_activate(id)`, `draw{label=, background=, focus_color=}` |
 | `widgets.grid` | cover/icon grid with the library's focus rules: `new{x,y,w,h,cell_w,cell_h,gap,items,id}`, same methods, `draw{cover=fn(item), label=fn(item), plate=, hide_labels=}` |
 | `widgets.nodemap` | overworld graph: `new{nodes={{id,x,y,label,icon,played,done,color}}, edges={{a,b}}, radius}`, d-pad follows edges (falls back to the nearest node in that direction), `focused()`, `draw{edge_color, node_color, played_color, done_color, focus_color, path_width, labels_focused_only}`. `played` is recorded play; `done` is Completed only. Edges are navigation, not unlock gates |
@@ -684,26 +719,23 @@ is not a gate unless the room script adds that mechanic itself. See
 
 ## Built-in rooms (`ui/rooms/examples`)
 
-The launcher ships two navigation screens, the system view, two internal setup
-templates, and an internal Coleco title selector for a running Coleco session. Old demo
-rooms and the separate C64 wrapper are removed. Independently installed room
+The launcher ships two navigation screens, the system view and two internal setup
+templates. Old demo rooms and the separate C64 wrapper are removed. Independently installed room
 packs still use the same authoring, install, rollback and nested-room APIs.
 
 | id | purpose |
 | --- | --- |
-| `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (Search, All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade, plus a bottom-pinned **Workbench** `local_shell` action when `room.has_local_shell` is true) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; Up and Down move between rows, and when focus leaves the view the wall turns a page (the focused row lands at the top going down, at the bottom going up). Wall tiles and shelf covers are `gfx.segment` runs, so an unchanged tile or cover is copied rather than drawn; shelf page turns made while a page loads count from the page last asked for. X (`sort`) on GAMES jumps the shelf to the next letter that has games ("#", then A to Z, wrapping) from the focused game's, using the page's `letter_offsets`; presses made while that page loads count from the letter jumped to. Search (Confirm on it, or Tab) takes text with `room.text_input` and `room.modal`: the search field replaces the Continue strip, on-screen keys (A to Z, 0 to 9, a few marks, SPACE, DELETE, DONE) cover the lower shelf, a keyboard types straight in, and the shelf reads `library.window{q = text}` after a 0.3 s pause; B deletes a character and, with none left, puts the keys away; DONE or Enter leaves focus on the results. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, and Get More with `room.has_catalog`; Back at Home keeps Home open; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
-| `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. X marks or clears the game as a favourite (`library.set_favorite`), shown as a FAVOURITE tag. |
-| `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of a `system` those models play from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model, read 50 at a time from `library.window` as the list scrolls, so every title is listed; X jumps to the next letter; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
-| `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. Retro look with its own legend (`destination_panel = "none"`). |
+| `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (Search, All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade, plus a bottom-pinned **Workbench** `local_shell` action when `room.has_local_shell` is true) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, a tile per installed model once a family has two or more, consoles and arcades outside one) grouped by maker under headings; Up and Down move between rows, and when focus leaves the view the wall turns a page (the focused row lands at the top going down, at the bottom going up). Wall tiles and shelf covers are `gfx.segment` runs, so an unchanged tile or cover is copied rather than drawn; the shelf reads 60 games at a time and keeps three pages ready the way the player turns, so tiles and cursor turn together; a game not read yet is a blank tile that starts nothing. X (`sort`) on GAMES jumps the shelf to the next letter that has games ("#", then A to Z, wrapping) from the focused game's, using the page's `letter_offsets`. Search (Confirm on it, or Tab) takes text with `room.text_input` and `room.modal`: the search field replaces the Continue strip, on-screen keys (A to Z, 0 to 9, a few marks, SPACE, DELETE, DONE) cover the lower shelf, a keyboard types straight in, and the shelf reads `library.window{q = text}` after a 0.3 s pause; B deletes a character and, with none left, puts the keys away; DONE or Enter leaves focus on the results. A tile's top band names the project its cores come from (`origin_name`); when several do not fit it names the first with a `+`, other projects before FES. A tile is published as a family, so Confirm opens its core screen. LB/RB step through the top bar (`retro.top_bar`): GAMES, SYSTEMS, Get More with `room.has_catalog`, and Settings, wrapping; the last tab is stored and opens next time, and `on_place` shows the tab LB/RB came back to. Up from the top row reaches the bar's right end (Get More, Settings) too; Back at Home keeps Home open. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
+| `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with the project it comes from (`origin_name`) and its Ready word. The focused row is published as that game, with its core for a scanned file, so Confirm plays it there; focusing a row remembers it as the pick. X marks or clears the game as a favourite (`library.set_favorite`), shown as a FAVOURITE tag. |
+| `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of a `system` those models play from other families (a core that is not FES's own is tagged with its `origin_name`); LB/RB step it. The machine card shows the mark, a badge with the core's `origin_name`, readiness and up to five facts over its buttons (Turn on for a computer, and Choose a hard disk while one with a hard disk has none; Set up, Games folders, Return to play and Stop when they apply). The right column has the drive row of a running machine with removable media (Confirm changes what is in it; Next disk while a set runs) and the games for the model, read 50 at a time from `library.window` as the list scrolls, so every title is listed; X jumps to the next letter; a game row starts that exact entry. A PC/XT title with no disk names the host's start disk (`start_disks`, the bundled FreeDOS disk) in its row. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, Choose a disk or tape for the focused entry's next start, Add a disk or tape to the focused game, Hide this game on this model (or Stop hiding it), and Show hidden games when some are hidden; Back or Y closes it (`room.modal`). An arcade core is a machine of its own: its view lists only the games it plays, and names the MAME zip it needs when it has none. |
 | `example.setup-controllers` | **First-run setup, step 1, Controls** (#980): waits for a pad (Continue with keyboard; the keyboard and a mouse work without a step), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`), Controller settings (`controllers`) and Skip setup (`setup_skip`). Bluetooth pads pair by holding their pairing button; the step says so. The footer names choose and back with Player 1's own printed glyphs (they follow Swap A / B and saved mappings). |
 | `example.setup-network` | **First-run setup, step 2, Network**, opened only while the kit has no wired address: says what `room.setup_status()` sees (no cable, waiting for DHCP, connected) and offers Continue offline (`setup_offline`, which skips Update) and, on a kit whose host can set one, Set a static address (`setup_static`) until an address arrives, then Continue. |
 | `example.setup-update` | **First-run setup, step 3, Update**: one line each for storage (grown by tenfoot as setup opens), kit software, the system image and what is installed, from `room.setup_status()`; the next update (`setup_update`, labelled by `next_label`), Continue, the lane (`setup_channel`, Stable or Nightly) and Back. |
 | `example.setup-start` | **First-run setup, step 4, Start**: Get me playing (`setup_guided`, on to Games folders) or Set up myself (`setup_manual`, straight to Ready). |
 | `example.setup-folders` | **First-run setup, guided path under Start** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
-| `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
+| `example.setup-ready` | **First-run setup, last step**: games found (while FES still looks for them, the games and files so far), machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for the ZX81. Retro look with its own legend (`destination_panel = "none"`). |
-| `example.coleco-arcade` | Internal Coleco title selector over a running Coleco session without live media, in the retro look (`destination_panel = "none"`, legend A Choose / B Back). It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library; the launcher's footer status says the running cartridge is fixed. |
-| `example.catalog` | **Get More** (Settings and Home's header route): CORES / ROOMS / THEMES / ACTIVITY tabs (LB/RB), core class filters, a list with a detail panel and its own legend, in the retro look. `destination_panel = "none"` and no destination, so Confirm and Y act in the room: install/apply/cancel and remove/cancel. Folder onboarding after a core install is a modal in the room. |
+| `example.catalog` | **Get More** (Settings and Home's header route): the top bar (LB/RB step to SYSTEMS and Settings), CORES / ROOMS / THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with a detail panel and its own legend, in the retro look. `destination_panel = "none"` and no destination, so Confirm and Y act in the room: install/apply/cancel and remove/cancel. Folder onboarding after a core install is a modal in the room. The chrome, tabs, rows, detail and footer are `gfx.segment` runs, and text is cut and wrapped a few items at a time while the picture on screen stays (`gfx.reuse`), so a DE10 stays inside the draw budget with a long list. |
 
 Only Home, Systems and independently installed presentation rooms appear in the
 room/default-start pickers. Setup templates open from Systems or the active
@@ -725,6 +757,15 @@ bin/fogcast-tenfoot -api http://127.0.0.1:8787
 | display-list ops per frame | 4096 (also hit regions) |
 | decoded image pixels per room | 16 M |
 | games per `library.query` | 2000 |
+
+On Linux, recurring callbacks in the embedded rooms use the pinned thread's
+CPU time for both limits. A wait that takes the callback past its hard wall
+time target is logged with elapsed time and thread usage. A background
+read of the pinned thread’s `wchan` at that target adds the kernel wait
+function when available, so a storage wait can be distinguished from a
+futex wait. The menu can still
+pause during the wait. Installed and loose packs, loading, platforms without
+thread CPU measurements and failed samples use wall time.
 
 Exceeding a deadline or the op cap fails the room with a message naming the
 budget; deadline errors also name the callback that missed it, such as
@@ -749,8 +790,8 @@ over that run, the callback thread's CPU time, voluntary/involuntary switches,
 major/minor page faults and the KiB it read from storage (`ru_inblock`,
 counted by the kernel in 512-byte units). Faults and KiB read appear only when
 non-zero. These come from one `clock_gettime` and one `getrusage` before and
-after the script, the only usage reads inside the callback's elapsed time, so
-the budget pays for nothing more than it did before.
+after the script, plus a thread clock check when a built-in callback
+runs long enough to reach its CPU limit.
 
 The second part, `since step start` (or `since callback start` for a callback
 outside a frame, such as `on_input`), runs from a baseline read before the

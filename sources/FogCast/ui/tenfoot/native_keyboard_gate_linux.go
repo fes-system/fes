@@ -168,7 +168,12 @@ func (g *nativeKeyboardGate) event(id localhid.DeviceID, typ, code uint16, value
 	if typ != 1 {
 		return nativeEdgeDecision{}, false, nil
 	}
-	if code == 0 || code >= 256 || (value != 0 && value != 1 && value != 2) {
+	if code >= nativeKeyboardCodes {
+		// A media key on a keyboard: nothing here takes it, and it says
+		// nothing about the other keys.
+		return nativeEdgeDecision{}, true, nil
+	}
+	if code == 0 || (value != 0 && value != 1 && value != 2) {
 		g.quarantineSourceUI(id, source)
 		g.fault(nativeFaultCapability)
 		return nativeEdgeDecision{}, true, errors.New("invalid native keyboard edge")
@@ -303,9 +308,15 @@ func (g *nativeKeyboardGate) snapshot(capabilities, held func(int) ([]byte, erro
 	if !g.dirty && gen == g.generation {
 		return false, nil
 	}
-	if capabilities == nil || held == nil || reconcile == nil || unknown == nil || len(g.sources) == 0 {
+	if capabilities == nil || held == nil || reconcile == nil || unknown == nil {
 		g.fault(nativeFaultCapability)
 		return false, errors.New("native snapshot is incomplete")
+	}
+	if len(g.sources) == 0 {
+		// No keyboard is plugged in. The pads and mice need the connection
+		// all the same; add starts a new generation when a keyboard comes.
+		g.boundary.declineNativeKeyboardSnapshot(gen)
+		return false, nil
 	}
 	ids := make([]localhid.DeviceID, 0, len(g.sources))
 	for id, source := range g.sources {
@@ -330,7 +341,10 @@ func (g *nativeKeyboardGate) snapshot(capabilities, held func(int) ([]byte, erro
 			})
 		}
 		if err != nil {
-			g.fault(nativeFaultCapability)
+			// Nothing was read or sent, and asking again gives the same
+			// answer until a device comes, goes or resynchronises, each of
+			// which starts a new generation.
+			g.boundary.declineNativeKeyboardSnapshot(gen)
 			return false, err
 		}
 	}

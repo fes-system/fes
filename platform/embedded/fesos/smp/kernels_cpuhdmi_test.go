@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"slices"
 	"testing"
 	"unsafe"
 )
@@ -67,7 +68,7 @@ func TestCpuHdmiArgStructLayouts(t *testing.T) {
 		{"Src", unsafe.Offsetof(sb.Src), 0x00},
 		{"SrcStrideWords", unsafe.Offsetof(sb.SrcStrideWords), 0x08},
 		{"SrcW", unsafe.Offsetof(sb.SrcW), 0x10},
-		{"SrcH", unsafe.Offsetof(sb.SrcH), 0x18},
+		{"FastSrcW", unsafe.Offsetof(sb.FastSrcW), 0x18},
 		{"Mode", unsafe.Offsetof(sb.Mode), 0x20},
 		{"CRT", unsafe.Offsetof(sb.CRT), 0x28},
 		{"Format", unsafe.Offsetof(sb.Format), 0x30},
@@ -116,9 +117,11 @@ func pinSlice[T any](t *testing.T, s []T) uint64 {
 func makeCpuHdmiFakePool(t *testing.T, workers []uint64) (*Pool, *fakeBackend) {
 	t.Helper()
 	kernels := map[uint64]Kernel{
-		uint64(KernelCpuHdmiOverlayConvert().Entry): KernelCpuHdmiOverlayConvert(),
-		uint64(KernelCpuHdmiCompositeBand().Entry):  KernelCpuHdmiCompositeBand(),
-		uint64(KernelCpuHdmiScaleBand().Entry):      KernelCpuHdmiScaleBand(),
+		uint64(KernelCpuHdmiOverlayConvert().Entry):     KernelCpuHdmiOverlayConvert(),
+		uint64(KernelCpuHdmiCompositeBand().Entry):      KernelCpuHdmiCompositeBand(),
+		uint64(KernelCpuHdmiScaleBand().Entry):          KernelCpuHdmiScaleBand(),
+		uint64(KernelCpuHdmiCompositeFullFrame().Entry): KernelCpuHdmiCompositeFullFrame(),
+		uint64(KernelCpuHdmiCopy().Entry):               KernelCpuHdmiCopy(),
 	}
 	slots := len(workers)
 	if slots == 0 {
@@ -388,7 +391,7 @@ func TestPoolScaleCpuHdmiBands(t *testing.T) {
 					Src:            srcAddr,
 					SrcStrideWords: CpuHdmiMaxSrcWidth,
 					SrcW:           uint64(tc.w),
-					SrcH:           uint64(tc.h),
+					FastSrcW:       uint64(tc.w),
 					Mode:           tc.mode,
 					CRT:            tc.crt,
 					Format:         tc.format,
@@ -439,4 +442,149 @@ func TestPoolScaleCpuHdmiBands(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCpuHdmiCompositeFullFrame(t *testing.T) {
+	var cf CpuHdmiCompositeFullFrameArgs
+	if unsafe.Offsetof(cf.Src) != 0x00 || unsafe.Offsetof(cf.Overlay) != 0x08 ||
+		unsafe.Offsetof(cf.Dst) != 0x10 || unsafe.Offsetof(cf.SrcStrideWords) != 0x18 ||
+		unsafe.Offsetof(cf.OverlayStrideWords) != 0x20 || unsafe.Offsetof(cf.DstStrideWords) != 0x28 ||
+		unsafe.Offsetof(cf.RowMask) != 0x30 || unsafe.Offsetof(cf.Flags) != 0x38 ||
+		unsafe.Offsetof(cf.Height) != 0x40 || unsafe.Sizeof(cf) != 0x48 {
+		t.Fatalf("CpuHdmiCompositeFullFrameArgs layout mismatch (size=%#x)", unsafe.Sizeof(cf))
+	}
+
+	const h = 4
+	srcFull := make([]uint32, CpuHdmiOutWidth*h)
+	ov := make([]uint32, CpuHdmiOutWidth*h)
+	dst := make([]uint32, CpuHdmiOutWidth*h)
+	var rowMask [CpuHdmiOutHeight]uint8
+	for y := 0; y < h; y++ {
+		for x := 0; x < CpuHdmiOutWidth; x++ {
+			srcFull[y*CpuHdmiOutWidth+x] = 0x00102030
+		}
+	}
+	// Overlay: solid opaque blue on left pillarbox row 0, 50% red in center row 1, transparent row 2.
+	ov[0] = 0xFF0000FF
+	ov[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5] = 0x80FF0000
+	rowMask[1] = 1
+
+	args := CpuHdmiCompositeFullFrameArgs{
+		Src:                pinSlice(t, srcFull),
+		Overlay:            pinSlice(t, ov),
+		Dst:                pinSlice(t, dst),
+		SrcStrideWords:     CpuHdmiOutWidth,
+		OverlayStrideWords: CpuHdmiOutWidth,
+		DstStrideWords:     CpuHdmiOutWidth,
+		RowMask:            pinSlice(t, rowMask[:]),
+		Flags:              CpuHdmiFullFrameLeftNonEmpty | CpuHdmiFullFrameRightNonEmpty,
+		Height:             h,
+	}
+	if rows := ExecuteCpuHdmiCompositeFullFrameScalar(&args); rows != h {
+		t.Fatalf("rows=%d, want %d", rows, h)
+	}
+	if dst[0] != 0xFF0000FF {
+		t.Fatalf("left overlay pixel=%#x, want 0xff0000ff", dst[0])
+	}
+	if got := dst[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != compositeOverlayPixelScalar(0x00102030, 0x80FF0000) {
+		t.Fatalf("center blended pixel=%#x", got)
+	}
+	if got := dst[2*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != 0xFF102030 {
+		t.Fatalf("unmodified center pixel=%#x, want 0xff102030", got)
+	}
+	// Cropped 960 mode clears pillarboxes where overlay is empty and copies overlay where non-empty.
+	srcCrop := make([]uint32, CpuHdmiPictureWidth*h)
+	for i := range srcCrop {
+		srcCrop[i] = 0x00405060
+	}
+	args.Src = pinSlice(t, srcCrop)
+	args.SrcStrideWords = CpuHdmiPictureWidth
+	args.Flags = CpuHdmiFullFrameLeftNonEmpty | CpuHdmiFullFrameCropped960
+	ExecuteCpuHdmiCompositeFullFrameScalar(&args)
+	if dst[0] != 0xFF0000FF || dst[CpuHdmiPictureLeft+CpuHdmiPictureWidth] != 0xFF000000 {
+		t.Fatalf("cropped pillarboxes wrong: left=%#x right=%#x", dst[0], dst[CpuHdmiPictureLeft+CpuHdmiPictureWidth])
+	}
+	if dst[CpuHdmiPictureLeft] != 0xFF405060 {
+		t.Fatalf("cropped center=%#x, want 0xff405060", dst[CpuHdmiPictureLeft])
+	}
+}
+
+// Both halves of a full picture run on the Cortex-A76 workers, or on the
+// slots that a core has leased, and never on CPU 0.
+func TestCompositeFullFrameBandsOnWorkers(t *testing.T) {
+	const stride = CpuHdmiOutWidth + 64
+	src := make([]uint32, stride*CpuHdmiOutHeight)
+	for i := range src {
+		src[i] = uint32(i) * 2654435761
+	}
+	dst := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	srcAddr, dstAddr := pinSlice(t, src), pinSlice(t, dst)
+	half := func(begin uint64) *CpuHdmiCompositeFullFrameArgs {
+		return &CpuHdmiCompositeFullFrameArgs{
+			Src: srcAddr + begin*stride*4, SrcStrideWords: stride,
+			Dst: dstAddr + begin*CpuHdmiOutWidth*4, DstStrideWords: CpuHdmiOutWidth,
+			Height: CpuHdmiOutHeight / 2,
+		}
+	}
+	pool, backend := makeCpuHdmiFakePool(t, []uint64{0x100, 0x200, 0x300})
+	check := func(run func(a, b *CpuHdmiCompositeFullFrameArgs) error) {
+		t.Helper()
+		clear(dst)
+		if err := run(half(0), half(CpuHdmiOutHeight/2)); err != nil {
+			t.Fatal(err)
+		}
+		for i, got := range dst {
+			if want := src[i/CpuHdmiOutWidth*stride+i%CpuHdmiOutWidth] | 0xFF000000; got != want {
+				t.Fatalf("pixel %d = %08x, want %08x", i, got, want)
+			}
+		}
+		if backend.localCalls != 0 {
+			t.Fatal("CPU 0 copied the picture")
+		}
+	}
+	check(pool.CompositeFullFrameBands)
+	if ws := pool.Workers(); ws[1].JobsCompleted != 1 || ws[2].JobsCompleted != 1 {
+		t.Fatalf("the Cortex-A76 workers did %d and %d jobs, want 1 each", ws[1].JobsCompleted, ws[2].JobsCompleted)
+	}
+	sess, err := pool.AcquireSlotSession(DefaultTopologyConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Stop()
+	check(sess.CompositeFullFrameBands)
+}
+
+// Like the full picture, a copy never runs on CPU 0, and it changes no bit.
+func TestCopyBandsOnWorkers(t *testing.T) {
+	var a CpuHdmiCopyArgs
+	if unsafe.Offsetof(a.Dst) != 0x00 || unsafe.Offsetof(a.Src) != 0x08 || unsafe.Offsetof(a.Words) != 0x10 {
+		t.Fatal("CpuHdmiCopyArgs layout mismatch")
+	}
+	src, dst := make([]uint32, 1001), make([]uint32, 1002)
+	for i := range src {
+		src[i] = uint32(i) * 2654435761
+	}
+	srcAddr, dstAddr := pinSlice(t, src), pinSlice(t, dst)
+	pool, backend := makeCpuHdmiFakePool(t, []uint64{0x100, 0x200, 0x300})
+	check := func(run func(a, b *CpuHdmiCopyArgs) error) {
+		t.Helper()
+		clear(dst)
+		if err := run(&CpuHdmiCopyArgs{Dst: dstAddr, Src: srcAddr, Words: 500},
+			&CpuHdmiCopyArgs{Dst: dstAddr + 2000, Src: srcAddr + 2000, Words: 501}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(dst[:1001], src) || dst[1001] != 0 {
+			t.Fatal("the copy differs")
+		}
+		if backend.localCalls != 0 {
+			t.Fatal("CPU 0 made the copy")
+		}
+	}
+	check(pool.CopyCpuHdmiBands)
+	sess, err := pool.AcquireSlotSession(DefaultTopologyConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Stop()
+	check(sess.CopyCpuHdmiBands)
 }

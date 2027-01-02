@@ -10,6 +10,9 @@
 namespace {
 constexpr unsigned kWordsPerSlot = (2u << 20) / 4;
 constexpr unsigned kFirstBeat = 0x20a0000;
+constexpr unsigned kPcmBeat = 0x2100500;
+constexpr unsigned kHead = 0x10000 / 4;
+constexpr unsigned kPCM2 = 0x324d4350;
 constexpr unsigned kCommitWord = kWordsPerSlot - 16;
 constexpr unsigned kMagic565 = 0x36355646;
 constexpr unsigned kMagic24 = 0x34325646;
@@ -24,6 +27,8 @@ std::uint32_t pattern(unsigned address)
 struct Bus {
     Vfes_dreamcast_frame_export_tb dut;
     std::vector<std::uint32_t> slots = std::vector<std::uint32_t>(3u * kWordsPerSlot, 0xfacebad0u);
+    std::vector<std::uint32_t> pcm = std::vector<std::uint32_t>(kHead + 4, 0xfacebad0u);
+    bool block_write = false;
     unsigned cycle = 0;
     unsigned reads = 0;
     unsigned video_beats = 0;
@@ -64,7 +69,7 @@ struct Bus {
         const unsigned linear = (read_address & 0x7fffff) >> 1;
         for (unsigned lane = 0; lane < 8; ++lane)
             dut.axi_data[lane] = pattern(linear + (lane / 2) * 4 + (lane & 1u) * 0x400000);
-        dut.avm_waitrequest = cycle % 5 == 2 || response_delay;
+        dut.avm_waitrequest = block_write || cycle % 5 == 2 || response_delay;
         dut.write_response_valid = response_delay == 1;
         dut.write_response_error = dut.write_response_valid && response_fault;
         dut.guest_response_ready = cycle % 11 != 0;
@@ -95,20 +100,36 @@ struct Bus {
                 assert((write_address & 255) + write_count <= 256);
             }
             assert(dut.avm_burstcount == write_length && dut.avm_address == write_address);
-            const unsigned beat = write_address - kFirstBeat + write_length - write_count;
-            const unsigned word = beat * 4;
-            assert(word + 4 <= slots.size());
-            const unsigned position = word % kWordsPerSlot;
-            const unsigned slot_start = word - position;
-            if (position < kCommitWord || position == kCommitWord + 4)
-                assert(slots[slot_start + kCommitWord] == 0 || !dut.fb_enable);
-            if (!bad_write)
-                for (unsigned lane = 0; lane < 4; ++lane) {
-                    const unsigned enable = (dut.avm_byteenable >> (4 * lane)) & 15;
-                    assert(enable == 0 || enable == 15);
-                    if (enable) slots[word + lane] = dut.avm_writedata[lane];
+            if (write_address >= kPcmBeat) {
+                const unsigned word = (write_address - kPcmBeat) * 4;
+                assert(write_length == 1 && word <= kHead);
+                const bool commit = word < kHead && word % 256 == 0 && dut.avm_writedata[0];
+                assert(dut.avm_byteenable == (commit ? 0x00ff : 0xffff));
+                assert(!response_delay);
+                if (!bad_write) {
+                    if (word == kHead && dut.avm_writedata[0]) {
+                        const unsigned current = dut.avm_writedata[0];
+                        assert(pcm[((current - 1) % 64) * 256] == current);
+                    } else if (word % 256) assert(pcm[word & ~255u] == 0);
+                    for (unsigned lane = 0; lane < 4; ++lane)
+                        if (!commit || lane < 2) pcm[word + lane] = dut.avm_writedata[lane];
                 }
-            ++writes;
+            } else {
+                const unsigned beat = write_address - kFirstBeat + write_length - write_count;
+                const unsigned word = beat * 4;
+                assert(word + 4 <= slots.size());
+                const unsigned position = word % kWordsPerSlot;
+                const unsigned slot_start = word - position;
+                if (position < kCommitWord || position == kCommitWord + 4)
+                    assert(slots[slot_start + kCommitWord] == 0 || !dut.fb_enable);
+                if (!bad_write)
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        const unsigned enable = (dut.avm_byteenable >> (4 * lane)) & 15;
+                        assert(enable == 0 || enable == 15);
+                        if (enable) slots[word + lane] = dut.avm_writedata[lane];
+                    }
+                ++writes;
+            }
             if (!--write_count) {
                 response_fault = bad_write;
                 bad_write = false;
@@ -158,12 +179,19 @@ struct Bus {
         assert(false && "capture exceeded one 60 Hz field at 100 MHz");
     }
 
+    void AwaitClear()
+    {
+        for (unsigned i = 0; i < 100 && (pcm[kHead] || response_delay); ++i) Tick();
+        assert(!pcm[kHead] && !pcm[kHead + 1] && !response_delay);
+    }
+
     void Reset()
     {
         dut.reset = 1;
         dut.hold = 1;
         dut.grant_valid = 0;
         dut.fb_enable = 0;
+        dut.field_number = 0;
         Tick();
         Tick();
         dut.reset = 0;
@@ -186,6 +214,7 @@ struct Bus {
         Idle();
         assert(!dut.fault_port);
         assert(writes == 12);
+        AwaitClear();
         for (unsigned slot = 0; slot < 3; ++slot)
             for (unsigned i = 0; i < 16; ++i)
                 assert(slots[slot * kWordsPerSlot + kCommitWord + i] == 0);
@@ -204,19 +233,24 @@ struct Bus {
         dut.frame_start = 0;
     }
 
-    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base, unsigned width = 640) const
+    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base, unsigned width = 640, int interlaced = -1) const
     {
         const unsigned rows = height == 480 ? 480 : 240;
         const unsigned stride = 200 * std::max(2u, depth + 1);
         const unsigned words = width / 4 * std::max(2u, depth + 1);
         const unsigned start = slot * kWordsPerSlot;
         const auto* trailer = slots.data() + start + kCommitWord;
-        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | width));
+        assert(trailer[0] == sequence);
+        assert((trailer[1] & 0x3ffu) == width && ((trailer[1] >> 16) & 0x3ffu) == rows);
+        if (rows == 480) assert((trailer[1] & 0xc00u) == 0);
+        if (woven) assert((trailer[1] & 0x400u) != 0);
+        if (interlaced == 0) assert((trailer[1] & 0xc00u) == 0);
+        if (interlaced == 1) assert((trailer[1] & 0x400u) != 0);
         assert(trailer[4] == (depth <= 1 ? kMagic565 : depth == 2 ? kMagic24 : kMagic32));
         assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
         for (unsigned y = 0; y < rows; ++y) {
             for (unsigned word = 0; word < words; ++word) {
-                auto expected = y < height ? pattern(base + 4 * (y * words * (woven ? 2 : 1) + word)) : 0;
+                auto expected = y < height ? pattern(base + 4 * ((y + (height == 254 ? 7 : 0)) * words * (woven ? 2 : 1) + word)) : 0;
                 if (depth == 0) {
                     // Expand both XRGB1555 pixels independently to the FV56 layout.
                     expected = ((expected & 0x7fe07fe0u) << 1) |
@@ -233,6 +267,135 @@ struct Bus {
         }
     }
 };
+
+void TestPCM()
+{
+    Bus bus;
+    auto& d = bus.dut;
+    bus.Reset();
+    auto tick = [&](unsigned pair, unsigned period) {
+        d.monitor_pcm = pair;
+        d.monitor_tick = 1;
+        bus.Tick();
+        d.monitor_tick = 0;
+        for (unsigned i = 1; i < period; ++i) bus.Tick();
+    };
+    auto block = [&](unsigned seq, unsigned drops, unsigned period) {
+        const unsigned base = ((seq - 1) % 64) * 256;
+        const unsigned previous = bus.pcm[kHead];
+        unsigned crc = ~0u;
+        for (unsigned i = 0; i < 128; ++i) {
+            assert(bus.pcm[kHead] == previous);
+            // Distinct signed left (low) and right (high) samples.
+            const unsigned pair = ((0x8000 + i) << 16) | (seq * 128 + i);
+            tick(pair, period);
+            crc ^= pair;
+            for (unsigned n = 0; n < 32; ++n)
+                crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+            if (i != 127) assert(bus.pcm[base] == 0);
+        }
+        assert(bus.pcm[kHead] == seq && bus.pcm[kHead + 1] == kPCM2);
+        assert(bus.pcm[base] == seq && bus.pcm[base + 1] == kPCM2);
+        assert(bus.pcm[base + 2] && bus.pcm[base + 3] == 0);
+        assert(bus.pcm[base + 4] == drops && bus.pcm[base + 5] == 48000);
+        assert(bus.pcm[base + 6] == ~crc && bus.pcm[base + 7] == 2);
+        for (unsigned i = 0; i < 128; ++i) {
+            const unsigned pair = bus.pcm[base + 16 + i];
+            assert((pair & 0xffff) == seq * 128 + i && (pair >> 16) == 0x8000 + i);
+        }
+    };
+
+    bus.before_frame = bus.slots;
+    bus.Start(1, 240, false, 0);
+    block(1, 0, 2083);
+    bus.Idle();
+    bus.Check(0, 1, 1, 240, false, 0);
+    // Wrap the 64-slot ring with no reader.
+    for (unsigned seq = 2; seq <= 65; ++seq) block(seq, 0, 96);
+
+    // A replacement tick while the write is stalled cannot change its
+    // payload. Discard the partial block even after the response succeeds.
+    for (unsigned i = 0; i < 3; ++i) tick(i, 96);
+    bus.block_write = true;
+    tick(3, 96);
+    assert(bus.stalled);
+    tick(4, 96);
+    bus.block_write = false;
+    for (unsigned i = 0; i < 30; ++i) bus.Tick();
+    assert(bus.pcm[kHead] == 65);
+    block(67, 1, 96);
+
+    bus.bad_write = true;
+    tick(0, 96);
+    assert(bus.faults == 1 && bus.pcm[kHead] == 67);
+    block(69, 2, 96);
+
+    // A very late invalidate leaves no time to fold the first
+    // pair before the next tick. Never publish that partial CRC.
+    bus.block_write = true;
+    tick(0xaaaaaaaa, 80);
+    assert(bus.stalled);
+    bus.block_write = false;
+    for (unsigned i = 0; i < 16; ++i) bus.Tick();
+    assert(!bus.response_delay && !bus.stalled);
+    tick(0xbbbbbbbb, 96);
+    block(71, 3, 96);
+
+    // Hold while waiting on a response. Regrant must clear the prior
+    // publication and restart at sequence 1 with no stale samples.
+    bus.write_latency = 80;
+    tick(0xddddaaaa, 12);
+    assert(bus.response_delay);
+    d.hold = 1;
+    while (bus.response_delay) {
+        assert(!d.window_idle);
+        bus.Tick();
+    }
+    assert(d.window_idle);
+    d.grant_valid = 0;
+    tick(0xaaaaaaaa, 96);
+    d.grant_valid = 1;
+    d.hold = 0;
+    bus.write_latency = 0;
+    bus.Idle();
+    bus.AwaitClear();
+    block(1, 0, 96);
+    assert(!d.fault_port);
+    // Fail an audio write while the first video read waits. A later
+    // renderer collision must still cancel that woven field.
+    bus.block_read_address = true;
+    d.scaler = 0x401;
+    bus.Start(1, 239, true, 0x200000, true);
+    for (unsigned n = 0; !d.axi_valid && n < 1000; ++n) bus.Tick();
+    assert(d.axi_valid && d.capture_busy);
+    bus.bad_write = true;
+    tick(0x56781234, 96);
+    assert(bus.faults == 2 && bus.pcm[kHead] == 1 && d.capture_busy);
+    d.start_render = 1;
+    bus.Tick();
+    d.start_render = 0;
+    d.address = 0x200000 >> 2;
+    d.writing = d.writer = d.linear = 1;
+    bus.Tick();
+    d.writing = d.writer = 0;
+    bus.block_read_address = false;
+    d.frame_done = 1;
+    bus.Tick();
+    d.frame_done = 0;
+    bus.Idle();
+    assert(bus.slots[kCommitWord] == 0);
+
+    // Reuse the unpublished video slot for a narrow frame. The audio
+    // ring must report a gap and a valid block with its own sequence.
+    bus.before_frame = bus.slots;
+    bus.Start(2, 240, false, 0x600000, false, 320);
+    block(3, 1, 2083);
+    bus.Idle();
+    bus.Check(0, 1, 2, 240, false, 0x600000, 320);
+    assert(bus.faults == 2);
+    std::puts("PASS PCM2 loss during a woven collision and recovery with 320x240 video");
+    std::puts("PASS PCM2 stereo, CRC, concurrent video, ring wrap, dropped samples, write faults and regrant");
+}
 
 // Exercise both bank orders with a real HPS slot consumer. An untouched
 // partner may be held. A new picture, geometry or write must be visible.
@@ -308,24 +471,165 @@ void TestFields(bool odd)
     request(target);
     check(target, 5);
 }
+
+// Woven 480i must not leave later progressive 240p captures marked interlaced.
+void TestWovenThenProgressive240p()
+{
+    Bus bus;
+    bus.Reset();
+    bus.dut.field_number = 0;
+    bus.before_frame = bus.slots;
+    bus.Start(1, 240, true, 0x200000);
+    bus.Idle();
+    bus.Check(0, 1, 1, 240, true, 0x200000, 640, 1);
+
+    bus.dut.field_number = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        bus.before_frame = bus.slots;
+        bus.Start(1, 240, false, 0x200000);
+        bus.Idle();
+        bus.Check((i + 1) % 3, i + 2, 1, 240, false, 0x200000, 640, i == 2 ? 0 : -1);
+    }
+    bus.Check(0, 4, 1, 240, false, 0x200000, 640, 0);
+}
+
+// Charge 'N Blast alternates two 640x480 RGB565 pages. Either field can
+// select the page being drawn. Only the completed page may reach the host.
+void TestWovenPage(bool odd)
+{
+    Bus bus;
+    auto& d = bus.dut;
+    bus.Reset();
+    const unsigned target = odd ? 0x600000 : 0x200000;
+    const unsigned other = target ^ 0x400000;
+    const unsigned offset = odd ? 0x500 : 0;
+    d.scaler = 0x401;
+    d.field_number = odd;
+    const auto request = [&](unsigned page) {
+        bus.before_frame = bus.slots;
+        bus.Start(1, 239, true, page + offset, true);
+        assert(d.fb_size == 0x1413b93f);
+    };
+    const auto writeRow = [&](unsigned page) {
+        d.address = (page + 352 * 2) >> 2;
+        d.writing = d.writer = d.linear = 1;
+        bus.Tick();
+        d.writing = d.writer = 0;
+    };
+    const auto finish = [&] {
+        d.frame_done = 1;
+        bus.Tick();
+        d.frame_done = 0;
+        bus.Tick();
+    };
+
+    // The writer is between tile columns. Do not copy a partial page or
+    // block the opposite bank even though its low address bits match.
+    d.start_render = 1;
+    bus.Tick();
+    d.start_render = 0;
+    writeRow(target);
+    request(target);
+    bus.Idle();
+    assert(bus.starts == 0 && bus.reads == 0 && bus.before_frame == bus.slots);
+    request(other);
+    bus.Idle();
+    bus.Check(0, 1, 1, 239, true, other + offset);
+    finish();
+    request(target);
+    bus.Idle();
+    bus.Check(1, 2, 1, 239, true, target + offset);
+
+    // A render can begin after acquisition. Even if the guest has since
+    // switched FB_R_SOF, the original source must stay coherent.
+    request(target);
+    for (unsigned n = 0; !bus.read_count && n < 1000; ++n) bus.Tick();
+    assert(bus.read_count);
+    d.fb_address = other + offset;
+    d.start_render = 1;
+    bus.Tick();
+    d.start_render = 0;
+    writeRow(target);
+    finish();
+    bus.Idle();
+    assert(bus.slots[2 * kWordsPerSlot + kCommitWord] == 0 && !bus.faults);
+    request(target);
+    writeRow(other);
+    bus.Idle();
+    bus.Check(2, 3, 1, 239, true, target + offset);
+    finish();
+
+    // The source is still selected when rendering ends. Retry once in
+    // this field, then refuse the same retry if SOF or vblank changed.
+    writeRow(target);
+    request(target);
+    assert(!d.capture_busy);
+    finish();
+    bus.Idle();
+    bus.Check(0, 4, 1, 239, true, target + offset);
+    // Expiring a slow copy of the other page must not forget a render
+    // in progress. There may be no intervening row write before retry.
+    request(other);
+    writeRow(target);
+    assert(d.capture_busy);
+    request(target);
+    bus.Idle();
+    request(target);
+    assert(!d.capture_busy);
+    finish();
+    bus.Idle();
+    bus.Check(1, 5, 1, 239, true, target + offset);
+
+    for (bool blank : {false, true}) {
+        writeRow(target);
+        request(target);
+        if (blank) d.vblank = 1;
+        else d.fb_address = target + (offset ^ 0x500);
+        finish();
+        d.vblank = 0;
+        bus.Tick();
+        assert(!d.capture_busy && bus.before_frame == bus.slots);
+    }
+}
 }
 int main()
 {
+    TestWovenPage(false);
+    TestWovenPage(true);
+    std::puts("PASS woven RGB565 page conflicts before and during capture");
+    TestPCM();
     TestFields(false);
     TestFields(true);
     std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");
+    TestWovenThenProgressive240p();
+    std::puts("PASS woven 480i returns to progressive 240p");
     Bus bus;
     bus.Reset();
     // A guest address may be queued before the last video reply. Hold
     // valid until acceptance and let Idle drain outstanding responses.
     struct Scene { unsigned depth, height, base; bool woven, allow239; unsigned width = 640; };
     const Scene scenes[] = {
+        // Contiguous 320x240 rows. Gunbird 2 uses RGB555 and KOF '99
+        // Evolution uses BGR888. Include the last legal base in each format.
+        {0, 240, 0x00200000, false, false, 320},
+        {0, 240, 0x00600000, false, false, 320},
+        {1, 240, 0x007da800, false, false, 320},
+        {2, 240, 0x00200000, false, false, 320},
+        {2, 240, 0x00600000, false, false, 320},
+        {2, 240, 0x007c7c00, false, false, 320},
         // Ready 2 Rumble Boxing uses FB_R_SIZE 0x0f13b8ef.
         {2, 239, 0x00600000, true, true, 320},
         {2, 239, 0x006003c0, true, true, 320},
         {2, 239, 0x00790340, true, true, 320}, // Final byte in VRAM.
         // 3rd Strike alternates pages and interleaved RGB565 fields.
         {1, 227, 0x00200000, true, false},
+        // PAL Virtua Tennis and Namco Museum, both fields and the VRAM limit.
+        {1, 254, 0x00118000, true, false},
+        {1, 254, 0x00118500, true, false},
+        {1, 254, 0x00518000, true, false},
+        {1, 254, 0x00160000, true, false},
+        {1, 254, 0x00560500, true, false},
+        {1, 254, 0x00761900, true, false},
         {1, 227, 0x00200500, true, false},
         {1, 227, 0x00600000, true, false},
         {1, 231, 0x00200000, true, false},
@@ -360,7 +664,7 @@ int main()
         assert(bus.cycle - start < 1650000);
         // A 32-byte AXI beat supplies 16 bytes from the selected VRAM bank.
         // Padded rows must not issue reads.
-        assert(bus.video_beats - video_start == scene.height * (scene.width / 16) * std::max(2u, scene.depth + 1));
+        assert(bus.video_beats - video_start == (scene.height == 254 ? 240u : scene.height) * (scene.width / 16) * std::max(2u, scene.depth + 1));
         bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base, scene.width);
         std::printf("PASS format=%u width=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
             scene.depth, scene.width, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
@@ -368,10 +672,22 @@ int main()
     assert(bus.starts == std::size(scenes) && bus.faults == 0 && bus.guest_replies > 1000);
 
     const unsigned before = bus.writes;
+    bus.Start(0, 240, false, 0x7da810, false, 320);
+    bus.Start(2, 240, false, 0x7c7c10, false, 320);
+    bus.Start(0, 240, true, 0, false, 320);
+    bus.Start(1, 239, false, 0, true, 320);
+    bus.Start(3, 240, false, 0, false, 320);
     bus.Start(2, 239, true, 0, false, 320);
     bus.Start(2, 239, false, 0, true, 320);
     bus.Start(2, 240, true, 0, true, 320);
     bus.Start(2, 239, true, 0x790350, true, 320);
+    bus.Start(1, 254, true, 0x761910);
+    bus.Start(1, 254, true, 4);
+    bus.Start(1, 254, false, 0);
+    bus.Start(0, 254, true, 0);
+    bus.Start(1, 254, true, 0, false, 320);
+    bus.Start(1, 253, true, 0);
+    bus.Start(1, 255, true, 0);
     bus.Start(1, 230, true, 0, false);
     bus.Start(1, 232, true, 0, false);
     bus.Start(1, 231, false, 0, false);
@@ -380,7 +696,7 @@ int main()
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 12);
+    assert(bus.writes == before && bus.drops == 24);
 
     const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
@@ -397,7 +713,7 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 13);
+    assert(bus.slots[target] == 0 && bus.drops == 25);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();

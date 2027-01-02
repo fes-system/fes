@@ -10,26 +10,84 @@ Outside agent sessions have ignored these rules. Obey them.
 Kits of the same type are equivalent. Any core is fine on any kit of that
 type, whichever one is free.
 
-- DE10-Nano: Kit A and Kit B.
-- DE25-Nano: discovered dynamically from `~/kit-status/de25-<SERIAL>-STATUS.md`
-  and `joined-de25-<SERIAL>-STATUS.md`. The set changes: kits
-  [join by themselves](kit-provisioning.md#kits-that-join-by-themselves), such
-  as 461. Do not copy a list of kits into a script or a document.
+This page is the pool description. Other guides point here. The live set
+changes, so take the current kits from `de25_pool.py` (run it with no
+arguments, or with `--queue`), from the files in Powerboat `~/kit-status/`,
+from `kit_hold.py status`, or from the kit board at
+`http://192.168.10.202:8099/`. Do not copy a kit count or a closed list
+into a script or a document.
+
+- DE10-Nano: Kit A and Kit B (`kitA-STATUS.md`, `kitB-STATUS.md`).
+- DE25-Nano lab kits, registered by hand:
+  - J8G (`TRWU8J8G`, `de25-TRWU8J8G-STATUS.md`): serial console, and the
+    only DE25 kit with HDMI capture.
+  - CBL (`TRWU8CBL`, `de25-TRWU8CBL-STATUS.md`): serial console, no HDMI
+    capture (USB fault), automated jobs only.
+- DE25-Nano kits that [join by themselves](kit-provisioning.md#kits-that-join-by-themselves)
+  through `scripts/powerboat/kit_join.py` when developer mode is on.
+  Their ledgers are `joined-de25-<SERIAL>-STATUS.md`. More can join or
+  leave at any time; take the live list from the sources above. A joined
+  kit has no HDMI capture. It has a serial console only when its restore
+  record names a verified `uart_dev` that exists on this host
+  (`kit_join.py` binds that console automatically). It takes only jobs
+  that pass `--joined-kits`. A `--needs-serial` job may use a joined kit
+  only when that verified console is present. An unnamed job also needs
+  `--joined-kits`; naming the kit with `--kit` is enough for that one kit.
+  The pool respects its holds.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
 check, card-write guard and restore baseline. One job per kit at a time.
 
-J8G (`TRWU8J8G`) is the DE25 kit with physical HDMI capture. CBL
-(`TRWU8CBL`) has a USB fault, so its HDMI capture is unusable and non-video jobs (`--needs-video no`) prefer CBL (or another
-non-capture kit), while video jobs (and jobs that do not declare video)
-default to J8G and wait for it. Moving capture to another capture-capable
-kit requires the owner to flip the switch by hand and set
-`DE25_HDMI_SWITCH`. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
-Do not open the raw capture device.
+| Kit | Kind | Serial console | HDMI capture | Pool jobs |
+| --- | --- | --- | --- | --- |
+| J8G | lab | yes | yes | any; HDMI jobs use `--needs-video yes` |
+| CBL | lab | yes | no | serial jobs, and network or no-video jobs |
+| joined (any kit that joined by itself) | joined | when a verified USB-serial binding is present | no | `--joined-kits`; `--needs-serial` only with that binding |
+
+To check a joined kit's live serial capability on Powerboat, read
+`usb_serial` and `uart_dev` in
+`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json` and confirm that
+`uart_dev` exists. A pool query without `--run` is also read-only:
+`~/lander-hilq/de25_pool.py --needs-video no --needs-serial --joined-kits --kit <SHORT>`
+prints that kit as `selected` only when it is free and has a live serial
+console. After a claim, the job sees `serial` in `DE25_CAPABILITIES` and
+the bound path in `DE25_UART_DEV`. A joined kit with no binding, or whose
+bound device is missing, cannot take a serial job.
+
+HDMI capture is only on J8G. Jobs that need it pass `--needs-video yes`.
+Network frame capture (`--needs-video network`) works on any DE25 kit
+running the FES runtime, including CBL and joined kits. Non-video jobs
+(`--needs-video no`) prefer a kit without HDMI capture. Video jobs, and
+jobs that do not declare video, go to J8G and wait for it. Moving capture
+to another capture-capable kit requires the owner to flip the switch by
+hand and set `DE25_HDMI_SWITCH`. The capture node is
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
-1080p60, ALSA card `S3`). J8G stays the HDMI capture kit; DE25 kits added
-later have no HDMI capture and use direct network capture.
+1080p60, ALSA card `S3`).
+
+## The kit board
+
+The page at `http://192.168.10.202:8099/` is drawn by
+[`scripts/powerboat/kit_status.py`](../../scripts/powerboat/kit_status.py). It
+only reads: it takes no lock and writes to no ledger and no kit.
+
+- **A held kit** shows who holds it in the pool and why. Only `kit_hold.py release`
+  ends that hold. The hold button on the kit is a separate one.
+- **Kits that want to join the pool** lists each kit that the last `kit_join.py`
+  pass refused, with its address and the reason. It is absent when there is none.
+
+On Powerboat the script is installed as `~/bin/kit-status`, which also prints the
+same state in a terminal. Three user units from
+[`scripts/powerboat/systemd`](../../scripts/powerboat/systemd) go to
+`~/.config/systemd/user/`: `kit-status-html.timer` starts
+`kit-status-html.service` every minute, and `kit-status-web.service` serves the
+page. Change the script here first, then install the merged file: keep a dated copy
+of the old one, write the new one beside it and rename it into place.
+
+The kits' SSH password is not in the script. It reads the file
+`~/.config/fes/kit-login` (one line, mode 0600). Create that file before the first
+install; without it every kit shows as unreachable unless its SSH key works.
 
 ## Let the queue pick the kit
 
@@ -43,11 +101,14 @@ Say what the job needs instead:
 | --- | --- |
 | HDMI capture | `--needs-video yes` |
 | Pictures or sound over the network | `--needs-video network --joined-kits` |
+| Serial console | `--needs-video no --needs-serial --joined-kits` |
 | Neither | `--needs-video no --joined-kits` |
 
-Leave out `--joined-kits` only for a job that needs the serial console, or that
-changes the image, the boot files or the flash. Without it the job never gets a
-kit that joined by itself.
+Leave out `--joined-kits` for a job that changes the image, the boot files or
+the flash. Without it the job never gets a kit that joined by itself. A job
+that needs the serial console may still pass `--joined-kits`; the pool then
+also considers a joined kit whose verified USB-serial console is attached to
+this host.
 
 Name a kit (`--kit`) only when another kit cannot give a valid result:
 
@@ -82,8 +143,9 @@ CBL-specific; giving it a kit argument is a follow-up.
    finish. There is no separate Powerboat host claim.
    - DE10 kits: record owner, PR, and start time in
      `~/kit-status/kitA-STATUS.md` or `kitB-STATUS.md`.
-   - DE25 kits (`~/kit-status/de25-<SERIAL>-STATUS.md`, e.g.
-     `de25-TRWU8J8G-STATUS.md` (J8G), `de25-TRWU8CBL-STATUS.md` (CBL)): every
+   - DE25 kits (`~/kit-status/de25-<SERIAL>-STATUS.md` for a lab kit,
+     `~/kit-status/joined-de25-<SERIAL>-STATUS.md` for a kit that joined
+     by itself; live list as described above): every
      DE25 claim MUST go through `scripts/powerboat/de25_pool.py` (Powerboat
      copy `~/lander-hilq/de25_pool.py`) with `--wait --run`, for example:
      `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`.
@@ -147,7 +209,8 @@ CBL-specific; giving it a kit argument is a follow-up.
 6. These stay pre-approved: deleting old images (keep the running image
    and the previous one), SD reburn, and bundle install-then-restore.
    Never delete a factory or known-good rollback image. Before an SD
-   reburn, verify the device path is that kit's SD card.
+   reburn, verify the device path is that kit's SD card. Pre-approved does
+   not mean needed: [running a core](../run-a-core.md) never needs a reburn.
 7. NEVER use broad `pkill` or `killall` patterns on Powerboat (for example
    `pkill -f run.sh`). Kill only PIDs you started. Give your scripts
    distinctive names.
@@ -159,6 +222,17 @@ applicable kit lease and supported install, activation or media-delivery path;
 these rules do not require keeping those artifacts on a host or Powerboat.
 
 GPU jobs follow the [Shared GPUs](shared-gpus.md) section.
+
+Verilator builds and simulations on Powerboat and the other listed build
+hosts go through the Verilator queue. For a pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a
+local tree, or a job that must stay on this host. Do not run raw unleased
+`verilator` or `V*` simulation binaries on Powerboat: those jobs share the
+host with Quartus, the kits and Deano's harness. `fes-hetzner` is preferred
+when it has Verilator and capacity; Verilator 5.032 is installed at
+`/usr/local/bin/verilator` there. Full rules:
+[Verilator hosts](../design/verilator-hosts.md).
 
 The four first-party modules develop only in this repository. Their former
 standalone repositories are archived; never send work or PRs there. Go import

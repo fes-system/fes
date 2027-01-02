@@ -60,14 +60,19 @@ held.
   cannot both pass on the same free memory, and a job still waiting marks
   itself so that two waiters never reserve memory against each other. The
   time cap runs from the moment the slot is held, so it covers that wait. A
-  direct `run` that is still waiting after 3 minutes
+  direct `run` that is still waiting for a slot or for memory after 3 minutes
   (`--yield-after-minutes`, default 3) asks whether another local host is
-  ready. If one is, `run` releases the slot, starts nothing, and exits 76
-  with that host named; resubmit with `remote`. It does not move the job
-  itself. If no other local host is ready, it keeps waiting and keeps the
-  slot, so this waiter still starts when memory frees. `--stay` skips that
-  check. A `run` that `remote` starts also skips it, because `remote` sets
-  `--deadline-epoch` (a flag older heads already accept). Burst is never chosen unless
+  ready. If one is, `run` starts nothing, releases any slot it holds, and
+  exits 76 with that host named; resubmit with `remote`. It does not move
+  the job itself. If no other local host is ready, it keeps waiting, so this
+  waiter still starts when a slot or memory frees. `--stay` skips that
+  check. A `run` that `remote` starts yields the same way when that
+  checkout's `run --help` lists `--allow-yield`; `remote` feature-detects
+  that flag and does not pass it to an older head. `--deadline-epoch` still
+  keeps an older `run` waiting, because those heads already accept it and
+  reject unknown flags. `remote --host auto` catches exit 76, excludes the
+  host that yielded, and re-picks among the remaining ready local hosts.
+  Burst is never chosen unless
   it was asked for. A job ended by a relayed signal
   exits nonzero even when its command trapped the signal. Every outcome
   (finished, failed, capped, refused, other-host-ready, wrapper error) goes to
@@ -387,14 +392,19 @@ python3 scripts/quartus_jobs.py remote --edition lite --host auto \
     python3 scripts/build_fes_zx81_quartus.py --cache-root {cache} --package-output {run}/package
 ```
 
-`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
+`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`, `fes-hetzner`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
 so the probe contends for nothing. It chooses a local host with a free slot and the
-memory for one job, then the most free slots and memory. It chooses freely
+memory for one job. When `fes-hetzner` can admit the job it is chosen first,
+because it has much more RAM than Powerboat; otherwise the remaining ready
+hosts rank by the most free slots, then memory. It chooses freely
 for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. `pick` and `remote` stay on the local
+the memory for one job does not count. After `pick` chooses a host, `remote`
+writes a short-lived dispatch claim on that host so a second `remote --host
+auto` sees the slot and memory as taken until the job holds its real slot.
+The claim expires on its own if the dispatch dies first. `pick` and `remote` stay on the local
 hosts by default. With `--burst`, when neither local host is ready and
 `~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
 `pick` probes `fes-gcp-burst` and `remote` automatically wakes it via
@@ -423,33 +433,52 @@ directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and
 `{cache}` becomes that host's toolchain cache. Output never goes to `/tmp`:
 Powerboat's `/tmp` is a shared 32 GB tmpfs. After each host-side `run`, the
 wrapper best-effort prunes `/data/projects/fes-quartus/runs`. The default
-policy keeps the newest 10 completed runs and every completed run younger than
-24 hours; a run outside both limits is deleted. Kept runs are slimmed
-automatically: the full `src/` checkout and intermediate build products are
-removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
-bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
-to the matching path under `artifacts/src/`.
-Pruning skips runs without `result.json`, and a run whose recorded PID is
-live or unverifiable. A lease is per run: another slot being held does not
-stop the pass, and a run that itself holds a lease (or whose lease state
-cannot be read) is left alone. A delete or slim that fails is logged and
-that run is skipped. Directories are made owner-writable before unlink,
-including a mode `0555` package-out tree; a slim does not chmod `package/`.
+policy keeps the newest 10 unowned completed runs and every unowned completed
+run younger than 6 hours; an unowned run outside both limits is deleted.
+An `OWNER` file is the per-run pin. `expires:` is an ISO date (`YYYY-MM-DD`,
+kept through that UTC day) or an ISO datetime; the run stays until then even
+when it is older than the unowned window. An `OWNER` file with no `expires:`
+(or only a free-text `when:`) is kept for `owner_max_age_hours` (default 168)
+and listed in the prune report. After that cap the run may be deleted.
+OWNER-kept runs are not slimmed. Unowned kept runs are slimmed automatically:
+the full `src/` checkout and intermediate build products are removed, while
+`result.json`, logs, reports (`*.rpt`, `*.summary`) and final bitstreams such
+as `core.rbf` remain. Preserved outputs found under `src/` move to the matching
+path under `artifacts/src/`.
+No prune (automatic, manual or timer) slims or deletes a run in the first two
+hours after its `result.json` was written, whatever the retention limits. The
+caller copies `result/` itself after `remote` returns, and other jobs finish
+and prune in the meantime. The first prune after the two hours handles the run.
+Pruning skips runs without `result.json` (queued or still in setup), a run
+whose recorded PID is live or unverifiable, a run a live process is using,
+and a run named by a retained or baseline record. Sibling `retained/` and
+`baseline/` directories next to `runs/`, `[runs] protect`, and
+`FES_QUARTUS_PRUNE_PROTECT` are scanned for those names. A lease is per run:
+another slot being held does not stop the pass, and a run that itself holds a
+lease (or whose lease state cannot be read) is left alone. A delete or slim
+that fails is logged and that run is skipped. Directories are made
+owner-writable before unlink, including a mode `0555` package-out tree; a slim
+does not chmod `package/`.
 `[runs] extra_roots` ages ad-hoc build directories outside `runs/` and stays
-a dry-run until `extra_roots_apply` is true. The burst host's hourly timer
-is in [the GCP burst host doc](../gcp-burst-host.md). A failure to prune
-never changes the build result.
+a dry-run until `extra_roots_apply` is true. Extra roots also honour `OWNER`
+expiry. The burst host's hourly timer is in [the GCP burst host doc](../gcp-burst-host.md).
+A failure to prune never changes the build result.
 
 Run `python3 scripts/quartus_jobs.py prune --dry-run --json` to inspect the
-policy, or pass `--keep-last N`, `--max-age 24h` (also accepts `s`, `m`, and
-`d`; use `off` to disable the age limit), and `--slim` to tune a manual run.
+policy. The dry-run lists each candidate and the total bytes that would be
+deleted. Pass `--keep-last N`, `--max-age 6h` (also accepts `s`, `m`, and
+`d`; use `off` to disable the age limit), `--owner-max-age 7d`, and `--slim`
+to tune a manual run.
 The host's existing `~/.config/fes/quartus-pool.toml` or
 `/etc/fes/quartus-pool.toml` can add `[runs]` with `keep_last = 10`,
-`max_age_hours = 24`, and `auto_prune = true`. Environment overrides are
-`FES_QUARTUS_PRUNE_KEEP_LAST`, `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h`
-or `off`), and `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Callers that need an
-untrimmed artifact must pull it promptly after `result.json` appears; automatic
-slimming may remove intermediates as soon as the wrapper exits.
+`max_age_hours = 6`, `owner_max_age_hours = 168`, and `auto_prune = true`.
+Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
+`FES_QUARTUS_PRUNE_MAX_AGE` (for example `6h` or `off`),
+`FES_QUARTUS_PRUNE_OWNER_MAX_AGE`, and `FES_QUARTUS_AUTO_PRUNE=0` to opt out.
+Callers that need an untrimmed artifact must pull it within two hours of
+`result.json` appearing. To keep a run longer, write an `OWNER` file with
+`expires:`. The prune code comes from the finishing job's own commit, so a
+job from a branch without the two-hour window can still slim a fresh run.
 
 ## Identity
 

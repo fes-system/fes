@@ -11,7 +11,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 from dreamcast_historical_sources import COPY_PUBLISH, fitted_source
 
@@ -359,7 +358,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                                                {"quartus": "test-version"})), \
                     patch.object(managed.menu, "sha", return_value=digest), \
                     patch.object(managed, "authenticate_gapc_synthesis", return_value=digest) as auth, \
-                    patch.object(managed, "gapc_audio_pll_bytes", return_value=b"locked fixture"), \
+                    patch.object(managed.dreamcast, "make_ip") as make_ip, \
                     patch.object(managed, "gapc_presyn_files", return_value=stage_hashes), \
                     patch.object(managed.menu, "execution_environment", return_value={}), \
                     patch.object(managed.menu, "execution_inputs", return_value={}), \
@@ -408,7 +407,8 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(auth.call_count, 3)
                 self.assertEqual(verify.call_args.kwargs["previous_qsf"], b"fixture QSF\n")
                 self.assertEqual([x.args[0][0] for x in hps.run_logged.call_args_list],
-                                 ["/tools/qsys", Path("/tools/quartus_syn")])
+                                 [Path("/tools/quartus_syn")])
+                self.assertIs(make_ip.call_args.kwargs["aica_audio"], True)
                 self.assertEqual(scanout.generate.call_count, 1)
                 scanout.compile_project.assert_not_called()
                 export.assert_not_called()
@@ -420,7 +420,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                  "set_global_assignment -name SEED 4",
                  "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/gapc_roles.sv"]
         pack = lambda lines: ("\n".join(lines)+"\n").encode()
-        initial = pack([managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT, *fixed])
+        initial = pack([managed.GAPC_NATIVE_OLD_OPT, *fixed])
         partial = pack([managed.GAPC_NATIVE_OLD_OPT, *fixed, *managed.GAPC_NATIVE_IP[:2]])
         expected = pack([*fixed, *managed.GAPC_NATIVE_OPT, *managed.GAPC_NATIVE_IP])
         managed.gapc_native_qsf(initial, initial)
@@ -592,7 +592,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             managed.prepare(None, None, None, None, 1, gdrom=True, aica_wave_service=True,
                             gdrom_copy_publish_storage=True, package_build_id="a" * 32)
         with self.assertRaisesRegex(ValueError, "private managed wave"):
-            build.prepare(None, None, managed=False, board_gdrom=True, aica_wave_service=True,
+            build.prepare(None, managed=False, board_gdrom=True, aica_wave_service=True,
                           gdrom_copy_publish_storage=True)
         for key in build.gdrom_copy_publish.RECORD_KEYS:
             diagnostic = {"parameters": {key: "x"}}
@@ -632,7 +632,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             local_qsf = join([*macros, *assignments("")])
             sdc_assignments = [f"set_global_assignment -name SDC_FILE verified-{n}.sdc" for n in range(12)]
             combined = [*macros, *assignments("dreamcast/"), *sdc_assignments]
-            staged = join([*combined, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT])
+            staged = join([*combined, managed.GAPC_NATIVE_OLD_OPT])
             pre = join([*combined, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]])
             post = pre + join([managed.GAPC_NATIVE_IP[1]])
             qsf = project / "golden_top.qsf"
@@ -752,7 +752,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             def qsf(prefix):
                 return ("\n".join([build.GDROM_SNAPSHOT_MACRO,
                                    *(f"set_global_assignment -name SYSTEMVERILOG_FILE {prefix}{n}" for n in names)]) + "\n").encode()
-            staged = qsf("dreamcast/") + ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT)) + "\n").encode()
+            staged = qsf("dreamcast/") + (managed.GAPC_NATIVE_OLD_OPT + "\n").encode()
             pre = qsf("dreamcast/") + ("\n".join((*managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0])) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             path = project / "golden_top.qsf"
@@ -848,7 +848,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 for name, data in payloads.items():
                     (path / name).write_bytes(data)
             prefix = [*macros, "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/" + rtl]
-            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
+            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
             pre = ("\n".join([*prefix, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]]) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             qsf = project / "golden_top.qsf"
@@ -927,7 +927,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             (local / local_name).write_bytes(local_qsf)
             prefix = [build.HOLLY_RECIPROCAL_MACRO,
                       "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/" + rtl]
-            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
+            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
             pre = ("\n".join([*prefix, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]]) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             qsf = project / "golden_top.qsf"
@@ -1052,7 +1052,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         local_name = build.PROJECT + ".qsf"
         assign = "set_global_assignment -name SYSTEMVERILOG_FILE "
         inner = (macro + "\n" + assign + rtl + "\n").encode()
-        staged = ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT,
+        staged = ("\n".join((managed.GAPC_NATIVE_OLD_OPT,
                             macro, assign + "dreamcast/" + rtl)) + "\n").encode()
         fields = {"parameters": marker, "source_inputs": {captured: digest}}
         with tempfile.TemporaryDirectory() as temp:
@@ -1140,12 +1140,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
 
         # Generate the real wrappers with synthetic vendor port declarations.
         wave, _, lookahead, fifo, *_ = build.AICA_SERVICE_RTL
-        memory = [f"{build.PREFIX}mem_{i}" for i in range(12)]
+        pins = build.load(build.HERE.parent / "ramtest/build.py", "wet_ramtest").LPDDR4B_PINS
+        memory = [build.PREFIX + name for name in pins]
         calibration = [f"{build.PREFIX}s0_axi4lite_test_{i}" for i in range(19)]
         vendor = {
             "EMIF_Qsys/EMIF_Qsys_bb.v": "module mock(\n" +
             ",\n".join(f"input wire {name}" for name in memory + calibration) + "\n);",
-            "golden_top.v": "\n".join(f".{name}(LPDDR4B_TEST_{i})" for i, name in enumerate(memory)),
         }
         with tempfile.TemporaryDirectory() as temp:
             tree = Path(temp)
@@ -1153,7 +1153,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 tree, board_loader=True, board_gdrom=True, hps_boot=True, native_aica=True,
                 aica_sdram=True, aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
             )
-            build.board_top(tree, core, extras, vendor, managed=True, aica_sdram=True, aica_audio=True)
+            build.board_top(tree, core, extras, managed=True, aica_sdram=True, aica_audio=True)
             console, = instances((tree / (build.PROJECT + ".sv")).read_text(), build.SYSTEM)
             service, = instances((tree / (build.SYSTEM + ".sv")).read_text(), wave)
         service_rtl = (build.HERE / (wave + ".sv")).read_text()
@@ -1174,27 +1174,19 @@ class DreamcastWetProfileTests(unittest.TestCase):
     def test_generated_rtl_and_staged_files_are_wet_only(self):
         # The unrelated vendor pin/EMIF/HDMI steps are stand-ins. Exercise
         # the real Dreamcast system generator, source copier, QSF, and receipt.
-        hps = SimpleNamespace(digest=lambda _: "test-archive",
-                              lock=lambda: {"archive": {"sha256": "test-archive"}})
-        ramtest = SimpleNamespace(VENDOR_PREFIX="test/", VENDOR_FILES=(),
-                                  emif_b_ip=lambda _: "test-emif.ip")
-        tools = {"de25_ramtest_tools": ramtest, "de25_hps_tools": hps, "de25_display_tools": display}
+        hps = SimpleNamespace()
+        tools = {"de25_hps_tools": hps, "de25_display_tools": display}
 
         def mock_board_top(directory, *_args, **_kwargs):
             (directory / (build.PROJECT + ".sv")).write_text("// Synthetic board boundary\n")
-            (directory / "axil_driver_calibration.sv").write_text("// Synthetic calibration boundary\n")
             return {}, {}, {}
 
         def mock_audio_stage(directory, *_args):
-            for name in ("av_pll.ip", *build.audio.RTL):
+            for name in build.audio.RTL:
                 (directory / name).write_text("// Synthetic audio boundary\n")
 
         with tempfile.TemporaryDirectory() as temp:
             tree = Path(temp)
-            archive = tree / "synthetic.zip"
-            with ZipFile(archive, "w") as vendor:
-                for member in ("golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip"):
-                    vendor.writestr("test/" + member, "")
             with patch.object(build, "load", side_effect=lambda _, tool: tools[tool]), \
                     patch.object(build, "board_top", side_effect=mock_board_top), \
                     patch.object(build.audio, "stage", side_effect=mock_audio_stage):
@@ -1209,12 +1201,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 ):
                     project = tree / name
                     project.mkdir()
-                    build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
+                    build.prepare(project, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, **options)
                     projects[name] = {file.name: file.read_bytes() for file in project.iterdir()}
                 unmanaged = tree / "unmanaged"
                 unmanaged.mkdir()
-                build.prepare(unmanaged, archive)
+                build.prepare(unmanaged)
                 unmanaged_qsf = (unmanaged / (build.PROJECT + ".qsf")).read_text()
                 self.assertNotIn("FES_DE25_MMU_CAM_M20K", unmanaged_qsf)
                 self.assertNotIn("sh4_mmu_cam_storage", json.loads((unmanaged / "inputs.json").read_text()))
@@ -1225,16 +1217,16 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     self.assertNotIn("sh4_mmu_cam_storage", json.loads(files["inputs.json"]))
                 explicit = tree / "explicit"
                 explicit.mkdir()
-                build.prepare(explicit, archive, managed=True, mmu_cam_m20k=True)
+                build.prepare(explicit, managed=True, mmu_cam_m20k=True)
                 explicit_qsf = (explicit / (build.PROJECT + ".qsf")).read_text()
                 self.assertEqual(managed.mmu_cam_qsf(explicit_qsf, "", selected=True), [build.MMU_CAM_MACRO])
                 self.assertEqual(json.loads((explicit / "inputs.json").read_text())["sh4_mmu_cam_storage"],
                                  build.MMU_CAM_POLICY)
                 with self.assertRaisesRegex(ValueError, "requires a private managed"):
-                    build.prepare(unmanaged, archive, mmu_cam_m20k=True)
+                    build.prepare(unmanaged, mmu_cam_m20k=True)
                 reciprocal = tree / "reciprocal"
                 reciprocal.mkdir()
-                build.prepare(reciprocal, archive, managed=True, holly_stream_reciprocal=True)
+                build.prepare(reciprocal, managed=True, holly_stream_reciprocal=True)
                 reciprocal_qsf = (reciprocal / (build.PROJECT + ".qsf")).read_text()
                 self.assertEqual(managed.holly_reciprocal_qsf(reciprocal_qsf, "", selected=True),
                                  [build.HOLLY_RECIPROCAL_MACRO])
@@ -1252,7 +1244,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     self.assertEqual(managed.holly_reciprocal_qsf(files[build.PROJECT + ".qsf"].decode(), "", selected=False), [])
                 self.assertFalse((unmanaged / rom).exists())
                 with self.assertRaisesRegex(ValueError, "requires a private managed"):
-                    build.prepare(unmanaged, archive, holly_stream_reciprocal=True)
+                    build.prepare(unmanaged, holly_stream_reciprocal=True)
 
                 modules = {name + ".sv" for name in build.AICA_SERVICE_RTL} | {build.GDROM_SNAPSHOT_RTL}
                 self.assertEqual(set(projects["service"])-set(projects["wet"]), modules)
@@ -1263,7 +1255,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertIn(".loader_valid(select_sdram_loader)",service)
                 self.assertIn(".audio_muted(aica_service_muted)", service)
                 with self.assertRaisesRegex(ValueError, "Wet DSP requires live AICA audio"):
-                    build.prepare(tree / "rejected", archive, aica_wet_dsp=True)
+                    build.prepare(tree / "rejected", aica_wet_dsp=True)
 
         gapc_modules = {name + ".sv" for name in build.GAPC_RTL}
         self.assertEqual(set(projects["gapc"]) - set(projects["service"]), gapc_modules)

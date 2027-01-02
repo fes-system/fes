@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 )
 
 type sessionDisplayEndpoint interface {
@@ -105,6 +105,7 @@ type computerIO struct {
 	retired          bool
 	standardCore     bool
 	standardScanout  bool
+	dataMask         uint32
 	misterShell      bool
 	coreV2           bool
 	c64MACGeneration uint64
@@ -132,6 +133,14 @@ type heldMediaBatchPlatform interface {
 
 type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
+}
+
+type c64SnapshotBatchPlatform interface {
+	WithC64SnapshotBatch(uint64, func(computer.IO) error) error
+}
+
+type mediaInfoBatchPlatform interface {
+	WithMediaInfoBatch(uint64, func(computer.IO) error) error
 }
 
 type coreV2MediaBatchPlatform interface {
@@ -169,6 +178,22 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 		return send(c)
 	}
 	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
+}
+
+func (c *computerIO) WithC64SnapshotBatch(read func(computer.IO) error) error {
+	batch, ok := c.liveMediaBatch.(c64SnapshotBatchPlatform)
+	if !ok {
+		return read(c)
+	}
+	return c.withDataBatch(read, batch.WithC64SnapshotBatch)
+}
+
+func (c *computerIO) WithMediaInfoBatch(send func(computer.IO) error) error {
+	batch, ok := c.liveMediaBatch.(mediaInfoBatchPlatform)
+	if !ok {
+		return send(c)
+	}
+	return c.withDataBatch(send, batch.WithMediaInfoBatch)
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
@@ -284,6 +309,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
 			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellFileDataOffset || offset == cg.FesMisterShellFileCommitOffset ||
 			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
@@ -393,6 +419,9 @@ func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
 	if s == nil {
 		return nil
 	}
+	if s.coreV2 != nil && s.coreV2.Capabilities()&cg.FesCoreCapabilityVideoOverlay != 0 {
+		return s.coreV2
+	}
 	if s.control != nil {
 		return s.control
 	}
@@ -400,6 +429,12 @@ func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
 		return s.mister.Display()
 	}
 	return nil
+}
+
+// These standard boards echo MENU_CONTROL(1) and use bit 1 for crop.
+// Select by the admitted package, before issuing any display command.
+func echoesScanoutMode(coreID string) bool {
+	return coreID == "fes.zx81" || coreID == "fes.pcxt-dos"
 }
 
 // OpenComputer uses a source-derived compiled map and the actual owned bridge
@@ -491,14 +526,18 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 	}
 	if standardScanout {
-		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
+		dataMask := scanoutDataBridgeResetBit
+		if binding.program != nil && binding.program.coherentArena {
+			dataMask |= coherentArenaBridgeResetBit
+		}
+		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: dataMask})
 		if dataErr != nil {
 			_, cleanup := s.Close(ctx)
 			return nil, errors.Join(dataErr, cleanup)
 		}
 		wantData := want
 		wantData.Generation++
-		wantData.ResetMask &^= scanoutDataBridgeResetBit
+		wantData.ResetMask &^= dataMask
 		wantData.MastersContained = false
 		if dataOpened != wantData {
 			_, cleanup := s.Close(ctx)
@@ -506,6 +545,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 		want = wantData
 		s.port.want = want
+		s.port.dataMask = dataMask
 	}
 	if s.dreamcast != nil {
 		return s, nil
@@ -513,7 +553,10 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
 	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
 	s.port.misterShellBatch, _ = cpu.(misterShellBatchPlatform)
-	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
+	wantID := computer.Identity{
+		Minor: m.Minor, Capabilities: m.Capabilities,
+		EchoScanoutMode: standardScanout && echoesScanoutMode(binding.program.identity.CoreID),
+	}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {
 		return nil, errors.New("native fabric: computer build encoding invalid")
@@ -594,7 +637,10 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	want.MastersContained = true
 	wantDrain := uint32(0)
 	if dataOpened {
-		wantDrain = scanoutDataBridgeResetBit
+		wantDrain = before.Capabilities.HardwareDrainMask &^ before.ResetMask
+		if wantDrain == 0 {
+			wantDrain = scanoutDataBridgeResetBit
+		}
 	}
 	if closed.After != want || !closed.ProducersQuiescent || closed.DataRemainedContained != !dataOpened || closed.FabricAcknowledged || closed.HardwareDrainedMask != wantDrain {
 		return out, errors.Join(err, errors.New("native fabric: computer closure lacks owned containment"))

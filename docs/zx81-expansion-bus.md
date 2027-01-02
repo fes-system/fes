@@ -1,5 +1,10 @@
 # ZX81 expansion bus
 
+The core's source, builds and simulations live in
+[fes-zx81](https://github.com/fes-system/fes-zx81). The `make` and `scripts/` commands
+here run in its assembled tree
+([how](native-core-repos.md#contributor-how-to)).
+
 The registered ZX81-family packages are now built by the Quartus Lite producer,
 which has no expansion socket, so the carts below are unavailable on them until
 archive DeanoC/fes#1875 builds the 16K RAM and Zon X carts into the shell, selected at

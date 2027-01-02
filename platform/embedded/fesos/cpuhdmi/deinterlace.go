@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+)
+
+const (
+	deinterlaceMotionPerPixel = 18
+	deinterlaceMaxFieldHeight = smp.CpuHdmiMaxSrcHeight / 2
+)
+
+// deinterlacer turns committed interlaced fields into a phase-aligned
+// progressive BGRX frame the existing scaler can consume. Progressive
+// captures never enter this path.
+//
+// Static lines weave the previous opposite-parity field so 1-pixel
+// horizontal detail (Amiga/PSX/CD-i text) does not flicker. Moving lines
+// fall back to phase-aligned bob: even-field line i lands on woven row 2i
+// and odd-field line i on woven row 2i+1, with the missing neighbour
+// filled by vertical interpolation. That removes the 1-line bounce caused
+// by scaling each 240-line field with the same LUT.
+//
+// Field pixels are copied into local history immediately after a
+// sequence-checked capture read, so a later FPGA overwrite of a 3-slot
+// ring cannot tear a woven frame.
+type deinterlacer struct {
+	woven    []uint32
+	field    []uint32
+	even     fieldHistory
+	odd      fieldHistory
+	lastSeq  uint32
+	lastW    int
+	lastH    int
+	haveLast bool
+	wovenW   int
+	wovenH   int
+}
+
+type fieldHistory struct {
+	valid  bool
+	seq    uint32
+	width  int
+	height int
+	pixels []uint32
+}
+
+func newDeinterlacer() *deinterlacer {
+	n := smp.CpuHdmiMaxSrcWidth * smp.CpuHdmiMaxSrcHeight
+	d := &deinterlacer{
+		woven: make([]uint32, n),
+		field: make([]uint32, n),
+	}
+	d.even.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	d.odd.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]), uintptr(len(d.woven))*4)
+	return d
+}
+
+func (d *deinterlacer) Close() {
+	if d == nil || d.woven == nil {
+		return
+	}
+	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]))
+	d.woven = nil
+}
+
+func (d *deinterlacer) wovenBase() uintptr {
+	return uintptr(unsafe.Pointer(&d.woven[0]))
+}
+
+func (d *deinterlacer) scratchField() []uint32 {
+	return d.field
+}
+
+func (d *deinterlacer) reset() {
+	if d == nil {
+		return
+	}
+	d.even.valid = false
+	d.odd.valid = false
+	d.haveLast = false
+	d.lastSeq = 0
+	d.lastW = 0
+	d.lastH = 0
+	d.wovenW = 0
+	d.wovenH = 0
+}
+
+func (h *fieldHistory) store(seq uint32, width, height int, src []uint32) {
+	h.valid = true
+	h.seq = seq
+	h.width = width
+	h.height = height
+	copy(h.pixels[:width*height], src[:width*height])
+}
+
+func previousSequence(seq uint32) uint32 {
+	if seq <= 1 {
+		return 0xFFFFFFFF
+	}
+	return seq - 1
+}
+
+func fieldLineMotion(cur, prev []uint32, width int) bool {
+	if width <= 0 {
+		return false
+	}
+	sad := 0
+	limit := width * deinterlaceMotionPerPixel
+	for x := 0; x < width; x++ {
+		a := cur[x]
+		b := prev[x]
+		sad += absByte(int(a&0xFF) - int(b&0xFF))
+		sad += absByte(int((a>>8)&0xFF) - int((b>>8)&0xFF))
+		sad += absByte(int((a>>16)&0xFF) - int((b>>16)&0xFF))
+		if sad > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func absByte(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func avgBGRX(a, b uint32) uint32 {
+	return ((a&0xFF)+(b&0xFF))/2 |
+		((((a>>8)&0xFF)+((b>>8)&0xFF))/2)<<8 |
+		((((a>>16)&0xFF)+((b>>16)&0xFF))/2)<<16
+}
+
+// bobMissingNeighbors returns the field lines that sit immediately above and
+// below woven row `missing`. Even fields occupy woven rows 2i, so the missing
+// odd row 2y+1 is between field lines y and y+1. Odd fields occupy woven rows
+// 2i+1, so the missing even row 2y is between field lines y-1 and y.
+func bobMissingNeighbors(y, fieldH int, fieldOdd bool) (above, below int) {
+	if fieldOdd {
+		above = y - 1
+		if above < 0 {
+			above = 0
+		}
+		return above, y
+	}
+	below = y + 1
+	if below >= fieldH {
+		below = fieldH - 1
+	}
+	return y, below
+}
+
+func fillBobRow(dst, field []uint32, width, y, fieldH, wovenH int, fieldOdd bool) {
+	src := field[y*width : (y+1)*width]
+	var placed, missing int
+	if fieldOdd {
+		placed = 2*y + 1
+		missing = 2 * y
+	} else {
+		placed = 2 * y
+		missing = 2*y + 1
+	}
+	if placed < wovenH {
+		copy(dst[placed*width:(placed+1)*width], src)
+	}
+	if missing >= wovenH {
+		return
+	}
+	above, below := bobMissingNeighbors(y, fieldH, fieldOdd)
+	rowA := field[above*width : (above+1)*width]
+	rowB := field[below*width : (below+1)*width]
+	out := dst[missing*width : (missing+1)*width]
+	if above == below {
+		copy(out, rowA)
+		return
+	}
+	for x := 0; x < width; x++ {
+		out[x] = avgBGRX(rowA[x], rowB[x])
+	}
+}
+
+func bobFillMissing(dst, field []uint32, width, fieldH, wovenH int, fieldOdd bool) {
+	for y := 0; y < fieldH; y++ {
+		fillBobRow(dst, field, width, y, fieldH, wovenH, fieldOdd)
+	}
+}
+
+// Process weaves or bobs one decoded BGRX field into d.woven. The returned
+// height is twice the field height, clamped to the scaler maximum.
+func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, field []uint32) (wovenH int, ok bool) {
+	if d == nil || width <= 0 || fieldH <= 0 || width > smp.CpuHdmiMaxSrcWidth ||
+		fieldH > deinterlaceMaxFieldHeight || len(field) < width*fieldH {
+		return 0, false
+	}
+	wovenH = fieldH * 2
+	if wovenH > smp.CpuHdmiMaxSrcHeight {
+		wovenH = smp.CpuHdmiMaxSrcHeight
+	}
+
+	if d.haveLast && (d.lastW != width || d.lastH != fieldH) {
+		d.reset()
+	}
+
+	same := &d.even
+	opp := &d.odd
+	if fieldOdd {
+		same, opp = &d.odd, &d.even
+	}
+
+	adjacent := !d.haveLast || sequenceDistance(d.lastSeq, seq) == 1
+	sameParityRepeat := d.haveLast && ((fieldOdd && d.odd.valid && d.odd.seq == d.lastSeq) ||
+		(!fieldOdd && d.even.valid && d.even.seq == d.lastSeq))
+	canWeave := adjacent && !sameParityRepeat && opp.valid &&
+		opp.width == width && opp.height == fieldH &&
+		opp.seq == previousSequence(seq)
+
+	if !canWeave {
+		bobFillMissing(d.woven, field, width, fieldH, wovenH, fieldOdd)
+	} else {
+		for y := 0; y < fieldH; y++ {
+			cur := field[y*width : (y+1)*width]
+			moving := same.valid && same.width == width && same.height == fieldH &&
+				fieldLineMotion(cur, same.pixels[y*width:(y+1)*width], width)
+			var evenRow, oddRow []uint32
+			if fieldOdd {
+				oddRow = cur
+				evenRow = opp.pixels[y*width : (y+1)*width]
+			} else {
+				evenRow = cur
+				oddRow = opp.pixels[y*width : (y+1)*width]
+			}
+			evenDstY := 2 * y
+			oddDstY := 2*y + 1
+			if moving {
+				// Phase-aligned bob for this line pair only.
+				fillBobRow(d.woven, field, width, y, fieldH, wovenH, fieldOdd)
+				continue
+			}
+			if evenDstY < wovenH {
+				copy(d.woven[evenDstY*width:(evenDstY+1)*width], evenRow)
+			}
+			if oddDstY < wovenH {
+				copy(d.woven[oddDstY*width:(oddDstY+1)*width], oddRow)
+			}
+		}
+	}
+
+	same.store(seq, width, fieldH, field)
+	d.lastSeq = seq
+	d.lastW = width
+	d.lastH = fieldH
+	d.haveLast = true
+	d.wovenW = width
+	d.wovenH = wovenH
+	return wovenH, true
+}
+
+func decodeCaptureFieldBGRX(
+	base uintptr, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32,
+) bool {
+	if base == 0 || width <= 0 || height <= 0 || len(dst) < width*height {
+		return false
+	}
+	return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+}
+
+// The field weaver returns tightly packed rows, unlike the original slot.
+func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32) bool {
+	for y := 0; y < height; y++ {
+		rowAddr := uint64(base) + uint64(y)*strideWords*4
+		out := dst[y*width : (y+1)*width]
+		switch format {
+		case FormatBGR888:
+			row := unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), width*3)
+			for x := 0; x < width; x++ {
+				i := 3 * x
+				out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
+			}
+		case FormatIndex8:
+			if palette == nil {
+				return false
+			}
+			packedWords := (width + 3) >> 2
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			for x := 0; x < width; x++ {
+				word := words[x>>2]
+				idx := byte(word >> ((x & 3) * 8))
+				out[x] = palette[idx] & 0x00FFFFFF
+			}
+		case FormatRGB565:
+			packedWords := (width + 1) >> 1
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			for x := 0; x < width; x++ {
+				word := words[x>>1]
+				v := uint16(word >> ((x & 1) * 16))
+				r5 := (v >> 11) & 0x1F
+				g6 := (v >> 5) & 0x3F
+				b5 := v & 0x1F
+				r := uint32((r5 << 3) | (r5 >> 2))
+				g := uint32((g6 << 2) | (g6 >> 4))
+				b := uint32((b5 << 3) | (b5 >> 2))
+				out[x] = b | g<<8 | r<<16
+			}
+		default:
+			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), width)
+			for x := 0; x < width; x++ {
+				out[x] = words[x] & 0x00FFFFFF
+			}
+		}
+	}
+	return true
+}

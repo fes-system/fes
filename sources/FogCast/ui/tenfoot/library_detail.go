@@ -59,9 +59,6 @@ type readinessCopy struct {
 }
 
 func detailReadiness(d rooms.Destination) readinessCopy {
-	if d.Status == colecoRunningDestinationStatus {
-		return readinessCopy{State: loungeStateUnavailable, Headline: d.Status, Explain: d.Action}
-	}
 	c := readinessCopy{State: readinessName(d.Availability)}
 	switch d.Kind {
 	case rooms.KindCore:
@@ -106,7 +103,7 @@ func detailReadiness(d rooms.Destination) readinessCopy {
 			c.Headline = machineStatusUnknown
 			c.Explain = strings.TrimSpace(d.Action)
 			if c.Explain == "" || c.Explain == c.Headline {
-				c.Explain = "Wait for the kit to answer before starting anything."
+				c.Explain = "Wait for your FES to answer before starting anything."
 			}
 		case d.Availability == rooms.AvailMissing:
 			c.Headline, c.Explain = "Not in the library", strings.TrimSpace(d.Status)
@@ -181,7 +178,7 @@ func classifyLibraryGame(game hostclient.Game, k kitPlayState) rooms.Destination
 	case k.Unknown:
 		d.Availability = rooms.AvailUnavailable
 		d.Status = machineStatusUnknown
-		d.Action = "Wait for the kit to answer before starting anything."
+		d.Action = "Wait for your FES to answer before starting anything."
 	case k.Foreign:
 		d.Availability = rooms.AvailUnavailable
 		d.LeaseHeld = true

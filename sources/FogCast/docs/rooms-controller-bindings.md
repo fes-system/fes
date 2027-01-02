@@ -91,7 +91,7 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 | A / South | `select` |
 | B / East | `back` |
 | X / West | `sort` |
-| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`). A room with no published destination is offered `details` first (the system view opens its menu); while `room.modal(true)`, Y and Back go to the room |
+| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`). A selection with nothing to confirm (no destination, or an `unresolved` one that is not Checking) is offered to the room as `details` first (the system view opens its menu, Home opens Game info); while `room.modal(true)`, Y and Back go to the room |
 | LB / RB | `filter_prev` / `filter_next` |
 | Select / View / `BACK` | `layout_cycle` |
 | Start / Menu | `quit` (launcher; not a room action) |
@@ -100,7 +100,9 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 
 Home's family tiles open their system view; they do not launch a
 core. X on Home's GAMES tab, and in a system view's games list, jumps to
-the next letter. Confirm on a game or a Continue title starts it. Up from Home's top row
+the next letter. Search games in a system view's Y menu, or Confirm on the
+search field over a long list, opens the on-screen keys; B there deletes, and
+over the results it clears the search. Confirm on a game or a Continue title starts it. Up from Home's top row
 reaches the header. In the v1 release scope, Settings is the only Home header
 route and Back at the Home root keeps Home open. Show all cores adds the
 Library and Systems routes. Library Down
@@ -123,7 +125,7 @@ essential action.
 | Favorite | hold North / Y (library browse only) | Toggle favorite |
 | Filters | hold West / X (library browse only) | Filter overlay |
 | Stop a live session | East / B, or `s`, while now-playing | Session Stop (not a room explore action) |
-| Open a running kit machine's controls | Guide, or hold Select alone (1 s) on one pad | System workbench or Change media. A shorter Select, or one with another button, goes to the machine |
+| Open or close the play menu | Guide or F12, or hold Select alone (1 s) on a pad without Guide | Back to game, change media, core settings and stop, over the running machine. A shorter Select, or one with another button, goes to the machine |
 | Stop a kit session | hold Select + Start (1 s) on one pad | Stop the current host session and release its kit lease |
 
 System menu (GUIDE / `o`) remains a tap. Settings includes a **Home** row:
@@ -155,8 +157,8 @@ binding drive-by:
    open. Other rooms still depend
    on GUIDE, `o`, or their own Settings destination.
    During a kit session, holding Select and Start on one pad for one second
-   stops the session. F12 and Guide can open playing controls when available; in supported
-   roomless sessions they stop instead.
+   stops the session. F12 and Guide open the play menu; in a session it cannot be
+   shown over they stop instead.
 4. **A room script can consume `back` and swallow leave.** Experience rule:
    authors must not suppress Back. Launcher enforcement is task #10, not a
    remap.

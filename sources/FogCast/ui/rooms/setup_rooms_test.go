@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -63,7 +64,26 @@ func wantText(t *testing.T, f Frame, wants ...string) {
 func TestSetupHeaderTabsFollowTheStepID(t *testing.T) {
 	r := setupRoom(t, "example.setup-folders", "folders", nil)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") })
-	wantText(t, f, "1 CONTROLS\n", "2 NETWORK\n", "3 UPDATE\n", "4 START\n", "5 READY\n")
+	wantText(t, f, "1 CONTROLS\n", "2 NETWORK\n", "3 UPDATE\n", "4 GAMES\n", "5 SYSTEMS\n", "6 READY\n")
+}
+
+// On a screen too narrow for every tab's name the open step keeps its name
+// and the others show their number: the Ready page reads 6 READY, not 6.
+func TestSetupHeaderNamesTheOpenTabOnANarrowScreen(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {720, 576}, {768, 432}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 1024}, {1920, 1080}} {
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Theme: th,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "READY TO PLAY") || strings.Contains(frameText(f), "PLAY NOW") })
+			if !strings.Contains(frameText(f), "6 READY\n") {
+				t.Errorf("%s at %dx%d: the open tab has no name:\n%s", th.Name, size[0], size[1], frameText(f))
+			}
+		}
+	}
 }
 
 // Network waits for an address, offers Continue offline until one
@@ -112,15 +132,15 @@ func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
 	feed := &setupStatusFeed{st: SetupStatus{
 		Network: "connected", Channel: "stable",
 		Storage: "full", StorageText: "The data partition fills the card (29.7 GB).",
-		KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.",
+		KitSoftware: "available", KitSoftwareText: "FES software 9 is ready to install.",
 		OSImage: "current", OSImageText: "System image 3 is up to date.",
 		Cores: "current", CoresText: "Everything installed is up to date.",
-		Next: "kit-software", NextLabel: "Update kit software",
+		Next: "kit-software", NextLabel: "Update FES software",
 	}}
 	r := setupRoom(t, "example.setup-update", "update", feed)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
-	wantText(t, f, "3 UPDATE\n", "Storage  ·  The data partition fills the card (29.7 GB).", "Kit software  ·  Kit software 9", "Lane: Stable")
-	if d := r.Destination(); d.LauncherAction != "setup_update" || d.Label != "Update kit software" {
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR FES") })
+	wantText(t, f, "3 UPDATE\n", "Storage  ·  The data partition fills the card (29.7 GB).", "FES software  ·  FES software 9", "Lane: Stable")
+	if d := r.Destination(); d.LauncherAction != "setup_update" || d.Label != "Update FES software" {
 		t.Fatalf("update step publishes %+v", d)
 	}
 	r.Input("right")
@@ -129,9 +149,9 @@ func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
 		t.Fatalf("right twice %+v", d)
 	}
 	st := feed.get()
-	st.KitSoftware, st.KitSoftwareText, st.Next, st.NextLabel, st.Channel = "current", "Kit software 9 is up to date.", "", "Up to date", "nightly"
+	st.KitSoftware, st.KitSoftwareText, st.Next, st.NextLabel, st.Channel = "current", "FES software 9 is up to date.", "", "Up to date", "nightly"
 	feed.set(st)
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOUR KIT IS UP TO DATE") })
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "YOUR FES IS UP TO DATE") })
 	wantText(t, f, "Lane: Nightly")
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("up to date publishes %+v", d)
@@ -142,7 +162,7 @@ func TestSetupUpdateFollowsTheNextUpdate(t *testing.T) {
 func TestSetupStartOffersBothPaths(t *testing.T) {
 	r := setupRoom(t, "example.setup-start", "start", nil)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "HOW DO YOU WANT TO START?") })
-	wantText(t, f, "4 START\n", "GET ME PLAYING", "SET UP MYSELF")
+	wantText(t, f, "4 GAMES\n", "GET ME PLAYING", "SET UP MYSELF")
 	if d := r.Destination(); d.LauncherAction != "setup_guided" {
 		t.Fatalf("start opens on %+v", d)
 	}
@@ -169,7 +189,7 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "1 game\n") })
 	text := frameText(f)
-	for _, want := range []string{"YOU CAN PLAY NOW\n", "5 READY\n", "No games yet  ·  needs your firmware files\n", "READY TO START\n", "NEED FIRMWARE\n", "Change any of this later in Settings.\n"} {
+	for _, want := range []string{"YOU CAN PLAY NOW\n", "6 READY\n", "No games yet  ·  needs your firmware files\n", "READY TO START\n", "NEED FIRMWARE\n", "Change any of this later in Settings.\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Ready is missing %q:\n%s", want, text)
 		}
@@ -213,8 +233,43 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	if strings.Contains(text, "needs your firmware files") || strings.Contains(text, "see below") {
 		t.Fatalf("Ready asks for firmware the host fills itself:\n%s", text)
 	}
-	if !strings.Contains(text, "of 1 on this kit\n") {
+	if !strings.Contains(text, "of 1 on this FES\n") {
 		t.Fatalf("Ready does not count the C64 as on this kit:\n%s", text)
+	}
+}
+
+// Firmware in a system's BIOS folder counts: the host starts the machine
+// with the first file there of its package's firmware size, so Ready does
+// not ask for it. Another size, or another system's folder, still asks.
+func TestReadyCountsFirmwareInTheBIOSFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sizes map[string][]int64
+		asks  bool
+	}{
+		{"file of its size in c64/BIOS", map[string][]int64{"c64": {20480}}, false},
+		{"another size only", map[string][]int64{"c64": {512}}, true},
+		{"another system's folder", map[string][]int64{"zx81": {20480}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{biosSizes: tc.sizes}
+			local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+				Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+			})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool {
+				text := frameText(f)
+				return strings.Contains(text, "of 1 on this FES\n") && !strings.Contains(text, "Checking")
+			})
+			if got := strings.Contains(frameText(f), "needs your firmware files"); got != tc.asks {
+				t.Fatalf("firmware ask = %v, want %v:\n%s", got, tc.asks, frameText(f))
+			}
+		})
 	}
 }
 
@@ -237,10 +292,32 @@ func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
 	}
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Game Boy  3 games\n") && strings.Contains(frameText(f), "Pocket  3 games\n")
+		text := frameText(f)
+		return strings.Contains(text, "Game Boy  3 games\n") && strings.Contains(text, "Pocket  3 games\n") && !strings.Contains(text, "Counting…")
 	})
 	if text := frameText(f); !strings.Contains(text, "3\nGAMES FOUND\n") {
 		t.Fatalf("Ready's total:\n%s", text)
+	}
+}
+
+// Games of a system no installed machine plays are in the total, so the page
+// lists them with how to play them rather than leaving the count unexplained.
+func TestReadyNamesGamesNoMachineHerePlays(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}
+	home := &homeServices{}
+	home.platforms = []hostclient.Platform{{ID: "gb", Label: "Game Boy", GameCount: 3}, {ID: "zx81", Label: "ZX81", GameCount: 1}, {ID: "fpga", Label: "FPGA cores", GameCount: 2}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: home, total: 4}, Local: local, CorePresentations: gameBoyPresentations,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "in Get More\n") })
+	text := frameText(f)
+	if !strings.Contains(text, "ZX81  1 game  ·  install its core in Get More\n") || strings.Contains(text, "Game Boy  3 games  ·") || strings.Contains(text, "FPGA cores") {
+		t.Fatalf("Ready's games by machine:\n%s", text)
 	}
 }
 
@@ -275,33 +352,6 @@ func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	if strings.Contains(frameText(f), "2 games\n") {
 		t.Fatalf("Ready kept the stale library count after refresh failed:\n%s", frameText(f))
 	}
-}
-
-// focusFolderRow moves Games folders focus to the row for library system.
-func focusFolderRow(t *testing.T, r *Instance, system string) {
-	t.Helper()
-	for _, dir := range []string{"up", "down"} {
-		for i := 0; i < 32; i++ {
-			r.Input(dir)
-			if d := r.Destination(); d.LauncherAction == "games_folders" && d.System == system {
-				return
-			}
-		}
-	}
-	t.Fatalf("no Games folders row for %q (last %+v)", system, r.Destination())
-}
-
-// focusFolderButtons moves Games folders focus from the rows to the first
-// button.
-func focusFolderButtons(t *testing.T, r *Instance) {
-	t.Helper()
-	for i := 0; i < 32; i++ {
-		if d := r.Destination(); !(d.LauncherAction == "games_folders" && d.System != "") {
-			return
-		}
-		r.Input("down")
-	}
-	t.Fatal("Games folders focus never reached the buttons")
 }
 
 func setupControllersRoom(t *testing.T) *Instance {
@@ -476,592 +526,8 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 	}
 }
 
-func TestSetupFoldersFallbackContinueWithoutFolderService(t *testing.T) {
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: &fakeServices{},
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") })
-	text := frameText(f)
-	if !strings.Contains(text, "4 START\n") || !strings.Contains(text, "Continue\n") {
-		t.Fatalf("unexpected setup-folders frame:\n%s", text)
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
-		t.Fatalf("fallback destination = %+v, want setup_continue", d)
-	}
-}
-
-func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
-	svc := &fakeFolderServices{
-		settings: hostclient.LibrarySettings{
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "snes-main", System: "snes", Root: "/games/snes"},
-			},
-		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", RelPath: "games/Spectrum", GameCount: 18},
-			{System: "c64", Label: "SD card / games/C64", Path: "/media/fat/games/C64", RelPath: "games/C64", GameCount: 1},
-		},
-		startScan: &hostclient.LibraryScanStatus{
-			Generation: 1,
-			Running:    true,
-			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "scanning", Checked: 42, Games: 18, Unrecognised: 0},
-				{System: "c64", State: "waiting", Checked: 0, Games: 0},
-			},
-		},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders") })
-	text := frameText(f)
-	for _, want := range []string{
-		"4 START\n",
-		"WHERE ARE YOUR GAMES?\n",
-		"Suggested\n",
-		"USB drive / games/Spectrum  ·  18 games\n",
-		"SD card / games/C64  ·  1 game\n",
-		"No likely folder found\n",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q:\n%s", want, text)
-		}
-	}
-
-	// Up moves to rows; X skips a suggested family and decrements scan count.
-	focusFolderRow(t, r, "c64")
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "games_folders" {
-		t.Fatalf("focused row destination = %+v, want games_folders", d)
-	}
-	if !r.Input("sort") {
-		t.Fatal("expected sort (X) to skip C64 row")
-	}
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	if !strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n") {
-		t.Fatalf("expected C64 skipped copy:\n%s", frameText(f))
-	}
-	// Unskip C64 back so we test both folders.
-	r.Input("sort")
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
-
-	// Down returns to buttons ("Scan 2 folders"); Select starts save + scan.
-	focusFolderButtons(t, r)
-	if d := r.Destination(); d.Set() {
-		t.Fatalf("Scan 2 folders button should clear destination for local handling, got %+v", d)
-	}
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 2 folders to start scan")
-	}
-
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "42 files checked") })
-	scanText := frameText(f)
-	if strings.Contains(scanText, "%") {
-		t.Fatalf("scanning view must not show percentages:\n%s", scanText)
-	}
-	for _, want := range []string{"Scanning\n", "42 files checked\n", "Waiting\n", "Skipped\n"} {
-		if !strings.Contains(scanText, want) {
-			t.Fatalf("scanning view missing %q:\n%s", want, scanText)
-		}
-	}
-	// Saved roots preserved the pre-existing snes root and added spectrum + c64.
-	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 3 {
-		t.Fatalf("savedRoots = %+v, want 3 roots preserving snes", svc.savedRoots)
-	}
-
-	// Mark scan completed with unrecognised files and advance simulated time so update(dt) polls.
-	svc.mu.Lock()
-	svc.scan = hostclient.LibraryScanStatus{
-		Generation: 1,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 54, Games: 18, Unrecognised: 12},
-			{System: "c64", State: "done", Checked: 1, Games: 1, Unrecognised: 0},
-		},
-	}
-	svc.mu.Unlock()
-
-	now := time.Now().Add(time.Minute)
-	var resultsFrame Frame
-	for i := 0; i < 20; i++ {
-		now = now.Add(300 * time.Millisecond)
-		resultsFrame = r.Step(now)
-		if strings.Contains(frameText(resultsFrame), "SCAN RESULTS") {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	resText := frameText(resultsFrame)
-	for _, want := range []string{"SCAN RESULTS\n", "18 games\n", "1 game\n", "12 files not recognised\n", "Change a folder\n", "Scan again\n"} {
-		if !strings.Contains(resText, want) {
-			t.Fatalf("results view missing %q:\n%s", want, resText)
-		}
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
-		t.Fatalf("results default focus = %+v, want setup_continue", d)
-	}
-
-	// Resuming after returning from Settings › Games folders reloads state.
-	svc.mu.Lock()
-	svc.settings.Libraries = append(svc.settings.Libraries, hostclient.LibraryRoot{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"})
-	svc.mu.Unlock()
-	r.Resume()
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
-	if !strings.Contains(frameText(f), "/usb/ZX81\n") {
-		t.Fatalf("on_resume did not reload configured root:\n%s", frameText(f))
-	}
-}
-
-func TestSetupFoldersOfflineAndFailedScanSurfaceError(t *testing.T) {
-	svc := &fakeFolderServices{
-		settings: hostclient.LibrarySettings{
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-usb", System: "zx81", Root: "/usb/ZX81"},
-			},
-		},
-		startScan: &hostclient.LibraryScanStatus{
-			Generation: 3,
-			Running:    false,
-			Error:      "USB share disconnected",
-			Roots: []hostclient.LibraryScanRoot{
-				{System: "zx81", State: "offline", Offline: true, Reason: "root unavailable"},
-			},
-		},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 1 folder")
-	}
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Offline\n") })
-	text := frameText(f)
-	for _, want := range []string{"SCAN RESULTS\n", "USB share disconnected\n", "Offline\n", "root unavailable\n"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("failed scan view missing %q:\n%s", want, text)
-		}
-	}
-}
-
-func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
-	svc := &fakeFolderServices{
-		settings: hostclient.LibrarySettings{
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
-			},
-		},
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / games/Spectrum", Path: "/usb/Spectrum", GameCount: 9},
-			{System: "c64", Label: "USB / games/C64", Path: "/usb/C64", GameCount: 4},
-		},
-		startScan: &hostclient.LibraryScanStatus{
-			Generation: 2,
-			Running:    false,
-			Roots: []hostclient.LibraryScanRoot{
-				{System: "zx81", State: "done", Checked: 3, Games: 2},
-			},
-		},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 3 folders\n") })
-	// Pressing X on the already-configured ZX81 row must leave it untouched.
-	focusFolderRow(t, r, "zx81")
-	if r.Input("sort") {
-		t.Fatal("sort (X) on already-configured family should not skip/delete it")
-	}
-	// Skip the unconfigured Spectrum suggestion (leaving zx81 + c64).
-	focusFolderButtons(t, r)
-	focusFolderRow(t, r, "spectrum")
-	if !r.Input("sort") {
-		t.Fatal("expected sort (X) to skip Spectrum suggestion")
-	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
-	focusFolderButtons(t, r)
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 2 folders")
-	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
-	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 2 || svc.savedRoots[0][0].Root != "/usb/ZX81" || svc.savedRoots[0][1].Root != "/usb/C64" {
-		t.Fatalf("savedRoots = %+v, want configured /usb/ZX81 preserved alongside /usb/C64", svc.savedRoots)
-	}
-}
-
-func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
-	svc := &fakeFolderServices{
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 7},
-		},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	// Focus the Spectrum row and skip it with X.
-	focusFolderRow(t, r, "spectrum")
-	if !r.Input("sort") {
-		t.Fatal("expected sort (X) to skip Spectrum")
-	}
-	stepUntil(t, r, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n")
-	})
-
-	// Simulated Games folders pick + resume: configured root arrives and clears the skip.
-	svc.mu.Lock()
-	svc.settings.Libraries = []hostclient.LibraryRoot{
-		{ID: "spec-1", System: "spectrum", Root: "/usb/CustomSpectrum"},
-	}
-	svc.mu.Unlock()
-	r.Resume()
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/CustomSpectrum\n") })
-	if strings.Contains(frameText(f), "Skipped: add a folder any time in Settings") {
-		t.Fatalf("skip flag remained after configuring family:\n%s", frameText(f))
-	}
-	_ = f
-
-	// Now add another suggestion and scan when SaveLibraryRoots itself bumped scan generation.
-	svc.mu.Lock()
-	svc.suggestions = []hostclient.LibraryFolderSuggestion{
-		{System: "c64", Label: "USB / C64", Path: "/usb/C64", GameCount: 4},
-	}
-	svc.saveScan = &hostclient.LibraryScanStatus{
-		Generation: 5,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Games: 7},
-			{System: "c64", State: "done", Games: 4},
-		},
-	}
-	svc.mu.Unlock()
-	r.Resume()
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
-	focusFolderButtons(t, r)
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 2 folders")
-	}
-	res := stepUntil(t, r, func(f Frame) bool {
-		text := frameText(f)
-		return strings.Contains(text, "SCAN RESULTS\n") && strings.Contains(text, "4 games\n")
-	})
-	if !strings.Contains(frameText(res), "7 games\n") {
-		t.Fatalf("missing spectrum count:\n%s", frameText(res))
-	}
-	if svc.startCalls != 0 {
-		t.Fatalf("startCalls = %d, want 0 when save_folders already produced newer scan generation", svc.startCalls)
-	}
-}
-
-func TestSetupFoldersOnResumeShowsNewlyCompletedScanResults(t *testing.T) {
-	svc := &fakeFolderServices{
-		settings: hostclient.LibrarySettings{
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
-			},
-		},
-		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
-
-	// Returning from Settings › Games folders where PATCH already scanned a new root
-	// bumps generation and completes synchronously; on_resume must show results directly.
-	svc.mu.Lock()
-	svc.settings.Libraries = append(svc.settings.Libraries,
-		hostclient.LibraryRoot{ID: "spec-1", System: "spectrum", Root: "/usb/Spectrum"},
-	)
-	svc.scan = hostclient.LibraryScanStatus{
-		Generation: 2,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "zx81", State: "done", Checked: 2, Games: 2},
-			{System: "spectrum", State: "done", Checked: 12, Games: 11, Unrecognised: 1},
-		},
-	}
-	svc.mu.Unlock()
-	r.Resume()
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
-	text := frameText(f)
-	for _, want := range []string{"11 games\n", "1 file not recognised\n"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("on_resume results missing %q:\n%s", want, text)
-		}
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
-		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
-	}
-}
-
-type saveThenFailFolderServices struct {
-	*fakeFolderServices
-}
-
-func (s *saveThenFailFolderServices) SaveLibraryRoots(_ context.Context, roots []hostclient.LibraryRoot) (hostclient.LibrarySettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cp := append([]hostclient.LibraryRoot(nil), roots...)
-	s.savedRoots = append(s.savedRoots, cp)
-	s.settings.Libraries = cp
-	if s.saveScan != nil {
-		s.scan = *s.saveScan
-	}
-	return hostclient.LibrarySettings{}, s.saveErr
-}
-
-func TestSetupFoldersSaveErrorRefetchesPersistedRoots(t *testing.T) {
-	base := &fakeFolderServices{
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
-		},
-		saveErr: errors.New("usb drive offline"),
-		saveScan: &hostclient.LibraryScanStatus{
-			Generation: 1,
-			Running:    false,
-			Error:      "usb drive offline",
-			Roots: []hostclient.LibraryScanRoot{
-				{System: "spectrum", State: "offline", Offline: true, Reason: "usb drive offline"},
-			},
-		},
-	}
-	svc := &saveThenFailFolderServices{fakeFolderServices: base}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool {
-		text := frameText(f)
-		return strings.Contains(text, "Suggested") && strings.Contains(text, "Scan 1 folder\n")
-	})
-
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 1 folder")
-	}
-
-	f := stepUntil(t, r, func(f Frame) bool {
-		text := frameText(f)
-		return strings.Contains(text, "usb drive offline") &&
-			strings.Contains(text, "/media/fat/games/Spectrum") &&
-			!strings.Contains(text, "Suggested")
-	})
-	_ = f
-}
-
-func TestSetupFoldersOnResumeAcceptsRestartedHostLowerGeneration(t *testing.T) {
-	svc := &fakeFolderServices{
-		settings: hostclient.LibrarySettings{
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
-			},
-		},
-		scan: hostclient.LibraryScanStatus{
-			Generation:  5,
-			Running:     false,
-			StartedAt:   "2026-12-03T10:00:00Z",
-			CompletedAt: "2026-12-03T10:00:01Z",
-		},
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
-
-	// Host restarts while parked behind Games folders, resetting scan generation to 1.
-	svc.mu.Lock()
-	svc.settings.Libraries = append(svc.settings.Libraries,
-		hostclient.LibraryRoot{ID: "spec-1", System: "spectrum", Root: "/usb/Spectrum"},
-	)
-	svc.scan = hostclient.LibraryScanStatus{
-		Generation:  1,
-		Running:     false,
-		StartedAt:   "2026-12-03T10:05:00Z",
-		CompletedAt: "2026-12-03T10:05:01Z",
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 14, Games: 14},
-		},
-	}
-	svc.mu.Unlock()
-	r.Resume()
-
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
-	if !strings.Contains(frameText(f), "14 games\n") {
-		t.Fatalf("on_resume results missing restarted host count:\n%s", frameText(f))
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
-		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
-	}
-}
-
-type blockingSaveFolderServices struct {
-	*fakeFolderServices
-	saveEntered chan struct{}
-	releaseSave chan struct{}
-}
-
-func (b *blockingSaveFolderServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.LibraryRoot) (hostclient.LibrarySettings, error) {
-	b.mu.Lock()
-	b.scan = hostclient.LibraryScanStatus{
-		Generation: 1,
-		Running:    true,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "scanning", Checked: 37},
-		},
-	}
-	b.mu.Unlock()
-	close(b.saveEntered)
-	<-b.releaseSave
-	return b.fakeFolderServices.SaveLibraryRoots(ctx, roots)
-}
-
-func TestSetupFoldersShowsScanningProgressWhileSaveFoldersRuns(t *testing.T) {
-	base := &fakeFolderServices{
-		suggestions: []hostclient.LibraryFolderSuggestion{
-			{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 16},
-		},
-		scan: hostclient.LibraryScanStatus{Generation: 0, Running: false},
-	}
-	svc := &blockingSaveFolderServices{
-		fakeFolderServices: base,
-		saveEntered:        make(chan struct{}),
-		releaseSave:        make(chan struct{}),
-	}
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Services: svc,
-		Setup:    Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	if !r.Input("select") {
-		t.Fatal("expected select on Scan 1 folder")
-	}
-	<-svc.saveEntered
-
-	// While save_folders is still blocked in flight, room must already show scanning progress.
-	stepUntil(t, r, func(f Frame) bool {
-		text := frameText(f)
-		return strings.Contains(text, "Scanning…") && strings.Contains(text, "37 files checked\n")
-	})
-
-	base.mu.Lock()
-	base.scan = hostclient.LibraryScanStatus{
-		Generation: 1,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{System: "spectrum", State: "done", Checked: 40, Games: 16},
-		},
-	}
-	base.mu.Unlock()
-	close(svc.releaseSave)
-
-	res := stepUntil(t, r, func(f Frame) bool {
-		text := frameText(f)
-		return strings.Contains(text, "SCAN RESULTS\n") && strings.Contains(text, "16 games\n")
-	})
-	_ = res
-}
-
-// More systems than fit stay reachable on the results: Up and Down scroll
-// the list once there is no row focus.
-func TestSetupFoldersResultsScroll(t *testing.T) {
-	ids := []string{"a2600", "gb", "gba", "gg", "nes", "pce", "sms", "snes"}
-	svc := &fakeFolderServices{}
-	done := hostclient.LibraryScanStatus{Generation: 1}
-	for i, id := range ids {
-		svc.settings.Libraries = append(svc.settings.Libraries, hostclient.LibraryRoot{ID: id, System: id, Root: "/games/" + id})
-		done.Roots = append(done.Roots, hostclient.LibraryScanRoot{System: id, State: "done", Checked: i + 1, Games: i + 1})
-	}
-	svc.startScan = &done
-	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
-		Width: 1024, Height: 600,
-		Services: svc,
-		// No presentations: the rows are the systems the host has folders for.
-		CorePresentations: func() []corecatalog.CoreV2 { return nil },
-		Setup:             Setup{Step: 5, Steps: 6, ID: "folders"},
-	})
-	if err := r.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(r.Close)
-
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 8 folders") })
-	focusFolderButtons(t, r)
-	if !r.Input("select") {
-		t.Fatal("Scan 8 folders did not start a scan")
-	}
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS") })
-	if strings.Contains(frameText(f), "SNES\n") || !strings.Contains(frameText(f), "more ▼") {
-		t.Fatalf("results should start at the top with more below:\n%s", frameText(f))
-	}
-	for i := 0; i < len(ids); i++ {
-		if !r.Input("down") {
-			t.Fatal("down not handled on the results")
-		}
-	}
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SNES\n") })
-	if strings.Contains(frameText(f), "more ▼") {
-		t.Fatalf("scrolled to the end but still shows more below:\n%s", frameText(f))
-	}
-	if d := r.Destination(); d.LauncherAction != "setup_continue" {
-		t.Fatalf("scrolling moved the button focus: %+v", d)
-	}
-}
-
-// A setup screen that has not changed keeps the frame already presented. A
-// DE25 retired the Controls screen for missing the frame budget on every
-// redraw of the same picture.
 func TestSetupScreensReuseAnUnchangedFrame(t *testing.T) {
-	for _, id := range []string{"controllers", "network", "update", "start"} {
+	for _, id := range []string{"controllers", "network", "update", "start", "folders", "ready"} {
 		t.Run(id, func(t *testing.T) {
 			opts := Options{Setup: Setup{Step: 1, Steps: 6, ID: id}, ReducedMotion: true, KitName: func() string { return "J8G" }}
 			r := newRoom(t, examplePack(t, "example.setup-"+id), opts)
@@ -1080,10 +546,21 @@ func TestSetupScreensReuseAnUnchangedFrame(t *testing.T) {
 			}
 			first, _ := draw()
 			settled, call := draw()
+			for i := 0; i < 2 && &settled.Ops[0] != &first.Ops[0]; i++ {
+				// A page that lays itself out from its first draw may draw
+				// once more.
+				first = settled
+				settled, call = draw()
+			}
 			if call.kind != "draw" || call.instructions > 2000 || &settled.Ops[0] != &first.Ops[0] {
 				t.Fatalf("unchanged %s screen drew again (%d instructions)", id, call.instructions)
 			}
-			r.Input("right")
+			// The games step opens on its button row; Up moves onto a card.
+			move := "right"
+			if id == "folders" {
+				move = "up"
+			}
+			r.Input(move)
 			if moved, _ := draw(); reflect.DeepEqual(moved.Ops, first.Ops) {
 				t.Fatalf("%s screen kept its frame after focus moved", id)
 			}
@@ -1152,5 +629,173 @@ func TestReadyCountsComputersTheHostDelivers(t *testing.T) {
 				t.Fatalf("want %q in:\n%s", tc.want, frameText(f))
 			}
 		})
+	}
+}
+
+// The bottom bar names what Enter does: the button the focus is on, not
+// always the first one.
+func TestSetupControllersBarFollowsTheFocusedButton(t *testing.T) {
+	r := setupControllersRoom(t)
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Continue with keyboard") })
+	for i := 0; i < 3 && r.Destination().LauncherAction != "setup_skip"; i++ {
+		r.Input("down")
+		stepUntil(t, r, func(Frame) bool { return true })
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_skip" {
+		t.Fatalf("focus never reached Skip setup: %+v", d)
+	}
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Skip setup") }))
+	if strings.Contains(text, "Enter Continue with keyboard") {
+		t.Fatalf("the bar still offers Continue with keyboard:\n%s", text)
+	}
+}
+
+// readScanServices is a host that reads its games folders: the library's
+// total and the scan move while the page is open.
+type readScanServices struct {
+	fakeFolderServices
+	total int
+}
+
+func (s *readScanServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.Query.CoreEntryKind == "machine" {
+		return GameWindowPage{}, nil
+	}
+	return GameWindowPage{Total: s.total}, nil
+}
+
+func (s *readScanServices) set(total int, scan hostclient.LibraryScanStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total, s.scan = total, scan
+}
+
+// Setup can reach its last page while FES still lists and reads the games
+// folder. "0 games found" would read as a failure, so the page says that FES
+// still looks, with counts that rise, and gives the final count at the end.
+func TestReadySaysFESStillLooksForGames(t *testing.T) {
+	const still = "FES is still looking for games."
+	nes := func(state string, checked, games int) []hostclient.LibraryScanRoot {
+		return []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: state, Checked: checked, Games: games}}
+	}
+	for _, size := range [][2]int{{640, 480}, {1280, 720}} {
+		svc := &readScanServices{}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true})
+		r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Services: svc,
+			Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: gameBoyPresentations,
+			Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Close)
+		see := func(want ...string) string {
+			t.Helper()
+			f := stepUntil(t, r, func(f Frame) bool {
+				for _, w := range want {
+					if !strings.Contains(frameText(f), w) {
+						return false
+					}
+				}
+				return true
+			})
+			return frameText(f)
+		}
+		if text := see(still, "LOOKING FOR GAMES\n", "Still looking\n"); strings.Contains(text, "GAMES FOUND") {
+			t.Fatalf("a count is shown before anything was read:\n%s", text)
+		}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true, ListingFiles: 27104})
+		see(still, "LOOKING FOR GAMES\n", "27,104 files so far\n")
+		svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 500, 12)})
+		// The files are listed first and read after that: the count stays.
+		see(still, "12\nGAMES SO FAR\n", "27,104 files so far\n")
+		svc.set(40, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 900, 40)})
+		see(still, "40\nGAMES SO FAR\n", "27,104 files so far\n")
+		svc.set(55, hostclient.LibraryScanStatus{Generation: 1, Roots: nes("done", 1000, 55)})
+		if text := see("55\nGAMES FOUND\n", "in your library\n"); strings.Contains(text, still) || strings.Contains(text, "so far") {
+			t.Fatalf("the finished page still says FES looks:\n%s", text)
+		}
+	}
+}
+
+// slowCountServices is a host on a busy board: a count of the library takes
+// a while, and the first ones after the scan run out of time.
+type slowCountServices struct {
+	readScanServices
+	delay            time.Duration
+	failures         int
+	running, most, n int
+}
+
+func (s *slowCountServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	if !q.ByGame {
+		return s.readScanServices.QueryWindow(ctx, q)
+	}
+	s.mu.Lock()
+	s.running, s.n = s.running+1, s.n+1
+	s.most = max(s.most, s.running)
+	fail := !s.scan.Running && s.failures > 0
+	if fail {
+		s.failures--
+	}
+	s.mu.Unlock()
+	time.Sleep(s.delay)
+	s.mu.Lock()
+	s.running--
+	s.mu.Unlock()
+	if fail {
+		return GameWindowPage{}, context.DeadlineExceeded
+	}
+	return s.readScanServices.QueryWindow(ctx, q)
+}
+
+func (s *slowCountServices) counts() (n, most int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n, s.most
+}
+
+// A count of 19,557 games took longer than the page waited before asking
+// again: none ever ended, they slowed the scan down, and the page closed with
+// "0 GAMES FOUND".
+func TestReadyWaitsForASlowCount(t *testing.T) {
+	roots := func(state string, checked, games int) []hostclient.LibraryScanRoot {
+		return []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: state, Checked: checked, Games: games}}
+	}
+	svc := &slowCountServices{delay: 300 * time.Millisecond, failures: 2}
+	svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: roots("scanning", 100, 10)})
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc,
+		Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: gameBoyPresentations,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	for i := 1; i <= 5; i++ {
+		svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, LibraryRevision: int64(i), Roots: roots("scanning", 100*i, 10*i)})
+		stepUntil(t, r, func(f Frame) bool {
+			return strings.Contains(frameText(f), fmt.Sprintf("%d\nGAMES SO FAR\n", 10*i))
+		})
+	}
+	if n, _ := svc.counts(); n > 2 {
+		t.Fatalf("the library was counted %d times while the scan ran", n)
+	}
+	svc.set(19557, hostclient.LibraryScanStatus{Generation: 1, LibraryRevision: 9, Roots: roots("done", 27104, 19560)})
+	stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		if strings.Contains(text, "0\nGAMES FOUND\n") && !strings.Contains(text, "19560\n") {
+			t.Fatalf("the page lost the games the scan found:\n%s", text)
+		}
+		return strings.Contains(text, "19557\nGAMES FOUND\n")
+	})
+	// A count that was still running when a scan ended is out of date.
+	svc.set(19557, hostclient.LibraryScanStatus{Generation: 2, LibraryRevision: 10, Roots: roots("done", 27104, 19560)})
+	before, _ := svc.counts()
+	stepUntil(t, r, func(Frame) bool { n, _ := svc.counts(); return n > before })
+	svc.set(20000, hostclient.LibraryScanStatus{Generation: 2, LibraryRevision: 11, Roots: roots("done", 28000, 20003)})
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "20000\nGAMES FOUND\n") })
+	if _, most := svc.counts(); most > 1 {
+		t.Fatalf("%d counts ran at once", most)
 	}
 }

@@ -18,10 +18,12 @@ import (
 
 // GameWindowQuery requests a bounded slice plus A–Z jump buckets for large libraries.
 type GameWindowQuery struct {
-	Query         hostclient.GameListQuery
-	Offset        int
-	Limit         int
-	Letter        string
+	Query  hostclient.GameListQuery
+	Offset int
+	Limit  int
+	Letter string
+	// Around asks for the page that holds this game ID, when it is listed.
+	Around        string
 	FavoritesOnly bool
 	PlayedOnly    bool
 	// ByGame returns one row per game across systems, each with GameKey.
@@ -29,6 +31,10 @@ type GameWindowQuery struct {
 	// Editions lists each edition of a title as its own row instead of one
 	// row per title with its editions in the title's detail.
 	Editions bool
+	// HiddenOn is a core ID: the games that don't work on it are left out,
+	// or with ShowHidden listed with the reason.
+	HiddenOn   string
+	ShowHidden bool
 }
 
 // GameWindowPage is the host response returned by WindowedServices.QueryWindow.
@@ -37,6 +43,16 @@ type GameWindowPage struct {
 	Total         int
 	Offset        int
 	LetterOffsets map[string]int
+	// ArcadeSets are the MAME zips FES knows for the arcade cores asked for.
+	ArcadeSets []hostclient.ArcadeSet
+	// Hidden counts the games that don't work on HiddenOn's core; nil when
+	// the host can't hide games.
+	Hidden *int
+}
+
+// HiddenServices hides a game on one core, or keeps it in that core's list.
+type HiddenServices interface {
+	SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error
 }
 
 // FavoriteServices marks or clears a game as a favourite.
@@ -73,8 +89,24 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"releases":    r.libraryReleases,
 		// set_favorite(game_id, on, cb(ok, err)) marks or clears a favourite.
 		"set_favorite": r.librarySetFavorite,
+		// set_hidden(game_id, core_id, on, cb(ok, err)) hides a game on one
+		// core, or keeps it in that core's list.
+		"set_hidden": r.librarySetHidden,
+		// games_folders(systems) opens Settings › Games folders on those
+		// systems and comes back to the room when it closes.
+		"games_folders": func(L *lua.LState) int {
+			action := Action{Kind: ActionGamesFolders}
+			L.CheckTable(1).ForEach(func(_, value lua.LValue) {
+				if id, ok := value.(lua.LString); ok && string(id) != "" {
+					action.Systems = append(action.Systems, string(id))
+				}
+			})
+			r.actions = append(r.actions, action)
+			return 0
+		},
 	})
 	r.installFolderLibraryAPI(t)
+	r.installGamesPlacesAPI(t)
 	return t
 }
 
@@ -127,7 +159,7 @@ func optPlatforms(opts *lua.LTable) []string {
 	return nil
 }
 
-// library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre,
+// library.query({platform or platforms, core_ids, core_systems, core_entry_kind, collection, q, sort, genre,
 // year, region, hide_prerelease, hide_hacks, limit, home_family},
 // function(games, err, transient, more) end) returns a cancellation function.
 func (r *Instance) libraryQuery(L *lua.LState) int {
@@ -136,6 +168,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	q := hostclient.GameListQuery{
 		Platforms:      optPlatforms(opts),
 		CoreIDs:        optStrings(opts, "core_ids"),
+		CoreSystems:    optStrings(opts, "core_systems"),
 		Collection:     optString(opts, "collection"),
 		Q:              optString(opts, "q"),
 		Sort:           optString(opts, "sort"),
@@ -157,24 +190,39 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 		return 1
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
+	countOnly := q.HomeFamily && optBool(opts, "count_only")
 	queryEpoch := r.gameEpoch
 	cancelled := new(atomic.Bool)
 	L.Push(L.NewFunction(func(*lua.LState) int { cancelled.Store(true); cancel(); return 0 }))
 	go func() {
 		defer cancel()
 		games, more, err := r.opts.Services.QueryGames(ctx, q, max)
-		if games == nil && err == nil {
+		// Family tiles only need the number of titles, each edition counted.
+		// Leave the rows on this worker, out of Lua and the cache.
+		var titleCount *int
+		if countOnly {
+			count := 0
+			for i := range games {
+				if games[i].CoreEntryKind == "title" && slices.Contains(q.CoreIDs, games[i].CoreID) {
+					count++
+					if editions := games[i].VariantCount; editions > 1 {
+						count += editions - 1
+					}
+				}
+			}
+			titleCount, games = &count, nil
+		} else if games == nil && err == nil {
 			games = []hostclient.Game{}
 		}
-		r.deliver(asyncResult{cb: cb, games: games, err: err, libraryQuery: true, homeFamily: q.HomeFamily,
+		r.deliver(asyncResult{cb: cb, games: games, titleCount: titleCount, err: err, libraryQuery: true, homeFamily: q.HomeFamily,
 			cancelled: cancelled, queryEpoch: queryEpoch, transient: transientLibraryError(err), more: more})
 	}()
 	return 1
 }
 
-// library.window({platform or platforms, core_ids, core_entry_kind, q, sort, genre, year, region,
-// hide_prerelease, hide_hacks, offset, limit, letter, favorites_only, played_only,
-// by_game, editions},
+// library.window({platform or platforms, core_ids, core_systems, core_entry_kind, q, sort, genre, year, region,
+// hide_prerelease, hide_hacks, offset, limit, letter, around, favorites_only, played_only,
+// by_game, editions, hidden_on, show_hidden},
 // function(page, err, transient) end) returns a cancellation function.
 func (r *Instance) libraryWindow(L *lua.LState) int {
 	opts := L.OptTable(1, nil)
@@ -191,6 +239,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Query: hostclient.GameListQuery{
 			Platforms:      optPlatforms(opts),
 			CoreIDs:        optStrings(opts, "core_ids"),
+			CoreSystems:    optStrings(opts, "core_systems"),
 			Collection:     optString(opts, "collection"),
 			Q:              optString(opts, "q"),
 			Sort:           optString(opts, "sort"),
@@ -205,10 +254,13 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Offset:        offset,
 		Limit:         limit,
 		Letter:        optString(opts, "letter"),
+		Around:        optString(opts, "around"),
 		FavoritesOnly: optBool(opts, "favorites_only"),
 		PlayedOnly:    optBool(opts, "played_only"),
 		ByGame:        optBool(opts, "by_game"),
 		Editions:      optBool(opts, "editions"),
+		HiddenOn:      optString(opts, "hidden_on"),
+		ShowHidden:    optBool(opts, "show_hidden"),
 	}
 	if r.opts.Services == nil {
 		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
@@ -311,6 +363,11 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 			offset = 0
 		}
 	}
+	if wq.Around != "" && wq.Limit > 0 {
+		if i := slices.IndexFunc(filtered, func(g hostclient.Game) bool { return g.ID == wq.Around }); i >= 0 {
+			offset = i / wq.Limit * wq.Limit
+		}
+	}
 	total := len(filtered)
 	if offset >= total {
 		return GameWindowPage{
@@ -380,6 +437,19 @@ func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
 		letters.RawSetString(k, lua.LNumber(v))
 	}
 	t.RawSetString("letter_offsets", letters)
+	if page.Hidden != nil {
+		t.RawSetString("hidden", lua.LNumber(*page.Hidden))
+	}
+	if len(page.ArcadeSets) != 0 {
+		sets := L.NewTable()
+		for _, set := range page.ArcadeSets {
+			row := L.NewTable()
+			row.RawSetString("title", lua.LString(set.Title))
+			row.RawSetString("file", lua.LString(set.File))
+			sets.Append(row)
+		}
+		t.RawSetString("arcade_sets", sets)
+	}
 	return t
 }
 
@@ -473,9 +543,14 @@ func (r *Instance) libraryGame(L *lua.LState) int {
 	if id == "" {
 		L.ArgError(1, "game id required")
 	}
+	// {fresh = true} asks the host also for a game the room has read already.
+	fresh := false
+	if opts, ok := L.Get(3).(*lua.LTable); ok {
+		fresh = lua.LVAsBool(opts.RawGetString("fresh"))
+	}
 	// A list row caches the representative. When variant_count says grouped
 	// editions exist and this cache has none, load the detail row.
-	if g, ok := r.games[id]; ok && (g.VariantCount <= 1 || len(g.Variants) > 0 || len(g.Editions) > 0) {
+	if g, ok := r.games[id]; ok && !fresh && (g.VariantCount <= 1 || len(g.Variants) > 0 || len(g.Editions) > 0) {
 		r.deliver(asyncResult{api: "library.game", cb: cb, game: &g})
 		return 0
 	}
@@ -512,7 +587,14 @@ func (r *Instance) libraryReleases(L *lua.LState) int {
 		if games == nil && err == nil {
 			games = []hostclient.Game{}
 		}
-		r.deliver(asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)})
+		res := asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)}
+		if label := r.opts.ReleaseLabel; label != nil && err == nil {
+			res.releaseLabels = make([]string, len(games))
+			for i, g := range games {
+				res.releaseLabels[i] = label(r.ctx, g)
+			}
+		}
+		r.deliver(res)
 	}()
 	return 0
 }
@@ -536,11 +618,38 @@ func (r *Instance) librarySetFavorite(L *lua.LState) int {
 	return 0
 }
 
+func (r *Instance) librarySetHidden(L *lua.LState) int {
+	id, core := strings.TrimSpace(L.CheckString(1)), strings.TrimSpace(L.CheckString(2))
+	on := L.ToBool(3)
+	cb := L.OptFunction(4, nil)
+	if id == "" || core == "" {
+		L.ArgError(1, "game id and core id required")
+	}
+	setter, ok := r.opts.Services.(HiddenServices)
+	if !ok {
+		r.deliver(asyncResult{api: "library.set_hidden", cb: cb, err: errNoServices})
+		return 0
+	}
+	go func() {
+		err := setter.SetHidden(r.ctx, id, core, on)
+		r.deliver(asyncResult{api: "library.set_hidden", cb: cb, catalogAck: err == nil, err: err})
+	}()
+	return 0
+}
+
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
+	return r.labeledGamesTable(games, nil)
+}
+
+func (r *Instance) labeledGamesTable(games []hostclient.Game, labels []string) *lua.LTable {
 	t := r.L.NewTable()
-	for _, g := range games {
+	for i, g := range games {
 		r.cacheGame(g.ID, g)
-		t.Append(r.gameTable(g))
+		row := r.gameTable(g)
+		if i < len(labels) && labels[i] != "" {
+			row.RawSetString("setup_label", lua.LString(labels[i]))
+		}
+		t.Append(row)
 	}
 	return t
 }
@@ -553,6 +662,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	t.RawSetString("id", lua.LString(g.ID))
+	if g.Kind != "" {
+		t.RawSetString("source_kind", lua.LString(g.Kind))
+	}
 	t.RawSetString("core_entry_kind", lua.LString(g.CoreEntryKind))
 	t.RawSetString("title", lua.LString(g.Title))
 	t.RawSetString("system", lua.LString(g.System))
@@ -603,6 +715,8 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	// eligibility scripts consume, but a republished row may need its exact
 	// missing-content reason after the cached Game is no longer available.
 	t.RawSetString("catalog_launchable", lua.LBool(g.Launchable))
+	// arcade_core is the core an arcade game's MRA names, "" when unknown.
+	t.RawSetString("arcade_core", lua.LString(g.ArcadeCore))
 	// kit_cartridge marks a scanned cartridge the kit can play by preparing
 	// it for its system's installed core at Play (only on a kit).
 	t.RawSetString("kit_cartridge", lua.LBool(r.opts.Local != nil && g.KitHostCartridgeEligible()))
@@ -621,6 +735,14 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 		t.RawSetString("execution", lua.LString(exec))
 	}
 	t.RawSetString("favorite", lua.LBool(g.Favorite))
+	// favorite_copy is how it stands with the copy of a network share's
+	// favourite on the card, "" when there is none. Only a fresh
+	// library.game row has it.
+	t.RawSetString("favorite_copy", lua.LString(g.FavoriteCopy))
+	t.RawSetString("favorite_copy_percent", lua.LNumber(g.FavoriteCopyPercent))
+	// hidden_why says why the game doesn't work on a window's hidden_on core,
+	// "" for one that may.
+	t.RawSetString("hidden_why", lua.LString(g.HiddenWhy))
 	t.RawSetString("play_count", lua.LNumber(g.PlayCount))
 	t.RawSetString("last_played_at", lua.LNumber(g.LastPlayedAt))
 	h := GameHistory(g)

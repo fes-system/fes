@@ -16,7 +16,7 @@ driver using the pinned `lneto` TCP/IP stack
 
 | Feature | Implementation | Notes |
 | --- | --- | --- |
-| IPv4 / TCP | `lneto` over MTU 1500 (`net.SocketFunc`, `Link.ListenTCP`, `Link.DialTCP`) | 16 active TCP ports, 8 listener connections; no checksum/segmentation offloads or IPv6. `lnetoEngine` enables RFC 6298 `tcp.RTO` loss recovery with a monotonic clock on both listener and dialed TCP connections and drains unacknowledged TX bytes before closing so dropped responses (e.g., across MAC pause/resume) retransmit cleanly. |
+| IPv4 / TCP | `lneto` over MTU 1500 (`net.SocketFunc`, `Link.ListenTCP`, `Link.DialTCP`) | 16 active TCP ports, 24 listener connections, 23,360-byte TCP RX/TX buffers (`16 × 1460`, half the DE25 XGMAC 32-descriptor RX ring) and 32-segment TX queue on board interfaces; no checksum/segmentation offloads or IPv6. `lnetoEngine` enables RFC 6298 `tcp.RTO` loss recovery with a monotonic clock on both listener and dialed TCP connections, drains unacknowledged TX bytes before closing (up to 8 s) so dropped responses (e.g., across MAC pause/resume) retransmit cleanly, answers window probes and keepalives, which `lneto` drops silently, by repeating the acknowledgement and window it last sent (`window_probe.go`), and periodically reclaims stuck closing/abandoned listener pool slots (`ClosingTimeout` after wrapper close, `EstablishedTimeout` for unaccepted handshakes). |
 | HTTP server / client | `HTTPServer`, `NewHTTPTransport`, `NewHTTPClient` | Pause-aware HTTP/1.1 listener and DNS-backed transport with bounded concurrency and `ServerStats`. |
 | Static IPv4 | Default (`10.0.2.15/24`, gw `10.0.2.2` on QEMU) | Set `Config.Address` and `Config.Gateway` to override. |
 | DHCPv4 & renewal | Opt-in RFC 2131 client (`AcquireDHCP`, `OpenDeviceDHCP`, `Config{DHCP: true}`) + T1/T2 `LeaseRenewer` | Requires subnet mask, server ID, and usable router (option 3) in the leased subnet. |
@@ -168,7 +168,7 @@ the mDNS goodbye on Quit and Park.
 GOWORK=off go -C platform/embedded/fesos test -race -count=1 ./network
 
 # QEMU VirtIO static + DHCP integration
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py network \
+python3 platform/embedded/fesos/run.py network \
   --board qemu --dhcp \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 --output out/native-network-dhcp

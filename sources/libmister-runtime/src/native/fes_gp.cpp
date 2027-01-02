@@ -26,6 +26,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <string>
@@ -158,6 +159,7 @@ constexpr std::uint16_t kComputerHighCapabilityMask = static_cast<std::uint16_t>
 	 FesComputerCapabilityPcxtMachine | FesComputerCapabilityMachineModel |
 	 FesComputerCapabilityMediaPcxtFloppy | FesComputerCapabilityMediaPcxtFloppyWrite |
 	 FesComputerCapabilityMediaPcFloppy | FesComputerCapabilityKeyboardEvents |
+	 FesComputerCapabilityMediaC64DiskWrite | FesComputerCapabilityMediaC64Tape |
 	 FesComputerCapabilityMediaAtapiCd) >> 16);
 
 std::uint64_t AddDeadline(std::uint64_t now, std::uint64_t duration)
@@ -182,6 +184,51 @@ Error Mismatch(const std::string& message, std::string expected = {},
 {
 	return {ErrorCode::core_mismatch, message, "identity",
 		std::move(expected), std::move(observed)};
+}
+
+Error C64MediaLimits(const std::string& id, std::uint32_t minimum, std::uint32_t maximum)
+{
+	if (id == FesComputerInterfaceMediaC64DiskID &&
+		(minimum != FesComputerC64DiskBytes || maximum != FesComputerC64DiskBytes))
+		return Mismatch("C64 disk requires a 35-track D64 image");
+	if (id == FesComputerInterfaceMediaC64TapeID &&
+		(minimum != FesComputerC64TapeMinBytes || maximum != FesComputerC64TapeMaxBytes))
+		return Mismatch("C64 TAP live limits differ from the playback contract");
+	return {};
+}
+
+// Validate the immutable snapshot before Begin can detach a playing tape.
+// Carry an extended pulse across reads without buffering a second whole TAP.
+Error ValidateC64Tape(const ComputerMediaSnapshot& media, Clock& clock, std::uint64_t deadline)
+{
+	std::array<std::uint8_t, 4096> buf;
+	Error error = media.Read(0, buf.data(), 20, clock, deadline);
+	if (!error.ok()) return error;
+	const auto length = buf[16] | (buf[17] << 8) | (buf[18] << 16) |
+		(static_cast<std::uint32_t>(buf[19]) << 24);
+	if (std::memcmp(buf.data(), "C64-TAPE-RAW", 12) || buf[12] > 1 || buf[13] != 0 ||
+		buf[14] > 3 || buf[15] != 0 || length != media.size() - 20)
+		return {ErrorCode::invalid_request, "invalid C64 TAP header or length", "request"};
+	if (buf[12] == 0) return {};
+	unsigned remaining = 0, nonzero = 0;
+	for (std::uint32_t offset = 20; offset < media.size();) {
+		const auto count = std::min<std::uint32_t>(buf.size(), media.size() - offset);
+		error = media.Read(offset, buf.data(), count, clock, deadline);
+		if (!error.ok()) return error;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			if (remaining != 0) {
+				nonzero |= buf[i];
+				if (--remaining == 0 && !nonzero)
+					return {ErrorCode::invalid_request, "empty C64 TAP pulse", "request"};
+			} else if (buf[i] == 0) {
+				remaining = 3;
+				nonzero = 0;
+			}
+		}
+		offset += count;
+	}
+	if (remaining) return {ErrorCode::invalid_request, "truncated C64 TAP pulse", "request"};
+	return {};
 }
 
 bool ExchangeTransportGlitch(const Error& error)
@@ -662,6 +709,87 @@ Error FesGp::ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
 	}
 }
 
+Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size_t length,
+	std::uint64_t deadline)
+{
+	if (bytes == nullptr || length == 0 || length > 512)
+		return Io("invalid FES GP byte run");
+	const std::size_t count = (length + 1) / 2;
+	const auto argument = [&](std::size_t n) {
+		return static_cast<std::uint16_t>(bytes[2 * n] |
+			(2 * n + 1 < length ? static_cast<std::uint16_t>(bytes[2 * n + 1]) << 8 : 0));
+	};
+	const Error invalid = Io("invalid FES computer media acknowledgement");
+	// The first word, and every word on the DE10, goes as a whole exchange. On the
+	// DE25 that proves the bridge, the signature and the toggle for the rest.
+	const std::size_t whole = transport_ == FesGpTransport::de10_gp ? count : 1u;
+	for (std::size_t n = 0; n < whole; ++n) {
+		std::uint16_t response = 0;
+		const Error error = Exchange(opcode, static_cast<std::uint8_t>(n), argument(n), deadline, &response);
+		if (!error.ok()) return error;
+		if (response != 0) return invalid;
+	}
+	if (whole == count) return {};
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (poisoned_) return Io("FES GP exchange state is ambiguous");
+	poisoned_ = true;
+	std::uint64_t word_end = 0, last_time = clock_.NowMs();
+	std::uint64_t wall_end = 0;
+	auto timely = [&]() -> Error {
+		const auto now = clock_.NowMs();
+		if (now < last_time || now >= word_end || clock_.MonotonicNs() >= wall_end)
+			return Io("FES GP DE25 completion deadline exceeded");
+		last_time = now;
+		return {};
+	};
+	std::uint32_t word = 0, observed = 0;
+	bool toggle = request_toggle_;
+	for (std::size_t n = 1; n < count; ++n) {
+		if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
+		word_end = std::min(deadline, AddDeadline(last_time, kExchangeTimeoutMs));
+		wall_end = clock_.MonotonicNs() + (word_end - last_time) * 1000000u;
+		toggle = !toggle;
+		word = EncodeField(opcode, FesGpOpcodeMask) |
+			EncodeField(static_cast<std::uint8_t>(n), FesGpIndexMask) |
+			EncodeField(argument(n), FesGpArgumentMask) | (toggle ? FesGpRequestMask : 0u);
+		Error error = mmio_.Write32(command_address_, word);
+		if (!error.ok()) return error;
+		do {
+			error = mmio_.Read32(response_address_, &observed);
+			if (error.ok()) error = timely();
+			if (!error.ok()) return error;
+			if ((observed & kResponseFixedMask) != FesGpSignature)
+				return Io("invalid FES GP response signature or reserved bits");
+		} while (((observed & FesGpAckMask) != 0) != toggle);
+		// A rejected word ends the run; the settled response below says why.
+		if ((observed & (FesGpErrorMask | FesGpResponseMask)) != 0) break;
+	}
+	Error error = ReadSettledResponse(toggle, word_end, &observed);
+	// The atomic bridge keeps a fault until the core is loaded again, so one look
+	// covers the run. It drops every write after the fault, which ends a run too.
+	const bool pr_bridge = transport_ == FesGpTransport::de25_pr_bridge;
+	std::uint32_t status = 0, fault = 0, held = 0;
+	if (error.ok()) error = mmio_.Read32(FesDe25ComputerStatusOffset, &status);
+	if (error.ok() && !pr_bridge) error = mmio_.Read32(FesDe25ComputerFaultOffset, &fault);
+	if (error.ok()) error = mmio_.Read32(command_address_, &held);
+	if (error.ok()) error = timely();
+	if (!error.ok()) return error;
+	if (pr_bridge ? (status & ~0x7u) || !(status & 0x1u) : fault || status != FesDe25ComputerStatusReady)
+		return Io(pr_bridge ? "FES GP DE25 PR bridge slot is frozen or status invalid" :
+			"FES GP DE25 bridge fault or invalid status");
+	if (held != word) return Io("FES GP DE25 completed word changed");
+	const auto response = static_cast<std::uint16_t>(observed & FesGpResponseMask);
+	if ((observed & FesGpErrorMask) &&
+		(response < FesComputerErrorInvalidOpcode || response > FesComputerErrorInvalidState))
+		return Io("FES GP DE25 returned an unknown rejection code");
+	request_toggle_ = toggle;
+	poisoned_ = false;
+	if (observed & FesGpErrorMask)
+		return Io("FES GP command rejected with response " + std::to_string(response));
+	return response != 0 ? invalid : Error{};
+}
+
 Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 	bool* safe_to_quiesce, std::uint32_t* observed_capabilities,
 	std::uint64_t* observed_capabilities64)
@@ -802,6 +930,10 @@ Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 				capabilities |= FesComputerCapabilityMediaSpectrumDisk;
 			else if (interface.id == FesComputerInterfaceMediaZx81TapeID)
 				capabilities |= FesComputerCapabilityMediaZx81Tape;
+			else if (interface.id == FesComputerInterfaceMediaC64DiskWriteID)
+				capabilities |= FesComputerCapabilityMediaC64DiskWrite;
+			else if (interface.id == FesComputerInterfaceMediaC64TapeID)
+				capabilities |= FesComputerCapabilityMediaC64Tape;
 			else if (interface.id == FesComputerInterfaceMediaC64DiskID)
 				capabilities |= FesComputerCapabilityMediaC64Disk;
 			else if (interface.id == FesComputerInterfaceMediaAtariStFloppyID)
@@ -991,6 +1123,8 @@ void FesGpCoreDriver::BeginSession()
 	observed_capabilities64_ = 0;
 	fes_core_ = false;
 	fes_core_overlay_ = false;
+	fes_core_blitter_ = false;
+	fes_core_host_audio_ = false;
 	fes_core_gamepad_ = false;
 	fes_core_keypad_ = false;
 	fes_core_pointer_ = false;
@@ -999,6 +1133,9 @@ void FesGpCoreDriver::BeginSession()
 	fes_core_block_ = false;
 	fes_core_persist_ = false;
 	fes_core_wall_clock_ = false;
+	fes_core_keyboard_mode_ = 0;
+	persist_major_ = 0;
+	persist_minor_ = 0;
 	fes_core_video_info_ = {};
 	fes_core_unit_flags_ = {};
 	stream_info_ = {};
@@ -1011,6 +1148,7 @@ void FesGpCoreDriver::BeginSession()
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
+	c64_disk_write_ = false;
 	tape_write_ = false;
 	firmware_upload_ = false;
 	firmware_ready_ = false;
@@ -1092,6 +1230,8 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 		&observed_capabilities_, &observed_capabilities64_);
 	fes_core_ = error.ok() && context.descriptor->abi.id == FesCoreABIID;
 	fes_core_overlay_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityVideoOverlay) != 0;
+	fes_core_blitter_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityVideoBlitter) != 0;
+	fes_core_host_audio_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityAudioHostPcm) != 0;
 	fes_core_gamepad_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputGamepad) != 0;
 	fes_core_keypad_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputKeypad) != 0;
 	fes_core_pointer_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputPointer) != 0;
@@ -1100,6 +1240,9 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	fes_core_block_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityStorageBlock) != 0;
 	fes_core_persist_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityPersistState) != 0;
 	fes_core_wall_clock_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityRtcWallClock) != 0;
+	fes_core_keyboard_mode_ = 0;
+	persist_major_ = 0;
+	persist_minor_ = 0;
 	fes_core_video_info_ = {};
 	fes_core_unit_flags_ = {};
 	computer_ = error.ok() && context.descriptor->abi.id == FesSimpleComputerABIID;
@@ -1131,6 +1274,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	ata_disk_paged_ = false;
 	pc_floppy_ = false;
 	pc_floppy_adf_ = false;
+	pc_floppy_tracks_ = false;
 	atapi_cd_ = false;
 	keyboard_hid_ = false;
 	keyboard_events_ = false;
@@ -1138,6 +1282,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
+	c64_disk_write_ = false;
 	tape_write_ = false;
 	firmware_upload_ = false;
 	firmware_ready_ = false;
@@ -1147,13 +1292,49 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	if (fes_core_) {
 		controller_ports_ = fes_core_gamepad_;
 		keypad_ports_ = fes_core_keypad_;
-		keyboard_hid_ = (observed_capabilities64_ & FesCoreCapabilityInputKeyboard) != 0;
 		mouse_relative_ = fes_core_pointer_;
 		wall_clock_ = fes_core_wall_clock_;
+		if (error.ok() && (observed_capabilities64_ & FesCoreCapabilityInputKeyboard) != 0) {
+			std::uint16_t mode = 0;
+			error = gp_.Exchange(FesCoreOpcodeKeyboardStatus, FesCoreKeyboardStatusModeIndex, 0, deadline, &mode);
+			const std::uint16_t known_modes = static_cast<std::uint16_t>(
+				FesCoreKeyboardModeHidRowsMask | FesCoreKeyboardModeEventQueueMask);
+			if (error.ok() && (mode == 0 || (mode & ~known_modes) != 0))
+				error = Mismatch("invalid live fes.core keyboard mode", "non-zero mask of HID/event bits", std::to_string(mode));
+			if (error.ok()) {
+				fes_core_keyboard_mode_ = mode;
+				keyboard_hid_ = (mode & FesCoreKeyboardModeHidRowsMask) != 0;
+				keyboard_events_ = !keyboard_hid_ && (mode & FesCoreKeyboardModeEventQueueMask) != 0;
+			}
+		}
 		for (std::uint8_t idx = 0; idx < FesCoreVideoInfoWordCount && error.ok(); ++idx)
 			error = gp_.Exchange(FesCoreOpcodeVideoInfo, idx, 0, deadline, &fes_core_video_info_[idx]);
-		if (error.ok() && context.descriptor->has_media && (fes_core_rom_load_ || fes_core_removable_)) {
+		if (error.ok() && context.descriptor->has_media && (fes_core_rom_load_ || fes_core_removable_ || fes_core_block_)) {
 			for (const auto& slot : context.descriptor->media.slots) {
+				if (slot.transport == "block") {
+					if (!fes_core_block_ || slot.target_index >= FesCoreMediaUnitCount) {
+						error = Mismatch("fes.core block slot out of range or disabled", "0..7 with storage.block", std::to_string(slot.target_index));
+						break;
+					}
+					AtaDiskInfo info;
+					error = ReadBlockInfo(slot.target_index, deadline, &info);
+					if (!error.ok()) break;
+					if (info.state != FesCoreMediaStateEmpty || info.chunk_sectors == 0) {
+						error = Mismatch("invalid live fes.core block unit", "empty unit with nonzero chunk_sectors",
+							"unit=" + std::to_string(slot.target_index) + " state=" + std::to_string(info.state));
+						break;
+					}
+					MediaUnitCapability unit;
+					unit.unit = slot.target_index;
+					unit.interface = {FesCoreInterfaceStorageBlockID, 1, 0};
+					unit.min_bytes = info.minimum;
+					unit.max_bytes = info.maximum;
+					unit.chunk_bytes = info.chunk_sectors;
+					unit.state = MediaUnitState::empty;
+					unit.saveable = true;
+					media_units_.push_back(unit);
+					continue;
+				}
 				if (slot.transport != "rom-load" && slot.transport != "removable") continue;
 				if (slot.target_index >= FesCoreMediaUnitCount) {
 					error = Mismatch("fes.core media slot target_index out of range", "0..7", std::to_string(slot.target_index));
@@ -1215,6 +1396,10 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceKeyboardEventsID) keyboard_events_ = true;
 			if (interface.id == FesComputerInterfaceMouseRelativeID) mouse_relative_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID) floppy_write_ = true;
+			// Optional, so this loop doesn't see it.
+			if (interface.id == FesComputerInterfaceMediaAtariStFloppyGeometryID)
+				st_floppy_tracks_ = De25Declares(*context.descriptor, kDe25AtariStFloppyTracksInterfaceID);
+			if (interface.id == FesComputerInterfaceMediaC64DiskWriteID) c64_disk_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_floppy_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaZx81TapeWriteID) tape_write_ = true;
 			if (interface.id == FesComputerInterfaceGamepadPortsID) controller_ports_ = true;
@@ -1229,7 +1414,11 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk_ = true;
 			if (interface.id == kDe25AtaPagedInterfaceID) ata_disk_paged_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy_ = true;
-			if (interface.id == kDe25PcFloppyAdfInterfaceID) pc_floppy_adf_ = true;
+			if (interface.id == kDe25PcFloppyAdfInterfaceID) {
+				pc_floppy_adf_ = true;
+				// Optional, so this loop doesn't see it.
+				pc_floppy_tracks_ = De25Declares(*context.descriptor, kDe25PcFloppyTracksInterfaceID);
+			}
 			if (interface.id == FesComputerInterfaceMediaAtapiCdID) atapi_cd_ = true;
 			if (interface.id == kFirmwareUploadInterfaceID) firmware_upload_ = true;
 			if (interface.id == FesComputerInterfaceMediaApple2FloppyID ||
@@ -1238,6 +1427,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 				interface.id == FesComputerInterfaceMediaZx81TapeID ||
 				interface.id == FesComputerInterfaceMediaAtariStFloppyID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyID ||
+				interface.id == FesComputerInterfaceMediaC64TapeID ||
 				interface.id == FesComputerInterfaceMediaC64DiskID) {
 				MediaUnitCapability unit;
 				unit.unit = static_cast<std::uint8_t>(
@@ -1249,11 +1439,14 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 					FesComputerZx81TapeUnit :
 					interface.id == FesComputerInterfaceMediaC64DiskID ?
 					FesComputerC64DiskUnit :
+					interface.id == FesComputerInterfaceMediaC64TapeID ?
+					FesComputerC64TapeUnit :
 					interface.id == FesComputerInterfaceMediaPcxtFloppyID ?
 					FesComputerPcxtFloppyUnit :
 					interface.id == FesComputerInterfaceMediaAtariStFloppyID ?
 					FesComputerAtariStFloppyUnit : FesComputerApple2FloppyUnit);
 				unit.interface = {interface.id, interface.major, interface.minor};
+				if (interface.id == FesComputerInterfaceMediaC64TapeID) unit.saveable = false;
 				media_units_.push_back(unit);
 			}
 		}
@@ -1285,6 +1478,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 				error = Mismatch("Atari ST floppy live limits differ from its contract",
 					"limits matching the declared Atari ST geometry contract", "minimum=" + std::to_string(info.minimum) +
 					" maximum=" + std::to_string(info.maximum));
+			if (error.ok()) error = C64MediaLimits(unit.interface.id, info.minimum, info.maximum);
 			if (error.ok() && unit.interface.id == FesComputerInterfaceMediaPcxtFloppyID &&
 				(info.minimum != FesComputerPcxtFloppyBytes || info.maximum != FesComputerPcxtFloppyBytes))
 				error = Mismatch("PC/XT floppy live limits differ from its contract",
@@ -1317,6 +1511,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			mouse_relative_ = false;
 			floppy_write_ = false;
 			pcxt_floppy_write_ = false;
+			c64_disk_write_ = false;
 			tape_write_ = false;
 			wall_clock_ = false;
 			pc386_machine_ = false;
@@ -1325,6 +1520,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			ata_disk_paged_ = false;
 			pc_floppy_ = false;
 			pc_floppy_adf_ = false;
+			pc_floppy_tracks_ = false;
 			atapi_cd_ = false;
 			firmware_upload_ = false;
 			media_units_.clear();
@@ -1361,7 +1557,30 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 					stream_verified_ = true;
 		}
 	}
-	if (error.ok()) {
+	if (error.ok() && fes_core_) {
+		if (fes_core_persist_) {
+			std::uint16_t words[4] = {};
+			for (std::uint8_t index = 0; index < 4 && error.ok(); ++index)
+				error = gp_.Exchange(FesCoreOpcodePersistInfo, index, 0, deadline, &words[index]);
+			if (error.ok() && (words[FesCorePersistInfoWordCountIndex] < 1 ||
+				words[FesCorePersistInfoWordCountIndex] > FesCorePersistMaximumWords ||
+				words[FesCorePersistInfoLayoutTagIndex] == 0))
+				error = Mismatch("invalid live fes.core persistence layout",
+					"1..256 words and nonzero layout tag",
+					"words=" + std::to_string(words[FesCorePersistInfoWordCountIndex]) +
+						" tag=" + std::to_string(words[FesCorePersistInfoLayoutTagIndex]));
+			if (error.ok()) {
+				data_ = DataLayout{FesCoreOpcodePersistControl, FesCoreOpcodePersistRead,
+					FesCoreOpcodePersistWrite, FesCoreOpcodePersistInfo,
+					words[FesCorePersistInfoWordCountIndex],
+					words[FesCorePersistInfoLayoutTagIndex],
+					FesCoreInterfacePersistStateID};
+				persist_major_ = words[FesCorePersistInfoLayoutMajorIndex];
+				persist_minor_ = words[FesCorePersistInfoLayoutMinorIndex];
+				persistence_verified_ = true;
+			}
+		}
+	} else if (error.ok()) {
 		// Pong's progress on fes.simple-game opcodes 4..7, or a machine
 		// record on fes.computer opcodes 24..27.
 		data_ = home_computer_ ?
@@ -1427,6 +1646,21 @@ CoreDriverResult FesGpCoreDriver::SetButtons(const CoreDriverContext&,
 		return {{ErrorCode::io_failed, "FES GP accepted button mask is invalid",
 			"input"}, true, ""};
 	return {{}, true, ""};
+}
+
+Error FesGpCoreDriver::SetGamepadAnalog(std::uint8_t port, std::uint8_t axis,
+	std::int16_t value, std::uint64_t deadline)
+{
+	if (!fes_core_ || !fes_core_gamepad_)
+		return {ErrorCode::unsupported_interface, "gamepad analog interface is inactive", "input"};
+	if (port >= FesCoreGamepadPortCount || axis >= FesCoreGamepadAxisCount)
+		return {ErrorCode::invalid_request, "invalid gamepad analog index", "input"};
+	std::uint16_t response = 0;
+	const std::uint8_t index = static_cast<std::uint8_t>(port * FesCoreGamepadAxisCount + axis);
+	Error error = gp_.Exchange(FesCoreOpcodeGamepadAnalog, index, static_cast<std::uint16_t>(value), deadline, &response);
+	if (error.ok() && response != 0)
+		error = {ErrorCode::io_failed, "invalid gamepad analog acknowledgement", "input"};
+	return WithPhase(error, "input");
 }
 
 Error FesGpCoreDriver::SetController(std::uint8_t port, std::uint16_t buttons,
@@ -1825,6 +2059,11 @@ bool FesGpCoreDriver::MediaGeometryCapable(std::uint8_t unit) const
         (observed_capabilities_ & FesComputerCapabilityMediaAtariStFloppyGeometry) != 0;
 }
 
+bool FesGpCoreDriver::MediaTracksCapable(std::uint8_t unit) const
+{
+    return MediaGeometryCapable(unit) && st_floppy_tracks_;
+}
+
 bool FesGpCoreDriver::TapeWriteCapable() const
 {
 	return home_computer_ && tape_write_ &&
@@ -1833,9 +2072,19 @@ bool FesGpCoreDriver::TapeWriteCapable() const
 
 bool FesGpCoreDriver::MediaWriteCapable(std::uint8_t unit) const
 {
+	if (fes_core_) {
+		if (!fes_core_removable_ || unit >= FesCoreMediaUnitCount ||
+			(fes_core_unit_flags_[unit] & FesCoreMediaFlagWritableMask) == 0)
+			return false;
+		for (const auto& info : media_units_)
+			if (info.unit == unit && info.interface.id == FesCoreInterfaceStorageRemovableID)
+				return true;
+		return false;
+	}
 	if (!home_computer_ || unit != 0) return false;
 	for (const auto& info : media_units_)
 		if (info.unit == unit && ((floppy_write_ && info.interface.id == FesComputerInterfaceMediaAtariStFloppyID) ||
+			(c64_disk_write_ && info.interface.id == FesComputerInterfaceMediaC64DiskID) ||
 			(pcxt_floppy_write_ && info.interface.id == FesComputerInterfaceMediaPcxtFloppyID))) return true;
 	return false;
 }
@@ -1845,13 +2094,19 @@ Error FesGpCoreDriver::ResumeMedia(std::uint8_t unit, std::uint64_t deadline)
 	if (!MediaWriteCapable(unit)) return {ErrorCode::unsupported_interface, "writable medium is inactive", "input"};
 	Error error = RecoverComputerMailbox(deadline);
 	if (!error.ok()) return error;
-	return ComputerCommand(FesComputerOpcodeMediaSnapshotControl, unit, FesComputerMediaSnapshotResume, deadline);
+	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotControl) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotControl);
+	const std::uint16_t arg = static_cast<std::uint16_t>(fes_core_ ? FesCoreMediaSnapshotResume : FesComputerMediaSnapshotResume);
+	return ComputerCommand(op, unit, arg, deadline);
 }
 
 Error FesGpCoreDriver::MarkMediaSaved(std::uint8_t unit, std::uint64_t deadline)
 {
 	if (!MediaWriteCapable(unit)) return {ErrorCode::unsupported_interface, "writable medium is inactive", "input"};
-	return ComputerCommand(FesComputerOpcodeMediaSnapshotControl, unit, FesComputerMediaSnapshotSaved, deadline);
+	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotControl) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotControl);
+	const std::uint16_t arg = static_cast<std::uint16_t>(fes_core_ ? FesCoreMediaSnapshotSaved : FesComputerMediaSnapshotSaved);
+	return ComputerCommand(op, unit, arg, deadline);
 }
 
 Error FesGpCoreDriver::RefreshMediaState(std::uint8_t unit, std::uint64_t deadline)
@@ -1878,46 +2133,72 @@ Error FesGpCoreDriver::CaptureMedia(std::uint8_t unit, Clock& clock, std::uint64
 	if (!MediaWriteCapable(unit)) return {ErrorCode::unsupported_interface, "writable medium is inactive", "input"};
 	Error error = RecoverComputerMailbox(deadline);
 	if (!error.ok()) return error;
-	error = ComputerCommand(FesComputerOpcodeMediaSnapshotControl, unit, FesComputerMediaSnapshotFreeze, deadline);
+	const std::uint8_t ctrl_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotControl) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotControl);
+	const std::uint8_t info_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotInfo) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotInfo);
+	const std::uint8_t chunk_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotChunk) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotChunk);
+	const std::uint8_t data_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaSnapshotData) :
+		static_cast<std::uint8_t>(FesComputerOpcodeMediaSnapshotData);
+	const std::uint16_t freeze_arg = static_cast<std::uint16_t>(fes_core_ ? FesCoreMediaSnapshotFreeze : FesComputerMediaSnapshotFreeze);
+	error = ComputerCommand(ctrl_op, unit, freeze_arg, deadline);
 	if (!error.ok()) return error;
 	std::uint16_t info[FesComputerMediaSnapshotInfoStride] = {};
 	for (unsigned field = 0; field < FesComputerMediaSnapshotInfoStride; ++field) {
-		error = gp_.Exchange(FesComputerOpcodeMediaSnapshotInfo, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride + field), 0, deadline, &info[field]);
+		error = gp_.Exchange(info_op, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride + field), 0, deadline, &info[field]);
 		if (!error.ok()) return WithPhase(error, "input");
 	}
 	const std::uint32_t size = info[FesComputerMediaSnapshotSizeLoField] | (static_cast<std::uint32_t>(info[FesComputerMediaSnapshotSizeHiField]) << 16);
 	const auto* medium = FindMediaUnit(unit);
 	const bool pcxt = medium && medium->interface.id == FesComputerInterfaceMediaPcxtFloppyID;
-	const bool valid_layout = pcxt ?
-		info[FesComputerMediaSnapshotLayoutTagField] == FesComputerPcxtFloppyLayoutTag &&
-		info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerPcxtFloppyLayoutMajor &&
-		info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerPcxtFloppyLayoutMinor && size == FesComputerPcxtFloppyBytes :
-		info[FesComputerMediaSnapshotLayoutTagField] == FesComputerAtariStFloppyLayoutTag &&
-		info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerAtariStFloppyLayoutMajor &&
-		info[FesComputerMediaSnapshotLayoutMinorField] == (size == FesComputerAtariStFloppyBytes ? FesComputerAtariStFloppyLayoutMinor : FesComputerAtariStFloppyGeometryLayoutMinor) && AtariStSizeAdmitted(size, MediaGeometryCapable(unit));
+	const bool c64 = medium && medium->interface.id == FesComputerInterfaceMediaC64DiskID;
+	const bool valid_layout = fes_core_ ?
+		(medium && size >= medium->min_bytes && size <= medium->max_bytes) :
+		(c64 ?
+			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerC64DiskLayoutTag &&
+			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerC64DiskLayoutMajor &&
+			info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerC64DiskLayoutMinor && size == FesComputerC64DiskBytes :
+		pcxt ?
+			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerPcxtFloppyLayoutTag &&
+			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerPcxtFloppyLayoutMajor &&
+			info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerPcxtFloppyLayoutMinor && size == FesComputerPcxtFloppyBytes :
+			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerAtariStFloppyLayoutTag &&
+			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerAtariStFloppyLayoutMajor &&
+			info[FesComputerMediaSnapshotLayoutMinorField] == (size == FesComputerAtariStFloppyBytes ? FesComputerAtariStFloppyLayoutMinor : FesComputerAtariStFloppyGeometryLayoutMinor) && AtariStSizeAdmitted(size, MediaGeometryCapable(unit), false));
 	if ((info[FesComputerMediaSnapshotFlagsField] & ~(FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask | FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask)) != 0 ||
 		(info[FesComputerMediaSnapshotFlagsField] & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask)) != (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotFrozenMask) ||
 		!valid_layout || info[FesComputerMediaSnapshotChunkMaxField] != FesComputerMediaChunkMaxBytes)
 		return Io("invalid frozen floppy media snapshot identity");
 	std::vector<unsigned char> bytes;
 	bytes.reserve(size);
-	for (std::uint32_t offset = 0; offset < size; offset += FesComputerMediaChunkMaxBytes) {
+	for (std::uint32_t offset = 0; offset < size;) {
 		if (clock.NowMs() >= deadline) return Io("media snapshot deadline expired");
-		const std::uint16_t header[3] = {static_cast<std::uint16_t>(offset), static_cast<std::uint16_t>(offset >> 16), FesComputerMediaChunkMaxBytes};
+		std::uint16_t length = static_cast<std::uint16_t>(std::min<std::uint32_t>(FesComputerMediaChunkMaxBytes, size - offset));
+		if (fes_core_ && (length & 1u) != 0 && length != 1) length = static_cast<std::uint16_t>(length - 1);
+		const std::uint16_t header[3] = {static_cast<std::uint16_t>(offset), static_cast<std::uint16_t>(offset >> 16), length};
 		for (unsigned word = 0; word < 3; ++word) {
-			error = ComputerCommand(FesComputerOpcodeMediaSnapshotChunk, static_cast<std::uint8_t>(unit * FesComputerMediaHeaderStride + word), header[word], deadline);
+			error = ComputerCommand(chunk_op, static_cast<std::uint8_t>(unit * FesComputerMediaHeaderStride + word), header[word], deadline);
 			if (!error.ok()) return error;
 		}
-		for (unsigned ordinal = 0; ordinal < FesComputerMediaChunkMaxBytes / 2; ++ordinal) {
+		const unsigned words = length == 1 ? 1u : length / 2u;
+		for (unsigned ordinal = 0; ordinal < words; ++ordinal) {
 			std::uint16_t data = 0;
-			error = gp_.Exchange(FesComputerOpcodeMediaSnapshotData, static_cast<std::uint8_t>(ordinal), 0, deadline, &data);
+			error = gp_.Exchange(data_op, static_cast<std::uint8_t>(ordinal), 0, deadline, &data);
 			if (!error.ok()) return WithPhase(error, "input");
-			bytes.push_back(static_cast<unsigned char>(data)); bytes.push_back(static_cast<unsigned char>(data >> 8));
+			if (length == 1) {
+				if ((data >> 8) != 0) return Io("invalid media snapshot tail");
+				bytes.push_back(static_cast<unsigned char>(data));
+			} else {
+				bytes.push_back(static_cast<unsigned char>(data));
+				bytes.push_back(static_cast<unsigned char>(data >> 8));
+			}
 		}
+		offset += length;
 	}
 	std::uint16_t epoch = 0, flags = 0;
-	error = gp_.Exchange(FesComputerOpcodeMediaSnapshotInfo, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride + FesComputerMediaSnapshotEpochField), 0, deadline, &epoch);
-	if (error.ok()) error = gp_.Exchange(FesComputerOpcodeMediaSnapshotInfo, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride), 0, deadline, &flags);
+	error = gp_.Exchange(info_op, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride + FesComputerMediaSnapshotEpochField), 0, deadline, &epoch);
+	if (error.ok()) error = gp_.Exchange(info_op, static_cast<std::uint8_t>(unit * FesComputerMediaSnapshotInfoStride), 0, deadline, &flags);
 	if (!error.ok()) return WithPhase(error, "input");
 	if (epoch != info[FesComputerMediaSnapshotEpochField] || flags != info[FesComputerMediaSnapshotFlagsField]) return Io("frozen media changed during capture");
 	*output = std::move(bytes);
@@ -2070,8 +2351,13 @@ Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descrip
 	if (!CheckDe25DeclaredInterfaces(descriptor, &needed_minor).ok() || descriptor.abi.id != FesComputerABIID ||
 		descriptor.abi.major != 1 || descriptor.abi.minor < needed_minor || descriptor.abi.minor > FesComputerABIMinor)
 		return {ErrorCode::unsupported_interface, "retained computer requires a supported media contract", "save"};
+	// The lost process owned the game ID and file lock. GP identity alone
+	// cannot establish whether the guest changed backup storage.
+	if (DeclaresDe25NdsLoader(descriptor))
+		return {ErrorCode::save_failed, "a retained DS session may contain unsaved backup data", "save"};
 	const bool tape = De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeWriteID);
 	const bool floppy = De25Declares(descriptor, FesComputerInterfaceMediaAtariStFloppyWriteID) ||
+		De25Declares(descriptor, FesComputerInterfaceMediaC64DiskWriteID) ||
 		De25Declares(descriptor, FesComputerInterfaceMediaPcxtFloppyWriteID);
 	// A window machine's disk lives in HPS DDR behind the lost session's
 	// window, and its dirty chunks were that session's to store. Until a
@@ -2172,12 +2458,8 @@ Error FesGpCoreDriver::UploadFirmware(const ComputerMediaSnapshot& image, Clock&
 		error = WithPhase(image.Read(offset, bytes.data(), length, clock, deadline), "firmware");
 		// The index is the word ordinal modulo 256; the low byte is stored
 		// first, and the last word of an odd image carries one byte.
-		for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
-			const std::uint16_t word = static_cast<std::uint16_t>(bytes[byte] |
-				(byte + 1 < length ? static_cast<std::uint16_t>(bytes[byte + 1]) << 8 : 0));
-			error = ComputerCommand(FesFirmwareUploadOpcodeData,
-				static_cast<std::uint8_t>((offset + byte) / 2), word, deadline, nullptr, "firmware");
-		}
+		if (error.ok())
+			error = WithPhase(gp_.SendBytes(FesFirmwareUploadOpcodeData, bytes.data(), length, deadline), "firmware");
 		offset += length;
 	}
 	if (error.ok())
@@ -2227,20 +2509,28 @@ Error FesGpCoreDriver::CheckZx81SnapshotSaved(std::uint64_t deadline)
 Error FesGpCoreDriver::SendMouseRelative(std::int16_t dx, std::int16_t dy,
 	std::uint8_t buttons, std::uint64_t deadline)
 {
+	return SendPointerRelative(0, dx, dy, buttons, deadline);
+}
+
+Error FesGpCoreDriver::SendPointerRelative(std::uint8_t port, std::int16_t dx, std::int16_t dy,
+	std::uint8_t buttons, std::uint64_t deadline)
+{
 	if ((!home_computer_ && !fes_core_) || !mouse_relative_)
 		return {ErrorCode::unsupported_interface, "relative mouse is inactive", "input"};
-	if (buttons > (fes_core_ ? FesCorePointerButtonMask : FesComputerMouseButtonMask))
-		return {ErrorCode::invalid_request, "invalid mouse buttons", "input"};
+	if (buttons > (fes_core_ ? FesCorePointerButtonMask : FesComputerMouseButtonMask) ||
+		port >= (fes_core_ ? FesCorePointerPortCount : 1u))
+		return {ErrorCode::invalid_request, "invalid pointer relative index", "input"};
 	std::int32_t x = dx, y = dy;
 	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodePointerRelative) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMouseRelative);
+	const std::uint8_t index = fes_core_ ? static_cast<std::uint8_t>((port << FesCorePointerPortShift) | buttons) : buttons;
 	do {
 		const auto step_x = std::max(-128, std::min(127, x));
 		const auto step_y = std::max(-128, std::min(127, y));
 		const std::uint16_t argument = static_cast<std::uint8_t>(step_x) |
 			(static_cast<std::uint16_t>(static_cast<std::uint8_t>(step_y)) << 8);
 		std::uint16_t response = 0;
-		Error error = gp_.Exchange(op, buttons, argument, deadline, &response);
+		Error error = gp_.Exchange(op, index, argument, deadline, &response);
 		if (error.ok() && response != 0)
 			error = {ErrorCode::io_failed, "invalid mouse acknowledgement", "input"};
 		if (!error.ok()) return WithPhase(error, "input");
@@ -2250,16 +2540,40 @@ Error FesGpCoreDriver::SendMouseRelative(std::int16_t dx, std::int16_t dy,
 	return {};
 }
 
+Error FesGpCoreDriver::SendPointerAbsolute(std::uint8_t port, std::uint16_t x, std::uint16_t y,
+	std::uint8_t buttons, std::uint64_t deadline)
+{
+	if (!fes_core_ || !fes_core_pointer_)
+		return {ErrorCode::unsupported_interface, "absolute pointer is inactive", "input"};
+	if (port >= FesCorePointerPortCount || buttons > FesCorePointerButtonMask)
+		return {ErrorCode::invalid_request, "invalid absolute pointer index", "input"};
+	const std::uint8_t base = static_cast<std::uint8_t>(port * FesCorePointerAbsStride);
+	const std::uint16_t values[3] = {x, y, buttons};
+	for (std::uint8_t field = 0; field < 3; ++field) {
+		std::uint16_t response = 0;
+		Error error = gp_.Exchange(FesCoreOpcodePointerAbsolute, static_cast<std::uint8_t>(base + field),
+			values[field], deadline, &response);
+		if (error.ok() && response != 0)
+			error = {ErrorCode::io_failed, "invalid absolute pointer acknowledgement", "input"};
+		if (!error.ok()) return WithPhase(error, "input");
+	}
+	return {};
+}
+
 // fes.keyboard.events: one pass of the host's side. Held, the core takes no
 // event and has nothing queued, so the keys wait for the release.
 Error FesGpCoreDriver::ServiceKeyboard(std::uint64_t deadline, bool* pending)
 {
 	*pending = false;
-	if (!home_computer_ || !keyboard_events_ || reset_held_) return {};
+	if ((!home_computer_ && !fes_core_) || !keyboard_events_ || reset_held_) return {};
+	const std::uint8_t event_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeKeyboardEvent) :
+		static_cast<std::uint8_t>(FesComputerOpcodeKeyboardEvent);
+	const std::uint8_t status_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeKeyboardStatus) :
+		static_cast<std::uint8_t>(FesComputerOpcodeKeyboardStatus);
 	Error error = key_events_.Service([&](std::uint8_t opcode, std::uint8_t index,
 		std::uint16_t argument, std::uint16_t* response) {
 		return gp_.Exchange(opcode, index, argument, deadline, response);
-	});
+	}, event_op, status_op);
 	if (!error.ok()) return WithPhase(error, "input");
 	*pending = key_events_.pending();
 	return {};
@@ -2412,6 +2726,8 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 		return Mismatch("Atari ST floppy live limits differ from its contract",
 			"limits matching the declared Atari ST geometry contract", "minimum=" + std::to_string(info.minimum) +
 			" maximum=" + std::to_string(info.maximum));
+	error = C64MediaLimits(unit.interface.id, info.minimum, info.maximum);
+	if (!error.ok()) return error;
 	if (unit.interface.id == FesComputerInterfaceMediaPcxtFloppyID &&
 		(info.minimum != FesComputerPcxtFloppyBytes || info.maximum != FesComputerPcxtFloppyBytes))
 		return Mismatch("PC/XT floppy live limits differ from its contract",
@@ -2421,10 +2737,15 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 	unit.max_bytes = info.maximum;
 	unit.chunk_bytes = info.chunk_bytes;
 	if (unit.interface.id == FesComputerInterfaceMediaAtariStFloppyID &&
-        !AtariStSizeAdmitted(media.size(), MediaGeometryCapable(unit.unit)))
+        !AtariStSizeAdmitted(media.size(), MediaGeometryCapable(unit.unit), MediaTracksCapable(unit.unit)))
         return {ErrorCode::invalid_request, "unsupported Atari ST image geometry", "request"};
-	if (media.size() < info.minimum || media.size() > info.maximum)
+	const bool tracks = MediaTracksCapable(unit.unit) && media.size() == kAtariStTrackImageBytes;
+	if (!tracks && (media.size() < info.minimum || media.size() > info.maximum))
 		return {ErrorCode::invalid_request, "media size is outside the live unit limits", "request"};
+	if (unit.interface.id == FesComputerInterfaceMediaC64TapeID) {
+		error = ValidateC64Tape(media, clock, deadline);
+		if (!error.ok()) return error;
+	}
 	const std::uint16_t header[] = {static_cast<std::uint16_t>(media.size()),
 		static_cast<std::uint16_t>(media.size() >> 16),
 		static_cast<std::uint16_t>(media.crc32()),
@@ -2452,12 +2773,7 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 			error = ComputerCommand(op_chunk,
 				static_cast<std::uint8_t>(unit.unit * FesComputerMediaHeaderStride + word),
 				chunk[word], deadline);
-		for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
-			const std::uint16_t word = static_cast<std::uint16_t>(bytes[byte] |
-				(byte + 1 < length ? static_cast<std::uint16_t>(bytes[byte + 1]) << 8 : 0));
-			error = ComputerCommand(op_data,
-				static_cast<std::uint8_t>(byte / 2), word, deadline);
-		}
+		if (error.ok()) error = gp_.SendBytes(op_data, bytes.data(), length, deadline);
 		offset += length;
 	}
 	if (error.ok())
@@ -2593,7 +2909,7 @@ Error FesGpCoreDriver::CaptureData(
 	Error error = RecoverComputerMailbox(deadline);
 	if (!error.ok()) return error;
 	freeze_attempted_ = true;
-	error = DataControl(FesGpDataFreeze, deadline);
+	error = DataControl(static_cast<std::uint16_t>(fes_core_ ? FesCorePersistControlFreeze : FesGpDataFreeze), deadline);
 	std::vector<std::uint16_t> snapshot;
 	for (std::uint16_t index = 0; index < data_.word_count && error.ok(); ++index) {
 		std::uint16_t value = 0;
@@ -2613,7 +2929,7 @@ Error FesGpCoreDriver::RestoreData(
 {
 	if (!persistence_verified_ || !reset_held_ || !ValidData(words))
 		return Io("persistence restore is unavailable or invalid");
-	Error error = DataControl(FesGpDataBegin, deadline);
+	Error error = DataControl(static_cast<std::uint16_t>(fes_core_ ? FesCorePersistControlBegin : FesGpDataBegin), deadline);
 	for (std::size_t index = 0; index < words.size() && error.ok(); ++index) {
 		std::uint16_t response = 0;
 		error = gp_.Exchange(data_.write, static_cast<std::uint8_t>(index), words[index],
@@ -2622,12 +2938,13 @@ Error FesGpCoreDriver::RestoreData(
 			error = Io("invalid persistence write response");
 	}
 	if (error.ok())
-		error = DataControl(FesGpDataCommit, deadline);
+		error = DataControl(static_cast<std::uint16_t>(fes_core_ ? FesCorePersistControlCommit : FesGpDataCommit), deadline);
 	return WithPhase(error, "core_data");
 }
 bool FesGpCoreDriver::ValidData(const std::vector<std::uint16_t>& words) const
 {
 	if (words.size() != data_.word_count) return false;
+	if (fes_core_) return true;
 	return home_computer_ ? (machine_record_ && machine_record_->valid(words)) :
 		words[FesGpPongPaddleSpeedIndex] <= FesGpPongPaddleSpeedFast;
 }
@@ -2843,13 +3160,98 @@ Error FesGpCoreDriver::ReadAtaDirty(std::uint64_t deadline, std::vector<std::uin
 	return {};
 }
 
+Error FesGpCoreDriver::ReadBlockInfo(std::uint8_t unit, std::uint64_t deadline, AtaDiskInfo* info)
+{
+	if (!fes_core_ || !fes_core_block_ || !info || unit >= FesCoreMediaUnitCount)
+		return {ErrorCode::unsupported_interface, "block storage is unavailable", "input"};
+	std::uint16_t words[FesCoreBlockInfoStride] = {};
+	for (std::uint8_t field = 0; field < FesCoreBlockInfoStride; ++field) {
+		const Error error = gp_.Exchange(FesCoreOpcodeBlockInfo,
+			static_cast<std::uint8_t>(unit * FesCoreBlockInfoStride + field), 0, deadline, &words[field]);
+		if (!error.ok()) return WithPhase(error, "input");
+	}
+	info->minimum = words[FesCoreBlockInfoMinLoField] |
+		(static_cast<std::uint32_t>(words[FesCoreBlockInfoMinHiField]) << 16);
+	info->maximum = words[FesCoreBlockInfoMaxLoField] |
+		(static_cast<std::uint32_t>(words[FesCoreBlockInfoMaxHiField]) << 16);
+	info->chunk_sectors = words[FesCoreBlockInfoChunkSectorsField];
+	info->state = words[FesCoreBlockInfoStateField];
+	info->flags = words[FesCoreBlockInfoFlagsField];
+	info->epoch = words[FesCoreBlockInfoEpochField];
+	return {};
+}
+
+Error FesGpCoreDriver::BlockControl(std::uint8_t unit, std::uint16_t argument, std::uint64_t deadline)
+{
+	if (!fes_core_ || !fes_core_block_ || unit >= FesCoreMediaUnitCount)
+		return {ErrorCode::unsupported_interface, "block storage is unavailable", "input"};
+	Error error = RecoverComputerMailbox(deadline);
+	if (!error.ok()) return error;
+	return ComputerCommand(FesCoreOpcodeBlockControl, unit, argument, deadline);
+}
+
+Error FesGpCoreDriver::CommitBlock(std::uint8_t unit, std::uint32_t sectors, std::uint16_t cylinders,
+	std::uint16_t heads, std::uint16_t sectors_per_track, std::uint32_t crc, std::uint16_t flags,
+	std::uint64_t deadline)
+{
+	if (!fes_core_ || !fes_core_block_ || unit >= FesCoreMediaUnitCount || sectors == 0)
+		return {ErrorCode::unsupported_interface, "block storage is unavailable", "input"};
+	const std::uint16_t words[FesCoreBlockCommitWordCount] = {
+		static_cast<std::uint16_t>(sectors), static_cast<std::uint16_t>(sectors >> 16),
+		cylinders, heads, sectors_per_track,
+		static_cast<std::uint16_t>(crc), static_cast<std::uint16_t>(crc >> 16), flags};
+	Error error;
+	const std::uint8_t base = static_cast<std::uint8_t>(unit * FesCoreBlockCommitWordCount);
+	for (std::uint8_t word = 0; word < FesCoreBlockCommitWordCount && error.ok(); ++word)
+		error = ComputerCommand(FesCoreOpcodeBlockCommit, static_cast<std::uint8_t>(base + word), words[word], deadline);
+	if (error.ok()) error = BlockControl(unit, FesCoreBlockControlCommit, deadline);
+	const std::uint8_t state_index = static_cast<std::uint8_t>(unit * FesCoreBlockInfoStride + FesCoreBlockInfoStateField);
+	const std::uint8_t flags_index = static_cast<std::uint8_t>(unit * FesCoreBlockInfoStride + FesCoreBlockInfoFlagsField);
+	while (error.ok()) {
+		std::uint16_t state = 0;
+		error = gp_.Exchange(FesCoreOpcodeBlockInfo, state_index, 0, deadline, &state);
+		if (!error.ok() || state == FesCoreMediaStateReady) break;
+		if (state != FesCoreBlockStateVerifying) {
+			constexpr std::uint16_t kCrcErrorFlag = 1u << 3;
+			std::uint16_t st_flags = 0;
+			error = gp_.Exchange(FesCoreOpcodeBlockInfo, flags_index, 0, deadline, &st_flags);
+			if (error.ok()) {
+				error = (st_flags & kCrcErrorFlag)
+					? Error{ErrorCode::corrupt_data, "the core reported a block image CRC mismatch", "input"}
+					: Error{ErrorCode::io_failed, "the core left block verification without reporting ready or a CRC error", "input"};
+			}
+			break;
+		}
+		const std::uint64_t now = gp_.NowMs();
+		error = gp_.WaitUntilMs(now + 10 < deadline ? now + 10 : deadline, deadline);
+	}
+	return WithPhase(error, "input");
+}
+
+Error FesGpCoreDriver::ReadBlockDirty(std::uint8_t unit, std::uint64_t deadline, std::vector<std::uint32_t>* chunks)
+{
+	if (!fes_core_ || !fes_core_block_ || !chunks || unit != 0)
+		return {ErrorCode::unsupported_interface, "block storage is unavailable", "input"};
+	chunks->clear();
+	const Error recovered = RecoverComputerMailbox(deadline);
+	if (!recovered.ok()) return recovered;
+	for (std::uint32_t word = 0; word < FesCoreBlockDirtyWordCount; ++word) {
+		std::uint16_t bits = 0;
+		const Error error = gp_.Exchange(FesCoreOpcodeBlockDirty, static_cast<std::uint8_t>(word), 0, deadline, &bits);
+		if (!error.ok()) return WithPhase(error, "input");
+		for (std::uint32_t bit = 0; bit < 16u; ++bit)
+			if (bits & (1u << bit)) chunks->push_back(word * 16u + bit);
+	}
+	return {};
+}
+
 Error FesGpCoreDriver::ResumeData(const CoreDriverContext&, std::uint64_t deadline)
 {
 	if (!persistence_verified_)
 		return Io("persistence resume is unavailable");
 	if (!freeze_attempted_)
 		return {};
-	Error error = DataControl(FesGpDataResume, deadline);
+	Error error = DataControl(static_cast<std::uint16_t>(fes_core_ ? FesCorePersistControlResume : FesGpDataResume), deadline);
 	if (error.ok())
 		freeze_attempted_ = false;
 	return error;

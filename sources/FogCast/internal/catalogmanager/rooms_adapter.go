@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -81,6 +81,18 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	if refresh && capabilitiesAvailable {
 		_ = a.Manager.RecordInstalledCores(ctx, installedCores, caps.Platform)
 	}
+	// What the kit holds is asked of its host only on a refresh, after the
+	// firmware it lacked was installed above; nil means not known.
+	var heldFirmware map[string]string
+	var firmwareCores map[string]bool
+	if refresh && a.Manager.firmware != nil {
+		if have, err := a.Manager.firmware.CatalogFirmware(ctx); err == nil {
+			heldFirmware = have
+		}
+		if cores, err := a.Manager.firmware.FirmwareCores(ctx); err == nil {
+			firmwareCores = cores
+		}
+	}
 	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
@@ -120,7 +132,20 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		Themes:                 make([]rooms.CatalogPackItem, 0),
 	}
 
-	for _, st := range states {
+	compat := make([][]corecatalog.CoreCompatibility, len(states))
+	listed := map[string][]listedPackage{}
+	if capabilitiesAvailable {
+		for i, st := range states {
+			if st.Index == nil {
+				continue
+			}
+			compat[i] = corecatalog.FilterCoresForRuntime(*st.Index, caps, false)
+			for _, cc := range compat[i] {
+				listed[cc.Core.CoreID] = append(listed[cc.Core.CoreID], listedPackage{st.Source.ID, cc.Core.Artifact.PackageID})
+			}
+		}
+	}
+	for i, st := range states {
 		snap.Sources = append(snap.Sources, rooms.CatalogSourceItem{
 			ID:        st.Source.ID,
 			Label:     st.Source.Label,
@@ -132,20 +157,24 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		if st.Index == nil {
 			continue
 		}
-		compatCores := []corecatalog.CoreCompatibility{}
-		if capabilitiesAvailable {
-			compatCores = corecatalog.FilterCoresForRuntime(*st.Index, caps, false)
-		}
-		for _, cc := range compatCores {
+		for _, cc := range compat[i] {
 			c := cc.Core
 			origin, standing := "", ""
-			if st.Source.Official {
+			if st.Source.Official || st.Source.ID == corecatalog.ExperimentalSourceID {
 				origin = string(c.Origin)
 				standing = string(c.Standing)
 			}
 			pkgID, installed := installedCores[c.CoreID]
+			updates := false
+			if installed {
+				var followed string
+				followed, updates = a.Manager.followedSource(c.CoreID, pkgID, listed[c.CoreID])
+				if followed != st.Source.ID {
+					installed, pkgID = false, ""
+				}
+			}
 			updateAvail := false
-			if installed && c.Artifact.Kind == corecatalog.ArtifactFCore && c.Artifact.PackageID != "" && pkgID != c.Artifact.PackageID {
+			if installed && updates && c.Artifact.Kind == corecatalog.ArtifactFCore && c.Artifact.PackageID != "" && pkgID != c.Artifact.PackageID {
 				updateAvail = true
 			}
 			size := c.Artifact.Size
@@ -160,7 +189,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				SourceID:           st.Source.ID,
 				CoreID:             c.CoreID,
 				System:             c.System,
+				Extensions:         c.MediaProfile.Extensions,
 				FamilyID:           c.FamilyID,
+				FamilyLabel:        familyLabel(c),
 				Label:              c.Label,
 				Description:        c.Description,
 				CoreClass:          string(c.CoreClass),
@@ -186,7 +217,8 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				UpdateAvailable:    updateAvail,
 				ArtifactKind:       string(c.Artifact.Kind),
 				FirmwareFile:       c.MediaProfile.FirmwareFile,
-				Firmware:           firmwareItems(*st.Index, c.CoreID),
+				Firmware:           firmwareItems(*st.Index, c.CoreID, heldFirmware),
+				FirmwareOnKit:      firmwareCores[c.CoreID],
 			})
 		}
 		if a.Manager.starter != nil {
@@ -325,10 +357,19 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 	return jobToRoomItem(j), nil
 }
 
-func firmwareItems(idx corecatalog.IndexV2, coreID string) []rooms.CatalogFirmwareItem {
+// firmwareItems is idx's firmware for coreID. held maps what the kit holds to
+// its version, or is nil when that isn't known.
+func firmwareItems(idx corecatalog.IndexV2, coreID string, held map[string]string) []rooms.CatalogFirmwareItem {
 	var out []rooms.CatalogFirmwareItem
 	for _, fw := range coreFirmware(idx, coreID) {
-		out = append(out, rooms.CatalogFirmwareItem{ID: fw.ID, Kind: fw.Kind, Name: fw.Name, Version: fw.Version, Licence: fw.Licence, LicenceName: fw.LicenceName})
+		state := ""
+		if held != nil {
+			state = rooms.CatalogFirmwareMissing
+			if _, ok := held[fw.ID]; ok {
+				state = rooms.CatalogFirmwareHeld
+			}
+		}
+		out = append(out, rooms.CatalogFirmwareItem{State: state, ID: fw.ID, Kind: fw.Kind, Name: fw.Name, Version: fw.Version, Licence: fw.Licence, LicenceName: fw.LicenceName})
 	}
 	return out
 }
@@ -611,6 +652,18 @@ func (a *RoomsAdapter) lookupCoreMediaHints(sourceID, coreID string, caps coreca
 	return system, suggested, extensions
 }
 
+// CatalogJobs are the manager's jobs alone, without the catalog.
+func (a *RoomsAdapter) CatalogJobs() []rooms.CatalogJobItem {
+	if a == nil || a.Manager == nil {
+		return nil
+	}
+	var out []rooms.CatalogJobItem
+	for _, job := range a.Manager.Jobs() {
+		out = append(out, jobToRoomItem(job))
+	}
+	return out
+}
+
 func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 	return rooms.CatalogJobItem{
 		ID:         j.ID,
@@ -624,4 +677,12 @@ func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 		Error:      j.Error,
 		PackageID:  j.PackageID,
 	}
+}
+
+// familyLabel is the catalog's name for the core's family, or "".
+func familyLabel(c corecatalog.CoreV2) string {
+	if c.Presentation == nil {
+		return ""
+	}
+	return c.Presentation.FamilyLabel
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,7 +72,11 @@ func enrichGameResults(ctx context.Context, service Service, query catalog.Query
 		membership, _ = collections.CollectionIDsByGame(ctx, ids)
 	}
 	presence, romKnown := romCachePresence(ctx, service)
+	arcade, _ := service.(arcadeCoreService)
 	for index, game := range games {
+		if arcade != nil && game.System == protocol.ArcadePlatform {
+			games[index].ArcadeCore = arcade.ArcadeCoreOf(game.ID)
+		}
 		if state, ok := states[game.ID]; ok {
 			applyUserState(&games[index], state)
 		}
@@ -160,6 +165,10 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Query:  query,
 		Offset: offset,
 		Letter: strings.TrimSpace(values.Get("letter")),
+		Around: strings.TrimSpace(values.Get("around")),
+
+		HiddenOn:   strings.TrimSpace(values.Get("hidden_on")),
+		ShowHidden: queryFlag(values.Get("show_hidden")),
 	}
 	var page catalog.WindowPage
 	if windower, ok := service.(libraryWindowService); ok {
@@ -176,15 +185,42 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
 		return
 	}
+	for i := range enriched {
+		enriched[i].HiddenWhy = page.HiddenWhy[enriched[i].ID]
+	}
 	if page.LetterOffsets == nil {
 		page.LetterOffsets = map[string]int{}
+	}
+	var hidden *int
+	if wq.HiddenOn != "" {
+		hidden = &page.Hidden
 	}
 	writeJSON(w, http.StatusOK, gameWindowResult{
 		Games:         enriched,
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    arcadeSets(query),
+		Hidden:        hidden,
 	})
+}
+
+// arcadeSets answers a window of arcade games by core with the zips to add.
+func arcadeSets(query catalog.Query) []catalog.ArcadeSet {
+	if len(query.Platforms) != 1 || query.Platforms[0] != protocol.ArcadePlatform {
+		return nil
+	}
+	var sets []catalog.ArcadeSet
+	for _, id := range query.CoreIDs {
+		sets = append(sets, catalog.ArcadeSets(id)...)
+	}
+	return sets
+}
+
+// arcadeCoreService names the core an arcade game's MRA names, from what
+// the host has read; "" when it has not read it.
+type arcadeCoreService interface {
+	ArcadeCoreOf(gameID string) string
 }
 
 type gameReleasesService interface {
@@ -222,6 +258,7 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 		Text:           wq.Text,
 		Platforms:      wq.Platforms,
 		CoreIDs:        wq.CoreIDs,
+		CoreSystems:    wq.CoreSystems,
 		Region:         wq.Region,
 		Genre:          wq.Genre,
 		Year:           wq.Year,
@@ -253,6 +290,11 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 	limit := wq.Limit
 	if limit <= 0 {
 		limit = catalog.DefaultWindowLimit
+	}
+	if wq.Around != "" {
+		if i := slices.IndexFunc(page.Games, func(g catalog.Game) bool { return g.ID == wq.Around }); i >= 0 {
+			offset = catalog.PageAround(i, limit)
+		}
 	}
 	total := len(page.Games)
 	if offset >= total {
@@ -305,6 +347,11 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 	for _, coreID := range values["core_id"] {
 		if coreID = strings.TrimSpace(coreID); coreID != "" {
 			query.CoreIDs = append(query.CoreIDs, coreID)
+		}
+	}
+	for _, system := range values["core_system"] {
+		if system = strings.TrimSpace(system); system != "" {
+			query.CoreSystems = append(query.CoreSystems, protocol.System(system))
 		}
 	}
 	switch strings.TrimSpace(values.Get("grouped")) {
@@ -386,7 +433,7 @@ func fallbackGamePage(ctx context.Context, service Service, query catalog.Query)
 	filtered := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
 		if len(coreIDs) > 0 {
-			if _, ok := coreIDs[coreByGame[game.ID]]; !ok {
+			if _, ok := coreIDs[coreByGame[game.ID]]; !ok && !slices.Contains(query.CoreSystems, game.System) {
 				continue
 			}
 		}

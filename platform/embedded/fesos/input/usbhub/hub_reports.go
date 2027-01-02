@@ -257,6 +257,8 @@ func (h *Hub) recomputeGamepad() {
 			Buttons:    st.Buttons,
 			LeftX:      st.LeftX,
 			LeftY:      st.LeftY,
+			RightX:     st.RightX,
+			RightY:     st.RightY,
 			RawButtons: rawButtons,
 			RawAxes:    rawAxes,
 		}
@@ -264,7 +266,7 @@ func (h *Hub) recomputeGamepad() {
 			pads[padCount] = snap
 			padCount++
 		}
-		if (st.Buttons != 0 || st.LeftX != 0 || st.LeftY != 0 || rawButtons != 0 || rawAxes != ([6]int16{})) && int(nonNeutralCount) < len(nonNeutral) {
+		if (st.Buttons != 0 || st.LeftX != 0 || st.LeftY != 0 || st.RightX != 0 || st.RightY != 0 || rawButtons != 0 || rawAxes != ([6]int16{})) && int(nonNeutralCount) < len(nonNeutral) {
 			nonNeutral[nonNeutralCount] = snap
 			nonNeutralCount++
 		}

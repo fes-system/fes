@@ -68,6 +68,74 @@ Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseNdsLoad(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"image_path", "save_bytes", "firmware_path", "bios7_path", "bios9_path", "data_root", "game_id"};
+	if (!HasOnly(root, fields, sizeof(fields)/sizeof(fields[0]), &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "image_path", &image, &error)) return error;
+	const auto* bytes = Find(root, "save_bytes");
+	if (!Path(*path) || !PackageID(*id) || !Path(*image) || !BoundedInteger(bytes, 512, 1048576) ||
+		!NdsLaunchFiles::ValidSaveBytes(static_cast<std::uint32_t>(bytes->integer_value)))
+		return Invalid("invalid DS launch request");
+	NdsLaunchFiles files;
+	files.image_path = *image;
+	files.save_bytes = static_cast<std::uint32_t>(bytes->integer_value);
+	const auto optional_path = [&](const char* name, std::string& out) {
+		if (!Find(root, name)) return true;
+		const std::string* value = nullptr;
+		if (!StringMember(root, name, &value, &error) || !Path(*value)) return false;
+		out = *value;
+		return true;
+	};
+	if (!optional_path("bios7_path", files.bios7_path) || !optional_path("bios9_path", files.bios9_path) ||
+		files.bios7_path.empty() != files.bios9_path.empty() ||
+		!optional_path("firmware_path", files.firmware_path) || !optional_path("data_root", files.data_root))
+		return Invalid("invalid DS system files or data root");
+	if (Find(root, "game_id") || !files.data_root.empty()) {
+		const std::string* game = nullptr;
+		if (files.data_root.empty() || !StringMember(root, "game_id", &game, &error) ||
+			!native::ValidLibraryGameID(*game)) return Invalid("DS backup needs data_root and game_id");
+		files.game_id = *game;
+	}
+	parsed->operation = Operation::load_nds_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->nds = std::move(files);
+	return {};
+}
+
+Error ParseModel3Load(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"image_path", "data_root", "game_id"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+	const std::string *data_root = nullptr, *game_id = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "image_path", &image, &error) ||
+		(Find(root, "data_root") && !StringMember(root, "data_root", &data_root, &error)) ||
+		(Find(root, "game_id") && !StringMember(root, "game_id", &game_id, &error)))
+		return error;
+	if (!Path(*path) || !PackageID(*id) || !Path(*image))
+		return Invalid("invalid Model 3 launch request");
+	if (data_root && !data_root->empty() && !Path(*data_root))
+		return Invalid("invalid Model 3 data_root");
+	if (game_id && !game_id->empty() && !native::ValidLibraryGameID(*game_id))
+		return Invalid("invalid Model 3 game_id");
+	parsed->operation = Operation::load_model3_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->model3 = {*image, data_root ? *data_root : "", game_id ? *game_id : ""};
+	return {};
+}
+
 Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -256,23 +324,37 @@ Error ParseSetController(const json::Value& root, Request* parsed)
 {
 	Error error;
 	const char* const fields[] = {"protocol", "operation", "package_id",
-		"expected_generation", "port", "buttons", "keypad"};
-	if (!HasOnly(root, fields, 7, &error)) return error;
+		"expected_generation", "port", "buttons", "keypad", "axes"};
+	if (!HasOnly(root, fields, 8, &error)) return error;
 	const std::string* package = nullptr;
 	if (!StringMember(root, "package_id", &package, &error)) return error;
 	const auto* generation = Find(root, "expected_generation");
 	const auto* port = Find(root, "port");
 	const auto* buttons = Find(root, "buttons");
 	const auto* keypad = Find(root, "keypad");
+	// axes makes it a snapshot with sticks: four values, buttons up to bit 15.
+	const auto* axes = Find(root, "axes");
 	using namespace native::generated;
 	if (!PackageID(*package) || !generation || generation->type != json::Type::integer ||
 		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
 		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
 		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
-		buttons->integer_value > kControllerButtonMask ||
+		buttons->integer_value > (axes ? kControllerAnalogButtonMask : kControllerButtonMask) ||
 		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
-		keypad->integer_value > FesApplicationControllerKeypadMask)
+		keypad->integer_value > (axes ? 0 : FesApplicationControllerKeypadMask))
 		return Invalid("invalid controller snapshot");
+	if (axes) {
+		if (axes->type != json::Type::array || axes->array.size() != kControllerAxisCount)
+			return Invalid("invalid controller snapshot");
+		for (std::size_t axis = 0; axis < kControllerAxisCount; ++axis) {
+			const auto& value = axes->array[axis];
+			if (value.type != json::Type::integer || value.integer_value < -kControllerAxisMaximum ||
+				value.integer_value > kControllerAxisMaximum)
+				return Invalid("invalid controller snapshot");
+			parsed->controller_axes[axis] = static_cast<std::int16_t>(value.integer_value);
+		}
+		parsed->controller_analog = true;
+	}
 	parsed->operation = Operation::set_controller;
 	parsed->package_id = *package;
 	parsed->expected_generation = static_cast<std::uint64_t>(generation->integer_value);
@@ -348,6 +430,32 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 	parsed->media_path = *path;
 	parsed->expected_package_id = *package;
 	parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
+	return {};
+}
+
+Error ParseNdsTouch(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id",
+		"expected_generation", "x", "y", "down"};
+	if (!HasOnly(root, fields, sizeof(fields)/sizeof(fields[0]), &error)) return error;
+	const std::string *instance = nullptr, *package = nullptr;
+	if (!StringMember(root, "runtime_instance", &instance, &error) ||
+		!StringMember(root, "package_id", &package, &error)) return error;
+	const auto* x = Find(root, "x");
+	const auto* y = Find(root, "y");
+	const auto* down = Find(root, "down");
+	if (!HexID32(*instance) || !PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!BoundedInteger(x, 0, 1279) || !BoundedInteger(y, 0, 719) ||
+		!down || down->type != json::Type::boolean)
+		return Invalid("invalid DS stylus report");
+	parsed->operation = Operation::set_nds_touch;
+	parsed->runtime_instance = *instance;
+	parsed->package_id = *package;
+	parsed->nds_x = static_cast<unsigned>(x->integer_value);
+	parsed->nds_y = static_cast<unsigned>(y->integer_value);
+	parsed->nds_down = down->boolean_value;
 	return {};
 }
 
@@ -487,7 +595,7 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 			return error;
 		if (!Path(*root_path) || !PackageID(*base) || game->empty() || game->size() > 256)
 			return Invalid("invalid library media identity");
-		// Unit 0 is the PC/XT or Atari ST drive; units 1 and 2 are
+		// Unit 0 is the C64, PC/XT or Atari ST drive; units 1 and 2 are
 		// pc386's A: and B: (fes.media.pc-floppy).
 		const bool pc_floppy = unit->integer_value == FesComputerPcFloppyUnitA ||
 			unit->integer_value == FesComputerPcFloppyUnitB;
@@ -495,7 +603,9 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 			return Invalid("invalid library game identity");
 		if (pc_floppy ? !native::PcFloppySizeAdmitted(parsed->media_size)
 					  : unit->integer_value != 0 ||
-						(parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
+						(parsed->media_size != native::generated::FesComputerC64DiskBytes &&
+							parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
+							parsed->media_size != native::kAtariStTrackImageBytes &&
 							!native::InferAtariStGeometry(parsed->media_size)))
 			return Invalid("invalid library disk geometry or identity");
 		if (const auto* protect = Find(root, "write_protected")) {
@@ -892,9 +1002,6 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
-	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
-		operation == "inspect_parts_core")
-		return detail::ParsePartsCoreRequest(root, operation, parsed);
 	if (operation == "load_composed_core")
 		return detail::ParseComposedCoreRequest(root, operation, parsed);
 	if (operation == "load_rom_core" || operation == "load_rom_library_core" ||
@@ -904,6 +1011,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		operation == "load_initialized_composed_core")
 		return detail::ParseInitializedCoreRequest(root, operation, parsed);
 	if (operation == "load_dreamcast_core") return ParseDreamcastLoad(root, parsed);
+	if (operation == "load_nds_core") return ParseNdsLoad(root, parsed);
+	if (operation == "load_model3_core") return ParseModel3Load(root, parsed);
 	if (operation == "inspect_core" || operation == "load_core")
 		return detail::ParseInspectOrLoadCoreRequest(root, operation, parsed);
 	if (operation == "load_library_core" || operation == "inspect_core_data" ||
@@ -915,6 +1024,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseSetKeyboard(root, parsed);
 	if (operation == "load_media_stream")
 		return ParseLoadMediaStream(root, parsed);
+	if (operation == "set_nds_touch") return ParseNdsTouch(root, parsed);
 	if (operation == "send_mouse_relative")
 		return ParseSendMouseRelative(root, parsed);
 	if (operation == "set_keyboard_hid")

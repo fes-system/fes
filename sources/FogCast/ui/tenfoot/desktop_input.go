@@ -104,12 +104,31 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"sys-system", "System"},
 			{"sys-storage", "Storage"},
+			{"sys-bios", "BIOS"},
 			{"sys-network", "Network"},
 			{"sys-hardware", "Hardware"},
 			{"sys-boot", "Boot/SSH"},
 			{"sys-refresh", "Refresh"},
-			{"sys-sync", "Sync"},
-			{"sys-shot", "Shot"},
+		}
+		if w.Tab == "bios" {
+			defs = append(defs,
+				[2]string{"sys-bios-scan", "Scan"},
+				[2]string{"sys-bios-verify", "Verify"},
+			)
+			if writable {
+				defs = append(defs, [2]string{"sys-bios-import", "Import..."})
+			}
+		} else {
+			defs = append(defs,
+				[2]string{"sys-sync", "Sync"},
+				[2]string{"sys-shot", "Shot"},
+			)
+			if w.Tab == "storage" && writable {
+				defs = append(defs,
+					[2]string{"sys-expand", "Expand"},
+					[2]string{"sys-cleanup", "Cleanup"},
+				)
+			}
 		}
 	case winFSCheck:
 		defs = [][2]string{
@@ -129,6 +148,7 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 	case winPrefs:
 		defs = [][2]string{
 			{"prefs-network", "Network"},
+			{"prefs-smb", "SMB/NAS"},
 			{"prefs-ssh", "SSH"},
 			{"prefs-boot", "Boot"},
 			{"prefs-ntp", "Clock/NTP"},
@@ -210,6 +230,19 @@ func prefsActionButtons(w *desktopWindow, writable bool) []desktopButton {
 			defs = append(defs, [2]string{"pa-net-dhcp", "DHCP"}, [2]string{"pa-net-static", "Static IP"})
 		}
 		defs = append(defs, [2]string{"pa-net-ping", "Ping"}, [2]string{"pa-net-dns", "DNS"})
+	case "smb":
+		defs = append(defs,
+			[2]string{"pa-smb-mount", "Mount..."},
+			[2]string{"pa-smb-mount-saved", "Mount Saved"},
+			[2]string{"pa-smb-unmount", "Unmount"},
+			[2]string{"pa-smb-open", "Open SMB0:"},
+		)
+		if writable {
+			defs = append(defs,
+				[2]string{"pa-smb-save", "Save..."},
+				[2]string{"pa-smb-clear", "Clear"},
+			)
+		}
 	case "ssh":
 		if writable {
 			defs = [][2]string{
@@ -836,7 +869,7 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 		if desktopIconRect(ic).contains(x, y) {
 			d.selectedIco = ic.ID
 			if a.isDoubleClickLocked("ico:"+ic.ID, x, y, now) {
-				a.activateDesktopIconLocked(ic)
+				a.activateDesktopIconLocked(ic, now)
 			}
 			return
 		}
@@ -844,9 +877,13 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 	d.selectedIco = ""
 }
 
-func (a *App) activateDesktopIconLocked(ic desktopIcon) {
+func (a *App) activateDesktopIconLocked(ic desktopIcon, now time.Time) {
 	switch ic.Kind {
 	case "drive":
+		if ic.Path == "/smb0" {
+			a.openSMBDriveLocked(now)
+			return
+		}
 		a.openDesktopWindowLocked(winFiles, ic.Path)
 	case "shell":
 		a.openDesktopWindowLocked(winShell, "")
@@ -900,6 +937,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winFiles, "/fesdata3")
 	case "win-files-usb0":
 		a.openDesktopWindowLocked(winFiles, "/usb0")
+	case "win-files-smb0":
+		a.openSMBDriveLocked(now)
 	case "win-prefs":
 		a.openDesktopWindowLocked(winPrefs, "")
 	case "win-packages":
@@ -922,6 +961,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.runQuickToolLocked("sync", "Sync", now)
 	case "tool-backup":
 		a.runQuickToolLocked("backup", "Backup", now)
+	case "tool-bios":
+		a.openDesktopWindowLocked(winSystem, "bios")
 	case "tool-restore":
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind:   "restore-path",
@@ -1000,12 +1041,19 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 	case "fm-copy":
 		if w.Selected >= 0 && w.Selected < len(w.Entries) {
 			e := w.Entries[w.Selected]
-			if !e.IsDir {
-				src := joinDesktopPath(w.Path, e.Name)
+			src := joinDesktopPath(w.Path, e.Name)
+			if e.IsDir {
+				dst := src + "_copy"
+				title := "Copy folder " + e.Name + " recursively to:"
+				if strings.HasPrefix(src, "/usb0/") || strings.HasPrefix(src, "/smb0/") {
+					dst = "/fesdata3/games/" + e.Name
+				}
+				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: title, Path: src, Value: dst, Cursor: len(dst)}
+			} else {
 				dst := src + ".BAK"
 				title := "Copy " + e.Name + " to:"
-				if strings.HasPrefix(src, "/usb0/") {
-					if gameDst, ok := defaultUSBGameCopyDest(e.Name); ok {
+				if strings.HasPrefix(src, "/usb0/") || strings.HasPrefix(src, "/smb0/") {
+					if gameDst, ok := defaultUSBGameCopyDest(src); ok {
 						dst = gameDst
 						title = "Copy " + e.Name + " to (edit system dir if needed):"
 					}
@@ -1064,6 +1112,21 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadSystemTabLocked(w.ID, "system")
 	case "sys-storage":
 		a.loadSystemTabLocked(w.ID, "storage")
+	case "sys-bios":
+		a.loadSystemTabLocked(w.ID, "bios")
+	case "sys-bios-scan":
+		a.runSystemExecLocked(w.ID, "bios scan", now)
+	case "sys-bios-verify":
+		a.runSystemExecLocked(w.ID, "bios verify", now)
+	case "sys-bios-import":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:    "sys-exec",
+			Title:   "Import BIOS from file/folder (blank scans /usb0 & /smb0):",
+			ExecCmd: "bios import",
+			WinID:   w.ID,
+			Value:   "/usb0",
+			Cursor:  len("/usb0"),
+		}
 	case "sys-network":
 		a.loadSystemTabLocked(w.ID, "network")
 	case "sys-hardware":
@@ -1076,6 +1139,14 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.runQuickToolLocked("sync", "Sync", now)
 	case "sys-shot":
 		a.runQuickToolLocked("screenshot /FES/SCREEN.PNG", "Screenshot", now)
+	case "sys-expand":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Expand FESDATA3 partition to fill free SD space?", ExecCmd: "storage expand", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "sys-cleanup":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Remove unused staged upload temp files?", ExecCmd: "storage cleanup", WinID: w.ID, ConfirmOnly: true,
+		}
 	case "ck-all":
 		a.runFSCheckLocked(w.ID, "fsck")
 	case "ck-fat":
@@ -1098,6 +1169,8 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.runFSCheckLocked(w.ID, "fsck cancel")
 	case "prefs-network":
 		a.loadPrefsTabLocked(w.ID, "network")
+	case "prefs-smb":
+		a.loadPrefsTabLocked(w.ID, "smb")
 	case "prefs-ssh":
 		a.loadPrefsTabLocked(w.ID, "ssh")
 	case "prefs-boot":
@@ -1114,6 +1187,20 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "Ping host or IP:", ExecCmd: "ping -c 2", WinID: w.ID}
 	case "pa-net-dns":
 		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "DNS lookup hostname:", ExecCmd: "dns", WinID: w.ID}
+	case "pa-smb-mount":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "Mount SMB: //server/share [user [pass]]", ExecCmd: "smb mount", WinID: w.ID}
+	case "pa-smb-mount-saved":
+		a.runPrefsExecLocked(w.ID, "smb mount", now)
+	case "pa-smb-unmount":
+		a.runPrefsExecLocked(w.ID, "smb unmount", now)
+	case "pa-smb-open":
+		a.openSMBDriveLocked(now)
+	case "pa-smb-save":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "Save SMB: [--auto] //server/share [user [pass]]", ExecCmd: "smb save", WinID: w.ID}
+	case "pa-smb-clear":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Clear saved SMB share (FES/SMB.JSON)?", ExecCmd: "smb clear", WinID: w.ID, ConfirmOnly: true,
+		}
 	case "pa-ssh-enable":
 		a.console.desktop.prompt = &desktopPrompt{Kind: "prefs-exec", Title: "SSH Enable: <user> <password> [port]", ExecCmd: "ssh enable", WinID: w.ID}
 	case "pa-ssh-pw":

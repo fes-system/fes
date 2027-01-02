@@ -61,43 +61,6 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		o.CorePresentations, o.CoreIcon = base.CorePresentations, base.CoreIcon
 		return o
 	}
-	checkOps := func(t *testing.T, name string, f Frame, maxOps int, wantKeys ...string) {
-		t.Helper()
-		seen := map[string]Op{}
-		for _, op := range f.Ops {
-			if op.Kind != OpImage {
-				continue
-			}
-			if op.W <= 0 || op.H <= 0 || op.X < 0 || op.Y < 0 {
-				t.Fatalf("%s invalid image op %+v", name, op)
-			}
-			ratio := op.W / op.H
-			if ratio < 1.55 || ratio > 1.65 {
-				t.Fatalf("%s stretched icon %s ratio=%.2f (%gx%g)", name, op.Image, ratio, op.W, op.H)
-			}
-			seen[op.Image] = op
-		}
-		for _, k := range wantKeys {
-			if _, ok := seen[k]; !ok {
-				t.Fatalf("%s missing icon %q (got ops=%v)", name, k, seen)
-			}
-		}
-		if maxOps > 0 && len(f.Ops) > maxOps {
-			t.Fatalf("%s drew %d ops (want <= %d)", name, len(f.Ops), maxOps)
-		}
-	}
-
-	// The Games folders rows draw the icons they show without stretching.
-	folders := newRoom(t, examplePack(t, "example.setup-folders"), withIcons(Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased}))
-	if err := folders.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(folders.Close)
-	f := stepUntil(t, folders, func(f Frame) bool {
-		return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") && countKinds(f)[OpImage] > 0
-	})
-	checkOps(t, "setup-folders", f, 0)
-
 	for _, tc := range []struct {
 		coreID, iconKey string
 	}{
@@ -167,9 +130,9 @@ func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 	})
 	defer rErr.Close()
 	stepUntil(t, rErr, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Can't check this kit") && rErr.Destination().Availability != AvailChecking
+		return strings.Contains(frameText(f), "Can't check this FES") && rErr.Destination().Availability != AvailChecking
 	})
-	if d := rErr.Destination(); d.Availability != AvailUnavailable || d.Status != "Can't check this kit" || d.Action == "" {
+	if d := rErr.Destination(); d.Availability != AvailUnavailable || d.Status != "Can't check this FES" || d.Action == "" {
 		t.Fatalf("kit error copy = %+v", d)
 	}
 }

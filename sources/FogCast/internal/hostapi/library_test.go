@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
@@ -47,6 +48,37 @@ func (s *coreIdentityService) CoreEntries(context.Context) ([]catalog.CoreEntry,
 
 func (s *coreIdentityService) GamesInGroup(context.Context, string) ([]catalog.Game, error) {
 	return append([]catalog.Game(nil), s.variants...), nil
+}
+
+func TestNDSCoreEntryIsBrowseOnly(t *testing.T) {
+	ds := catalog.Game{ID: "fpga-nds-old", Title: "Old setup", System: catalog.CorePlatform,
+		Kind: catalog.SourceKindCorePackage, State: catalog.SourceStateAvailable, RootOnline: true, GroupKey: "old"}
+	entry := catalog.CoreEntry{GameID: ds.ID, CoreID: protocol.NDSCore, PackageID: strings.Repeat("a", 64)}
+	s := &coreIdentityService{fakeService: fakeService{game: ds}, entries: []catalog.CoreEntry{entry}, variants: []catalog.Game{ds}}
+	check := func(game hostclient.Game) {
+		t.Helper()
+		if game.CoreID != entry.CoreID || game.PackageID != entry.PackageID || game.LaunchBlock() != hostclient.LaunchBrowseOnly {
+			t.Fatalf("bare DS entry should remain identifiable but unplayable: %+v", game)
+		}
+	}
+	detail := serve(t, hostapi.New(s), http.MethodGet, "/api/v1/games/"+ds.ID)
+	var game hostclient.Game
+	if detail.Code != http.StatusOK || json.Unmarshal(detail.Body.Bytes(), &game) != nil || len(game.Variants) != 1 {
+		t.Fatal(detail.Body.String())
+	}
+	check(game)
+	check(game.Variants[0])
+
+	filtered := &filteredIdentityBatchService{
+		queryCaptureFake: queryCaptureFake{page: catalog.Page{Games: []catalog.Game{ds}}},
+		entries:          []catalog.CoreEntry{entry},
+	}
+	list := serve(t, hostapi.New(filtered), http.MethodGet, "/api/v1/games?platform=fpga&core_entry_kind=machine")
+	var page struct{ Games []hostclient.Game }
+	if list.Code != http.StatusOK || json.Unmarshal(list.Body.Bytes(), &page) != nil || len(page.Games) != 1 {
+		t.Fatal(list.Body.String())
+	}
+	check(page.Games[0])
 }
 
 func TestGamesListAttachesCoreIDForCorePackages(t *testing.T) {
@@ -458,11 +490,12 @@ func TestGamesListSendsDumpFieldsAndParsesQueryFacets(t *testing.T) {
 		Revision: "a", DumpFlags: "", GroupKey: "snes\x1fsonic", VariantCount: 2, Year: "1991",
 		System: protocol.SystemSNES, Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true,
 	}}}}
-	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64")
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64&core_system=c64")
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
-	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" {
+	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" ||
+		len(service.last.CoreSystems) != 1 || service.last.CoreSystems[0] != "c64" {
 		t.Fatalf("query = %#v", service.last)
 	}
 	if !strings.Contains(response.Body.String(), `"canonical_title":"Sonic"`) || !strings.Contains(response.Body.String(), `"variant_count":2`) {
@@ -1138,5 +1171,61 @@ func TestFilteredCoreIdentitiesUseBoundedBatchAndFailClosed(t *testing.T) {
 	response = serve(t, hostapi.New(s), http.MethodGet, "/api/v1/games?platform=fpga&core_entry_kind=machine")
 	if response.Code != http.StatusInternalServerError {
 		t.Fatalf("batch failure must fail closed: %d %s", response.Code, response.Body.String())
+	}
+}
+
+type boundedNDSPackageService struct {
+	filteredIdentityBatchService
+	pkgs     map[string]corepackage.Inspection
+	pkgCalls []string
+}
+
+func (s *boundedNDSPackageService) CorePackage(_ context.Context, id string) (corepackage.Inspection, error) {
+	s.pkgCalls = append(s.pkgCalls, id)
+	insp, ok := s.pkgs[id]
+	if !ok {
+		return corepackage.Inspection{}, errors.New("not found")
+	}
+	return insp, nil
+}
+
+func TestFilteredCoreIdentitiesInspectOnlyReturnedPackagesForNDS(t *testing.T) {
+	pkg := strings.Repeat("a", 64)
+	d := corepackage.Descriptor{
+		Format: 2, Core: corepackage.Core{ID: "org.custom-nds", Version: "1.0"},
+		Target: corepackage.Target{Platform: "de25_nano", ProgrammingProfile: protocol.NDSProfile},
+		ABI:    corepackage.Contract{ID: protocol.ComputerABIID, Major: 1},
+		Interfaces: []corepackage.Interface{
+			{ID: protocol.NDSLoaderInterface, Major: 1, Required: true},
+			{ID: "fes.memory.hps-ddr", Major: 1, Required: true},
+			{ID: "fes.fabric.de25-hps-window", Major: 1, Required: true},
+			{ID: "fes.capture.de25-native", Major: 1},
+		},
+	}
+	s := &boundedNDSPackageService{
+		filteredIdentityBatchService: filteredIdentityBatchService{
+			queryCaptureFake: queryCaptureFake{page: catalog.Page{Games: []catalog.Game{
+				{ID: "ds-1", Title: "DS 1", System: catalog.CorePlatform, Kind: catalog.SourceKindCorePackage, State: catalog.SourceStateAvailable, RootOnline: true},
+				{ID: "ds-2", Title: "DS 2", System: catalog.CorePlatform, Kind: catalog.SourceKindCorePackage, State: catalog.SourceStateAvailable, RootOnline: true},
+			}}},
+			entries: []catalog.CoreEntry{
+				{GameID: "ds-1", CoreID: "org.custom-nds", PackageID: pkg},
+				{GameID: "ds-2", CoreID: "org.custom-nds", PackageID: pkg},
+			},
+		},
+		pkgs: map[string]corepackage.Inspection{pkg: {PackageID: pkg, Descriptor: d}},
+	}
+	resp := serve(t, hostapi.New(s), http.MethodGet, "/api/v1/games?platform=fpga&core_entry_kind=machine")
+	if resp.Code != http.StatusOK || s.allCalls != 0 || len(s.pkgCalls) != 1 || s.pkgCalls[0] != pkg {
+		t.Fatalf("status=%d all=%d pkgCalls=%v body=%s", resp.Code, s.allCalls, s.pkgCalls, resp.Body.String())
+	}
+	var page struct{ Games []hostclient.Game }
+	if err := json.Unmarshal(resp.Body.Bytes(), &page); err != nil || len(page.Games) != 2 {
+		t.Fatalf("decode err=%v body=%s", err, resp.Body.String())
+	}
+	for _, g := range page.Games {
+		if g.LaunchBlock() != hostclient.LaunchBrowseOnly {
+			t.Fatalf("expected alternate-ID DS entry browse-only: %+v", g)
+		}
 	}
 }

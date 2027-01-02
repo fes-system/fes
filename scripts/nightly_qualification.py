@@ -48,6 +48,11 @@ DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
 DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
+DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go",
+                         "scripts/powerboat/de25_nds_smoke/buttons.S")
+DE25_ARCADE_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py",
+                            "scripts/powerboat/de25_arcade_fixtures.py", "config/de25-hil-games.toml")
+DE25_RUSHN_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py", "config/de25-hil-games.toml")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -62,6 +67,7 @@ ADMISSION_POLICY_PATHS = (
     "sources/misteross/scripts/core_package.py",
     "sources/misteross/boards/de25nano/package/core_package.py",
     "config/core-library.toml",
+    "config/de10-zx81-release.toml",
 )
 
 
@@ -339,8 +345,14 @@ def hil_requirements(recipe):
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
                 adapters += (DE25_MENU_SMOKE_PATH,)
+            elif recipe.core_id == "fes.nds":
+                adapters += DE25_NDS_SMOKE_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
                 adapters += PCXT_PROGRAM_INPUTS
+            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
+                adapters += DE25_ARCADE_SMOKE_INPUTS
+            elif recipe.core_id == "mister.rshnatk":
+                adapters += DE25_RUSHN_SMOKE_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
@@ -487,8 +499,11 @@ def distribution_checkout():
             "export FES_DISTRIBUTION={run}/distribution"]
 
 
-def remote_build(sha, recipe, output, seconds, native=None):
+def remote_build(sha, recipe, output, seconds, native=None, pin=None, label=None):
     """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
+
+    pin is a (repo, commit) to build in place of the distribution's own pin.
+    label names the Quartus queue job; nightly cells keep the nightly- prefix.
 
     quartus_jobs waits for a host with a free Pro slot and the memory for one
     job, checks sha out there and holds the slot. Share authenticated tools
@@ -503,6 +518,8 @@ def remote_build(sha, recipe, output, seconds, native=None):
         "cd ../..",
         *distribution_checkout(),
     ]
+    if pin:
+        lines.append(shlex.join(["python3", "scripts/cores.py", "pin", "--repo", pin[0], "--commit", pin[1]]))
     if native:
         # Assembly is deterministic; stage checks the commit it produced.
         lines += [shlex.join(["python3", "scripts/native_core.py", "assemble", "--repo", native["repo"],
@@ -514,18 +531,19 @@ def remote_build(sha, recipe, output, seconds, native=None):
             "--host", "auto", "--needs-vendor", "de25",
             # Only the pc386 lock's Yosys elaborates DE25 cores.
             *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
-            "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),
+            "--commit", sha, "--label", label or ("nightly-" + recipe.core_id),
+            "--cap-minutes", str(max(1, int(seconds // 60))),
             "--fetch", str(output), "--", "bash", "-c", "\n".join(lines)]
 
 
-def build_package(sha, recipe, output, log, seconds, native=None):
+def build_package(sha, recipe, output, log, seconds, native=None, pin=None, label=None):
     """Prepare a cell with core_dev, a native cell with its assembled tree's own.
 
     A DE10 cell builds here, a DE25 cell on a Quartus host. Kit tests and other
     builds print to the job log while this runs, so the build writes to its own
     file. A failure repeats the end of that file in the job log."""
     if recipe.board == "de25-nano":
-        command, cwd = remote_build(sha, recipe, output, seconds, native), ROOT
+        command, cwd = remote_build(sha, recipe, output, seconds, native, pin, label), ROOT
     else:
         command = [sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
                    "--core", recipe.core_id, "--output", str(output)]
@@ -545,7 +563,11 @@ def build_package(sha, recipe, output, log, seconds, native=None):
         print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
         failure = output / "failure.json"
         reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
-        raise ValueError(f"{reason}; build log {log}")
+        error = ValueError(f"{reason}; build log {log}")
+        # Keep the subprocess status so a caller can tell an SSH or queue
+        # failure (255, 76) from a producer result after this wrap.
+        error.returncode = result.returncode
+        raise error
     return read(output / "prepared.json")
 
 
@@ -564,9 +586,35 @@ def check_package_revision(manifest, main, native):
     if native:
         if recorded != native["assembled"]:
             raise ValueError("native package records a revision other than its assembled tree")
+        if manifest.get("core", {}).get("id") == "fes.nds":
+            # The smoke fetches the Beacon guest from the package's [source].
+            # Bind that public revision and the separate local assembly to the pin.
+            source, build = manifest.get("source", {}), manifest.get("build", {})
+            if (source.get("repository") != native["repo"] or source.get("revision") != native["commit"]
+                    or build.get("repository") != native["repo"] or build.get("revision") != native["assembled"]):
+                raise ValueError("DS source or build differs from the native pin")
     elif recorded != main and not is_ancestor(recorded, main):
         raise ValueError("package records a revision outside the nightly main")
     return recorded
+
+
+def build_checked(sha, recipe, output, log, seconds, native=None, pin=None, label=None):
+    """build_package, refusing a package that is not what was asked for or that no kit could use."""
+    result = build_package(sha, recipe, output, log, seconds, native, pin, label)
+    if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
+            or result["core_id"] != recipe.core_id):
+        raise ValueError("producer selected a different core or revision")
+    manifest = package_manifest(output)
+    check_package_revision(manifest, sha, native)
+    problems = core_ownership.incompatibilities(manifest, core_ownership.contract_registry())
+    if problems:
+        # rebuild_reasons would rebuild this package again every night.
+        raise ValueError("new package is already incompatible: " + "; ".join(problems))
+    # core_dev also stages an intermediate copy of linked video parts.
+    intermediate = output / "resolved-video-parts"
+    if intermediate.exists():
+        core_dev.build._remove_sealed_tree(intermediate)
+    return result
 
 
 def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=None,
@@ -583,28 +631,15 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            result = build_package(sha, recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log",
-                                   seconds, native)
-            if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
-                    or result["core_id"] != recipe.core_id):
-                raise ValueError("producer selected a different core or revision")
-            manifest = package_manifest(root)
-            check_package_revision(manifest, sha, native)
-            problems = core_ownership.incompatibilities(manifest, core_ownership.contract_registry())
-            if problems:
-                # rebuild_reasons would rebuild this package again every night.
-                raise ValueError("new package is already incompatible: " + "; ".join(problems))
-            # core_dev also stages an intermediate copy of linked video parts.
-            intermediate = root / "resolved-video-parts"
-            if intermediate.exists():
-                core_dev.build._remove_sealed_tree(intermediate)
+            build_checked(sha, recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log",
+                          seconds, native)
             (root / "simulations.json").write_bytes((store / "simulations" / sha).read_bytes())
             tree_identity(root, flush=True)
             root.rename(candidate)
             sync_directory(candidate.parent)
     prepared = candidate / "prepared.json"
     provenance = {}
-    candidate_arguments(prepared, provenance, board=recipe.board)
+    candidate_arguments(prepared, provenance, board=recipe.board, native=native)
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
@@ -618,16 +653,25 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                 raise ValueError("damaged previous qualification")
             verify_evidence(store, read(prior / "qualification.json")["receipt"])
             return previous
-    # A native cell's package is built in its assembled tree; its kit runs the
-    # nightly main's host and kit software, like a MiSTer port's.
-    request = dict(hil=hil, main=sha if native else result["sources"]["misteross"], board=recipe.board,
+    # A retained candidate keeps the simulation receipt it was staged with.
+    # Its main and distribution pins must travel together (ADR 0015). A
+    # native package records the assembled tree as its producer revision.
+    raw = (candidate / "simulations.json").read_bytes()
+    receipt = json.loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid staged simulation receipt")
+    main = result["sources"]["misteross"]
+    if native:
+        main = receipt.get("main")
+        if (not isinstance(main, str) or not re.fullmatch("[0-9a-f]{40}", main)
+                or receipt.get("producers_sha") != main or not is_ancestor(native["fes_ref"], main)
+                or not is_ancestor(main, sha)):
+            raise ValueError("native candidate has an invalid simulation main")
+    request = dict(hil=hil, main=main, board=recipe.board,
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
-                   simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
-    # The kit reads this cell's recipe from the pins its receipt names (ADR
-    # 0015). A reused candidate keeps the receipt it was staged with, so the
-    # request names that receipt's distribution commit, not today's.
-    distribution = read(candidate / "simulations.json").get("distribution")
+                   simulations_sha256=digest(raw))
+    distribution = receipt.get("distribution")
     if distribution is not None:
         request["distribution"] = distribution
     if native:
@@ -672,14 +716,14 @@ def accept_staged(store, staged, accept, deadline=None):
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
-    candidate_arguments(prepared, board=recipe.board)
+    candidate_arguments(prepared, board=recipe.board, native=request.get("native"))
     if digest(prepared.read_bytes()) != request["prepared_sha256"]:
         raise ValueError("prepared identity changed during acceptance")
     with tempfile.TemporaryDirectory(dir=store / "objects") as tmp:
         root = Path(tmp) / "result"
         shutil.copytree(candidate, root, symlinks=True)
         copied = {}
-        candidate_arguments(root / "prepared.json", copied, board=recipe.board)
+        candidate_arguments(root / "prepared.json", copied, board=recipe.board, native=request.get("native"))
         if copied != provenance:
             raise ValueError("qualified copy differs from the tested candidate")
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
@@ -707,9 +751,9 @@ def selection(store, release, objects):
             raise ValueError("missing or corrupt qualified object " + identity)
         prepared = root / "prepared.json"
         provenance = {}
-        candidate_arguments(prepared, provenance, board=release["board"])
         qualification = read(root / "qualification.json")
         q = qualification["request"]
+        candidate_arguments(prepared, provenance, board=release["board"], native=q.get("native"))
         verify_evidence(store, qualification["receipt"])
         if (q["board"], q["core"], q["package_id"], q["prepared_sha256"]) != (
                 release["board"], core, provenance["package_id"], provenance["prepared_sha256"]):
@@ -797,27 +841,17 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.riscv": ("riscv", "pong", "application"),
-    "fes.coleco": ("coleco", *_AUDIO),
-    "fes.sms": ("sms", "coleco", *_AUDIO),
-    "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
-    "fes.apple2": ("apple2", *_AUDIO),
-    "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    "fes.zx81": ("zx81", "zx81-openrom", "z80", *_AUDIO),
-    "fes.c64": ("c64", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
-    # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    ("de25-nano", "fes.zx81"): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO),
 }
 
 
@@ -1187,11 +1221,10 @@ def main():
     if verified["packages"] != lock["packages"]:
         raise ValueError("qualified packages differ from release selection")
     if args.catalog_output:
-        from core_catalog import publish
+        from core_catalog import publish_release
         prepared = {row["core"]: store / row["prepared"] for row in verified["packages"]
                     if row["core"] != "fes.menu"}
-        publish(ROOT, ROOT / "config/core-library.toml", prepared, args.catalog_output,
-                board=lock["release"]["board"])
+        publish_release(ROOT, prepared, args.catalog_output, board=lock["release"]["board"])
     print(store / "sets" / identity)
     return 0
 

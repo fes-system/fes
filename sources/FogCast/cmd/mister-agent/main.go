@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 
@@ -60,12 +61,16 @@ const (
 	developmentCoreRoot     = "/tmp/fogcast-development/core-packages"
 	targetIDFile            = "/media/fat/fogcast/target-id"
 	rebootCommand           = "/sbin/reboot"
-	bootIDFile              = "/proc/sys/kernel/random/boot_id"
-	maintenanceMarkerFile   = "/run/fogcast/kit-maintenance.json"
-	maintenanceLockFile     = "/run/fogcast/kit-maintenance.lock"
-	maintenanceContract     = "fes-kit-maintenance-v1"
-	localKeyboardV2Env      = "FOGCAST_LOCAL_KEYBOARD_V2"
-	softwareManagedEnv      = "FES_SOFTWARE_MANAGED"
+	poweroffCommand         = "/sbin/poweroff"
+	// poweroffNotice leaves the menu, which the shutdown stops first, up long
+	// enough to read when the power can be switched off.
+	poweroffNotice        = 5 * time.Second
+	bootIDFile            = "/proc/sys/kernel/random/boot_id"
+	maintenanceMarkerFile = "/run/fogcast/kit-maintenance.json"
+	maintenanceLockFile   = "/run/fogcast/kit-maintenance.lock"
+	maintenanceContract   = "fes-kit-maintenance-v1"
+	localKeyboardV2Env    = "FOGCAST_LOCAL_KEYBOARD_V2"
+	softwareManagedEnv    = "FES_SOFTWARE_MANAGED"
 	// Release staging accepts multi-gigabyte raw images; this exceeds the
 	// operator's five-minute transport timeout by a bounded margin while the
 	// header timeout still limits slow request setup.
@@ -204,6 +209,22 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 				return nativeRuntime.SetController(ctx, misterruntime.ControllerRequest{PackageID: packageID, Generation: generation, Port: port, Buttons: buttons, Keypad: keypad})
 			})
 		}
+		if analog, ok := controller.(interface {
+			SetAnalogControllerPoster(input.AnalogControllerPoster)
+		}); ok {
+			analog.SetAnalogControllerPoster(func(ctx context.Context, packageID string, generation uint64, port uint8, buttons uint16, axes [4]int16) error {
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				// The same bound as a snapshot without sticks.
+				ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				return nativeRuntime.SetController(ctx, misterruntime.ControllerRequest{PackageID: packageID, Generation: generation, Port: port, Buttons: buttons, Axes: &axes})
+			})
+		}
+		if touch, ok := controller.(interface{ SetNDSTouchPoster(input.NDSTouchPoster) }); ok {
+			touch.SetNDSTouchPoster(nativeRuntime.SetNDSTouch)
+		}
 		if mouse, ok := controller.(interface{ SetMousePoster(input.MousePoster) }); ok {
 			mouse.SetMousePoster(func(ctx context.Context, packageID string, generation uint64, dx, dy int16, buttons uint8) error {
 				if ctx == nil {
@@ -284,18 +305,26 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 	if err != nil {
 		return input.CoreObservation{}, err
 	}
-	var ports, shell, keypad, keyboard, keyboardHID, mouse bool
+	var ports, shell, dreamcast, nds, model3, analog, keypad, keyboard, keyboardHID, mouse bool
 	for _, contract := range status.Capabilities.ActiveInterfaces {
 		if contract.Major != 1 || contract.Minor != 0 {
 			continue
 		}
 		switch contract.ID {
-		case "fes.gamepad.ports", "fes.input.gamepad":
+		case "fes.gamepad.ports":
+			ports = true
+			dreamcast = status.ActivePackage != nil && protocol.DeclaresDreamcast(status.ActivePackage.Descriptor)
+			nds = status.ActivePackage != nil && protocol.DeclaresNDS(status.ActivePackage.Descriptor)
+			model3 = status.ActivePackage != nil && protocol.DeclaresModel3(status.ActivePackage.Descriptor)
+		case "fes.input.gamepad":
 			ports = true
 		case "fes.gamepad":
 			// The MiSTer shell takes a twelve-button pad on both ports.
 			shell = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
 			ports = ports || shell
+		case protocol.GamepadAnalogInterfaceID:
+			// A MiSTer port that takes the pad's sticks and four more buttons.
+			analog = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
 		case "fes.keypad.ports", "fes.input.keypad":
 			keypad = true
 		case "fes.keyboard":
@@ -324,6 +353,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		if status.ActivePackage != nil {
 			observation.CoreID = status.ActivePackage.Descriptor.Core.ID
 			observation.PackageID = status.ActivePackage.PackageID
+			observation.NDSTouch = status.NDSTouchActive()
 			observation.Matrix = joymatrix.Declared(status.ActivePackage.Descriptor.Interfaces)
 		}
 		observation.Generation = *status.Generation
@@ -344,7 +374,9 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		PackageID:  status.ActivePackage.PackageID,
 		Generation: *status.Generation,
 		Keypad:     keypad,
-		Shoulders:  shell,
+		XY:         shell || dreamcast || nds || model3,
+		Shoulders:  shell || nds || model3,
+		Analog:     shell && analog,
 	}
 	return observation, nil
 }
@@ -469,6 +501,14 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 			func(ctx context.Context) error { return checkRebootCommand(ctx, rebootCommand) },
 			func(ctx context.Context) error { return guardedRebootFor(ctx, rebootCommand, "kit") },
 		),
+		// No reboot backstop here: its watchdog would start the kit again.
+		agent.WithKitShutdown(
+			func(ctx context.Context) error { return checkRebootCommand(ctx, poweroffCommand) },
+			func(ctx context.Context) error {
+				time.Sleep(poweroffNotice)
+				return exec.CommandContext(context.WithoutCancel(ctx), poweroffCommand).Run()
+			},
+		),
 	}
 	if dependencies.displayControl {
 		coordinatorOptions = append(coordinatorOptions, agent.WithSessionDisplayIPC(sessiondisplayipc.LauncherSocket, targetID))
@@ -478,7 +518,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithQuiet(kitquiet.Job), httpapi.WithStarting(kitstarting.Watch(ctx))}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithKitShutdown(coordinator), httpapi.WithQuiet(kitquiet.Job), httpapi.WithStarting(kitstarting.Watch(ctx))}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}

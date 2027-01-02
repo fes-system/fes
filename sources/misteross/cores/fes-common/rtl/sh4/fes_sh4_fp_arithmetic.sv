@@ -289,8 +289,8 @@ module fes_sh4_fp_arithmetic (
         {1'b0, digit_value[27:0], 4'b1000} : {2'b0, divisor[52:23], 1'b0};
     assign try_one = {1'b0, narrow_dividend} - {1'b0, narrow_one};
     assign try_two = {1'b0, narrow_dividend} - {1'b0, narrow_two};
-    // Compress the two subtrahends and inverted dividend before the
-    // single carry-propagating addition. Complementing the sum yields
+    // Compress the two subtrahends and inverted dividend before
+    // the carry-select addition. Complementing the sum yields
     // dividend - one - extra, including the original borrow bit.
     wire [33:0] inverted_dividend = ~{1'b0, narrow_dividend};
     wire [33:0] three_one = {1'b0, narrow_one};
@@ -299,7 +299,17 @@ module fes_sh4_fp_arithmetic (
     wire [33:0] three_carry = ((inverted_dividend & three_one) |
                               (inverted_dividend & three_extra) |
                               (three_one & three_extra)) << 1;
-    assign try_three = ~(three_sum + three_carry);
+    // Digit three feeds the next root or quotient pair on every
+    // single-precision iteration. Form both upper residues alongside
+    // the low half, including the borrow in the complemented result.
+    (* keep *) wire [16:0] three_low = {1'b0, three_sum[15:0]} + {1'b0, three_carry[15:0]};
+    (* keep *) wire [17:0] three_base = three_sum[33:16] + three_carry[33:16];
+    (* keep *) wire [17:0] three_plus = three_sum[33:16] + three_carry[33:16] + 18'd1;
+    assign try_three = ~{three_low[16] ? three_plus : three_base, three_low[15:0]};
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && state == DIGIT_TEST && !wide)
+        assert (try_three == ({1'b0, narrow_dividend} - three_one - three_extra));
+`endif
     assign narrow_digit = !try_three[33] ? 2'd3 : !try_two[33] ? 2'd2 :
                           !try_one[33] ? 2'd1 : 2'd0;
     assign narrow_rest = !try_three[33] ? try_three[32:0] : !try_two[33] ? try_two[32:0] :
@@ -326,25 +336,10 @@ module fes_sh4_fp_arithmetic (
         endcase
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
-    // The existing NORMALIZE_SHIFT edge captures the composed product.
-    logic [15:0] norm_factor;
-    // NORMALIZE_SHIFT reads the factor and count from the same
-    // NORMALIZE edge. Keep the one-hot decode off the DSP input.
-    always_ff @(posedge clk)
-        norm_factor <= 16'b1 << left_count;
-`ifdef VERILATOR
-    always @(posedge clk) if (!reset && state == NORMALIZE_SHIFT)
-        assert (norm_factor == (16'b1 << normalize_shift));
-`endif
-    // Each product owns a disjoint output slice. Include the 15
-    // lower input bits that can shift into it, avoiding an OR of
-    // adjacent DSP results on the feedback path to norm_sig.
-    (* multstyle = "dsp" *) wire [26:0] norm_low = norm_sig[26:0] * norm_factor;
-    (* multstyle = "dsp" *) wire [26:0] norm_mid = norm_sig[38:12] * norm_factor;
-    (* multstyle = "dsp" *) wire [26:0] norm_upper = norm_sig[50:24] * norm_factor;
-    (* multstyle = "dsp" *) wire [19:0] norm_high = norm_sig[55:36] * norm_factor;
-    wire [55:0] norm_scaled = {norm_high[19:15], norm_upper[26:15], norm_mid[26:15], norm_low};
-    wire unused_norm = &{1'b0, norm_high[14:0], norm_upper[14:0], norm_mid[14:0]};
+    // The exponent and rounding logic already use this registered count.
+    // Shift locally so each normalization step avoids feeding a DSP result
+    // back through another DSP input register.
+    wire [55:0] norm_scaled = norm_sig << normalize_shift;
 
     function automatic round_hint_t rounding_hint(
         input logic wide_guard, wide_sticky, wide_low,

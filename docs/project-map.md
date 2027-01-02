@@ -6,13 +6,12 @@ validation commands. Source paths remain under `sources/` while module
 ownership stays explicit.
 
 The live tree is [fes-system/fes](https://github.com/fes-system/fes).
-**DE25-Nano** is the primary board; bare-metal FesOS is the intended primary
-DE25 OS and DE25 Linux is the backup
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
-remains supported. Native core families are moving to
-`fes-system/fes-<family>` ([ADR 0013](adr/0013-native-cores-in-family-repositories.md));
-MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
-([ADR 0011](adr/0011-mister-ports-as-forks.md)).
+**DE25-Nano** is the primary board; bare-metal FesOS and DE25 Linux are
+co-equal first-class DE25 OSes
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
+is the lite option and stays supported. [What FES is today](what-fes-is-today.md)
+lists every core and port and their state.
 
 ## What each part does
 
@@ -23,13 +22,14 @@ MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
 | libmister-runtime | Kit ARM CPU | Local hardware lifecycle, FPGA programming, media/input delivery and return to idle | [README](../sources/libmister-runtime/README.md), [architecture](../sources/libmister-runtime/ARCHITECTURE.md) |
 | misteross | Development/build machine | FPGA sources, simulation, compilation and RBF bundle export. OSS place-and-route experiments and described cores are different jobs | [README](../sources/misteross/README.md), [OSS experiments](../sources/misteross/docs/oss-pnr.md), [cores](../sources/misteross/docs/cores.md) |
 | mister-packages | Development/build machine | Shared board/register/system definitions and C++/Go generation | [README](../sources/mister-packages/README.md), [definitions](../sources/mister-packages/packages) |
-| FesOS / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
+| FesOS / `platform/embedded/` | DE25-Nano | Co-equal DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md)): native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
 | Native core families | Family repositories, assembled into misteross | One family's RTL, simulations, producers, locks and recipes | [Native core repositories](native-core-repos.md) |
+| Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the fes pin, core pins, catalog spec and the nightly that takes over from this repository's | [Its README](https://github.com/fes-system/fes-distribution#readme), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
 | MiSTer ports | `fes-system/<Core>_MiSTer` forks | Port metadata, licence scan and Quartus Pro builds against the DE25 MiSTer shell | [MiSTer ports](mister-ports.md) |
 
 FogCast contains several logical areas that agents can work on separately:
 
-- Host/browser API: `cmd/fogcast-api` and `internal/hostapi`.
+- Host API: `cmd/fogcast-api` and `internal/hostapi`.
 - Library and application services: `catalog`, `fogcast` and related packages.
 - Tenfoot client: `cmd/fogcast-tenfoot` and its component guide.
 - Target agent: `cmd/mister-agent`, `internal/agent` and `internal/httpapi`.
@@ -46,7 +46,7 @@ an area. Trace the relevant call path and choose a bounded scope first.
 
 ```mermaid
 flowchart LR
-  UI[Browser or tenfoot UI] --> Host[FogCast host]
+  UI[Tenfoot UI] --> Host[FogCast host]
   Host -->|network requests and content| Agent[FogCast target agent]
   Agent -->|local socket| Runtime[mister-runtime]
   Runtime -->|program core and deliver media/input| FPGA[FPGA core]
@@ -68,9 +68,8 @@ not a supported launch backend.
 Both Linux profiles bootstrap with board-specific MENU firmware. Playable cores
 come through the catalog. The [support matrix](support-matrix.md) records
 release scope, quality, freshness and check level. The [forward plan](plans/forward-plan.md#tiers)
-assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml),
-the Spectrum [family file](../sources/misteross/cores/fes-spectrum/fes/core.toml)
-and [config/cores.toml](../config/cores.toml) to establish which board variants
+assigns quality per machine and board. Use the [recipe registry](../config/core-recipes.toml)
+and [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) to establish which board variants
 and pinned ports can actually be built.
 
 The [image artifact workflow](image-artifacts.md) assembles Linux bootstrap
@@ -78,8 +77,7 @@ software and MENU from selected bytes for DE10 ARMv7 or DE25 AArch64. The
 [kit software workflow](kit-software-releases.md) updates Linux target software,
 including Tenfoot, independently of the base OS. The [DE25 FesOS base](../platform/embedded/README.md)
 builds Tenfoot into the primary DE25 bare-metal application; DE25 Linux is
-the backup path. FesOS image builds still require
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1`.
+the backup path.
 
 mister-packages definitions generate checked-in consumers used by the runtime
 and FPGA source, and describe upstream core sources. FogCast consumes the
@@ -89,10 +87,11 @@ definitions and external-artifact policy agree, then invokes the FES `image/` re
 the agent, runtime, libraries and ordered package set. FogCast remains an input
 (agent, kit and extra-core selector) via `FOGCAST_DIR`.
 
-Spectrum recipes already live in
-`sources/misteross/cores/fes-spectrum/fes/core.toml`. `config/core-recipes.toml`
-lists that family under `families`. No native family repository is pinned in
-`config/cores.toml` yet. A family is in-tree or pinned, never both.
+The Spectrum, the Atari ST and the ZX81 live in their own family repositories,
+[fes-spectrum](https://github.com/fes-system/fes-spectrum),
+[fes-atari-st](https://github.com/fes-system/fes-atari-st) and
+[fes-zx81](https://github.com/fes-system/fes-zx81), each with its recipes in
+`fes/core.toml`. A family is in-tree or pinned, never both.
 
 ## Directory guide
 
@@ -102,8 +101,8 @@ lists that family under `families`. No native family repository is pinned in
 | `Makefile` | User-facing parent commands | For parent command changes |
 | `profiles/` | Active native integration build settings | Integrator-owned |
 | `config/core-recipes.toml` | In-tree native package producers, plus the `families` list | With recipe or family-registry changes |
-| `config/cores.toml` | MiSTer port pins and native family pins ([ADR 0011](adr/0011-mister-ports-as-forks.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md)) | Reviewed pin PRs |
-| `config/core-library.toml`, `config/catalog-v2/` | First-party library standing and catalog spec rows | With catalog changes |
+| `config/cores.toml` | Core pins, until fes-distribution's copy is the only one ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)) | Reviewed pin PRs |
+| `config/core-library.toml`, `config/catalog-v2/` | First-party library standing, and the catalog spec until fes-distribution's copy is the only one | With catalog changes |
 | `config/core-ownership.toml` | Paths a core owns for rebuild and nightly rules | With ownership changes |
 | `config/core-interfaces.toml` | Majors of core interfaces with no `mister-packages` contract | When a producer declares a new one |
 | `scripts/inputs.py` | Committed module selection and generated runtime assembly inputs | Parent implementation |
@@ -112,7 +111,7 @@ lists that family under `families`. No native family repository is pinned in
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | FesOS image builds still require `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; Linux remains the backup |
+| `platform/embedded/` | Co-equal DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md)): native-Go Tenfoot, injected services and DE25 drivers | Co-equal DE25 OS path; both FesOS and Linux stay at parity |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |
@@ -127,7 +126,7 @@ lists that family under `families`. No native family repository is pinned in
 | `scripts/generate.py` | Mapped contract generation and fixture copies | FES generation tooling |
 | `config/source-imports.toml` | Original URLs, gitlinks, imported commits and trees | Historical import provenance |
 | `docs/` | Current guides and dated validation evidence | Keep current instructions distinct from history |
-| `docs/ops/` | Shared kits, kit provisioning, GPUs, Quartus, timing and media runbooks | With ops-rule changes |
+| `docs/ops/` | Shared kits, kit provisioning, GPUs, Quartus, Verilator, timing and media runbooks | With ops-rule changes |
 
 `out/` is ignored by Git. Shared compiler and functional-artifact caches default
 to the primary FES checkout's `out/cache` (override with absolute `FES_CACHE_ROOT`).
@@ -139,20 +138,17 @@ recorded cache volume before removing it.
 
 ## In-tree native cores
 
-These directories currently live under `sources/misteross/cores/`:
+`sources/misteross/cores/` has one directory per native family that has not
+moved to its own repository. The Spectrum, the Atari ST and the ZX81 have moved
+([how a family moves](native-core-repos.md)).
 
-`fes-apple2`, `fes-atari-st`, `fes-c64`, `fes-coleco`, `fes-common`,
-`fes-menu`, `fes-pc286`, `fes-pc386`, `fes-pcp5`, `fes-pcxt`, `fes-pong`,
-`fes-ramtest`, `fes-riscv`, `fes-sg1000`, `fes-sms`, `fes-spectrum`,
-`fes-splash`, `fes-zx81`.
-
-`fes-common` holds shared CPU and board RTL. Spectrum is the ADR 0013 pilot:
-its recipes already come from the family file. Other families remain in-tree
-until their repositories are created and pinned.
+`fes-common` is not a core. It holds the CPUs and other parts that several
+cores share, and it depends on nothing else in fes. A new general-purpose CPU
+starts there.
 
 DE25 board directories under `sources/misteross/boards/de25nano/` include
-`hdmi_pr_shell`, `mister_shell`, `zx81`, `spectrum`, `c64`, `atari-st`,
-`pcxt`, `pc386`, `pcp5`, `ramtest` and the shared scanout/HPS/machine trees.
+`hdmi_pr_shell`, `mister_shell`, `c64`, `pcxt`, `pc386`,
+`pcp5`, `ramtest`, `dreamcast` and the shared scanout/HPS/machine trees.
 
 ## Terms used in the guides
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime
 import hashlib
 import json
@@ -25,12 +26,52 @@ import urllib.request
 import zlib
 import wave
 
-REPO = Path(__file__).resolve().parents[2]
+def _resolve_repo_root() -> Path:
+    env_repo = os.environ.get("FES_REPO")
+    if env_repo and (Path(env_repo) / "scripts/de25_restore.py").is_file():
+        return Path(env_repo)
+    here = Path(__file__).resolve().parents[2]
+    if (here / "scripts/de25_restore.py").is_file():
+        return here
+    for candidate in (Path("/home/deano/fes-system-main"), Path("/home/deano/fes")):
+        if (candidate / "scripts/de25_restore.py").is_file():
+            return candidate
+    return here
+
+
+REPO = _resolve_repo_root()
 DEFAULT_KSSH = "/home/deano/lander-hilq/kits/kssh"
 DEFAULT_RESTORE_PY = REPO / "scripts/de25_restore.py"
 DEFAULT_RERECORD_PY = REPO / "scripts/powerboat/de25_boot_rerecord.py"
 DEFAULT_CURRENT_JSON = Path("/home/deano/lander-hilq/current.json")
 DEFAULT_HOST_BIN_FALLBACK = Path("/home/deano/.local/bin/fogcast-api")
+
+
+def resolve_restore_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (
+        DEFAULT_RESTORE_PY,
+        Path(__file__).resolve().parent / "de25_restore.py",
+        Path("/home/deano/fes-system-main/scripts/de25_restore.py"),
+        Path("/home/deano/fes/scripts/de25_restore.py"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RESTORE_PY
+
+
+def resolve_rerecord_py(explicit: str | os.PathLike | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    for candidate in (
+        DEFAULT_RERECORD_PY,
+        Path(__file__).resolve().parent / "de25_boot_rerecord.py",
+        Path("/home/deano/fes/scripts/powerboat/de25_boot_rerecord.py"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return DEFAULT_RERECORD_PY
 
 UPLOAD_PATH = "/media/fat/FES/UPLOAD.BIN"
 BOOTCFG_PATH = "/media/fat/FES/BOOT.CFG"
@@ -110,6 +151,18 @@ def select_kit_profile(serial: str | None = None) -> dict:
         raise ValueError(f"baseline {candidate} missing required DE25 kit identity fields")
     short = chosen[-3:].upper()
     host_port = int(data.get("host_port") or (19900 + zlib.crc32(chosen.encode()) % 500))
+    by_id_dir = os.environ.get("DE25_SERIAL_BY_ID_DIR") or "/dev/serial/by-id"
+    env_uart = str(os.environ.get("DE25_UART_DEV") or "").strip()
+    baseline_uart = str(data.get("uart_dev") or "").strip()
+    baseline_usb = str(data.get("usb_serial") or "").strip()
+    if env_uart:
+        uart_dev = env_uart
+    elif baseline_uart:
+        uart_dev = baseline_uart
+    elif baseline_usb and re.fullmatch(r"[A-Za-z0-9]{4,32}", baseline_usb):
+        uart_dev = f"{by_id_dir}/usb-TERASIC_DE25-Nano_{baseline_usb}-if02-port0"
+    else:
+        uart_dev = f"{by_id_dir}/usb-TERASIC_DE25-Nano_{chosen}-if02-port0"
     return {
         "serial": chosen,
         "kit": short,
@@ -119,7 +172,7 @@ def select_kit_profile(serial: str | None = None) -> dict:
         "linux_ip": linux_ip,
         "target_id": target_id,
         "record": candidate,
-        "uart_dev": str(data.get("uart_dev") or f"/dev/serial/by-id/usb-TERASIC_DE25-Nano_{chosen}-if02-port0"),
+        "uart_dev": uart_dev,
         "host_port": host_port,
     }
 
@@ -135,6 +188,11 @@ def resolve_host_bin(explicit: str | None = None, current_json: Path = DEFAULT_C
     except (OSError, ValueError):
         pass
     return DEFAULT_HOST_BIN_FALLBACK
+
+
+def should_send_ctrl_b_fallback(uart_text_after_ready: str) -> bool:
+    """Return True when no reboot trampoline, U-Boot banner, or panic appeared after FesOS booted."""
+    return not any(tok in uart_text_after_ready for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:"))
 
 
 def match_boot_cfg_cleared(uart_text: str) -> str | None:
@@ -184,13 +242,229 @@ def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
         (BOOT_CFG_CLEARED_ANY_PAT, "cfg_cleared", 150),
         (r"FES_NATIVE_SMP_WORKERS online=3 a76=2", "smp_workers", 150),
         (
-            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=[0-9]+",
+            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=(?:7|12) workers=3 a76=2 duration_us=[0-9]+",
             "cpuhdmi_selftest",
             150,
         ),
         (rf"FES_NATIVE_AGENT_READY[^\n]*target_id={re.escape(target_id)}", "agent_ready", 150),
         (r"FES_NATIVE_TENFOOT_BEGIN display=fpga-menu", "tenfoot_begin", 150),
     ]
+
+
+CONTRACT5_SURFACES = (
+    "load_bitstream",
+    "map_granted_memory",
+    "scan_out_frame",
+    "read_input",
+    "mount_data",
+    "select_boot_slot",
+    "kick_watchdog",
+    "bring_up_network",
+)
+
+CONTRACT5_UART_PATTERNS = (
+    ("hps_context", r"FES_NATIVE_HPS_CONTEXT PASS"),
+    ("hps_io", r"FES_NATIVE_HPS_IO PASS"),
+    ("pr_shell", r"FES_NATIVE_PR_SHELL_READY"),
+    ("fesdata3_mounted", r"FES_NATIVE_FESDATA3_MOUNTED[^\n]*writable=true"),
+    ("fesdata3_storage", r"FES_NATIVE_FESDATA3_STORAGE"),
+    ("watchdog_armed", r"FES_NATIVE_WATCHDOG_ARMED"),
+    ("shared_usb", r"FES_NATIVE_SHARED_USB READY"),
+    ("network_dhcp", r"FES_NATIVE_NETWORK_DHCP"),
+)
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def decode_keyboard_keys(value: object) -> list[int]:
+    """Decode DevInputStatus.keyboard_keys from Go's []uint8 JSON base64 wire format."""
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        raise AssertionError(f"keyboard_keys must be a base64 string or omitted, got {type(value).__name__}: {value!r}")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError as exc:
+        raise AssertionError(f"invalid base64 keyboard_keys {value!r}: {exc}") from exc
+    return list(raw)
+
+
+def validate_contract5_diagnostics(diag_before: dict, diag_after: dict | None = None) -> dict:
+    """Validate Contract 5 diagnostics fields and optional watchdog kick progression."""
+    if not isinstance(diag_before, dict):
+        raise AssertionError(f"diagnostics payload must be a JSON object: {diag_before!r}")
+
+    http = diag_before.get("http") or {}
+    if http.get("listening") is not True or int(http.get("total_conns", 0)) < 1:
+        raise AssertionError(f"bad diagnostics http: {http}")
+
+    storage = diag_before.get("storage") or {}
+    if (
+        int(storage.get("sectors", 0)) <= 0
+        or int(storage.get("read_ops", 0)) <= 0
+        or int(storage.get("read_errors", -1)) != 0
+        or int(storage.get("write_errors", -1)) != 0
+    ):
+        raise AssertionError(f"bad diagnostics storage: {storage}")
+
+    wdt_before = diag_before.get("watchdog") or {}
+    if (
+        wdt_before.get("started") is not True
+        or wdt_before.get("running") is not True
+        or wdt_before.get("stopped") is not False
+        or int(wdt_before.get("period_ms", 0)) <= 0
+        or int(wdt_before.get("kicks", -1)) < 0
+        or int(wdt_before.get("check_failures", -1)) != 0
+        or int(wdt_before.get("kick_failures", -1)) != 0
+    ):
+        raise AssertionError(f"bad diagnostics watchdog (before): {wdt_before}")
+
+    inp = diag_before.get("input") or {}
+    if not isinstance(inp.get("mode"), str) or not inp["mode"].strip():
+        raise AssertionError(f"bad diagnostics input: {inp}")
+
+    result = {
+        "http": http,
+        "storage": storage,
+        "watchdog_before": wdt_before,
+        "input": inp,
+    }
+
+    if diag_after is not None:
+        if not isinstance(diag_after, dict):
+            raise AssertionError(f"diagnostics-after payload must be a JSON object: {diag_after!r}")
+        wdt_after = diag_after.get("watchdog") or {}
+        if (
+            wdt_after.get("running") is not True
+            or wdt_after.get("stopped") is not False
+            or int(wdt_after.get("check_failures", -1)) != 0
+            or int(wdt_after.get("kick_failures", -1)) != 0
+        ):
+            raise AssertionError(f"bad diagnostics watchdog (after): {wdt_after}")
+        if int(wdt_after.get("kicks", 0)) <= int(wdt_before.get("kicks", 0)):
+            raise AssertionError(
+                f"watchdog kicks did not advance: before={wdt_before.get('kicks')} after={wdt_after.get('kicks')}"
+            )
+        storage_after = diag_after.get("storage") or {}
+        if int(storage_after.get("read_errors", -1)) != 0 or int(storage_after.get("write_errors", -1)) != 0:
+            raise AssertionError(f"bad diagnostics storage (after): {storage_after}")
+        result["watchdog_after"] = wdt_after
+        result["storage_after"] = storage_after
+
+    return result
+
+
+def validate_contract5_uart_markers(uart_text: str) -> dict[str, bool]:
+    """Check presence of all required Contract 5 UART boot markers."""
+    return {name: bool(re.search(pat, uart_text)) for name, pat in CONTRACT5_UART_PATTERNS}
+
+
+def assert_contract5_uart_markers(uart_text: str) -> dict[str, bool]:
+    """Assert that every required Contract 5 UART boot marker is present."""
+    markers = validate_contract5_uart_markers(uart_text)
+    missing = [name for name, ok in markers.items() if not ok]
+    if missing:
+        raise AssertionError(f"missing Contract 5 UART markers: {', '.join(missing)}")
+    return markers
+
+
+def build_contract5_summary(checks: dict, uart_markers: dict[str, bool] | None = None) -> dict:
+    """Evaluate all 8 ADR 0004 / Contract 5 OS surfaces from collected checks."""
+    profiles = (checks.get("capabilities") or {}).get("programming_profiles") or []
+    load = checks.get("load") or {}
+    media = checks.get("media_unit") or {}
+    frame = checks.get("display_frame") or {}
+    dev_in = checks.get("dev_input") or {}
+    data_p3 = checks.get("data_partition") or {}
+    boot_os = checks.get("boot_os") or {}
+    diag = checks.get("diagnostics") or {}
+    wdt_b = diag.get("watchdog_before") or {}
+    wdt_a = diag.get("watchdog_after") or {}
+    http = diag.get("http") or {}
+    storage = diag.get("storage") or {}
+
+    def _uart_ok(*names: str) -> bool:
+        if uart_markers is None:
+            return True
+        return all(uart_markers.get(n) is True for n in names)
+
+    surfaces = {
+        "load_bitstream": {
+            "passed": bool(
+                load.get("state") == "active"
+                and load.get("core_id") == "fes.zx81"
+                and media.get("inserted_state") == "ready"
+                and media.get("ejected_state") == "empty"
+                and _uart_ok("hps_context", "hps_io")
+            ),
+        },
+        "map_granted_memory": {
+            "passed": bool(
+                "de25-hdmi-pr-shell-v1" in profiles
+                and "de25-core-v2" in profiles
+                and _uart_ok("pr_shell")
+            ),
+        },
+        "scan_out_frame": {
+            "passed": bool(
+                frame.get("source") == "menu"
+                and int(frame.get("width", 0)) > 0
+                and int(frame.get("height", 0)) > 0
+                and int(frame.get("sequence", 0)) >= 1
+                and int(frame.get("png_bytes", 0)) >= len(PNG_SIGNATURE)
+            ),
+        },
+        "read_input": {
+            "passed": bool(
+                dev_in.get("available") is True
+                and dev_in.get("pressed_seen") is True
+                and dev_in.get("reset_cleared") is True
+                and bool((diag.get("input") or {}).get("mode"))
+                and _uart_ok("shared_usb")
+            ),
+        },
+        "mount_data": {
+            "passed": bool(
+                data_p3.get("available") is True
+                and data_p3.get("partition_index") == 3
+                and int(data_p3.get("current_bytes", 0)) > 0
+                and int(data_p3.get("disk_bytes", 0)) > 0
+                and int(storage.get("sectors", 0)) > 0
+                and int(storage.get("read_ops", 0)) > 0
+                and int(storage.get("read_errors", -1)) == 0
+                and int(storage.get("write_errors", -1)) == 0
+                and _uart_ok("fesdata3_mounted", "fesdata3_storage")
+            ),
+        },
+        "select_boot_slot": {
+            "passed": bool(boot_os.get("active") == "fesos" and boot_os.get("next") == ""),
+        },
+        "kick_watchdog": {
+            "passed": bool(
+                wdt_b.get("running") is True
+                and wdt_a.get("running") is True
+                and wdt_a.get("stopped") is False
+                and int(wdt_a.get("kicks", 0)) > int(wdt_b.get("kicks", 0))
+                and int(wdt_a.get("check_failures", -1)) == 0
+                and int(wdt_a.get("kick_failures", -1)) == 0
+                and _uart_ok("watchdog_armed")
+            ),
+        },
+        "bring_up_network": {
+            "passed": bool(
+                http.get("listening") is True
+                and int(http.get("total_conns", 0)) >= 1
+                and _uart_ok("network_dhcp")
+            ),
+        },
+    }
+    summary = {
+        "all_passed": all(entry["passed"] for entry in surfaces.values()),
+        "surfaces": surfaces,
+    }
+    if uart_markers is not None:
+        summary["uart_markers"] = dict(uart_markers)
+    return summary
 
 
 def parse_agent_base_url(uart_text: str) -> str | None:
@@ -356,6 +630,7 @@ def build_verdict_payload(
     claim_token: str = "",
     score: dict | None = None,
 ) -> dict:
+    is_notstarted = (not mutated) and isinstance(score, dict) and score.get("status") == "NOTSTARTED"
     payload: dict = {
         "kind": "de25_pool restore receipt",
         "restore_verified": bool(restore_verified),
@@ -370,19 +645,35 @@ def build_verdict_payload(
         "images": dict(images),
         "started_at": started_at,
         "finished_at": finished_at,
-        "verdict": "PASS" if passed else "FAIL",
+        "verdict": "NOTSTARTED" if is_notstarted else ("PASS" if passed else "FAIL"),
         "harness": harness_path,
     }
     if pr:
         payload["pr"] = int(pr) if pr.isdigit() else pr
-        payload["live_head"] = live_head
-        payload["head_match"] = bool(live_head and live_head == head_sha)
+        if not is_notstarted or live_head:
+            payload["live_head"] = live_head
+            payload["head_match"] = bool(live_head and live_head == head_sha)
     if claim_token:
         payload["claim_token"] = claim_token
     if score is not None:
         payload["score"] = score
     _ = repo_root
     return payload
+
+
+def _paced_core_upload(body: bytes, timeout: float):
+    # FesOS advertises a three-MSS receive window. A burst after a core
+    # switch can leave the sender waiting for a window update. A 2 KiB
+    # write spans two segments and still stalled on the 386 after PC XT.
+    # Stay below one Ethernet MSS and allow the kit to drain each segment.
+    chunk = 1200
+    deadline = time.monotonic() + timeout
+    for offset in range(0, len(body), chunk):
+        if offset:
+            time.sleep(0.004)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("FesOS core upload timed out")
+        yield body[offset:offset + chunk]
 
 
 class Runner:
@@ -400,15 +691,21 @@ class Runner:
         rerecord_py: Path = DEFAULT_RERECORD_PY,
         audio_fcore: Path | None = None,
         core_pilot_fcore: Path | None = None,
+        appcore_bench_fcore: Path | None = None,
+        dreamcast_hybrid_fcore: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
         audio_duration_s: float = 3.0,
         audio_mode: str = "auto",
         audio_recorder_cls=None,
+        head_override: str = "",
+        dirty_override: bool = False,
     ) -> None:
         if audio_mode not in ("auto", "hdmi", "network"):
             raise ValueError(f"invalid audio_mode {audio_mode!r}; expected auto, hdmi, or network")
+        if head_override and not re.fullmatch(r"[0-9a-f]{40}", head_override):
+            raise ValueError(f"invalid --head {head_override!r}; expected 40-char lowercase hex SHA")
         self.D = run_dir
         self.artifact = artifact
         self.fcore = fcore
@@ -420,12 +717,16 @@ class Runner:
         self.rerecord_py = rerecord_py
         self.audio_fcore = audio_fcore
         self.core_pilot_fcore = core_pilot_fcore
+        self.appcore_bench_fcore = appcore_bench_fcore
+        self.dreamcast_hybrid_fcore = dreamcast_hybrid_fcore
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
         self.audio_duration_s = audio_duration_s
         self.audio_mode = audio_mode
         self.audio_recorder_cls = audio_recorder_cls
+        self.head_override = head_override
+        self.dirty_override = bool(dirty_override)
         self.claim_token = os.environ.get("DE25_CLAIM_TOKEN", "").strip()
 
         for sub in ("logs", "kit", "private"):
@@ -672,7 +973,8 @@ class Runner:
         (self.D / "kit" / f"{name}.json").write_text(json.dumps(d, indent=2) + "\n" if d else r.stdout, encoding="utf-8")
         checks = d.get("checks", {})
         npass = sum(1 for v in checks.values() if v)
-        self.log(f"de25_restore {name}: rc={r.returncode} passed={d.get('passed')} {npass}/{len(checks)}")
+        err = f" stderr={r.stderr.strip()[:200]!r}" if r.returncode != 0 and r.stderr.strip() else ""
+        self.log(f"de25_restore {name}: rc={r.returncode} passed={d.get('passed')} {npass}/{len(checks)}{err}")
         return r.returncode == 0 and d.get("passed") is True, f"{npass}/{len(checks)}"
 
     def rerecord(self, before: Path, verification: Path, tag: str) -> dict:
@@ -777,7 +1079,13 @@ class Runner:
         if headers:
             hdrs.update(headers)
         for attempt in range(6):
-            req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
+            data = body
+            if method == "POST" and path == "/v1/development/core" and body:
+                # The agent requires one length-delimited request and rejects
+                # HTTP chunked transfer encoding. Media operations stay unpaced.
+                hdrs["Content-Length"] = str(len(body))
+                data = _paced_core_upload(body, timeout)
+            req = urllib.request.Request(base_url + path, data=data, headers=hdrs, method=method)
             try:
                 with self.opener.open(req, timeout=timeout) as resp:
                     return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
@@ -890,6 +1198,8 @@ class Runner:
         *,
         audio_fcore_bytes: bytes | None = None,
         core_pilot_fcore_bytes: bytes | None = None,
+        appcore_bench_fcore_bytes: bytes | None = None,
+        dreamcast_hybrid_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -919,9 +1229,10 @@ class Runner:
 
         st, _, raw_diag = self.http_req(base_url, tok, "GET", "/v1/diagnostics")
         assert st == 200, f"GET /v1/diagnostics status={st}"
-        jdiag = json.loads(raw_diag)
-        cl = jdiag.get("console_log") or {}
-        assert cl.get("capacity_bytes") == 65536 and cl.get("total_bytes", 0) > 0, f"bad diagnostics console_log: {jdiag}"
+        jdiag_before = json.loads(raw_diag)
+        cl = jdiag_before.get("console_log") or {}
+        assert cl.get("capacity_bytes") == 65536 and cl.get("total_bytes", 0) > 0, f"bad diagnostics console_log: {jdiag_before}"
+        validate_contract5_diagnostics(jdiag_before)
         res["checks"]["logs"] = {
             "total_bytes": jlog["total_bytes"],
             "next_offset": prev_off,
@@ -931,19 +1242,102 @@ class Runner:
         }
         self.log(f"HTTP /v1/logs + /v1/diagnostics PASS total={jlog['total_bytes']} dropped={jlog['dropped']}")
 
+        # 1b. GET /v1/storage/data-partition (Contract 5: mount_data)
+        st_p3, _, raw_p3 = self.http_req(base_url, tok, "GET", "/v1/storage/data-partition")
+        assert st_p3 == 200, f"GET /v1/storage/data-partition status={st_p3} body={raw_p3[:300]!r}"
+        p3 = json.loads(raw_p3)
+        assert (
+            p3.get("available") is True
+            and p3.get("partition_index") == 3
+            and int(p3.get("current_bytes", 0)) > 0
+            and int(p3.get("disk_bytes", 0)) > 0
+        ), f"bad data-partition status: {p3}"
+        res["checks"]["data_partition"] = p3
+        self.log(
+            f"HTTP GET /v1/storage/data-partition PASS idx={p3.get('partition_index')} "
+            f"bytes={p3.get('current_bytes')}/{p3.get('disk_bytes')}"
+        )
+
         # 2. GET /v1/capabilities
         st, _, raw_cap = self.http_req(base_url, tok, "GET", "/v1/capabilities")
         assert st == 200, f"GET /v1/capabilities status={st} body={raw_cap[:300]!r}"
         caps = json.loads(raw_cap)
         assert caps.get("platform") == "de25_nano", f"bad caps platform: {caps}"
-        assert "de25-linux-computer-v1" in caps.get("programming_profiles", []), f"missing std profile: {caps}"
+        profiles = caps.get("programming_profiles", [])
+        assert "de25-linux-computer-v1" in profiles, f"missing std profile: {caps}"
+        assert "de25-hdmi-pr-shell-v1" in profiles, f"missing pr-shell profile: {caps}"
+        assert "de25-core-v2" in profiles, f"missing core-v2 profile: {caps}"
         assert any(a.get("id") == "fes.computer" for a in caps.get("abis", [])), f"missing fes.computer abi: {caps}"
         res["checks"]["capabilities"] = {
             "platform": caps.get("platform"),
-            "programming_profiles": caps.get("programming_profiles"),
+            "programming_profiles": profiles,
             "iface_count": len(caps.get("abis", [{}])[0].get("interfaces", [])),
         }
         self.log(f"HTTP /v1/capabilities PASS ifaces={res['checks']['capabilities']['iface_count']}")
+
+        # 2a. Contract 5: scan_out_frame (MENU PNG capture while idle)
+        st_fr, hdrs_fr, raw_fr = self.http_req(base_url, tok, "GET", "/v1/display/frame?source=auto&format=png", timeout=30.0)
+        assert st_fr == 200, f"GET /v1/display/frame status={st_fr} body={raw_fr[:200]!r}"
+        assert "image/png" in hdrs_fr.get("content-type", ""), f"unexpected frame content-type: {hdrs_fr.get('content-type')}"
+        assert raw_fr[:8] == PNG_SIGNATURE, "display frame missing PNG signature"
+        fr_source = hdrs_fr.get("x-fes-frame-source", "")
+        fr_w = int(hdrs_fr.get("x-fes-frame-width", "0"))
+        fr_h = int(hdrs_fr.get("x-fes-frame-height", "0"))
+        fr_seq = int(hdrs_fr.get("x-fes-frame-sequence", "0"))
+        assert fr_source == "menu" and fr_w > 0 and fr_h > 0 and fr_seq >= 1, (
+            f"bad display frame headers: source={fr_source!r} {fr_w}x{fr_h} seq={fr_seq}"
+        )
+        res["checks"]["display_frame"] = {
+            "source": fr_source,
+            "width": fr_w,
+            "height": fr_h,
+            "sequence": fr_seq,
+            "png_bytes": len(raw_fr),
+        }
+        self.log(f"HTTP GET /v1/display/frame PASS source={fr_source} {fr_w}x{fr_h} seq={fr_seq} bytes={len(raw_fr)}")
+
+        # 2a-2. Contract 5: read_input (virtual keyboard press + reset round-trip using ScrollLock 0x47 / 71)
+        st_in, _, raw_in = self.http_req(base_url, tok, "GET", "/v1/development/input")
+        assert st_in == 200, f"GET /v1/development/input status={st_in} body={raw_in[:200]!r}"
+        in_init = json.loads(raw_in)
+        assert in_init.get("available") is True, f"development input unavailable: {in_init}"
+        st_kp, _, raw_kp = self.http_req(
+            base_url,
+            tok,
+            "POST",
+            "/v1/development/input/keyboard",
+            body=json.dumps({"action": "press", "usage": 71}).encode(),
+            headers={**lease_hdr, "Content-Type": "application/json"},
+        )
+        assert st_kp == 200, f"POST /v1/development/input/keyboard status={st_kp} body={raw_kp[:200]!r}"
+        in_kp = json.loads(raw_kp)
+        pressed_keys = decode_keyboard_keys(in_kp.get("keyboard_keys"))
+        pressed_seen = in_kp.get("available") is True and 71 in pressed_keys
+        assert pressed_seen, f"pressed usage 71 not observed: {in_kp}"
+        st_kr, _, raw_kr = self.http_req(
+            base_url,
+            tok,
+            "POST",
+            "/v1/development/input/reset",
+            body=None,
+            headers=lease_hdr,
+        )
+        assert st_kr == 200, f"POST /v1/development/input/reset status={st_kr} body={raw_kr[:200]!r}"
+        in_kr = json.loads(raw_kr)
+        reset_keys = decode_keyboard_keys(in_kr.get("keyboard_keys"))
+        reset_cleared = (
+            in_kr.get("available") is True
+            and not reset_keys
+            and int(in_kr.get("keyboard_modifiers", 0)) == 0
+        )
+        assert reset_cleared, f"input reset did not clear keyboard state: {in_kr}"
+        res["checks"]["dev_input"] = {
+            "available": True,
+            "pressed_usage": 71,
+            "pressed_seen": pressed_seen,
+            "reset_cleared": reset_cleared,
+        }
+        self.log("HTTP /v1/development/input press/reset round-trip PASS")
 
         # 2b. POST /v1/session/cpu-hdmi validation & idle rejection
         st, _, _ = self.http_req(
@@ -1106,6 +1500,19 @@ class Runner:
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
+        # 6b. Contract 5: second GET /v1/diagnostics proving active watchdog kick progression
+        st_da, _, raw_da = self.http_req(base_url, tok, "GET", "/v1/diagnostics")
+        assert st_da == 200, f"GET /v1/diagnostics (after) status={st_da}"
+        jdiag_after = json.loads(raw_da)
+        diag_summary = validate_contract5_diagnostics(jdiag_before, jdiag_after)
+        res["checks"]["diagnostics"] = diag_summary
+        res["contract5"] = build_contract5_summary(res["checks"])
+        assert res["contract5"]["all_passed"] is True, f"Contract 5 HTTP checks failed: {res['contract5']}"
+        self.log(
+            f"HTTP Contract 5 PASS wdt_kicks={diag_summary['watchdog_before']['kicks']}->"
+            f"{diag_summary['watchdog_after']['kicks']}"
+        )
+
         if core_pilot_fcore_bytes is not None:
             self.renew_lease(base_url, tok, lease_tok)
             st_ci, _, raw_ci = self.http_req(
@@ -1246,6 +1653,310 @@ class Runner:
             }
             self.log(f"HTTP core-pilot Format 6 check PASS pkg={cp_pkg_id[:12]} u0_reject=({st_u0_ins},{st_u0_ej})")
 
+        if appcore_bench_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
+            st_bi, _, raw_bi = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=appcore_bench_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_bi == 200, f"appcore-bench inspect status={st_bi} body={raw_bi[:300]!r}"
+            bi = json.loads(raw_bi)
+            assert bi.get("compatible") is True, f"appcore-bench inspect incompatible: {bi}"
+            bi_desc = bi.get("descriptor") or {}
+            assert bi_desc.get("format") == 6, f"appcore-bench bad format: {bi_desc}"
+            assert (bi_desc.get("core") or {}).get("id") == "fes.appcore-bench", f"appcore-bench bad core id: {bi_desc}"
+            ab_pkg_id = str(bi.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", ab_pkg_id), f"appcore-bench bad package_id: {ab_pkg_id!r}"
+
+            st_bl, _, raw_bl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=appcore_bench_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_bl == 200, f"appcore-bench load status={st_bl} body={raw_bl[:400]!r}"
+            bl_st = json.loads(raw_bl)
+            bl_info = bl_st.get("core_package") or {}
+            assert bl_st.get("state") == "active" and bl_st.get("development") is True, f"appcore-bench bad load status: {bl_st}"
+            assert bl_info.get("package_id") == ab_pkg_id and bl_info.get("core_id") == "fes.appcore-bench", f"appcore-bench bad core_package: {bl_info}"
+
+            def _decode_bench_footer(rgb: bytes, w: int, h: int) -> dict | None:
+                if w != 1280 or h != 720 or len(rgb) != w * h * 3:
+                    return None
+                row = 719 * w * 3
+                words = []
+                for k in range(12):
+                    p0 = row + (k * 2) * 3
+                    p1 = row + (k * 2 + 1) * 3
+                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
+                    words.append(w32)
+                if words[0] != 0x41424348:
+                    return None
+                return {
+                    "magic": f"0x{words[0]:08x}",
+                    "status": words[1],
+                    "rounds_done": words[2],
+                    "coh_xor_ok": words[3],
+                    "jit_ok": words[4],
+                    "eff0_steps": words[5],
+                    "min_ns": words[6],
+                    "p50_ns": words[7],
+                    "p99_ns": words[8],
+                    "max_ns": words[9],
+                    "pres_frames": words[10],
+                    "err_code": f"0x{words[11]:x}",
+                }
+
+            deadline = time.time() + 15.0
+            metrics = None
+            last_status = 0
+            last_hdrs = {}
+            last_body = b""
+            while time.time() < deadline:
+                st_bf, hdrs_bf, raw_bf = self.http_req(
+                    base_url,
+                    tok,
+                    "GET",
+                    "/v1/display/frame?source=display&format=raw",
+                    timeout=10.0,
+                )
+                last_status = st_bf
+                last_hdrs = hdrs_bf
+                last_body = raw_bf[:200]
+                if st_bf == 200:
+                    bw = int(hdrs_bf.get("x-fes-frame-width", "0"))
+                    bh = int(hdrs_bf.get("x-fes-frame-height", "0"))
+                    decoded = _decode_bench_footer(raw_bf, bw, bh)
+                    if decoded is not None:
+                        metrics = decoded
+                        if decoded["status"] in (2, 3):
+                            break
+                time.sleep(0.25)
+
+            st_bp, _, raw_bp = self.http_req(
+                base_url,
+                tok,
+                "GET",
+                "/v1/display/frame?source=display&format=png",
+                timeout=15.0,
+            )
+            if st_bp == 200 and raw_bp[:8] == PNG_SIGNATURE:
+                (self.D / "appcore-bench-fesos.png").write_bytes(raw_bp)
+
+            st_bs, _, raw_bs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
+            assert st_bs == 200 and json.loads(raw_bs).get("state") == "idle", f"appcore-bench stop failed: {st_bs} {raw_bs[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
+
+            assert metrics is not None, (
+                f"appcore-bench footer never observed "
+                f"(last_status={last_status} last_hdrs={last_hdrs} last_body={last_body!r})"
+            )
+            assert metrics["status"] == 2, f"appcore-bench status={metrics['status']} metrics={metrics}"
+            assert metrics["rounds_done"] == 1024 and metrics["coh_xor_ok"] == 1024, f"appcore-bench rounds/xor mismatch: {metrics}"
+            assert metrics["jit_ok"] == 1, f"appcore-bench jit check failed: {metrics}"
+            assert metrics["eff0_steps"] > 0, f"appcore-bench eff0_steps == 0: {metrics}"
+            res["checks"]["appcore_bench"] = {
+                "package_id": ab_pkg_id,
+                "core_id": "fes.appcore-bench",
+                "format": 6,
+                "metrics": metrics,
+                "stop_state": "idle",
+            }
+            self.log(
+                f"HTTP appcore-bench PASS pkg={ab_pkg_id[:12]} rounds={metrics['rounds_done']} "
+                f"xor={metrics['coh_xor_ok']} jit={metrics['jit_ok']} eff0={metrics['eff0_steps']} "
+                f"min_ns={metrics['min_ns']} p50_ns={metrics['p50_ns']} p99_ns={metrics['p99_ns']} max_ns={metrics['max_ns']}"
+            )
+
+        if dreamcast_hybrid_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
+            st_di, _, raw_di = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=dreamcast_hybrid_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_di == 200, f"dreamcast-hybrid inspect status={st_di} body={raw_di[:300]!r}"
+            di = json.loads(raw_di)
+            assert di.get("compatible") is True, f"dreamcast-hybrid inspect incompatible: {di}"
+            di_desc = di.get("descriptor") or {}
+            assert di_desc.get("format") == 6, f"dreamcast-hybrid bad format: {di_desc}"
+            assert (di_desc.get("core") or {}).get("id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core id: {di_desc}"
+            dh_pkg_id = str(di.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", dh_pkg_id), f"dreamcast-hybrid bad package_id: {dh_pkg_id!r}"
+
+            st_dl, _, raw_dl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=dreamcast_hybrid_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_dl == 200, f"dreamcast-hybrid load status={st_dl} body={raw_dl[:400]!r}"
+            dl_st = json.loads(raw_dl)
+            dl_info = dl_st.get("core_package") or {}
+            assert dl_st.get("state") == "active" and dl_st.get("development") is True, f"dreamcast-hybrid bad load status: {dl_st}"
+            assert dl_info.get("package_id") == dh_pkg_id and dl_info.get("core_id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core_package: {dl_info}"
+
+            def _decode_dc_hybrid_footer(rgb: bytes, w: int, h: int) -> dict | None:
+                if w != 1280 or h != 720 or len(rgb) != w * h * 3:
+                    return None
+                row = 719 * w * 3
+                words = []
+                for k in range(16):
+                    p0 = row + (k * 2) * 3
+                    p1 = row + (k * 2 + 1) * 3
+                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
+                    words.append(w32)
+                if words[0] != 0x44434859:
+                    return None
+                return {
+                    "magic": f"0x{words[0]:08x}",
+                    "status": words[1],
+                    "jit_ok": words[2],
+                    "irq_ok": words[3],
+                    "sq_ok": words[4],
+                    "err_code": words[5],
+                    "jit_ns": words[6],
+                    "irq_wake_ns": words[7],
+                    "sq_drain_ns": words[8],
+                    "ta_words": words[9],
+                    "ta_csum_got": f"0x{words[10]:08x}",
+                    "pres_frames": words[11],
+                    "game_frames": words[12],
+                    "game_score": words[13],
+                    "game_bricks": words[14],
+                    "vram_direct_ok": words[15],
+                }
+
+            deadline = time.time() + 30.0
+            metrics = None
+            last_status = 0
+            last_hdrs = {}
+            last_body = b""
+            while time.time() < deadline:
+                st_df, hdrs_df, raw_df = self.http_req(
+                    base_url,
+                    tok,
+                    "GET",
+                    "/v1/display/frame?source=display&format=raw",
+                    timeout=10.0,
+                )
+                last_status = st_df
+                last_hdrs = hdrs_df
+                last_body = raw_df[:200]
+                if st_df == 200:
+                    dw = int(hdrs_df.get("x-fes-frame-width", "0"))
+                    dh = int(hdrs_df.get("x-fes-frame-height", "0"))
+                    decoded = _decode_dc_hybrid_footer(raw_df, dw, dh)
+                    if decoded is not None:
+                        metrics = decoded
+                        if decoded["status"] == 3:
+                            break
+                        if decoded["status"] == 2 and (decoded["game_frames"] >= 5 or time.time() > deadline - 10.0):
+                            break
+                time.sleep(0.25)
+
+            png1 = b""
+            st_dp, _, raw_dp = self.http_req(
+                base_url,
+                tok,
+                "GET",
+                "/v1/display/frame?source=display&format=png",
+                timeout=15.0,
+            )
+            if st_dp == 200 and raw_dp[:8] == PNG_SIGNATURE:
+                png1 = raw_dp
+                (self.D / "dreamcast-hybrid-fesos.png").write_bytes(raw_dp)
+
+            # Capture a second live gameplay frame after ~1.5s + Right arrow press (HID 0x4F).
+            metrics2 = metrics
+            png2 = b""
+            if metrics is not None and metrics.get("game_frames", 0) > 0:
+                try:
+                    self.http_req(
+                        base_url, tok, "POST", "/v1/development/input",
+                        body=json.dumps({"action": "press", "usage": 0x4F}).encode(),
+                        headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                    )
+                except Exception:
+                    pass
+                time.sleep(1.5)
+                try:
+                    self.http_req(
+                        base_url, tok, "POST", "/v1/development/input",
+                        body=json.dumps({"action": "reset"}).encode(),
+                        headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                    )
+                except Exception:
+                    pass
+                st_d2, hdrs_d2, raw_d2 = self.http_req(
+                    base_url, tok, "GET", "/v1/display/frame?source=display&format=raw", timeout=10.0,
+                )
+                if st_d2 == 200:
+                    dw2 = int(hdrs_d2.get("x-fes-frame-width", "0"))
+                    dh2 = int(hdrs_d2.get("x-fes-frame-height", "0"))
+                    dec2 = _decode_dc_hybrid_footer(raw_d2, dw2, dh2)
+                    if dec2 is not None:
+                        metrics2 = dec2
+                st_p2, _, raw_p2 = self.http_req(
+                    base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=15.0,
+                )
+                if st_p2 == 200 and raw_p2[:8] == PNG_SIGNATURE:
+                    png2 = raw_p2
+                    (self.D / "dreamcast-hybrid-fesos-f2.png").write_bytes(raw_p2)
+
+            st_ds, _, raw_ds = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
+            assert st_ds == 200 and json.loads(raw_ds).get("state") == "idle", f"dreamcast-hybrid stop failed: {st_ds} {raw_ds[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
+
+            assert metrics is not None, (
+                f"dreamcast-hybrid footer never observed "
+                f"(last_status={last_status} last_hdrs={last_hdrs} last_body={last_body!r})"
+            )
+            assert metrics["status"] == 2, f"dreamcast-hybrid status={metrics['status']} metrics={metrics}"
+            assert metrics["jit_ok"] == 1, f"dreamcast-hybrid jit check failed: {metrics}"
+            assert metrics["irq_ok"] == 1, f"dreamcast-hybrid irq check failed: {metrics}"
+            assert metrics["sq_ok"] == 1, f"dreamcast-hybrid sq check failed: {metrics}"
+            assert metrics["ta_words"] in (465, 512), f"dreamcast-hybrid ta_words mismatch: {metrics}"
+            assert metrics["err_code"] == 0, f"dreamcast-hybrid err_code != 0: {metrics}"
+            assert metrics.get("game_frames", 0) > 0, (
+                f"dreamcast-hybrid game did not start (game_frames == 0): {metrics}"
+            )
+            assert metrics2 is not None and metrics2.get("game_frames", 0) > metrics["game_frames"], (
+                f"dreamcast-hybrid game did not advance: f1={metrics} f2={metrics2}"
+            )
+            assert metrics.get("vram_direct_ok") == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
+            assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
+            metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
+            assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
+            res["checks"]["dreamcast_hybrid"] = {
+                "package_id": dh_pkg_id,
+                "core_id": "fes.dreamcast-hybrid",
+                "format": 6,
+                "metrics": metrics,
+                "stop_state": "idle",
+            }
+            self.log(
+                f"HTTP dreamcast-hybrid PASS pkg={dh_pkg_id[:12]} jit_ok={metrics['jit_ok']} jit_ns={metrics['jit_ns']} "
+                f"irq_ok={metrics['irq_ok']} irq_wake_ns={metrics['irq_wake_ns']} sq_ok={metrics['sq_ok']} "
+                f"sq_drain_ns={metrics['sq_drain_ns']} ta_words={metrics['ta_words']} csum={metrics['ta_csum_got']} "
+                f"pres_frames={metrics['pres_frames']}"
+            )
+
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
             kit_alias = self.profile["alias"]
@@ -1343,9 +2054,13 @@ class Runner:
 
     def run(self) -> int:
         started_at = now_iso()
-        git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
-        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
+        if self.head_override:
+            head_sha = self.head_override
+            dirty = self.dirty_override
+        else:
+            git_env = {**os.environ, "GIT_WORK_TREE": str(REPO)}
+            head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env, text=True).strip()
+            dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, env=git_env, text=True).strip())
 
         self.write_state(False)
         art_bytes = self.artifact.read_bytes()
@@ -1364,6 +2079,14 @@ class Runner:
         if self.core_pilot_fcore is not None:
             core_pilot_fcore_bytes = self.core_pilot_fcore.read_bytes()
             images[self.core_pilot_fcore.name] = sha_bytes(core_pilot_fcore_bytes)
+        appcore_bench_fcore_bytes: bytes | None = None
+        if self.appcore_bench_fcore is not None:
+            appcore_bench_fcore_bytes = self.appcore_bench_fcore.read_bytes()
+            images[self.appcore_bench_fcore.name] = sha_bytes(appcore_bench_fcore_bytes)
+        dreamcast_hybrid_fcore_bytes: bytes | None = None
+        if self.dreamcast_hybrid_fcore is not None:
+            dreamcast_hybrid_fcore_bytes = self.dreamcast_hybrid_fcore.read_bytes()
+            images[self.dreamcast_hybrid_fcore.name] = sha_bytes(dreamcast_hybrid_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -1466,6 +2189,7 @@ class Runner:
         results: dict = {"passed": False}
         http_err: Exception | None = None
         boot_off = 0
+        fesos_ready_off = 0
         fesos_base_url: str | None = None
         restore_ok = False
         try:
@@ -1479,6 +2203,7 @@ class Runner:
                 raise RuntimeError("u-boot.itb altered unexpectedly")
 
             boot_off = self.ulen()
+            fesos_ready_off = boot_off
             r = subprocess.run(
                 ["timeout", "-k", "5", "30", self.kssh, self.profile["alias"], "/usr/sbin/fes-os-select select fesos --reboot"],
                 capture_output=True,
@@ -1501,6 +2226,7 @@ class Runner:
             if not fesos_base_url:
                 raise RuntimeError("could not parse FesOS agent addr from UART")
             self.log(f"Discovered FesOS base URL: {fesos_base_url} (boot_cfg_cleared_by={cleared_by})")
+            fesos_ready_off = self.ulen()
 
             results = self.exercise_fesos_http(
                 fesos_base_url,
@@ -1509,7 +2235,15 @@ class Runner:
                 self.fcore.stem,
                 audio_fcore_bytes=audio_fcore_bytes,
                 core_pilot_fcore_bytes=core_pilot_fcore_bytes,
+                appcore_bench_fcore_bytes=appcore_bench_fcore_bytes,
+                dreamcast_hybrid_fcore_bytes=dreamcast_hybrid_fcore_bytes,
             )
+            if "contract5" in results:
+                uart_markers = assert_contract5_uart_markers(self.uart_text(boot_off))
+                results["contract5"] = build_contract5_summary(results.get("checks") or {}, uart_markers)
+                assert results["contract5"]["all_passed"] is True, (
+                    f"Contract 5 OS-conformance gate failed: {results['contract5']}"
+                )
             results["boot_cfg_cleared_by"] = cleared_by
 
             m_sw = self.wait_for(r"FES_NATIVE_(?:DEV_REBOOT|BOOT_SWITCH_REBOOT target=linux)", boot_off, 90)
@@ -1548,9 +2282,9 @@ class Runner:
                         fesos_base_url = parse_agent_base_url(self.uart_text(boot_off))
                     if fesos_base_url:
                         reboot_sent = self.cleanup_return_to_linux(fesos_base_url, fesos_tok)
-                    if not reboot_sent and self.uart is not None:
-                        utext_now = self.uart_text(boot_off)
-                        if not any(tok in utext_now for tok in ("FES_DUALBOOT_TRAMPOLINE", "U-Boot 2025", "panic:")):
+                    if not reboot_sent and self.uart is not None and (fesos_base_url or fesos_ready_off > boot_off):
+                        utext_now = self.uart_text(fesos_ready_off)
+                        if should_send_ctrl_b_fallback(utext_now):
                             try:
                                 os.write(self.uart["fd"], b"\x02")
                             except Exception:  # noqa: BLE001
@@ -1643,10 +2377,16 @@ def main() -> int:
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--serial", default="")
     ap.add_argument("--pr", default="")
+    ap.add_argument("--head", default="", help="Override 40-char git HEAD SHA (for standalone execution outside a checkout)")
+    ap.add_argument("--dirty", action="store_true", help="Mark tested tree dirty when --head is supplied")
+    ap.add_argument("--restore-py", default="", help="Path to scripts/de25_restore.py")
+    ap.add_argument("--rerecord-py", default="", help="Path to scripts/powerboat/de25_boot_rerecord.py")
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
     ap.add_argument("--core-pilot-fcore", default="")
+    ap.add_argument("--appcore-bench-fcore", default="")
+    ap.add_argument("--dreamcast-hybrid-fcore", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -1663,13 +2403,19 @@ def main() -> int:
         pr=args.pr,
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
+        restore_py=resolve_restore_py(args.restore_py or None),
+        rerecord_py=resolve_rerecord_py(args.rerecord_py or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
+        appcore_bench_fcore=Path(args.appcore_bench_fcore) if args.appcore_bench_fcore else None,
+        dreamcast_hybrid_fcore=Path(args.dreamcast_hybrid_fcore) if args.dreamcast_hybrid_fcore else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,
         audio_duration_s=args.audio_duration_s,
         audio_mode=args.audio_mode,
+        head_override=args.head.strip(),
+        dirty_override=args.dirty,
     )
     try:
         return runner.run()

@@ -35,10 +35,15 @@ func writeArcadeZip(t *testing.T, name string, members ...zipMember) {
 
 func openArcadeText(t *testing.T, root, text string) (arcadeStream, error) {
 	t.Helper()
+	return openArcadeFor(t, root, text, "")
+}
+
+func openArcadeFor(t *testing.T, root, text, coreID string) (arcadeStream, error) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", true)
+	image, err := OpenArcade(context.Background(), root, "game.mra", coreID, true, nil)
 	if err != nil {
 		return arcadeStream{}, err
 	}
@@ -114,6 +119,177 @@ func TestAnMRABecomesItsCoresDownloads(t *testing.T) {
 	}
 }
 
+func TestJTCPSUsesFileIOForTheMRAStagingAddress(t *testing.T) {
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "mame", "test.zip"),
+		zipMember{"word", []byte("ABIJ")}, zipMember{"pair", []byte("CDKL")},
+		zipMember{"even", []byte("EFMN")}, zipMember{"odd", []byte("GHOP")})
+	// asm_md5 covers the assembled bytes before the patch.
+	sum := md5.Sum([]byte("ABCDEFGHIJKLMNOP"))
+	text := fmt.Sprintf(`<x><rbf>JTCPS1</rbf>
+		<buttons names="LP,MP,SP,LK,MK,HK,Start,Coin" default="A,B,X,Y,L,R,Start,Select"/>
+		<rom index="0" zip="test.zip" address="0x30000000" md5="None" asm_md5="%x">
+			<interleave output="64">
+				<part name="word" map="00000021"/><part name="pair" map="00002100"/>
+				<part name="even" map="00210000"/><part name="odd" map="21000000"/>
+			</interleave>
+			<patch offset="1">21</patch>
+		</rom>
+		<rom index="1"><part>01 02</part></rom>
+		<switches default="FF,00,AA"><dip bits="1"/></switches>
+	</x>`, sum)
+	stream, err := openArcadeFor(t, root, text, "mister.jtcps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stream.downloads) != 3 || stream.downloads[0].index != 0 ||
+		string(stream.downloads[0].data) != "A!CDEFGHIJKLMNOP" || stream.downloads[1].index != 1 ||
+		stream.downloads[2].index != 254 || !bytes.Equal(stream.downloads[2].data, []byte{255, 0, 170, 0, 0, 0, 0, 0}) {
+		t.Fatalf("unexpected downloads %+v", stream.downloads)
+	}
+	if stream.defaults != "X,Y,L,A,B,R,Start,Select" {
+		t.Fatalf("a fighting game's buttons are %q", stream.defaults)
+	}
+	for _, trial := range []struct{ core, replace, with, want string }{
+		{"mister.jtcps1", hex.EncodeToString(sum[:]), strings.Repeat("0", 32), "md5"},
+		{"mister.jtcps1", `offset="1"`, `offset="bad"`, "patch offset"},
+		{"mister.jtcps1", `offset="1"`, `offset="-1"`, "patch offset"},
+		{"mister.jtcps1", `offset="1"`, `offset="0x100000000"`, "patch offset"},
+		{"mister.jtcps1", `offset="1"`, `offset="16"`, "patch falls outside"},
+		{"mister.jtcps1", `offset="1">21`, `offset="15">21 22`, "patch falls outside"},
+		{"mister.jtcps1", "0x30000000", "0x30000001", "DDR3"},
+		{"mister.jtcps1", "0x30000000", "0xzz", "DDR3"},
+		{"mister.jtcps2", "0x30000000", "0x30000000junk", "DDR3"},
+		{"mister.jtcps1", `index="0"`, `index="2"`, "DDR3"},
+		{"mister.jtcps1", `index="0"`, `index="0xzz"`, "invalid ROM index"},
+		{"mister.jts16", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jts16b", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jts18", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtoutrun", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtharier", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtshanon", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtcps15", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtcps2", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.other", "JTCPS1", "other", "DDR3"},
+	} {
+		_, err := openArcadeFor(t, root, strings.Replace(text, trial.replace, trial.with, 1), trial.core)
+		if err == nil || !strings.Contains(err.Error(), trial.want) {
+			t.Errorf("%+v: %v", trial, err)
+		}
+	}
+}
+
+func TestJTCPS15UsesItsMRAsControlsAndEEPROM(t *testing.T) {
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "mame", "game.zip"), zipMember{"main", []byte("main")})
+	writeArcadeZip(t, filepath.Join(root, "mame", "qsound.zip"), zipMember{"sound", []byte("audio")})
+	const names = "Attack,Jump,-,-,-,-,Start,Coin,Core credits,Test,Service"
+	const defaults = "A,B,Start,Select,L2,R2,L3"
+	const text = `<x><rbf>JTCPS15</rbf>
+		<rom index="0" zip="game.zip|qsound.zip" address="0x30000000">
+			<part name="main"/><part name="sound"/>
+		</rom>
+		<rom index="2"><part repeat="128">FF</part></rom>
+		<nvram index="2" size="128"/>
+		<rom index="1"><part>01 02</part></rom>
+		<buttons names="` + names + `" default="` + defaults + `" count="2"/>
+	</x>`
+	stream, err := openArcadeFor(t, root, text, "mister.jtcps15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := ArcadeCoreID(root, "game.mra"); err != nil || id != "mister.jtcps15" {
+		t.Fatalf("core %q, %v", id, err)
+	}
+	if stream.names != names || stream.defaults != defaults || stream.nvramIndex != 2 || stream.nvramSize != 128 {
+		t.Fatalf("stream %+v", stream)
+	}
+	d := stream.downloads
+	if len(d) != 3 || d[0].index != 0 || string(d[0].data) != "mainaudio" ||
+		d[1].index != 2 || !bytes.Equal(d[1].data, bytes.Repeat([]byte{0xff}, 128)) ||
+		d[2].index != 1 || !bytes.Equal(d[2].data, []byte{1, 2}) {
+		t.Fatalf("unexpected downloads %+v", d)
+	}
+}
+
+func TestJTFRAMENeedsANonemptyProgramDownload(t *testing.T) {
+	root := t.TempDir()
+	for _, core := range []string{"jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18", "jtoutrun", "jtharier", "jtshanon"} {
+		for _, program := range []string{"", `<rom index="0"/>`, `<rom index="0"><part></part></rom>`} {
+			text := fmt.Sprintf(`<x><rbf>%s</rbf>%s<rom index="1"><part>01 02</part></rom></x>`, core, program)
+			if _, err := openArcadeFor(t, root, text, "mister."+core); err == nil || !strings.Contains(err.Error(), "index 0") {
+				t.Errorf("%s %q: %v", core, program, err)
+			}
+		}
+	}
+}
+
+func TestJTFRAMEPrefersTheCRCInAnyListedZip(t *testing.T) {
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "mame", "first.zip"), zipMember{"same", []byte("first")})
+	writeArcadeZip(t, filepath.Join(root, "mame", "second.zip"), zipMember{"renamed", []byte("second")})
+	for _, trial := range []struct{ core, crc, want string }{
+		{"jtcps2", "second", "second"},
+		{"jtcps15", "second", "second"},
+		{"jts16", "second", "second"},
+		{"jts16b", "second", "second"},
+		{"jts18", "second", "second"},
+		{"jtoutrun", "second", "second"},
+		{"jtharier", "second", "second"},
+		{"jtshanon", "second", "second"},
+		{"jtcps1", "absent", "first"},
+		{"other", "second", "first"},
+	} {
+		text := fmt.Sprintf(`<x><rbf>%s</rbf><rom index="0" zip="first.zip|second.zip">
+			<part name="same" crc="%08x"/></rom></x>`, trial.core, crc32.ChecksumIEEE([]byte(trial.crc)))
+		stream, err := openArcadeFor(t, root, text, "mister."+trial.core)
+		if err != nil || len(stream.downloads) != 1 || string(stream.downloads[0].data) != trial.want {
+			t.Errorf("%+v: %+v, %v", trial, stream.downloads, err)
+		}
+	}
+}
+
+func TestJTCPS2StreamMayExceed32MiB(t *testing.T) {
+	root := t.TempDir()
+	// A synthetic set with a partial final file burst, default EEPROM and mod.
+	writeArcadeZip(t, filepath.Join(root, "mame", "test.zip"), zipMember{"chunk", bytes.Repeat([]byte{0xab}, 1<<20)})
+	text := `<x><rbf>jtcps2</rbf><rom index="0" zip="test.zip" address="0x30000000">
+		<part name="chunk" repeat="44"/><part name="chunk" length="0x42040"/></rom>
+		<rom index="2"><part repeat="128">FF</part></rom>
+		<rom index="1"><part>01 02</part></rom><nvram index="2" size="128"/></x>`
+	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	image, err := OpenArcade(context.Background(), root, "game.mra", "mister.jtcps2", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	const rom = 0x2c42040
+	header := make([]byte, arcadeHeaderBytes+3*8)
+	if _, err := io.ReadFull(image, header); err != nil {
+		t.Fatal(err)
+	}
+	word := func(at int) uint32 { return binary.LittleEndian.Uint32(header[at:]) }
+	if image.Size != int64(len(header)+rom+128+2) || word(8) != 3 || word(20) != 2 || word(24) != 128 ||
+		word(32) != 0 || word(36) != rom || word(40) != 2 || word(44) != 128 || word(48) != 1 || word(52) != 2 {
+		t.Fatalf("size %d, header %x", image.Size, header)
+	}
+	if _, err := io.CopyN(io.Discard, image, rom-1); err != nil {
+		t.Fatal(err)
+	}
+	tail, err := io.ReadAll(image)
+	if err != nil || len(tail) != 131 || tail[0] != 0xab || tail[128] != 0xff || tail[129] != 1 || tail[130] != 2 {
+		t.Fatalf("tail %x, %v", tail, err)
+	}
+	for core, limit := range map[string]int{"jtcps1": 32, "jtcps15": 32, "jtcps2": 64, "jts16": 32, "jts16b": 32, "jts18": 32, "jtoutrun": 32, "jtharier": 32, "jtshanon": 32} {
+		over := fmt.Sprintf(`<x><rbf>%s</rbf><rom index="0"><part repeat="%d">00</part></rom></x>`, core, (limit<<20)+1)
+		if _, err := openArcadeFor(t, root, over, "mister."+core); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d MiB", limit)) {
+			t.Errorf("%s oversize stream: %v", core, err)
+		}
+	}
+}
+
 func TestMRAInterleavesPartsByTheirMaps(t *testing.T) {
 	root := t.TempDir()
 	writeArcadeZip(t, filepath.Join(root, "mame", "set.zip"), zipMember{"even", []byte("ACEG")}, zipMember{"odd", []byte("BDFH")}, zipMember{"word", []byte("1234")})
@@ -150,7 +326,7 @@ func TestMRATurnsThePictureOnlyForACoreThatAsks(t *testing.T) {
 		if err != nil || stream.turn != want {
 			t.Errorf("%q: turn %d, want %d, %v", tag, stream.turn, want, err)
 		}
-		image, err := OpenArcade(context.Background(), root, "game.mra", false)
+		image, err := OpenArcade(context.Background(), root, "game.mra", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +381,7 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 	writeArcadeZip(t, filepath.Join(root, "_Arcade", "mame", "set.zip"), zipMember{"a", []byte("A")})
 	writeArcadeZip(t, filepath.Join(root, "hbmame", "set.zip"), zipMember{"b", []byte("B")})
-	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), false)
+	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "mister.core", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +399,10 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 }
 
-func TestAnArcadeLibraryListsItsMRAsOnly(t *testing.T) {
+func TestAnArcadeLibrarySkipsTheZipsItsMRAsRead(t *testing.T) {
 	rootPath := t.TempDir()
-	writeArcadeZip(t, filepath.Join(rootPath, "mame", "puckman.zip"), zipMember{"a", []byte("A")})
-	if err := os.WriteFile(filepath.Join(rootPath, "Pac-Man (Midway).mra"), []byte("<x><rbf>pacman</rbf></x>"), 0o644); err != nil {
+	writeArcadeZip(t, filepath.Join(rootPath, "mame", "dkong.zip"), zipMember{"a", []byte("A")})
+	if err := os.WriteFile(filepath.Join(rootPath, "Donkey Kong.mra"), []byte("<x><rbf>dkong</rbf></x>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	store := openScannerStore(t)

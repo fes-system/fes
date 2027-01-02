@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -15,20 +16,69 @@ func (a *App) startLaunchGameLocked(game hostclient.Game) {
 	a.startLaunchGameWithPackageLocked(game, "", "")
 }
 
+type launchPlan struct {
+	packageID, expectedPackageID string                 // Workshop selection
+	nds                          *protocol.NDSSelection // direct card, never changes a Workshop entry
+}
+
 func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, expectedPackageID string) {
+	a.startGameLocked(game, launchPlan{packageID: packageID, expectedPackageID: expectedPackageID})
+}
+
+// launchRoomGameLocked is the room game a new launch attempt belongs to:
+// the one an attempt still under way, failed or being resolved was started
+// for, else the room's selection now.
+func (a *App) launchRoomGameLocked() string {
+	switch a.launch.Phase {
+	case "launching", "error", "host":
+	case "idle":
+		// A finished attempt also ends idle; only the hand-over from
+		// resolveRoomLaunch carries its game on.
+		if !a.launch.resolving {
+			return a.currentRoomGameLocked()
+		}
+	default:
+		return a.currentRoomGameLocked()
+	}
+	if a.launch.roomGame != "" {
+		return a.launch.roomGame
+	}
+	return a.currentRoomGameLocked()
+}
+
+func (a *App) currentRoomGameLocked() string {
+	if a.room == nil {
+		return ""
+	}
+	return a.roomDestinationLocked().GameID
+}
+
+func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
+	roomGame := a.launchRoomGameLocked()
+	defer func() {
+		a.launch.resolving = false
+		if a.launch.GameID == game.ID && a.launch.Phase != "idle" {
+			a.launch.roomGame = roomGame
+			a.launch.Title = strings.TrimSpace(game.Title)
+		}
+	}()
+	var retry *hostclient.Game
+	if plan.nds != nil {
+		if !a.canSetUpNDSLocked() || a.roomDetail.ID != game.ID || !plan.nds.Valid() {
+			return
+		}
+		retry = &game
+	}
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return
 	}
 	// Release kit may already have read an idle session and still be about
 	// to post an empty-body Stop. That Stop would end this game.
 	if a.leaseReleaseBusy {
-		a.status = "Releasing the kit"
+		a.status = "Releasing FES"
 		return
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {
-		if a.session.State == "active" && a.colecoSessionLocked() && a.roomDuringPlay {
-			a.status = colecoCartridgeSessionStatus
-		}
 		return
 	}
 	// Firmware import and other catalog blocks do not claim the kit.
@@ -40,14 +90,14 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	}
 	if a.client != nil && a.client.paired && a.kitMutationBlockedLocked() {
 		message := a.status
-		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: message}
+		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: message, ndsRetry: retry}
 		a.launchLeaseRefusal = a.statusLeaseRefusal
 		if a.room != nil {
 			a.closeRoomOverlaysLocked()
 		}
 		return
 	}
-	if reason := launchBlockReason(game); reason != "" {
+	if reason := launchBlockReason(game); reason != "" && plan.nds == nil {
 		a.launchLeaseRefusal = false
 		a.launch = LaunchSnapshot{GameID: game.ID, Phase: "error", Message: reason}
 		if a.room != nil {
@@ -63,8 +113,8 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		}
 		return
 	}
-	a.launchPackageID = packageID
-	a.launchExpectedPackageID = expectedPackageID
+	a.launchPackageID = plan.packageID
+	a.launchExpectedPackageID = plan.expectedPackageID
 	a.sessionTitle = game.Title
 	a.cancelPlayHIDLocked()
 	a.launchLeaseRefusal = false
@@ -73,6 +123,7 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		Phase:     "launching",
 		Message:   "launching " + game.Title,
 		StartedAt: time.Now(),
+		ndsRetry:  retry,
 	}
 	if a.room != nil {
 		a.closeRoomOverlaysLocked()
@@ -88,7 +139,22 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 		"game_id": game.ID,
 		"title":   game.Title,
 	})
-	dispatch := func() { go a.doLaunch(ctx, game, stamp, packageID, expectedPackageID) }
+	dispatch := func() { go a.doLaunch(ctx, game, stamp, plan) }
+	if !game.NeedsDiscPreparation() {
+		a.handOffLaunchLocked(dispatch)
+		return
+	}
+	go a.watchDiscProgress(ctx, game)
+	if a.kitHost {
+		go a.prepareDisc(ctx, game, dispatch)
+	} else {
+		dispatch()
+	}
+}
+
+// handOffLaunchLocked starts a launch. On the kit's own screen the menu stops
+// drawing first, because loading the core takes the screen from it.
+func (a *App) handOffLaunchLocked(dispatch func()) {
 	if a.kitHost && a.menuDisplay != nil {
 		a.hostPresentsPaused = true
 		a.hostLaunchPending = dispatch
@@ -114,7 +180,8 @@ func libraryPlayDestination(game hostclient.Game) rooms.Destination {
 	return d
 }
 
-func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientStamp, packageID, expectedPackageID string) {
+func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientStamp, plan launchPlan) {
+	packageID, expectedPackageID := plan.packageID, plan.expectedPackageID
 	if packageID != "" {
 		_, err := a.client.SelectCoreEntryPackage(ctx, game.ID, expectedPackageID, packageID)
 		if err != nil {
@@ -141,7 +208,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launch.Phase = "error"
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
-			a.launch.ErrorMessage = err.Error()
+			a.launch.setErrorFrom(err)
 			return
 		}
 		a.mu.Lock()
@@ -151,7 +218,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		}
 		a.mu.Unlock()
 	}
-	result, err := a.client.LaunchStamped(ctx, game.ID, stamp)
+	var result hostclient.SessionResult
+	var err error
+	if plan.nds != nil {
+		result, err = a.client.LaunchNDSStamped(ctx, game.ID, *plan.nds, hostStamp(stamp))
+	} else {
+		result, err = a.client.LaunchStamped(ctx, game.ID, stamp)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.launch.GameID != game.ID {
@@ -168,7 +241,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Phase = "error"
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.setErrorFrom(err)
+		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
+			// The host's own words, without "host API 400 CODE: ".
+			a.launch.HTTPStatus = result.HTTPStatus
+			a.launch.ErrorCode = result.ErrorCode
+			a.launch.ErrorMessage = msg
+		}
 		return
 	}
 	a.launch.HTTPStatus = result.HTTPStatus
@@ -185,24 +264,20 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Message = fmt.Sprintf("host launch %d %s: %s", result.HTTPStatus, result.ErrorCode, result.ErrorMessage)
 		return
 	}
+	a.launch.ndsRetry = nil
 	a.launch.Phase = "ok"
 	a.hostPresentsPaused = false
 	a.launchLeaseRefusal = false
 	a.launch.Message = fmt.Sprintf("host accepted launch for %s", game.ID)
+	// LaunchNDSStamped has already checked the game, DS core and selected
+	// package against the response. A pending launch is not an acceptance.
+	if plan.nds != nil && ctx.Err() == nil && a.externalNDSPickerLocked() &&
+		result.State == "active" && result.HTTPStatus >= 200 && result.HTTPStatus < 300 {
+		a.rememberNDSSaveLocked(plan.nds.NDSCard)
+	}
 	a.applySessionLocked(result)
 	if a.session.State == "active" && a.session.GameID == "" {
 		a.session.GameID = game.ID
-	}
-	activePackage := ""
-	if a.session.CorePackage != nil {
-		activePackage = a.session.CorePackage.PackageID
-	}
-	expectedPackage := game.PackageID
-	if packageID != "" {
-		expectedPackage = packageID
-	}
-	if a.session.State == "active" && a.session.GameID == game.ID && game.CoreID != "" && activePackage == expectedPackage {
-		a.rememberPlayingSetupLocked(game.CoreID)
 	}
 	a.kickSessionPollLocked()
 }
@@ -254,6 +329,8 @@ func (a *App) startStopModeLocked(releaseLease bool) {
 		}
 		a.stopCaptured = false
 	}
+	a.closeGuestKeyboardLocked()
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	// Stop can fail while the core still owns this display generation. Keep
 	// its binding and any pending display reply until idle is confirmed;
@@ -508,4 +585,24 @@ func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
 		return hostclient.Game{}, false
 	}
 	return a.room.CachedGame(id)
+}
+
+// hostWords is the host's own message when the host refused the request,
+// without "host API 400 CODE: ", else err's text.
+func hostWords(err error) string {
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		return strings.TrimSpace(hostErr.Message)
+	}
+	return err.Error()
+}
+
+// setErrorFrom puts err in the launch box, in hostWords.
+func (l *LaunchSnapshot) setErrorFrom(err error) {
+	l.ErrorMessage = hostWords(err)
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		l.HTTPStatus = hostErr.StatusCode
+		l.ErrorCode = hostErr.Code
+	}
 }

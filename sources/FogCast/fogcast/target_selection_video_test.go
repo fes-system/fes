@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -24,7 +23,7 @@ import (
 
 func TestImportCorePackageWithVideoPartsStoresVideoBeforeCoreAndFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	raw, assets := libraryVideoFixtureLayout(t, expansion.ColecoNativeVideoLayout)
+	raw, _, assets := libraryVideoFixture(t)
 	root := t.TempDir()
 	store, err := catalog.OpenContext(ctx, filepath.Join(root, "library.db"))
 	if err != nil {

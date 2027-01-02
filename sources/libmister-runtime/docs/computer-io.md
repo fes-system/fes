@@ -59,7 +59,7 @@ Firmware ROM packages activate through `load_rom_core`,
 place of `programmed_path` on the first two: the runtime uploads it over
 opcodes 29..32 while execution is held, before any initial disk and before the
 release. `load_rom_library_core` with `firmware_path` also takes the game's
-`ata_disk` and `floppies` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
+`ata_disk`, `floppies` and `cd_image` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
 adds `fes.persistence.words` for the pc386 machine record. An explicit writable
 Atari ST initial library disk or later library insertion supplies its disk
 persistence and changes the active persistence mode. The PC/XT floppy is
@@ -96,8 +96,8 @@ unassigned bits outside the registered mask are ignored. Bit 20 identifies
 every declared media unit.
 `fes.media.apple2-floppy`, `fes.media.spectrum-tape`, `fes.media.zx81-tape`,
 `fes.media.c64-disk`, `fes.media.atari-st-floppy` and `fes.media.pcxt-floppy`
-are each unit 0, and a shell declares one of them; `fes.media.spectrum-disk`
-is unit 1. Each declared unit must be present
+are each unit 0. A shell declares one of them. A Spectrum uses unit 1 for
+`fes.media.spectrum-disk`, a C64 for `fes.media.c64-tape`. Each declared unit must be present
 and empty, with 512-byte chunks and 1 <= minimum <= maximum <=
 `FesComputerMediaMaxBytes` (32 MiB); otherwise activation fails as an identity
 mismatch. The runtime does not substitute interface sizes for live Info: an
@@ -145,7 +145,9 @@ are rejected without waiting for a writer.
 
 The image is 1..128 MiB in whole sectors on DE10 (`fes.media.ata-disk` only),
 or 1..2048 MiB in whole sectors on DE25 cores that also declare
-`fes.fabric.de25-ata-paged` 1.0. Optional `"translation"` (`0` none, `1` LBA,
+`fes.fabric.de25-ata-paged` 1.0. With the optional
+`fes.fabric.de25-ata-paged-large` 1.0 beside it, the limit is 128 GiB less one
+sector, and 65,535 cylinders. Optional `"translation"` (`0` none, `1` LBA,
 `2` LARGE, `3` R-ECHS) is accepted on DE25 paged ATA and passed in `DiskCommit`
 word 7 bits `1:0` to populate CMOS `39h`; DE10 requires `translation == 0`.
 Its geometry must fit the image as DiskCommit requires. Before programming the
@@ -159,7 +161,11 @@ copy the disk into DDR at launch. Instead it grants and maps the 8 KiB shared
 control and sector buffer at window offset `0x08000000`, publishes the magic
 word, starts `De25PagedAtaServer`, sends Prepare and DiskCommit (with `crc=0`
 and word 7 carrying the 2-bit CMOS translation mode), and serves guest sector
-reads and copy-on-write 64 KiB chunk updates on demand. At Stop, Freeze drains
+reads and copy-on-write 64 KiB chunk updates on demand. Each base chunk is
+checked against the image's
+[chunk list](../../mister-packages/docs/media-data.md#staged-image-chunk-list)
+as it is read. Without a valid list, the launch hashes the whole image first
+and writes one. At Stop, Freeze drains
 any in-flight RPC before dirty 64 KiB chunks are written and published to
 `fes.ata-disk.delta`, and execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window.
@@ -210,6 +216,12 @@ status reports that size as the minimum and the maximum. Since a disk fits eithe
 drive, two writable launch disks with one base digest are refused, as a live
 insert refuses a writable disk that is bound in the other drive.
 
+A package that also declares the optional `fes.media.pc-floppy-tracks` 1.0 has
+drives that take a second size, the 2,752,512 bytes of an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#images-of-raw-tracks-fesmediapc-floppy-tracks-10).
+Status lists the interface among the active ones, and the drive's minimum and
+maximum stay the ADF's.
+
 The same two operations may carry launch disks, at most one per drive:
 
 ```json
@@ -245,14 +257,48 @@ loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
 
+## Save memory
+
+A package that declares `fes.fabric.de25-save-memory` 1.0
+([protocol](../../mister-packages/docs/computer-io.md#save-memory)) is launched
+with `data_root` in `cd_image`: the absolute media-data root for its record
+`fes.save-memory.image`, bound to the core, `game_id` and `base_media_id`, unit 0.
+`load_library_core` and `load_rom_library_core` refuse such a package without
+`data_root`, and any other package with it. A launch without `cd_image` starts
+with blank memory and keeps nothing.
+
+The runtime restores the image before it releases execution. A core that does not
+answer within the core I/O deadline fails the launch. A record of another size
+fails it with `incompatible_data` and stays as it is.
+
+Stop and replacement publish the newest image against the revision it was read
+at, and skip an unchanged one. A failure there returns `save_failed` and the
+machine runs on. The runtime then holds the machine, waits for the window to
+drain and reads the image again, for a save that ended in between. The log phase
+of that last step is `save_memory`. The machine cannot run on after it, so a failure
+to store that image leaves the held core and its window in place: Stop or the
+replacement reports recovery, nothing is programmed, and `recover_idle` tries to
+store the image again before it loads idle. A disc swapped while the machine runs keeps the record of the
+launch. Status does not list the save memory, and the persistence mode is that of
+a launch without it.
+
 ## ATAPI CD read-ahead and delay events
 
 The `fes.media.atapi-cd` service reads the disc image from the SD card. When a
 READ CD or READ CD MSF continues the previous one, a helper thread also reads
 the sectors after it: four more commands of the same size, 300 sectors at most.
 It only brings them into the page cache; each command still reads its own data.
-READ(10), a READ CD that does not continue the last one, CD-DA playback and a
-disc held in memory start no read-ahead.
+READ(10), READ(12) and a READ CD that does not continue the last one read
+nothing past their own end. CD-DA playback and a disc held in memory start no
+read-ahead.
+
+A data read of any length is made in pieces of 75 sectors. The service makes the
+next piece when the ring has taken the last one, and the helper thread reads the
+command's following sectors, 300 at most, meanwhile. The response gives the
+length of the whole read as soon as the first piece is ready. If that piece cannot
+be read, the command fails with no data. If a later one cannot be read, or the
+disc is changed, the rest of the length is filled with zeros and the command ends
+with CHECK CONDITION and the sense data of the error.
 
 Three `runtime` diagnostic events report delays that can leave a core without
 disc data. Each has the longest delay (`max_us`), the number of delays since the
@@ -333,9 +379,12 @@ The existing request shape is unchanged:
 {"protocol":2,"operation":"set_controller","package_id":"<64 lowercase hex>","expected_generation":3,"port":0,"buttons":17,"keypad":0}
 ```
 
-A `fes.computer` package that declares `fes.gamepad.ports` accepts it on
-ControllerButtons (opcode 4). There is no keypad on this ABI: a nonzero
-`keypad` is `unsupported_interface` and reaches no hardware.
+The usual `fes.computer` path for `fes.gamepad.ports` uses ControllerButtons
+(opcode 4). The DE25 Nintendo DS loader accepts all twelve digital buttons
+through its Keys register. On either port, bits 0 through 11 of `buttons`
+mean Up, Down, Left, Right, A, B, Select, Start, X, Y, L and R. Each update
+replaces that port's state. A held button stays down until both ports
+release it. A nonzero `keypad` is unsupported on this ABI.
 
 ### `insert_media`
 
@@ -404,8 +453,15 @@ A `fes.computer` shell that declares optional `fes.expansion.apple2-bus` 1.0
 is composed with one card per Apple II slot. `load_composed_core`,
 `load_rom_composed_core` and `load_initialized_composed_core` accept, instead
 of `expansion_path` and a single-socket tuple, an `expansions` array and a
-multi-slot `composition` tuple; all other fields of each operation are
-unchanged:
+multi-slot `composition` tuple. A single linked ROM on a slotted
+`fes.computer` 1.1 machine with `fes.machine.model` may also carry
+`data_root` and `game_id` together on `load_rom_composed_core`. The library
+launch uses them to restore the game's model and memory settings before
+execution, even with no disk inserted. An initial disk must name that same
+game. The runtime rejects incomplete bindings, and rejects these fields
+on single-socket, parts and two-ROM compositions.
+
+An example with two cards follows.
 
 ```json
 {"protocol":2,"operation":"load_rom_composed_core","package_path":"/pkg","package_id":"<P>","expansions":[{"slot":4,"path":"/cards/4"},{"slot":6,"path":"/cards/6"}],"payload_path":"/composition/linked.rbf","composition":{"composition_id":"<C>","package_id":"<P>","expansions":[{"slot":4,"expansion_id":"<E4>"},{"slot":6,"expansion_id":"<E6>"}],"shell_sha256":"<S>","payload_sha256":"<L>","payload_size":1816338},"programmed_path":"/programmed.rbf","rom_link":{...}}
@@ -443,8 +499,16 @@ object under `active_package.composition`:
 
 `fes.expansion.c64-bus` 1.0 uses the same composition operations. Its map
 `fes.c64-bus.sockets/1` admits only socket 1 (ROM window) and socket 2 (I/O
-window), at most two cards. `fes.media.c64-disk` 1.0 is media unit 0, an
-exact 174,848-byte read-only D64. `fes.expansion.spectrum-bus` 1.0 uses the
+window), at most two cards. `fes.media.c64-disk` 1.0 is unit 0, an exact
+174,848-byte D64. A package that also declares `fes.media.c64-disk-write`
+lets the guest write sectors. Only disks bound to library entries keep
+their changes between sessions. The save
+captures all 683 sectors, including the final 256-byte half chunk.
+`fes.media.c64-tape` adds independent TAP v0/v1 playback on unit 1, with
+limits of 21 and 16,777,216 bytes. Inserting or ejecting tape leaves the
+disk binding in place.
+
+`fes.expansion.spectrum-bus` 1.0 uses the
 same operations. Its map `fes.spectrum-bus.sockets/2` admits the one edge socket, 1.
 `fes.media.spectrum-tape` 2.0 is media unit 0, a 10..16,777,216-byte PZX
 stream; the host converts `.tzx`, `.tap`, `.csw` and `.pzx` images to it.
@@ -461,8 +525,7 @@ ready confirmation, ejection and socket composition; hardware acceptance is
 pending.
 
 Single-socket ZX81 composition admits optional `fes.expansion.zx81-bus` 1.0
-or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1. Coleco requests
-stay on `fes.application`. Neither shape composes the other bus.
+or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1.
 
 ## Evidence
 
@@ -493,19 +556,20 @@ optional `initial_media` object. It has exactly these fields:
 {"path":"/media/fat/fogcast/staging/disk.st","size":737280,"unit":0,"data_root":"/media/fat/fogcast/core-data/media","game_id":"st-game","base_media_id":"<lowercase SHA-256 of the immutable base disk>"}
 ```
 
-This explicitly requests a library disk for a format-3 `fes.atari-st` firmware
-package declaring both ST floppy and writable-floppy 1.0. Other cores, formats,
-ROM roles, units and disk sizes reject it before programming. The local agent
-supplies its trusted media-data root and rejects initial media on development
-requests. The object's media-data root is separate from the optional core-data
-root of `load_rom_library_core`.
+This example requests a library disk for format-3 Atari ST firmware with
+the floppy and writable-floppy interfaces. For a C64 with both disk
+interfaces the same object names a 174,848-byte D64 on unit 0. The package
+determines the media type. Admission checks the firmware role, unit and
+geometry before programming. The local agent supplies its trusted media-data
+root and rejects initial media on development requests. The object's
+media-data root is separate from the top-level core-data root for settings.
 
 Admission snapshots and hashes the complete source, validates the durable
 record and checks namespace writability before retiring the previous session.
 After outgoing save, it refreshes the incoming record; the same namespace
 therefore restores the just-published bytes. Programming and identity discovery
 precede disk upload. Every upload chunk, commit and ready confirmation occurs
-while the fresh ST remains in reset. Binding metadata is published only after
+while the new machine remains in reset. Binding metadata is published only after
 ready; Start then releases execution. Load status reports a ready persistent
 unit with the requested game/base identities and the selected record revision.
 A failed upload never releases execution or replays its ambiguous command;
@@ -530,7 +594,15 @@ initial media. This startup path has host coverage and the
 Required `fes.media.atari-st-floppy-geometry` 1.0 permits the 12 uniquely sized
 raw ST layouts with 80–82 tracks, one/two heads, nine/ten sectors and 512-byte
 sectors (368640–839680 bytes). Discovery proves capability bit 10 and exact
-extended live limits. Nonlegacy immutable bases require matching BPBs; saved
+extended live limits. The boot BPB need not match; saved
 records use minor 1, retain guest BPB edits, and must match the base length
 before restore. Legacy 737280-byte behavior and minor-0 bytes are unchanged.
 This extension has software coverage; no new hardware acceptance is claimed.
+
+With the optional `fes.media.atari-st-floppy-tracks` 1.0 (DE25 only) the drive
+also takes the 2,752,512 bytes of an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#fesmediaatari-st-floppy-tracks-10),
+at launch and as a live library insert. Status lists the interface among the
+active ones, and the unit's minimum and maximum stay those above. Such a disk
+keeps its library binding, with the revision `absent` and `"saveable": false`:
+the runtime never reads it back and writes no record for it.

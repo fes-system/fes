@@ -35,7 +35,7 @@ func (v *Volume) writeDeviceBytes(byteOffset uint64, src []byte) error {
 		return err
 	}
 
-	tmp := make([]byte, maxTransferSectors*block.SectorSize)
+	tmp := make([]byte, min(totalSectors, maxTransferSectors)*block.SectorSize)
 	written := 0
 	curSector := startSector
 	curOff := sectorOffset

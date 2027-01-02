@@ -90,15 +90,10 @@ def _write_fake_tool(
 
 
 def _nextpnr_option_count_for_lock(lock_path: Path) -> int:
-    """Return the CLI schema selected by this fixture's core-local lock."""
-    if lock_path.as_posix().endswith((
-        "cores/fes-pong/toolchain.lock",
-        "cores/fes-riscv/toolchain.lock",
-        "cores/fes-zx81/toolchain.lock",
-        "cores/fes-atari-st/toolchain.lock",
-    )):
-        return 105
-    return 96
+    """Return the CLI schema that the core owning this fixture's lock routes with."""
+    core_id = pnr_recipe.core_for_lock(ROOT, ROOT.joinpath(*lock_path.parts[-3:]))
+    flags = pnr_recipe.recipe_for(core_id)["flags"] if core_id else {}
+    return 105 if "critical_cohort_budget" in flags else 96
 
 
 def publish_shared_toolchain(

@@ -56,7 +56,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	if got := settingsRowByID(t, app, settingsSectionRowPrefix+settingsSectionNetwork).Value; got != "Wired  ·  Connected  ·  192.0.2.7" {
 		t.Fatalf("network summary = %q", got)
 	}
-	if got := settingsRowByID(t, app, settingsSectionRowPrefix+settingsSectionDisplay).Value; got != "1280×720  ·  5% safe area" {
+	if got := settingsRowByID(t, app, settingsSectionRowPrefix+settingsSectionDisplay).Value; got != "5% safe area" {
 		t.Fatalf("display summary = %q", got)
 	}
 
@@ -64,21 +64,27 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	if snap := app.Snapshot(); snap.Settings.Title != "Network" || settingsLabels(snap) != "Wired" {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
-	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, Menu sounds, TV surround · kit HDMI, PC MIDI synth" || snap.Settings.Rows[0].Value != "1280×720" {
+	focusSettingsRow(t, app, "safe-area", now)
+	if snap := app.Snapshot(); settingsLabels(snap) != "Safe area, Theme, Reduced motion, Menu sounds, TV surround · HDMI, PC MIDI synth" {
 		t.Fatalf("display = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
-	if snap := app.Snapshot(); snap.Settings.Title != "Screen FX" || settingsLabels(snap) != "CPU HDMI CRT · DE25, CPU HDMI scale · DE25, CPU HDMI sync · DE25" {
+	if snap := app.Snapshot(); snap.Settings.Title != "Screen FX" || settingsLabels(snap) != "Picture filter, Scaling, Latency" {
 		t.Fatalf("screen fx = %#v", snap.Settings)
 	}
-	focusSettingsRow(t, app, "versions", now)
+	if got := settingsRowByID(t, app, "update-versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {
+		t.Fatalf("versions = %q", got)
+	}
+	focusSettingsRow(t, app, "kit-name", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "Versions, Kit name, Kit ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "FES name, Operating system, FES ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
 	}
-	if got := settingsRowByID(t, app, "versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {
-		t.Fatalf("versions = %q", got)
+	if got := settingsRowByID(t, app, "kit-os").Value; got != "Linux" {
+		t.Fatalf("operating system = %q", got)
+	}
+	if got := kitOSName("tamago"); got != "FesOS" {
+		t.Fatalf("operating system on FesOS = %q", got)
 	}
 	if got := settingsRowByID(t, app, "kit-id").Value; got != "kit-a" {
 		t.Fatalf("kit id = %q", got)
@@ -99,6 +105,9 @@ func TestSettingsHostLauncherListsItsKitsAndNoWiredRow(t *testing.T) {
 	}
 	if _, ok := settingsSectionOfRow(app, "kit-id"); ok {
 		t.Fatal("kit id without a kit")
+	}
+	if _, ok := settingsSectionOfRow(app, "kit-os"); ok {
+		t.Fatal("a host launcher must not report a kit's operating system")
 	}
 	focusSettingsRow(t, app, "target", now)
 	if app.Snapshot().Settings.Title != "Network" {
@@ -306,9 +315,9 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			writeHomeScreenshot(t, snap, "settings-sections")
 			for _, page := range []struct{ name, row string }{
 				{"settings-firmware", "firmware-0"},
-				{"settings-display", "resolution"},
+				{"settings-display", "safe-area"},
 				{"settings-network", "wired"},
-				{"settings-about", "versions"},
+				{"settings-about", "kit-name"},
 				{"settings-diagnostics", "all-cores"},
 			} {
 				focusSettingsRow(t, app, page.row, now)
@@ -422,7 +431,7 @@ func TestSettingsFirmwareFamiliesComeFromTheCatalog(t *testing.T) {
 		t.Fatalf("no catalog store = %+v", none)
 	}
 	app.settingsFirmware = settingsFirmware{Known: true}
-	if got := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
+	if got, _, _ := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
 		t.Fatalf("summary = %q", got)
 	}
 }

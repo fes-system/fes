@@ -19,7 +19,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/internal/startergame"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -233,6 +233,9 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 		return corecatalog.CoreV2{}, fmt.Errorf("canonical fcore: %w", err)
 	}
 	d := staged.Descriptor
+	if err := checkC64Media(d, media, c.Presentation); err != nil {
+		return corecatalog.CoreV2{}, err
+	}
 
 	coreID, err := matchOrDefault("core_id", c.CoreID, d.Core.ID)
 	if err != nil {

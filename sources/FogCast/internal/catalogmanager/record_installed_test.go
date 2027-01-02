@@ -120,3 +120,72 @@ func TestRecordInstalledCoresFetchesIcons(t *testing.T) {
 		t.Fatalf("c64 entry not recorded: %v %v", ok, err)
 	}
 }
+
+// Every installed core is marked, whichever way it was installed: by a job, or
+// before entries said so, also when no loaded index names it any more.
+func TestInstalledCoresAreMarkedAndSoListed(t *testing.T) {
+	entry := func(id string) corecatalog.CoreV2 {
+		return corecatalog.CoreV2{CoreID: id, Label: id, ReleaseScope: corecatalog.ReleaseHeldBack}
+	}
+	index := corecatalog.IndexV2{Cores: []corecatalog.CoreV2{entry("fes.amiga"), entry("fes.amiga-1200")}}
+	store := coreinfo.New(t.TempDir())
+	mgr := &Manager{
+		coreInfo: store,
+		sources:  []SourceState{{Source: corecatalog.Source{ID: "first", Enabled: true}, Index: &index}},
+		jobs:     map[string]*jobEntry{},
+	}
+	if err := mgr.recordCoreInfo("first", "a500", entry("fes.amiga")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"fes.amiga-1200", "fes.pong", "fes.removed"} {
+		if err := store.Put(coreinfo.Entry{SourceID: "first", PackageID: id, Core: entry(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.Listed("fes.amiga-1200") {
+		t.Fatal("an unmarked held-back core is listed")
+	}
+	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.amiga": "a500", "fes.amiga-1200": "fes.amiga-1200", "fes.pong": "fes.pong"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"fes.amiga": true, "fes.amiga-1200": true, "fes.pong": true, "fes.removed": false} {
+		if store.Listed(id) != want {
+			t.Errorf("%s listed = %v, want %v", id, !want, want)
+		}
+	}
+}
+
+func TestARefreshKeepsAnInstallOrRemovalThatOverlapsIt(t *testing.T) {
+	const id = "fes.c64"
+	core := corecatalog.CoreV2{CoreID: id}
+	m := &Manager{coreInfo: coreinfo.New(filepath.Join(t.TempDir(), "core-info"))}
+
+	// The refresh saw no entry; the first install finishes before it writes.
+	if err := m.recordCoreInfo("s", "pkg", core); err != nil {
+		t.Fatal(err)
+	}
+	current, err := m.refreshCoreInfo(coreinfo.Entry{}, false, coreinfo.Entry{SourceID: "s", PackageID: "pkg", Core: core})
+	if err != nil || current || !m.coreInfo.Listed(id) {
+		t.Fatalf("a refresh hid a new install: current %v, listed %v, %v", current, m.coreInfo.Listed(id), err)
+	}
+
+	// The refresh saw the installed entry; a removal finishes before it writes.
+	seen, _, _ := m.coreInfo.Get(id)
+	if err := m.coreInfo.Uninstalled(id); err != nil {
+		t.Fatal(err)
+	}
+	next := seen
+	next.Core.Label = "new"
+	if current, err := m.refreshCoreInfo(seen, true, next); err != nil || current || m.coreInfo.Listed(id) {
+		t.Fatalf("a refresh brought back a removed core: current %v, %v", current, err)
+	}
+
+	// With nothing in between, the refresh is saved.
+	seen, _, _ = m.coreInfo.Get(id)
+	if current, err := m.refreshCoreInfo(seen, true, next); err != nil || !current {
+		t.Fatalf("an undisturbed refresh was not saved: %v, %v", current, err)
+	}
+	if e, _, _ := m.coreInfo.Get(id); e.Core.Label != "new" {
+		t.Fatalf("entry = %+v", e)
+	}
+}

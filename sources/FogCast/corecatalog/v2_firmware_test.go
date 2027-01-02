@@ -39,12 +39,16 @@ func indexWithFirmware(t *testing.T, entries ...map[string]any) ([]byte, error) 
 }
 
 func TestDecodeIndexV2ReadsFirmware(t *testing.T) {
-	data, err := indexWithFirmware(t, firmwareEntry("emutos-192us", "firmware", "atari-st-firmware"), firmwareEntry("freedos-xt-360", "disk", ""))
+	data, err := indexWithFirmware(t,
+		firmwareEntry("emutos-192us", "firmware", "atari-st-firmware"),
+		firmwareEntry("freedos-xt-360", "disk", ""),
+		firmwareEntry("timgm6mb", "soundfont", ""),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	idx, _ := DecodeIndexV2(data)
-	if len(idx.Firmware) != 2 || idx.Firmware[0].ROMID != "atari-st-firmware" || idx.Firmware[1].Kind != FirmwareKindDisk {
+	if len(idx.Firmware) != 3 || idx.Firmware[0].ROMID != "atari-st-firmware" || idx.Firmware[1].Kind != FirmwareKindDisk || idx.Firmware[2].Kind != FirmwareKindSoundFont {
 		t.Fatalf("firmware = %+v", idx.Firmware)
 	}
 }
@@ -57,8 +61,10 @@ func TestDecodeIndexV2RefusesBadFirmware(t *testing.T) {
 	}
 	cases := map[string][]map[string]any{
 		"kind":            {bad(func(e map[string]any) { e["kind"] = "bios" })},
-		"rom on a disk":   {bad(func(e map[string]any) { e["kind"] = "disk" })},
-		"no rom":          {bad(func(e map[string]any) { delete(e, "rom_id") })},
+		"rom on a disk":      {bad(func(e map[string]any) { e["kind"] = "disk" })},
+		"rom on a soundfont": {bad(func(e map[string]any) { e["kind"] = "soundfont" })},
+		"two soundfonts":     {firmwareEntry("sf-a", "soundfont", ""), firmwareEntry("sf-b", "soundfont", "")},
+		"no rom":             {bad(func(e map[string]any) { delete(e, "rom_id") })},
 		"core id":         {bad(func(e map[string]any) { e["core_id"] = "atari-st" })},
 		"id":              {bad(func(e map[string]any) { e["id"] = "EmuTOS" })},
 		"too big":         {bad(func(e map[string]any) { e["size"] = MaxFirmwareArchive + 1 })},

@@ -18,17 +18,22 @@ func (a *App) tickSetupLocked(now time.Time) {
 	// person left them until setup is back on screen.
 	a.followSetupPairingLocked(now, a.setupRoomOpenLocked() && !a.settingsOpen)
 	if !a.setupRoomOpenLocked() {
+		// The games screen opened from Settings shows the games page
+		// address and PIN from room.setup_status() too.
+		if a.room != nil && a.room.ID() == gamesPlacesRoomID && now.Sub(a.setup.statusAt) >= setupStatusEvery {
+			a.publishSetupStatusLocked(now)
+		}
 		return
 	}
 	a.growDataPartitionForSetupLocked()
-	a.followSetupUpdatesLocked(now)
 	if now.Sub(a.setup.statusAt) >= setupStatusEvery {
 		a.publishSetupStatusLocked(now)
 	}
 }
 
 // bluetoothPairingExtender is a BluetoothController that can keep an open
-// pairing window open without restarting it (the Linux fes-bluetooth agent).
+// pairing window open without restarting it, and for the next device once one
+// has paired (the Linux fes-bluetooth agent).
 type bluetoothPairingExtender interface {
 	ExtendBluetoothPairing(duration time.Duration) error
 }
@@ -83,20 +88,6 @@ func (a *App) closeSetupPairingLocked() {
 			log.Printf("tenfoot: setup bluetooth pairing stop: %v", err)
 		}
 	}()
-}
-
-// followSetupUpdatesLocked asks the catalog again while the Update step
-// shows downloads running, so it sees them finish or fail.
-func (a *App) followSetupUpdatesLocked(now time.Time) {
-	i := a.setup.step
-	if setupSteps[i].id != "update" || a.updatesLoading || a.updatesBulkBusy || now.Sub(a.setup.updatesAt) < setupUpdatesEvery {
-		return
-	}
-	if state, _ := a.setupCoresLocked(); state != "busy" {
-		return
-	}
-	a.setup.updatesAt = now
-	a.refreshSettingsUpdatesLocked(false)
 }
 
 func (a *App) growDataPartitionForSetupLocked() {
@@ -157,6 +148,18 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 	if a.setup.updateNoted {
 		st.Note = a.settingsStatus
 	}
+	if page := a.storage.page; a.kitDisplay {
+		st.GamesPage = contentPageURL(page, st.Address)
+		if st.GamesPage != "" && contentPagePINRequired(page) {
+			st.GamesPagePIN = page.PIN
+		}
+	}
+	if r := a.gamesPlacesReplace; r != nil {
+		st.ReplaceID, st.ReplaceSystem, st.ReplaceRoot = r.ID, r.System, r.Root
+	}
+	if a.gamesPlacesFromSettings {
+		st.Pick = a.gamesPlacesPick
+	}
 	return st
 }
 
@@ -201,33 +204,36 @@ func (a *App) setupKitSoftwareLocked() (string, string) {
 	if a.kitSoftware == nil {
 		return "none", ""
 	}
-	if a.kitSoftwareBusy {
-		return "busy", "Downloading kit software..."
+	if progress := a.kitSoftwareProgressLocked(); progress != "" {
+		return "busy", "FES software: " + progress + "."
 	}
 	if !a.kitSoftwareHaveView {
 		if a.kitSoftwareErr != "" {
-			return "failed", "Couldn't check kit software."
+			return "failed", "Couldn't check FES software."
 		}
-		return "checking", "Checking kit software..."
+		return "checking", "Checking FES software..."
 	}
 	v := a.kitSoftwareView
 	switch v.State {
 	case "current":
-		return "current", "Kit software " + versionOr(v.RunningVersion) + " is up to date."
+		return "current", "FES software " + versionOr(v.RunningVersion) + " is up to date."
 	case "available":
-		return "available", "Kit software " + v.Version + " is ready to install."
+		if text := v.outcomeText(); text != "" {
+			return "available", text + " Try again."
+		}
+		return "available", "FES software " + v.Version + " is ready to install."
 	case "pending":
-		return "pending", "Kit software " + v.Version + " switches over when the kit is idle. Setup carries on afterwards."
+		return "pending", "FES software " + v.Version + " switches over when your FES is idle. Setup carries on afterwards."
 	}
-	return "none", "This channel has no kit software."
+	return "none", "This channel has no FES software."
 }
 
 func (a *App) setupOSImageLocked() (string, string) {
 	if a.osImage == nil {
 		return "none", ""
 	}
-	if a.osImageBusy {
-		return "busy", "Working on the system image..."
+	if progress := a.osImageProgressLocked(); progress != "" {
+		return "busy", "System image: " + progress + "."
 	}
 	if !a.osImageHaveView {
 		if a.osImageErr != "" {
@@ -242,11 +248,11 @@ func (a *App) setupOSImageLocked() (string, string) {
 	case "available":
 		return "available", "System image " + v.Version + " is ready to download."
 	case "staged":
-		return "staged", "System image " + v.Version + " is downloaded. The kit restarts to use it."
+		return "staged", "System image " + v.Version + " is downloaded. Your FES restarts to use it."
 	case "trial":
 		return "busy", "Checking the new system image..."
 	case "software-first":
-		return "pending", "System image " + v.Version + " needs the new kit software first."
+		return "pending", "System image " + v.Version + " needs the new FES software first."
 	case "failed":
 		return "failed", "System image " + v.Version + " did not start. Try again."
 	}
@@ -277,6 +283,8 @@ func (a *App) setupCoresLocked() (string, string) {
 		return "available", "1 update for what is installed."
 	case n > 1:
 		return "available", fmt.Sprintf("%d updates for what is installed.", n)
+	case a.updateRun.active():
+		return "busy", a.updateRun.text() + "."
 	case active > 0:
 		return "busy", fmt.Sprintf("%d downloads running.", active)
 	}
@@ -287,7 +295,7 @@ func versionOr(v string) string {
 	if v = strings.TrimSpace(v); v != "" {
 		return v
 	}
-	return "on this kit"
+	return "on this FES"
 }
 
 // setupNext is what the Update step's update action does next. Storage
@@ -304,7 +312,7 @@ func setupNext(st rooms.SetupStatus) (string, string) {
 	}
 	switch {
 	case st.KitSoftware == "available":
-		return "kit-software", "Update kit software"
+		return "kit-software", "Update FES software"
 	case st.OSImage == "available" || st.OSImage == "failed":
 		return "os-image", "Download system image"
 	case st.OSImage == "staged":

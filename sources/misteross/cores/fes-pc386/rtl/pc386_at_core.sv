@@ -94,6 +94,7 @@ module pc386_at_core #(
     input wire [1:0] mouse_buttons,
     output wire mouse_ready,
     input wire [15:0] controller_buttons,
+    input wire [1:0] gameport_mode,
     // Configuration, written into CMOS after reset
     input wire [15:0] base_kib, extended_kib, above16m_64k,
     input wire [7:0] sb_base_high, sb_irq, sb_dma,
@@ -547,7 +548,7 @@ module pc386_at_core #(
     wire [7:0] gameport_data;
     pc386_gameport #(.US_N(US_N), .US_D(US_D)) gameport (
         .clk(clk), .reset(reset), .access(access && select_gameport), .write(cycle_write),
-        .controller_buttons(controller_buttons), .rdata(gameport_data)
+        .mode(gameport_mode), .controller_buttons(controller_buttons), .rdata(gameport_data)
     );
 
     // ---- COM1 UART (3F8h-3FFh, IRQ 4) ---------------------------------------

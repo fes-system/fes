@@ -247,7 +247,8 @@ func (m *Manager) Sources() []SourceState {
 	return m.copySourcesLocked()
 }
 
-// SetChannel updates the active release channel across configured catalog sources.
+// SetChannel updates the active release channel across configured catalog
+// sources. The experimental cores feed has one channel and keeps it.
 func (m *Manager) SetChannel(channel string) {
 	if m == nil {
 		return
@@ -256,6 +257,9 @@ func (m *Manager) SetChannel(channel string) {
 	m.mu.Lock()
 	m.sourceGen++
 	for i := range m.sources {
+		if m.sources[i].Source.ID == corecatalog.ExperimentalSourceID {
+			continue
+		}
 		m.sources[i].Source.Channel = ch
 		m.sources[i].Index = nil
 		m.sources[i].FromCache = false
@@ -307,8 +311,8 @@ func (m *Manager) AddSource(src corecatalog.Source) error {
 	if !validCustomSourceIDRE.MatchString(id) {
 		return fmt.Errorf("invalid catalog source ID %q", src.ID)
 	}
-	if id == corecatalog.OfficialSourceID {
-		return errors.New("cannot add or replace official catalog source")
+	if id == corecatalog.OfficialSourceID || id == corecatalog.ExperimentalSourceID {
+		return errors.New("cannot add or replace a built-in catalog source")
 	}
 	baseURL, err := validateSourceBaseURL(src.BaseURL)
 	if err != nil {
@@ -379,6 +383,9 @@ func (m *Manager) RemoveSource(id string) error {
 	id = strings.TrimSpace(id)
 	if id == corecatalog.OfficialSourceID {
 		return errors.New("official catalog source cannot be removed")
+	}
+	if id == corecatalog.ExperimentalSourceID {
+		return errors.New("built-in catalog source can be turned off, not removed")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -498,7 +505,7 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 	if m.coreInfo == nil {
 		return nil
 	}
-	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Core: entry}); err != nil {
+	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Installed: true, Core: entry}); err != nil {
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
@@ -508,9 +515,11 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // were not installed through this manager, such as factory cores or cores
 // installed before entries were kept. installed maps core id to package id.
 // ctx bounds the icon downloads that recording starts.
-// platform is the target's platform. For each core the first loaded index
-// with a matching entry wins (see corecatalog.InstalledEntry), but an entry recorded from
-// one source is only refreshed from that same source.
+// platform is the target's platform. A record of the installed package is only
+// refreshed from its own source. For another package, or an unrecorded core, a
+// source that lists the exact package wins, then the recorded source, then the
+// first loaded index with a matching entry (see corecatalog.InstalledEntry).
+// A recorded core that no loaded index names is still marked installed.
 func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
@@ -525,18 +534,42 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			errs = append(errs, err)
 			continue
 		}
+		if have && !existing.Installed {
+			marked := existing
+			marked.Installed = true
+			current, err := m.refreshCoreInfo(existing, true, marked)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if err != nil || !current {
+				continue
+			}
+			existing = marked
+		}
+		from := ""
+		if have {
+			from = existing.SourceID
+		}
+		if !have || existing.PackageID != packageID {
+			if exact := sourceListing(states, coreID, packageID, from); exact != "" {
+				from = exact
+			}
+		}
 		for _, st := range states {
-			if st.Index == nil || (have && existing.SourceID != st.Source.ID) {
+			if st.Index == nil || (from != "" && from != st.Source.ID) {
 				continue
 			}
 			entry, ok := corecatalog.InstalledEntry(*st.Index, coreID, packageID, platform)
 			if !ok {
 				continue
 			}
-			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Installed: true, Core: entry}
 			if !have || !reflect.DeepEqual(existing, next) {
-				if err := m.coreInfo.Put(next); err != nil {
+				current, err := m.refreshCoreInfo(existing, have, next)
+				if err != nil {
 					errs = append(errs, err)
+				}
+				if err != nil || !current {
 					break
 				}
 			}
@@ -549,6 +582,70 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 	}
 	return errors.Join(errs...)
 }
+
+// refreshCoreInfo saves next over the entry it was worked out from. When an
+// install or removal has written the core's entry since, that newer entry
+// stays and current is false.
+func (m *Manager) refreshCoreInfo(from coreinfo.Entry, had bool, next coreinfo.Entry) (current bool, err error) {
+	err = m.coreInfo.Update(next.Core.CoreID, func(now coreinfo.Entry, ok bool, readErr error) (coreinfo.Entry, bool) {
+		current = readErr == nil && ok == had && reflect.DeepEqual(now, from)
+		return next, current
+	})
+	return current, err
+}
+
+// sourceListing is the loaded source that lists this exact package of a core,
+// preferred when it is one of several, or "" when none does.
+func sourceListing(states []SourceState, coreID, packageID, preferred string) string {
+	found := ""
+	for _, st := range states {
+		if st.Index == nil || packageID == "" || (found != "" && st.Source.ID != preferred) {
+			continue
+		}
+		for _, core := range st.Index.Cores {
+			if core.CoreID == coreID && core.Artifact.PackageID == packageID {
+				found = st.Source.ID
+				break
+			}
+		}
+	}
+	return found
+}
+
+// followedSource is the source whose row of coreID stands for the installed
+// package, and whether that source's package is an update when it differs.
+// A core follows the source it was installed from while that source lists it.
+// Another source's build of the same core is a separate choice, not an update.
+// lists maps each loaded source, in order, to the package it lists.
+func (m *Manager) followedSource(coreID, packageID string, lists []listedPackage) (sourceID string, updates bool) {
+	if len(lists) == 0 {
+		return "", false
+	}
+	if m.coreInfo != nil {
+		if e, ok, err := m.coreInfo.Get(coreID); err == nil && ok && e.PackageID == packageID {
+			for _, l := range lists {
+				if l.sourceID == e.SourceID {
+					return l.sourceID, true
+				}
+			}
+			for _, st := range m.Sources() {
+				if st.Source.ID == e.SourceID && st.Source.Enabled && st.Index == nil {
+					// Its list could not be read now, so another source's
+					// package must not be offered over it.
+					return lists[0].sourceID, false
+				}
+			}
+		}
+	}
+	for _, l := range lists {
+		if l.packageID == packageID {
+			return l.sourceID, true
+		}
+	}
+	return lists[0].sourceID, true
+}
+
+type listedPackage struct{ sourceID, packageID string }
 
 // fetchCoreIcon downloads the icon a recorded core's catalog entry names
 // into the core info store, where the launcher draws it on Home. An icon is
@@ -842,10 +939,25 @@ func (m *Manager) finishJob(id string, phase JobPhase, err error) {
 	if j, ok := m.jobs[id]; ok {
 		j.snap.Phase = phase
 		if err != nil {
-			j.snap.Error = err.Error()
+			j.snap.Error = playerError(err)
+		}
+		if phase == PhaseFailed {
+			// The screen has room for one line of this, and a restart loses it.
+			fmt.Fprintf(os.Stderr, "catalog: %s %s from %s failed: %v\n", j.snap.Kind, j.snap.TargetID, j.snap.SourceID, err)
 		}
 		j.snap.UpdatedAt = time.Now()
 	}
+}
+
+// playerError is err without the address of a request that got no answer. The
+// address of a download is wider than the screen, and the reason follows it.
+func playerError(err error) string {
+	text := err.Error()
+	var request *url.Error
+	if errors.As(err, &request) && request.Err != nil {
+		text = strings.Replace(text, request.Error(), request.Err.Error(), 1)
+	}
+	return text
 }
 
 func (m *Manager) Cancel(jobID string) bool {

@@ -109,9 +109,6 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        for core_id in ('fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'):
-            with self.subTest(core_id=core_id):
-                self.assertEqual('2-pending', by_id[core_id]['quality_tier'])
         for row in data['cores']:
             self.assertNotIn('check_level', row)
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
@@ -121,22 +118,22 @@ class SupportMatrixTests(unittest.TestCase):
     def test_a_hand_set_quality_tier_is_rejected(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
-        by_id['fes.c64']['quality_tier'] = '2-pending'
+        by_id['fes.pcxt-dos']['quality_tier'] = 'utility'
         by_id['fes.menu']['quality_tier'] = '1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
         self.assertTrue(any(error.startswith('quality_tier 1 rows') for error in errors), errors)
-        self.assertTrue(any(error.startswith('quality_tier 2-pending rows') for error in errors), errors)
+        self.assertTrue(any(error.startswith('quality_tier utility rows') for error in errors), errors)
         self.assertIn(
             "fes.menu is not on the forward plan's ladder but records quality_tier '1'", errors
         )
 
     def test_an_unclassified_playable_core_fails_closed(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.coleco')
+        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
         row['quality_tier'] = None
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('fes.coleco is playable but has no quality_tier placement', errors)
+        self.assertIn('fes.pcxt-dos is playable but has no quality_tier placement', errors)
 
     def test_heading2_follows_commonmark(self):
         """`##Tiers` is ordinary text; `## Tiers ##` is the closed form."""
@@ -272,8 +269,6 @@ class SupportMatrixTests(unittest.TestCase):
             plan.replace('## Tiers', '## Tiers (superseded)') + '\n## Tiers\n\nnew ladder here\n': 'no longer says',
             # A second statement of the same placement may supersede it.
             plan + '\n' + quote + '\n': 'may supersede',
-            # The plan stops naming a pending placement's condition.
-            plan.replace('once they meet the port', 'after porting'): 'no longer names',
             # Removing the non-blocking #1494 disposition changes the policy.
             plan.replace('non-blocking for DE10 pc386 tier 1. #1494 stays open;',
                          'pending pin-timing disposition;'): 'no longer says',
@@ -312,15 +307,14 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual('v1', by_id['fes.atari-st']['release'])
         self.assertEqual('v2', by_id['fes.pc386']['release'])
-        self.assertEqual('held-back', by_id['fes.coleco']['release'])
+        self.assertEqual('held-back', by_id['fes.pong']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
         self.assertIn('- **v2:** `fes.pcxt-dos`, `fes.pc386`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        del by_id['fes.sms']['release']
+        del by_id['fes.pong']['release']
         by_id['z80']['release'] = 'v1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.sms release None is not one of v1, v2, held-back", errors)
+        self.assertIn("fes.pong release None is not one of v1, v2, held-back", errors)
         self.assertIn('z80 is not a release package but records release', errors)
 
     def test_de25_cells_follow_producers_and_distinguish_partial_groups(self):
@@ -330,12 +324,11 @@ class SupportMatrixTests(unittest.TestCase):
         for core_id in ('fes.pong', 'sim.pong', 'i386'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('—', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
-        for core_id in ('fes.menu', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.spectrum'):
+        for core_id in ('fes.menu', 'fes.pcxt-dos', 'fes.pc386'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('Quartus', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
         rendered = SUPPORT_MATRIX.render(data, ids)
-        self.assertIn('| ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus |', rendered)
-        self.assertIn('| Spectrum (48K, 128K, +2, +2A/+3, Pentagon) | Current | OSS | Quartus |', rendered)
+        self.assertIn('| PC/XT (FreeDOS) | Current | Quartus | Quartus |', rendered)
 
     def test_de25_ids_follow_registry_and_literal_machine_models(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -378,39 +371,12 @@ class SupportMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'producer core IDs must be literal'):
                 SUPPORT_MATRIX.de25_core_ids(root)
 
-    def test_optional_atari_st_row_shows_derived_tier(self):
+    def test_no_row_shows_an_unresolved_tier(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.atari-st')
-        self.assertTrue(row['optional'])
-        self.assertEqual('experimental', row['library_standing'])
-        self.assertEqual('experimental', row['signals']['catalog_standing'])
-        self.assertEqual('current', row['tier'])
-        line = next(
-            line for line in SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)).splitlines()
-            if line.startswith('| Atari ST (520ST) |')
-        )
-        self.assertIn('| Current |', line)
-        self.assertNotIn('experimental', line)
-
-    def test_deano_overrides_replace_derived_tiers(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        coleco = by_id['fes.coleco']
-        self.assertEqual('unresolved', SUPPORT_MATRIX.derive_tier(coleco))
-        self.assertEqual('aging', coleco['tier'])
-        self.assertEqual('Deano 2026-10-29', coleco['tier_override']['reason'])
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('| `fes.coleco` | Aging |', rendered)
         self.assertNotIn('Unresolved', rendered)
-        self.assertIn('Spectrum (48K, 128K, +2, +2A/+3, Pentagon)', rendered)
         self.assertNotIn('Distinct model', rendered)
-        self.assertNotIn('fes.spectrum-plus2', by_id)
-        plus2 = next(item for item in by_id['fes.spectrum']['variants'] if item['name'] == '+2')
-        self.assertEqual('rom', plus2['kind'])
-        self.assertIn('| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current |', rendered)
-        self.assertIn('| Atari ST (STE) | Bring-up (queued) |', rendered)
-        self.assertEqual('current', SUPPORT_MATRIX.derive_tier(by_id['fes.atari-st']))
-        self.assertEqual('current', by_id['fes.spectrum']['tier_override']['tier'])
+        self.assertIn('| pc386 | Bring-up |', rendered)
 
     def test_only_rows_the_dated_decision_named_may_cite_it(self):
         # The decision's rows are the overrides it named (recorded in
@@ -489,56 +455,49 @@ class SupportMatrixTests(unittest.TestCase):
         data['cores'][0]['tier'] = 'nonsense'
         data['cores'][0]['notes'] += ' Distinct model'
         data['policy'] = []
-        by_id['fes.coleco']['notes'] = 'Coleco notes.'
-        plus2 = next(item for item in by_id['fes.spectrum']['variants'] if item['name'] == '+2')
-        plus2['kind'] = 'model'
-        by_id['fes.riscv'].update(board='de10', primary_toolchain='quartus')
+        by_id['fes.ramtest'].update(board='de10', primary_toolchain='quartus')
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
 
         self.assertIn(f"{data['cores'][0]['id']} uses unknown tier nonsense", errors)
         self.assertTrue(any(error.startswith('human page cannot be rendered:') for error in errors))
         self.assertIn("support matrix still says 'Distinct model'", errors)
-        self.assertIn("fes.spectrum must record +2 as a ROM variant", errors)
-        self.assertIn("fes.riscv DE10 cell says Quartus without the primary policy", errors)
+        self.assertIn("fes.ramtest DE10 cell says Quartus without the primary policy", errors)
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
-        self.assertIn("fes.coleco notes are missing 'Adam'", errors)
 
     def test_group_features_mark_what_only_some_models_have(self):
-        self.assertEqual('tape, disk (some), keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.zx81', 'fes.spectrum']))
-        self.assertEqual('disk, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.c64', 'fes.apple2']))
+        self.assertEqual('disk (some), pad (some), keys (some), HDMI', SUPPORT_MATRIX.feature_union(['fes.pong', 'fes.pcxt-dos']))
 
     def test_de25_progress_covers_every_tier1_core_once(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual([], SUPPORT_MATRIX.validate_de25_progress(ROOT, data, by_id))
         machines = data['de25_tier1']['machines']
-        spectrum = next(m for m in machines if m['label'] == 'Spectrum family')
-        del spectrum['cells']['fes.spectrum']
-        machines[0]['cells']['fes.c64'] = 'builds'
+        pcxt = next(m for m in machines if m['label'] == 'PC/XT')
+        del pcxt['cells']['fes.pcxt-dos']
+        pcxt['cells']['fes.pc386'] = 'builds'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('de25_tier1 has no cell for tier 1 core fes.spectrum', errors)
-        self.assertIn('de25_tier1 records fes.c64 twice', errors)
+        self.assertIn('de25_tier1 has no cell for tier 1 core fes.pcxt-dos', errors)
+        self.assertIn('de25_tier1 records fes.pc386 twice', errors)
 
     def test_de25_progress_state_must_match_producers_and_recipes(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         cells = {cid: m['cells'] for m in data['de25_tier1']['machines'] for cid in m['cells']}
-        cells['fes.c64']['fes.c64'] = 'none'
-        cells['fes.atari-st']['fes.atari-st'] = 'kit-accepted'
-        # The ST row records its accepted package; without it the state has no evidence.
-        next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells']).pop('packages')
-        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
+        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'builds'
+        # The pc386 row records its accepted package; without it the state has no evidence.
+        next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells']).pop('packages')
         # Every tier 1 cell has a DE25 producer now; drop one to see its recorded state refused.
         original = SUPPORT_MATRIX.de25_core_ids
-        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.spectrum'}
+        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.pcxt-dos'}
         try:
             errors = SUPPORT_MATRIX.validate(ROOT, data)
         finally:
             SUPPORT_MATRIX.de25_core_ids = original
-        self.assertIn('de25_tier1 fes.spectrum says builds but no DE25 producer builds it', errors)
-        self.assertIn('de25_tier1 fes.c64 says none but a DE25 producer builds it', errors)
-        self.assertIn('de25_tier1 fes.atari-st says kit-accepted without the package that ran on Kit D25', errors)
-        self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", errors)
+        self.assertIn('de25_tier1 fes.pcxt-dos says builds but no DE25 producer builds it', errors)
+        self.assertIn('de25_tier1 fes.pc386 says kit-accepted without the package that ran on Kit D25', errors)
+        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
+        self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", SUPPORT_MATRIX.validate(ROOT, data))
+        cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'none'
         # A built cell cannot claim sealed unless its recipe is also registered for DE25.
         cells['fes.pc386']['fes.pc386'] = 'sealed'
         original = SUPPORT_MATRIX.de25_registered_ids
@@ -548,11 +507,12 @@ class SupportMatrixTests(unittest.TestCase):
         finally:
             SUPPORT_MATRIX.de25_registered_ids = original
         self.assertIn('de25_tier1 fes.pc386 says sealed without a registered DE25 recipe', errors)
+        self.assertIn('de25_tier1 fes.pcxt-dos says none but a DE25 producer builds it', errors)
 
     def test_de25_registered_ids_include_models_of_registered_producers_only(self):
         registered = SUPPORT_MATRIX.de25_registered_ids(ROOT)
         built = SUPPORT_MATRIX.de25_core_ids(ROOT)
-        self.assertIn('fes.spectrum', registered)
+        self.assertIn('fes.pcxt-dos', registered)
         self.assertIn('fes.pc386', built)
         self.assertIn('fes.pc386', registered)
 
@@ -561,38 +521,37 @@ class SupportMatrixTests(unittest.TestCase):
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## DE25 tier 1 progress', rendered)
         self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
-        self.assertIn('| ZX81 family | builds: `fes.zx81` |', rendered)
-        spectrum = next(m for m in data['de25_tier1']['machines'] if m['label'] == 'Spectrum family')
-        spectrum['cells'].update({'fes.c64': 'sealed', 'fes.zx81': 'none'})
+        pcxt = next(m for m in data['de25_tier1']['machines'] if m['label'] == 'PC/XT')
+        pcxt['cells'].update({'fes.pcxt-dos': 'builds', 'fes.pc386': 'none'})
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('none: `fes.zx81`; builds: `fes.spectrum`; sealed: `fes.c64`', rendered)
+        self.assertIn('none: `fes.pc386`; builds: `fes.pcxt-dos`', rendered)
 
     def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells'])
-        machine['cells']['fes.atari-st'] = 'sealed'
+        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.pc386' in m['cells'])
+        machine['cells']['fes.pc386'] = 'sealed'
         machine.pop('packages')
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('de25_tier1 fes.atari-st says sealed without the package that ran on Kit D25', errors)
+        self.assertIn('de25_tier1 fes.pc386 says sealed without the package that ran on Kit D25', errors)
 
     def test_de25_smoke_receipt_must_match_core_package_kit_and_pass(self):
         check = SUPPORT_MATRIX.de25_package_errors
         sha = 'ab' * 32
-        good = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.atari-st', 'package_sha256': sha, 'verdict': 'PASS'}
+        good = {'kit_serial': 'TRWU8J8G', 'core_id': 'fes.pc386', 'package_sha256': sha, 'verdict': 'PASS'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def run(receipt, name='smoke.json', digest=sha):
                 (root / name).write_text(receipt if isinstance(receipt, str) else json.dumps(receipt))
-                return check(root, 'fes.atari-st', 'sealed', {'sha256': digest, 'evidence': name})
+                return check(root, 'fes.pc386', 'sealed', {'sha256': digest, 'evidence': name})
             self.assertEqual([], run(good))
             self.assertIn('package sha256 is not a lowercase SHA-256', run(good, digest=sha.upper())[0])
             self.assertIn('not JSON', run('ab' * 32, name='record.md')[0])
             self.assertIn('outside the repository',
-                          check(root / 'inner', 'fes.atari-st', 'sealed', {'sha256': sha, 'evidence': '../smoke.json'})[0])
+                          check(root / 'inner', 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': '../smoke.json'})[0])
             self.assertIn('outside the repository',
-                          check(root, 'fes.atari-st', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
+                          check(root, 'fes.pc386', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
             self.assertIn('unreadable', run('{', name='bad.json')[0])
-            for key, value in (('core_id', 'fes.zx81'), ('package_sha256', 'cd' * 32),
+            for key, value in (('core_id', 'fes.c64'), ('package_sha256', 'cd' * 32),
                                ('kit_serial', 'TRWU8XXX'), ('verdict', 'FAIL')):
                 with self.subTest(key=key):
                     errors = run({**good, key: value})
@@ -641,7 +600,7 @@ class SupportMatrixTests(unittest.TestCase):
         sha = 'ab' * 32
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for core_id, persistent in (('fes.atari-st', True), ('fes.c64', False)):
+            for core_id, persistent in (('fes.pc386', True), ('fes.c64', False)):
                 with self.subTest(core_id=core_id):
                     smoke = {'kit_serial': 'TRWU8J8G', 'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
                     (root / 'smoke.json').write_text(json.dumps(smoke))

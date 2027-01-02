@@ -102,6 +102,17 @@ static void driver(void)
 	check("and it is there", pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, new, 4096));
 	check("the same again does nothing", wr(fd, in, new, 4096) == 0 && get("changes") == before + 2);
 	check("puts the factory block back", wr(fd, in, old, 4096) == 0 && pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, old, 4096));
+	/* `out` holds something that the table doesn't know. */
+	static char seen[4096], ours[4096];
+	check("reads unknown contents", pread(fd, seen, 4096, out) == 4096);
+	memcpy(ours, seen, 4096); ours[5] ^= 1;
+	check("unknown contents in another place are refused", wr(fd, in, seen, 4096) == -EPERM);
+	check("the same unknown contents change nothing", wr(fd, out, seen, 4096) == 0);
+	check("unknown contents give way to ours", wr(fd, out, ours, 4096) == 0);
+	check("and come back", wr(fd, out, seen, 4096) == 0 && pread(fd, buf, 4096, out) == 4096 && !memcmp(buf, seen, 4096));
+	buf[9] ^= 1;
+	check("but not with another bit", wr(fd, out, buf, 4096) == -EPERM);
+	check("ours again", wr(fd, out, ours, 4096) == 0);
 	set_fault("6", "5", "1"); check("a wrong bit in the flash is found", wr(fd, in, new, 4096) == -EILSEQ);
 	set_fault("5", "4", "1"); check("an erase that does nothing is found", wr(fd, in, old, 4096) == -EILSEQ);
 	set_fault("5", "5", "1"); check("a write that does nothing is found", wr(fd, in, new, 4096) == -EILSEQ);
@@ -117,6 +128,7 @@ static void driver(void)
 	check("loads again", load("/share/fes_flash_setup.ko", "") == 0);
 	set_fault("2", "2", "1"); check("a refused chip select: no open, flash let go", open(DEV, O_RDWR) < 0 && get("is_open") == 0);
 	set_fault("0", "0", "1"); fd = open(DEV, O_RDWR);
+	check("a new driver has forgotten the unknown contents", wr(fd, out, seen, 4096) == -EPERM);
 	set_fault("3", "4", "1"); check("no reply to an erase", wr(fd, in, new, 4096) == -ETIMEDOUT);
 	int sent = get("changes");
 	set_fault("0", "0", "1");
@@ -124,6 +136,20 @@ static void driver(void)
 	close(fd);
 	check("no new open, no unload", open(DEV, O_RDWR) < 0 && unload() < 0);
 	check("no rule was broken", get("bad") == 0);
+}
+
+/* The setup page's port, 80, in the kernel's list of listening sockets. */
+static int page_open(void)
+{
+	static char text[1 << 16];
+	const char *lists[] = {"/proc/net/tcp", "/proc/net/tcp6"};
+	for (int i = 0; i < 2; i++) {
+		int fd = open(lists[i], O_RDONLY), n = fd < 0 ? 0 : read(fd, text, sizeof(text) - 1);
+		if (fd >= 0) close(fd);
+		text[n > 0 ? n : 0] = 0;
+		if (strstr(text, ":0050 00000000:0000 0A") || strstr(text, ":0050 00000000000000000000000000000000:0000 0A")) return 1;
+	}
+	return 0;
 }
 
 static void setup(void)
@@ -169,15 +195,17 @@ static void setup(void)
 	}
 	/* The script ends when the normal software may start. Else wait for the
 	 * result of the change. */
-	int limit = atoi(arg("wait="));
+	int limit = atoi(arg("wait=")), page_was_open = 0;
 	for (i = 0; i < (limit ? limit : 300) * 10; i++) {
 		struct stat s;
+		page_was_open |= page_open();
 		if (waitpid(pid, &status, WNOHANG) == pid) {
 			printf("NORMAL START, driver %s, exit %d\n", stat("/sys/module/fes_flash_setup", &s) ? "gone" : "there", WEXITSTATUS(status));
+			printf("PAGE AT NORMAL START: %s, before: %s\n", page_open() ? "open" : "closed", page_was_open ? "open" : "closed");
 			pid = 0;
 			break;
 		}
-		if (!stat("/card/FLASH-SETUP.TXT", &s)) {
+		if (!*arg("to_the_end=") && !stat("/card/FLASH-SETUP.TXT", &s)) {
 			int fd = open("/card/FLASH-SETUP.TXT", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
 			close(fd); buf[n > 0 ? n : 0] = 0;
 			char *r = strstr(buf, "Last result: ");
@@ -186,6 +214,7 @@ static void setup(void)
 		usleep(100000);
 	}
 	sleep(2);
+	printf("PAGE AT THE END: %s\n", page_open() ? "open" : "closed");
 	show("LIGHT", "/light/brightness");
 	show("LOG", "/run/fes-flash-setup.log");
 	printf("RULES BROKEN %d\n", get("bad"));

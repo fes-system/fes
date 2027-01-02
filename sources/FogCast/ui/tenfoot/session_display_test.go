@@ -21,7 +21,6 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
-	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -105,109 +104,25 @@ func computerTapeDisplaySession() hostclient.SessionResult {
 	return s
 }
 
-func colecoNativeDisplaySession() hostclient.SessionResult {
-	s := hardwareBoundSession()
-	s.System = string(protocol.SystemColecoVision)
-	s.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.application", Major: 1}
-	s.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{
-		{ID: "fes.expansion.coleco-bus", Major: 2},
-		{ID: "fes.memory.hps-ddr", Major: 1},
-		{ID: "fes.video.session-display", Major: 1},
-		{ID: "fes.fabric.video.display-plane", Major: 1},
-	}
-	return s
-}
-
-func TestColecoF12OpensTitleSelectorOnSessionDisplayPlane(t *testing.T) {
-	prior := colecoNativeDisplaySession()
-	running := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}
-	var displayPosts atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/session/display" {
-			http.NotFound(w, r)
-			return
-		}
-		displayPosts.Add(1)
-		binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
-		if !valid || !binding.MatchesSessionDisplay(running) {
-			http.Error(w, "session display identity rejected", http.StatusConflict)
-			return
-		}
-		if display := readSessionDisplay(t, r); display != protocol.SessionDisplayFocused {
-			http.Error(w, "Coleco selector must focus the session plane", http.StatusBadRequest)
-			return
-		}
-		writeKitDisplaySession(w, prior)
-	}))
-	t.Cleanup(server.Close)
-	app, _ := kitDisplayApp(t, server)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, hardwareRoomID, `function load() end; function draw() error("ZX81 workbench must not draw over Coleco") end`),
-		testRoomPack(t, colecoArcadeRoomID, `
-function load() end
-function draw()
-  gfx.clear("#101820")
-  gfx.text("Coleco title selector", 20, 20, {size=24})
-  gfx.rect(20, 60, 240, 80, "#345678")
-  gfx.hit("coleco-title", 20, 60, 240, 80)
-end
-`),
-	}), "")
-	app.mu.Lock()
-	app.session = prior
-	app.syncGPUParkLocked()
-	app.mu.Unlock()
-
-	if !app.HandlePlayHIDScancode("F12", hidKeyboardF12, true, time.Now()) {
-		t.Fatal("Coleco F12 key was not consumed")
-	}
-	snap := waitFor(t, app, "Coleco title selector on focused session plane", func(s Snapshot) bool {
-		return s.Session.State == "active" && s.Session.ControlsOpen && s.Room.DuringPlay && s.Room.ID == colecoArcadeRoomID
-	})
-	if snap.TapePicker.Open || snap.Session.LoadTape || snap.Session.MediaSelector || displayPosts.Load() != 1 {
-		t.Fatalf("Coleco selector used live media or missed the display plane: picker=%v display POSTs=%d", snap.TapePicker.Open, displayPosts.Load())
-	}
-	if snap.Status != playingColecoSelectorStatus {
-		t.Fatalf("status = %q, want %q", snap.Status, playingColecoSelectorStatus)
-	}
-	rec := gfx.NewRecorder()
-	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
-	if len(rec.Calls) < 2 || rec.Calls[1].Op != "Clear" || rec.Calls[1].Color != snap.Room.Frame.Clear {
-		t.Fatalf("kit frame did not draw the Coleco room: calls=%+v clear=%+v", rec.Calls, snap.Room.Frame.Clear)
-	}
-	if len(snap.Room.Frame.Hits) == 0 {
-		t.Fatal("Coleco selector room has no pointer target")
-	}
-	target := snap.Room.Frame.Hits[0]
-	x := snap.Room.OffsetX + int(target.X+target.W/2)
-	y := snap.Room.OffsetY + int(target.Y+target.H/2)
-	if got := HitTest(snap, x, y); got.Kind != PointerRoom || got.KeyID != "coleco-title" {
-		t.Fatalf("kit Coleco selector pointer hit = %+v", got)
-	}
-}
-
-func TestColecoCartridgePlayHintSeparatesLiveMedia(t *testing.T) {
+func TestCartridgePlayHintSeparatesLiveMedia(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() end`),
+		testRoomPack(t, coreRoomID, `function load() end; function draw() end`),
 	}), "")
 	app.mu.Lock()
-	app.session = colecoBIOSKitSession()
+	app.session = biosCartridgeKitSession()
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
 
 	snap := app.Snapshot()
-	if !snap.Session.Coleco || snap.Session.LoadTape || snap.Session.MediaSelector || !snap.Session.HardwareRoom {
-		t.Fatalf("Coleco cartridge session capabilities = %+v", snap.Session)
-	}
-	if got := playingRoomLabel(snap.Session); got != "Coleco selector" {
-		t.Fatalf("surround room label = %q", got)
+	if snap.Session.LoadTape || !snap.Session.PlayMenu {
+		t.Fatalf("cartridge session capabilities = %+v", snap.Session)
 	}
 	hint := strings.ToLower(snap.HeaderHint())
-	if strings.Contains(hint, "change media") || strings.Contains(hint, "load tape") || strings.Count(hint, "change cartridge") != 1 {
-		t.Fatalf("Coleco cartridge play hint = %q", snap.HeaderHint())
+	if strings.Contains(hint, "change media") || strings.Contains(hint, "load tape") || strings.Count(hint, "menu") != 1 {
+		t.Fatalf("cartridge play hint = %q", snap.HeaderHint())
 	}
 }
 
@@ -273,7 +188,7 @@ func TestKitComputerTapeWithoutPlaneStaysHidden(t *testing.T) {
 	case <-time.After(testwait.Timeout):
 		t.Fatal("roomless F12 Stop telemetry was not observed")
 	}
-	if snap := app.Snapshot(); snap.Session.LoadTape || snap.Session.HardwareRoom || snap.Session.ControlsOpen || snap.TapePicker.Open || displays.Load() != 0 {
+	if snap := app.Snapshot(); snap.Session.LoadTape || snap.Session.PlayMenu || snap.Session.ControlsOpen || snap.TapePicker.Open || displays.Load() != 0 {
 		t.Fatalf("computer tape without a plane opened controls: %+v displays=%d", snap.Session, displays.Load())
 	}
 }
@@ -304,6 +219,8 @@ func startEmptyZX81Kit(t *testing.T, library string) *App {
 			writeKitDisplaySession(w, prior)
 		case "/api/v1/library/zx81-tapes":
 			_, _ = io.WriteString(w, `{"tapes":[]}`)
+		case "/api/v1/session/stop":
+			_, _ = io.WriteString(w, `{"state":"idle"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -322,6 +239,7 @@ func startEmptyZX81Kit(t *testing.T, library string) *App {
 
 func assertEmptyLibrarySelector(t *testing.T, app *App, dir string) {
 	t.Helper()
+	choosePlayMenuRow(t, app, playMenuMedia)
 	waitFor(t, app, "empty library selector", func(s Snapshot) bool {
 		return s.TapePicker.Open && s.TapePicker.Title == tapePickerTitle && s.Session.State == "active" && len(s.TapePicker.Rows) >= 2
 	})
@@ -348,6 +266,23 @@ func assertEmptyLibrarySelector(t *testing.T, app *App, dir string) {
 	if !parent || !eject || !typedPath {
 		t.Fatalf("empty folder was not entered: %+v", app.Snapshot().TapePicker.Rows)
 	}
+}
+
+func TestF12PickerShowsKeyboardExitToTenfoot(t *testing.T) {
+	app := startEmptyZX81Kit(t, t.TempDir())
+	app.NoteInput(InputKeyboard, 1)
+	for _, down := range []bool{true, false} {
+		app.HandlePlayHIDScancode("f12", hidKeyboardF12, down, time.Now())
+	}
+	choosePlayMenuRow(t, app, playMenuMedia)
+	waitFor(t, app, "picker", func(s Snapshot) bool { return s.TapePicker.Open && !s.TapePicker.Busy })
+	if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "Esc back  S stop game") {
+		t.Fatalf("missing keyboard exit %q", hint)
+	}
+	app.HandleCommand(CommandFromKey("s"), time.Now())
+	waitFor(t, app, "returned to Tenfoot", func(s Snapshot) bool {
+		return s.Session.State == "idle" && !s.Session.ControlsOpen && !s.TapePicker.Open && !s.GPUParked
+	})
 }
 
 func TestF12OpensZX81SelectorWhenLibraryHasNoPFiles(t *testing.T) {
@@ -397,8 +332,8 @@ func TestKitComputerMediaPresentsFramesAndRestoresVideo(t *testing.T) {
 	}
 }
 
-func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
-	prior := colecoBIOSKitSession()
+func TestFormat4CartridgePickerSubmitsACompositedFrame(t *testing.T) {
+	prior := biosCartridgeKitSession()
 	presenter := &countingSessionMenu{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/session/display" {
@@ -417,7 +352,6 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() gfx.clear("#101820") end`),
 	}), "")
 	display, err := gfx.NewMenuDisplayWithPresenter(presenter)
 	if err != nil {
@@ -431,7 +365,7 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	app.mu.Unlock()
 
 	app.HandleCommand(CmdSearch, time.Now())
-	waitFor(t, app, "format-4 Coleco cartridge picker", func(s Snapshot) bool {
+	waitFor(t, app, "format-4 cartridge picker", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 	})
 	drawFrame(display, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
@@ -441,12 +375,6 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	}
 	if !presenter.visible() {
 		t.Fatal("format-4 selector frame was fully transparent")
-	}
-	app.mu.Lock()
-	composition := app.session.CorePackage.PartsComposition
-	app.mu.Unlock()
-	if composition == nil || composition.Layout != expansion.ColecoNativeVideoLayout {
-		t.Fatalf("format-4 video part identity was not retained: %+v", composition)
 	}
 }
 
@@ -498,23 +426,22 @@ func testKitComputerMediaDisplay(t *testing.T, prior hostclient.SessionResult) {
 	app.mu.Unlock()
 	now := time.Now()
 	app.HandleCommand(CmdHome, now)
-	waitFor(t, app, "computer HDMI room", func(s Snapshot) bool {
-		return s.Session.ControlsOpen && !s.GPUParked && s.TapePicker.Open
+	waitFor(t, app, "computer play menu", func(s Snapshot) bool {
+		return s.PlayMenu.Open && !s.GPUParked
 	})
 	display.Present()
 	waitSessionMenuFrame(t, display)
 	if calls, n := presenter.snapshot(); calls != 1 || n != menudisplay.FrameBytes {
-		t.Fatalf("room frame was not submitted: calls=%d bytes=%d", calls, n)
+		t.Fatalf("menu frame was not submitted: calls=%d bytes=%d", calls, n)
 	}
-	app.mu.Lock()
-	app.openTapePickerLocked()
-	app.mu.Unlock()
+	choosePlayMenuRow(t, app, playMenuMedia)
 	waitFor(t, app, "computer tape picker", func(s Snapshot) bool { return s.TapePicker.Open && s.Session.ControlsOpen })
 	display.Present()
 	waitSessionMenuFrame(t, display)
 	if calls, n := presenter.snapshot(); calls != 2 || n != menudisplay.FrameBytes {
 		t.Fatalf("tape picker frame was not submitted: calls=%d bytes=%d", calls, n)
 	}
+	app.HandleCommand(CmdBack, now)
 	app.HandleCommand(CmdBack, now)
 	waitFor(t, app, "computer video restored", func(s Snapshot) bool {
 		return !s.TapePicker.Open && !s.Session.ControlsOpen && s.GPUParked
@@ -554,7 +481,7 @@ func TestKitLiveControlsNeedObservedCapability(t *testing.T) {
 	app.mu.Lock()
 	app.session.CorePackage.ActiveInterfaces = app.session.CorePackage.ActiveInterfaces[:2]
 	app.mu.Unlock()
-	if snap := app.Snapshot(); snap.Session.HardwareRoom || snap.Session.LoadTape {
+	if snap := app.Snapshot(); snap.Session.PlayMenu || snap.Session.LoadTape {
 		t.Fatal("kit advertised HDMI controls without an identified session display")
 	}
 	app.HandleCommand(CmdHome, time.Now())
@@ -1256,7 +1183,7 @@ func TestKitReturnToPlayClearsStatus(t *testing.T) {
 	app.mu.Lock()
 	app.applySessionLocked(hostclient.SessionResult{State: "idle"})
 	app.mu.Unlock()
-	if s := app.Snapshot().Status; s == sessionDisplayReturningStatus || s == playingHardwareRoomStatus {
+	if s := app.Snapshot().Status; s == sessionDisplayReturningStatus {
 		t.Fatalf("host stop left play copy %q", s)
 	}
 }
@@ -1345,7 +1272,7 @@ func newSurroundKit(t *testing.T, prior hostclient.SessionResult) (*surroundKit,
 // A surround shows the plane while the machine keeps input. The media
 // selector moves focus on that plane and returning gives input back with the
 // surround still shown.
-func TestKitSurroundKeepsMachineInputWhileTheSelectorMovesFocus(t *testing.T) {
+func TestKitSurroundKeepsMachineInputWhileTheMenuMovesFocus(t *testing.T) {
 	kit, app, display := newSurroundKit(t, computerTapeDisplaySession())
 	waitFor(t, app, "surround", func(s Snapshot) bool { return s.Surround.Active && s.GPUParked })
 	if got := kit.requests(); len(got) != 1 || got[0] != protocol.SessionDisplayShown {
@@ -1363,18 +1290,18 @@ func TestKitSurroundKeepsMachineInputWhileTheSelectorMovesFocus(t *testing.T) {
 		t.Fatalf("picture = %v", got)
 	}
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "media selector over the surround", func(s Snapshot) bool {
-		return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked && !s.Surround.Active
+	waitFor(t, app, "play menu over the surround", func(s Snapshot) bool {
+		return s.PlayMenu.Open && !s.GPUParked && !s.Surround.Active
 	})
 	if app.coreOwnsPadInput() {
-		t.Fatal("media selector left input with the machine")
+		t.Fatal("the menu left input with the machine")
 	}
-	// Focus moves keep the binding, so the selector frame needs no new picture.
+	// Focus moves keep the binding, so the menu frame needs no new picture.
 	if got := display.SessionPicture(); got != image.Rect(312, 90, 968, 630) {
 		t.Fatalf("focus move rebound the plane: %v", got)
 	}
 	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "surround after the selector", func(s Snapshot) bool { return !s.Session.ControlsOpen && s.Surround.Active })
+	waitFor(t, app, "surround after the menu", func(s Snapshot) bool { return !s.Session.ControlsOpen && s.Surround.Active })
 	if !app.coreOwnsPadInput() {
 		t.Fatal("return kept input from the machine")
 	}
@@ -1405,9 +1332,9 @@ func TestKitSurroundFailureClosesThePlaneOnce(t *testing.T) {
 	if snap := app.Snapshot(); snap.Surround.Active || !app.coreOwnsPadInput() {
 		t.Fatalf("refused surround kept the plane or input: %+v", snap.Surround)
 	}
-	// The media selector still opens the plane and returns it closed.
+	// The play menu still opens the plane and returns it closed.
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "media selector", func(s Snapshot) bool { return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked })
+	waitFor(t, app, "play menu", func(s Snapshot) bool { return s.PlayMenu.Open && !s.GPUParked })
 	app.HandleCommand(CmdBack, time.Now())
 	waitFor(t, app, "machine", func(s Snapshot) bool { return !s.Session.ControlsOpen && s.GPUParked && !s.Surround.Active })
 	if got := kit.requests(); len(got) != 4 || got[2] != protocol.SessionDisplayFocused || got[3] != protocol.SessionDisplayClosed {
@@ -1552,6 +1479,7 @@ func TestKitC64DiskMediaSwapsAndEjectsOverPlay(t *testing.T) {
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	waitFor(t, app, "disk selector over play", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && !s.GPUParked && s.TapePicker.Open && s.TapePicker.Title == tapePickerTitle
 	})
@@ -1579,12 +1507,14 @@ func TestKitC64DiskMediaSwapsAndEjectsOverPlay(t *testing.T) {
 	}
 	insertDisk("game.d64", "first disk inserted and play restored")
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	snap := waitFor(t, app, "disk selector reopened", func(s Snapshot) bool { return s.TapePicker.Open && s.Session.ControlsOpen })
 	if snap.TapePicker.Current != "Inserted: game.d64" {
 		t.Fatalf("reopened selector current disk = %q", snap.TapePicker.Current)
 	}
 	insertDisk("second.d64", "second disk swapped and play restored")
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	snap = waitFor(t, app, "selector reopened after swap", func(s Snapshot) bool { return s.TapePicker.Open && s.Session.ControlsOpen })
 	if snap.TapePicker.Current != "Inserted: second.d64" {
 		t.Fatalf("selector current disk after swap = %q", snap.TapePicker.Current)
@@ -1595,12 +1525,13 @@ func TestKitC64DiskMediaSwapsAndEjectsOverPlay(t *testing.T) {
 		return !s.TapePicker.Open && !s.Session.ControlsOpen && s.GPUParked && s.Status == "Media ejected."
 	})
 	app.HandleCommand(CmdHome, time.Now())
+	choosePlayMenuRow(t, app, playMenuMedia)
 	snap = waitFor(t, app, "empty disk selector reopened", func(s Snapshot) bool { return s.TapePicker.Open && s.Session.ControlsOpen })
 	if snap.TapePicker.Current != "No media inserted" {
 		t.Fatalf("selector after eject current disk = %q", snap.TapePicker.Current)
 	}
-	app.HandleCommand(CmdBack, time.Now())
-	waitFor(t, app, "media selector closed", func(s Snapshot) bool { return !s.TapePicker.Open && !s.Session.ControlsOpen && s.GPUParked })
+	app.HandleCommand(CmdHome, time.Now())
+	waitFor(t, app, "Guide closes the selector and the menu", func(s Snapshot) bool { return !s.TapePicker.Open && !s.Session.ControlsOpen && s.GPUParked })
 	mu.Lock()
 	visibleSnapshot := append([]bool(nil), visible...)
 	insertedSnapshot := append([]protocol.LiveMediaRequest(nil), inserted...)

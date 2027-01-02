@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -54,15 +55,7 @@ func (a *App) roomDestinationLocked() rooms.Destination {
 			d.Action = machineStatusUnknown
 		}
 	}
-	d = a.applyKitHostCartridgeLocked(d)
-	if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() &&
-		(d.Confirm() == rooms.ConfirmLaunch || d.Confirm() == rooms.ConfirmChoose) {
-		// This room browses other ROM-linked cartridges while the current one
-		// keeps running. Do not advertise its ordinary Ready / Play or choice copy.
-		d.Status = colecoRunningDestinationStatus
-		d.Action = colecoRunningDestinationAction
-	}
-	return d
+	return a.applyKitHostCartridgeLocked(d)
 }
 
 // applyKitHostCartridgeLocked marks one present browse-only cartridge ready for
@@ -300,15 +293,9 @@ func (a *App) handleRoomLocked(cmd Command) {
 		return
 	}
 	if cmd == CmdSearch || cmd == CmdDetails {
-		// In the running machine's room, Y is the session's media shortcut,
-		// as it is over the game. Hardware cards have no details (#766).
-		if a.roomDuringPlay && a.sessionLiveMediaOfferedLocked() {
-			a.openTapePickerLocked()
-			return
-		}
-		// A room that publishes nothing has no details to show; Y is its
-		// own (the system view's menu).
-		if !a.roomDestinationLocked().Set() && a.room.Input("details") {
+		// A selection the launcher can't act on (a menu, a game with several
+		// versions) has no details of its own here; Y is the room's.
+		if d := a.roomDestinationLocked(); d.Confirm() == rooms.ConfirmNone && a.room.Input("details") {
 			a.applyRoomActionsLocked()
 			return
 		}
@@ -333,14 +320,19 @@ func (a *App) handleRoomLocked(cmd Command) {
 		a.leaveRoomLocked()
 		return
 	}
-	_ = a.room.Input(roomCommandName(cmd))
+	handled := a.room.Input(roomCommandName(cmd))
 	a.applyRoomActionsLocked()
-	if a.room == nil {
-		return
+	if !handled && cmd == CmdSelect && a.room != nil && a.status == "" {
+		// Nothing here can be confirmed: say what the room says about it.
+		a.status = a.roomDestinationLocked().Status
 	}
 }
 
 func (a *App) handleRoomDetailLocked(cmd Command) bool {
+	if a.ndsSetup != nil {
+		a.handleNDSSetupLocked(cmd)
+		return true
+	}
 	if a.handleDetailRemoveConfirmLocked(cmd) {
 		return true
 	}
@@ -405,19 +397,23 @@ func (a *App) handleRoomChoiceLocked(cmd Command) {
 }
 
 func (a *App) applyRoomDestinationConfirmLocked() bool {
+	if a.canSetUpNDSLocked() {
+		a.openNDSSetupLocked()
+		return true
+	}
 	dest := a.roomDestinationLocked()
 	if !dest.Set() {
 		return false
 	}
 	switch dest.Confirm() {
 	case rooms.ConfirmWait:
-		// Acknowledge and wait. A queued Confirm could start whatever item
-		// the finished list focuses, which the player has not seen.
+		// Say so and keep the press for this item. It does not carry over
+		// to whatever a finished list focuses, which the player has not seen.
 		a.status = dest.Status
 		if a.status == "" {
 			a.status = rooms.CheckingStatus
 		}
-		a.roomWaitAck = true
+		a.holdRoomConfirmLocked(dest)
 		return true
 	case rooms.ConfirmChoose:
 		a.openRoomChoiceLocked(dest)
@@ -454,11 +450,11 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 	case rooms.ConfirmEnterRoom:
 		if dest.RoomID != "" {
 			// A family opens its workbench on the model the room chose.
-			gameID, coreID := "", ""
+			gameID, model := "", roomModel{}
 			if dest.Kind == rooms.KindFamily {
-				gameID, coreID = dest.GameID, dest.CoreID
+				gameID, model = dest.GameID, roomModel{coreID: dest.CoreID, only: dest.OneModel}
 			}
-			a.openNestedRoomLocked(dest.RoomID, gameID, coreID)
+			a.openNestedRoomLocked(dest.RoomID, gameID, model)
 			return true
 		}
 		return false
@@ -467,20 +463,20 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		return true
 	case rooms.ConfirmLaunchCore:
 		if !a.kitHost {
-			a.status = "The kit host is required to start this core."
+			a.status = "Play on your FES to start this core."
 		} else {
-			a.startKitHostEntryLocked(dest.PackageID, "", dest.Label)
+			a.startKitHostEntryLocked([]string{dest.PackageID}, "", dest.Label, false, false, protocol.KitHostModel{})
 		}
 		return true
 	case rooms.ConfirmLaunchKitCartridge:
 		if game, ok := dest.Game(); ok {
 			if a.kitHost {
-				packageID, ok := a.cartridgeCoreLocked(game.System)
-				if !ok {
+				packages := a.cartridgeCoresLocked(game.System, dest.CoreID)
+				if len(packages) == 0 {
 					a.status = "No " + systemLabel(game.System) + " core is installed."
 					return true
 				}
-				a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+				a.startKitHostEntryLocked(packages, game.ID, game.Title, game.NeedsDiscPreparation(), true, protocol.KitHostModel{})
 			} else {
 				a.startLaunchGameLocked(game)
 			}
@@ -508,14 +504,17 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	}
 	switch id {
 	case "setup_continue", "setup_back", "setup_skip", "setup_finish", "setup_resume",
-		"setup_offline", "setup_update", "setup_channel", "setup_guided", "setup_manual":
+		"setup_offline", "setup_static", "setup_update", "setup_channel", "setup_guided", "setup_manual",
+		"setup_skip_systems":
 		a.runSetupActionLocked(id)
 	case "setup_swap_ab":
 		a.setupSwapABLocked()
 	case "controllers":
 		a.openRoomControllersLocked()
 	case "games_folders":
-		a.openRoomGamesFoldersLocked(system)
+		a.openRoomGamesFoldersLocked(strings.Fields(system)...)
+	case "games_places_done":
+		a.gamesPlacesDoneLocked()
 	case "kit_hold":
 		a.toggleKitHoldLocked()
 	case "local_shell":
@@ -588,12 +587,13 @@ func (a *App) openRoomDetailsForLocked(game hostclient.Game) {
 	if strings.TrimSpace(game.ID) == "" {
 		return
 	}
+	a.closeNDSSetupLocked()
 	a.roomDetail = game
 	a.detailOpen = true
 	a.carouselIndex = skipFailedCarousel(a.focusDetailLocked().ScreenshotIDs, a.shotFailedLocked, a.carouselIndex)
 }
 
-func (a *App) openNestedRoomLocked(id, initialGameID string, initialCoreID ...string) {
+func (a *App) openNestedRoomLocked(id, initialGameID string, initialModel ...roomModel) {
 	if a.room == nil {
 		return
 	}
@@ -606,7 +606,7 @@ func (a *App) openNestedRoomLocked(id, initialGameID string, initialCoreID ...st
 	a.closeRoomOverlaysLocked()
 	a.room = nil
 	a.roomStack = append(a.roomStack, parent)
-	a.openRoomWithSelectionLocked(id, initialGameID, initialCoreID...)
+	a.openRoomWithSelectionLocked(id, initialGameID, initialModel...)
 	if a.room == nil {
 		a.roomStack = a.roomStack[:len(a.roomStack)-1]
 		a.room = parent
@@ -618,9 +618,6 @@ func (a *App) roomChoiceSnapshotLocked() RoomChoiceSnapshot {
 		return RoomChoiceSnapshot{}
 	}
 	hint := roomChoiceHint(a.affinity.current.Kind)
-	if a.session.State == "active" && a.roomDuringPlay && a.room != nil && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() {
-		hint = colecoRunningDestinationAction
-	}
 	return RoomChoiceSnapshot{
 		Open:  true,
 		Index: a.roomChoiceIndex,

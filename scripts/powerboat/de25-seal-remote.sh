@@ -4,12 +4,24 @@ set -u
 PR=$1 H=$2 SELECTION=$3 K=${4:-core}
 Q=${SEAL_Q:-/home/deano/lander-hilq}; B=$Q/builds/$PR-${H:0:8}
 RW=${DE25_REMOTE_ROOT:-/home/deano/fes-hil-work}; RB=$RW/hilq/builds/$PR-${H:0:8}
-REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/codex-jobs/de25-kit-parity-p3-20261116/wt}
+REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/hil-assets/de25-source/wt}
+# FES main on Powerboat is the source for org trial builds.
+if [[ "$SELECTION" == de25:org-* ]]; then LOCAL_REPO=${DE25_ORG_LOCAL_REPO:-/home/deano/fes}; fi
 HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_pro/26.3/quartus}
+# The rented build host of docs/design/quartus-hosts.md. Same layout as $HOST, except for the toolchains.
+HETZNER=${SEAL_HETZNER_HOST:-fes-hetzner}; HETZNER_TOOLROOT=${DE25_HETZNER_TOOLROOT:-/home/deano/fes-toolchain-cache}
 VENDOR=/data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 SEAL_CAP=${DE25_SEAL_CAP:-27000}; WAIT_CAP=${DE25_SEAL_WAIT_CAP:-2400}; WAIT_SLEEP=${DE25_SEAL_WAIT_SLEEP:-30}
 SSH=(ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 export QUARTUS_PRO VENDOR SEAL_CAP Q PR H SELECTION K LOCAL_REPO REMOTE_REPO
+if [[ "$SELECTION" == de25:org-* ]]; then
+  if [ -d "$B" ]; then
+    [ -f "$B/OWNER" ] && grep -q '^owner: hilq / FES /' "$B/OWNER" || { echo "unowned trial directory $B" >&2; exit 1; }
+  else
+    mkdir -p "$B"
+    printf 'owner: hilq / FES / org trial\npurpose: fork PR DE25 trial\ncreated: %s\nwhen: queue evidence retention permits cleanup\n' "$(date +%F)" > "$B/OWNER"
+  fi
+fi
 mkdir -p "$B/logs" "$B/package-out"
 fail(){ echo "FAIL $1" > "$B/seal.result"; echo "FAIL $1" > "$B/core-build.result"; [[ "$K" == core || "$K" == de25-core ]] && echo "FAIL $1" > "$B/build.result"; finish_record FAIL "$1"; exit 1; }
 stamp(){ date --iso-8601=seconds; }
@@ -69,8 +81,31 @@ printf "OK mem_kib=%s disk_bytes=%s license=%s\n" "$mem" "$disk" "$lic"'
 
 declare -A PROBE_RESULT PROBE_MEM PROBE_OK
 declare -A PREFLIGHT_DONE
-probe_host(){ local h=$1 out rc; record_event probe_time_"$h" "$(stamp)"
-  if [[ "$h" == "$HOST" ]]; then out=$("${SSH[@]}" "$h" "QUARTUS_ROOTDIR='$QUARTUS_PRO' DE25_PROBE_BUILD='$RW/hilq' bash -c $(printf '%q' "$PROBE")" 2>&1); rc=$?
+HOSTS=("$HOST"); [[ "$HETZNER" == "$HOST" ]] || HOSTS+=("$HETZNER"); HOSTS+=(powerboat)
+is_remote(){ [[ "$1" != powerboat ]]; }
+remote_toolroot(){ if [[ "$1" == "$HETZNER" ]]; then printf '%s\n' "$HETZNER_TOOLROOT"; else printf '%s\n' "$RW/toolchains"; fi; }
+probe_summary(){ local out="3090=${PROBE_RESULT[$HOST]:-unknown}; Powerboat=${PROBE_RESULT[powerboat]:-unknown}"
+  [[ "$HETZNER" == "$HOST" ]] || out+="; Hetzner=${PROBE_RESULT[$HETZNER]:-unknown}"
+  printf '%s\n' "$out"
+}
+host_excluded(){ local h=${1,,} item items=()
+  local raw=${DE25_EXCLUDE_HOSTS:-}
+  raw=${raw//,/ }
+  read -ra items <<<"$raw"
+  for item in "${items[@]+"${items[@]}"}"; do
+    [ "${item,,}" = "$h" ] && return 0
+  done
+  return 1
+}
+probe_host(){ local h=$1 out rc
+  if host_excluded "$h"; then
+    PROBE_RESULT[$h]="excluded (DE25_EXCLUDE_HOSTS=${DE25_EXCLUDE_HOSTS:-})"
+    PROBE_OK[$h]=0
+    PROBE_MEM[$h]=0
+    return 0
+  fi
+  record_event probe_time_"$h" "$(stamp)"
+  if is_remote "$h"; then out=$("${SSH[@]}" "$h" "QUARTUS_ROOTDIR='$QUARTUS_PRO' DE25_PROBE_BUILD='$RW/hilq' bash -c $(printf '%q' "$PROBE")" 2>&1); rc=$?
   else out=$(QUARTUS_ROOTDIR="$QUARTUS_PRO" DE25_PROBE_BUILD="$Q" bash -c "$PROBE" 2>&1); rc=$?; fi
   PROBE_RESULT[$h]="$out"; PROBE_OK[$h]=0; PROBE_MEM[$h]=0
   if [ "$rc" -eq 0 ]; then PROBE_OK[$h]=1; PROBE_MEM[$h]=$(sed -n 's/.*mem_kib=\([0-9]*\).*/\1/p' <<<"$out"); fi
@@ -82,20 +117,36 @@ PY
 }
 
 run_host(){ local h=$1 phase=$2
-  if [[ "$h" == "$HOST" ]]; then "${SSH[@]}" "$h" "cd '$RW/hilq' && env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$RW/hilq' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE='$phase' bash ./de25-seal-auto.sh '$PR' '$H' '$SELECTION' '$K'"
+  if is_remote "$h"; then "${SSH[@]}" "$h" "cd '$RW/hilq' && env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$RW/hilq' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$(remote_toolroot "$h")' DE25_SEAL_PHASE='$phase' bash ./de25-seal-auto.sh '$PR' '$H' '$SELECTION' '$K'"
   else
     (cd "$Q" && QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$Q" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE="$phase" bash ./de25-seal-auto.sh "$PR" "$H" "$SELECTION" "$K")
   fi
 }
 copy_runner(){ local h=$1
-  if [[ "$h" == "$HOST" ]]; then
+  if is_remote "$h"; then
+    if [[ "$SELECTION" == de25:org-* ]]; then
+      "${SSH[@]}" "$h" "if [ -d '$RB' ]; then [ -f '$RB/OWNER' ] && grep -q '^owner: hilq / FES /' '$RB/OWNER'; else exit 0; fi" || return 1
+    fi
     "${SSH[@]}" "$h" "mkdir -p '$RW/hilq' && rm -f '$RB/seal.result' '$RB/core-build.result' '$RB/build.result'"
-    rsync -a "$Q/de25-seal-auto.sh" "$h:$RW/hilq/de25-seal-auto.sh" </dev/null
-  else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
+    rsync -a "$Q/de25-seal-auto.sh" "$Q/org_trial_runner.py" "$h:$RW/hilq/" </dev/null
+  else
+    mkdir -p "$Q/builds/$PR-${H:0:8}"
+    # A failed clone is logged here; the seal's own preflight then refuses.
+    [[ "$SELECTION" == de25:org-* ]] || bash "$Q/de25-source-clone.sh" "$LOCAL_REPO" >> "$B/logs/seal.log" 2>&1 || true
+  fi
 }
+# Fork trials leave no source or fit tree behind, whether they passed or not.
+TRIAL_HOSTS=()
+cleanup_trials(){ local h
+  for h in "${TRIAL_HOSTS[@]+"${TRIAL_HOSTS[@]}"}"; do
+    if is_remote "$h"; then "${SSH[@]}" "$h" "python3 '$RW/hilq/org_trial_runner.py' cleanup '$RB' '$REMOTE_REPO'"
+    else python3 "$Q/org_trial_runner.py" cleanup "$B" "$LOCAL_REPO"; fi >> "$B/logs/seal.log" 2>&1 || echo "WARN: trial cleanup failed on $h" >> "$B/logs/seal.log"
+  done
+}
+trap 'cleanup_trials; kill "$HB_PID" 2>/dev/null || true' EXIT
 acquire_and_fit(){ local h=$1 rc output QH WH BH
   grep -q '"lock_wait_start"' "$B/job-record.json" 2>/dev/null || record_event lock_wait_start "$(stamp)"
-  if [[ "$h" == "$HOST" ]]; then QH="$RW/hilq"; WH="$RW/hilq/builds/$PR-${H:0:8}/wt-seal"; BH="$RB"
+  if is_remote "$h"; then QH="$RW/hilq"; WH="$RW/hilq/builds/$PR-${H:0:8}/wt-seal"; BH="$RB"
   else QH="$Q"; WH="$Q/builds/$PR-${H:0:8}/wt-seal"; BH="$B"; fi
   local OUTER=$(( SEAL_CAP + WAIT_CAP + 180 ))
   local CAP_MIN=$(( (SEAL_CAP + WAIT_CAP) / 60 + 1 ))
@@ -104,7 +155,7 @@ acquire_and_fit(){ local h=$1 rc output QH WH BH
   # slot with admission, memory booking, stage tracking, subreaper and time cap;
   # producers inherit that lease (ancestor slot). --stay keeps the seal on the
   # host that already holds this worktree; older heads lack the flag.
-  if [[ "$h" == "$HOST" ]]; then
+  if is_remote "$h"; then
     "${SSH[@]}" "$h" "test -f '$WH/sources/misteross/scripts/quartus_jobs.py'" 2>/dev/null || {
       rc=$?
       [ "$rc" -eq 255 ] && return 75
@@ -112,7 +163,7 @@ acquire_and_fit(){ local h=$1 rc output QH WH BH
     }
     "${SSH[@]}" "$h" "mkdir -p '$BH/quartus-lease'" 2>/dev/null || true
     "${SSH[@]}" "$h" "cd '$WH/sources/misteross' && python3 scripts/quartus_jobs.py run --help" 2>/dev/null | grep -q -- '--stay' && STAY="--stay"
-    output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro $STAY --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
+    output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$(remote_toolroot "$h")' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro $STAY --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
   else
     [ -f "$WH/sources/misteross/scripts/quartus_jobs.py" ] || \
       fail "unsupported exact head $H on $h: missing sources/misteross/scripts/quartus_jobs.py"
@@ -131,7 +182,7 @@ acquire_and_fit(){ local h=$1 rc output QH WH BH
 }
 has_license_119013(){ local h=$1 result=$2 dir=$3 pattern='Error (119013): Current license file does not support the A5EB013BB23BE4SCS device' f
   [[ "$result" == *"$pattern"* ]] && return 0
-  if [[ "$h" == "$HOST" ]]; then
+  if [[ "$h" != powerboat ]]; then
     grep -RFqs "$pattern" "$dir" 2>/dev/null && return 0
   else
     for f in "$dir"/de25-quartus-*.log "$dir"/retained-compile.log; do
@@ -143,31 +194,41 @@ has_license_119013(){ local h=$1 result=$2 dir=$3 pattern='Error (119013): Curre
 
 DEADLINE=$(( $(date +%s) + WAIT_CAP )); ATTEMPTED_LICENSE_HOST=""; LICENSE_RETRIED=0
 while :; do
-  probe_host "$HOST"; probe_host powerboat
+  for h in "${HOSTS[@]}"; do probe_host "$h"; done
   ELIGIBLE=()
-  for h in "$HOST" powerboat; do [ "${PROBE_OK[$h]}" = 1 ] && ELIGIBLE+=("$h"); done
+  for h in "${HOSTS[@]}"; do
+    ! host_excluded "$h" && [ "${PROBE_OK[$h]:-0}" = 1 ] && ELIGIBLE+=("$h")
+  done
   if [ "${#ELIGIBLE[@]}" -eq 0 ]; then
-    [ "$(date +%s)" -lt "$DEADLINE" ] || fail "no eligible DE25 host: 3090=${PROBE_RESULT[$HOST]}; Powerboat=${PROBE_RESULT[powerboat]}"
+    ALL_EXCLUDED=1; for h in "${HOSTS[@]}"; do host_excluded "$h" || ALL_EXCLUDED=0; done
+    [ "$ALL_EXCLUDED" = 0 ] || fail "no eligible DE25 host: $(probe_summary)"
+    [ "$(date +%s)" -lt "$DEADLINE" ] || fail "no eligible DE25 host: $(probe_summary)"
+    echo "waiting for eligible DE25 host: $(probe_summary)" >> "$B/logs/seal.log"
   else
-    if [ "${#ELIGIBLE[@]}" -eq 2 ] && [ "${PROBE_MEM[$HOST]}" -gt "${PROBE_MEM[powerboat]}" ]; then ORDER=("$HOST" powerboat)
-    elif [ "${#ELIGIBLE[@]}" -eq 2 ]; then ORDER=(powerboat "$HOST")
-    else ORDER=("${ELIGIBLE[0]}"); fi
+    # Hetzner first whenever it can take the job, as quartus_jobs.py pick does;
+    # then the other two by free memory, Powerboat on a tie.
+    ORDER=(); REST=()
+    for h in "${ELIGIBLE[@]}"; do if [[ "$h" == "$HETZNER" && "$h" != "$HOST" ]]; then ORDER+=("$h"); else REST+=("$h"); fi; done
+    if [ "${#REST[@]}" -eq 2 ] && [ "${PROBE_MEM[$HOST]}" -le "${PROBE_MEM[powerboat]}" ]; then REST=(powerboat "$HOST"); fi
+    ORDER+=("${REST[@]+"${REST[@]}"}")
     for h in "${ORDER[@]}"; do
+      if host_excluded "$h"; then continue; fi
       if [ -n "$ATTEMPTED_LICENSE_HOST" ] && [ "$h" = "$ATTEMPTED_LICENSE_HOST" ]; then continue; fi
       if [ "${PREFLIGHT_DONE[$h]:-0}" != 1 ]; then
         host_start=$(stamp); copy_runner "$h" || fail "runner setup failed on $h"
+        [[ "$SELECTION" != de25:org-* ]] || TRIAL_HOSTS+=("$h")
         record_event host_selected "$h"; record_event preflight_start "$host_start"
         run_host "$h" preflight >"$B/logs/preflight-$h.log" 2>&1; prc=$?
         record_event preflight_end "$(stamp)"
         if [ "$prc" -ne 0 ]; then
-          if [[ "$h" == "$HOST" ]]; then pfail=$("${SSH[@]}" "$h" "cat '$RB/seal.result'" 2>/dev/null); else pfail=$(cat "$B/seal.result" 2>/dev/null || true); fi
+          if is_remote "$h"; then pfail=$("${SSH[@]}" "$h" "cat '$RB/seal.result'" 2>/dev/null); else pfail=$(cat "$B/seal.result" 2>/dev/null || true); fi
           fail "preflight failed on $h: ${pfail:-$(tail -n1 "$B/logs/preflight-$h.log")}"
         fi
         PREFLIGHT_DONE[$h]=1
       fi
       acquire_and_fit "$h"; frc=$?
       if [ "$frc" -eq 75 ]; then continue; fi
-      if [[ "$h" == "$HOST" ]]; then
+      if is_remote "$h"; then
         rsync -a "$h:$RB/logs/" "$B/logs/remote/" </dev/null
         rsync -a "$h:$RB/de25-plan.json" "$h:$RB/de25-jobs.tsv" "$B/" </dev/null 2>/dev/null || echo "WARN: could not copy remote plan metadata" >> "$B/logs/seal.log"
         rsync -a "$h:$RB/job-record.json" "$B/job-record-remote.json" </dev/null 2>/dev/null || echo "WARN: could not copy remote job-record.json" >> "$B/logs/seal.log"
@@ -191,12 +252,12 @@ PY
         [ -z "$retained" ] || [ ! -f "$retained" ] || cp -p "$retained" "$B/logs/retained-compile.log" 2>/dev/null || true
       fi
       if [[ "$r" != DONE* ]] && has_license_119013 "$h" "$r" "$license_log_dir"; then
-        other=$HOST; [[ "$h" == "$HOST" ]] && other=powerboat
-        if [ "$LICENSE_RETRIED" = 1 ] || [ "${PROBE_OK[$other]:-0}" != 1 ]; then
+        other=""; for cand in "${ORDER[@]}"; do if [[ "$cand" != "$h" ]] && ! host_excluded "$cand"; then other=$cand; break; fi; done
+        if [ "$LICENSE_RETRIED" = 1 ] || [ -z "$other" ] || [ "${PROBE_OK[$other]:-0}" != 1 ]; then
           fail "DE25 Quartus Pro license rejected on $h (119013); no eligible untried host"
         fi
-        echo "DE25 Pro license rejected on $h; retrying once on the other eligible host" | tee -a "$B/logs/seal.log"
-        if [[ "$h" != "$HOST" ]]; then
+        echo "DE25 Pro license rejected on $h; retrying once on another eligible host" | tee -a "$B/logs/seal.log"
+        if ! is_remote "$h"; then
           cp "$B/seal.result" "$B/logs/local-pro-license-failure.result" 2>/dev/null || true
           echo RUNNING > "$B/seal.result"
           rm -f "$B/core-build.result"
@@ -208,7 +269,7 @@ PY
       break
     done
     [ -n "${r:-}" ] && [[ "$r" == DONE* ]] && break
-    [ "$(date +%s)" -lt "$DEADLINE" ] || fail "no free seal slot before deadline: 3090=${PROBE_RESULT[$HOST]}; Powerboat=${PROBE_RESULT[powerboat]}"
+    [ "$(date +%s)" -lt "$DEADLINE" ] || fail "no free seal slot before deadline: $(probe_summary)"
   fi
   [ "$LICENSE_RETRIED" = 1 ] && continue
   sleep "$WAIT_SLEEP"
@@ -218,7 +279,7 @@ done
 LINES=()
 while read -r STATE RF SH SLUG EXTRA; do
   [ "$STATE" = DONE ] && [[ "$SH" =~ ^[0-9a-f]{64}$ ]] && [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]] && [ -z "$EXTRA" ] || fail "malformed DE25 seal line: $STATE $RF $SH $SLUG"
-  if [[ "${h:-}" == "$HOST" ]]; then mkdir -p "$B/package-out/$SLUG"; O=$B/package-out/$SLUG/$(basename "$RF"); rsync -a "$HOST:$RF" "$O" </dev/null || fail "copy back $RF"
+  if is_remote "${h:-powerboat}"; then mkdir -p "$B/package-out/$SLUG"; O=$B/package-out/$SLUG/$(basename "$RF"); rsync -a "$h:$RF" "$O" </dev/null || fail "copy back $RF"
   else O=$RF; fi
   [ -f "$O" ] && [ "$(sha256sum "$O" | cut -c1-64)" = "$SH" ] || fail "sha mismatch after copy-back ($SLUG)"
   LINES+=("DONE $O $SH $SLUG")

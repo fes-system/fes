@@ -39,6 +39,8 @@ const (
 	CmdTabPrev
 	CmdHome
 	CmdDetails
+	// CmdNextDisk puts in the next disk of the running title's set (Shift+F12).
+	CmdNextDisk
 )
 
 // Button is a gamepad-first control, independent of SDL.
@@ -58,6 +60,12 @@ const (
 	ButtonNorth
 	ButtonLeftShoulder
 	ButtonRightShoulder
+	// The triggers and stick clicks reach only a core that takes a pad with
+	// its sticks. No menu reads them.
+	ButtonLeftTrigger
+	ButtonRightTrigger
+	ButtonLeftStick
+	ButtonRightStick
 )
 
 const (
@@ -95,6 +103,14 @@ func ButtonFromLogical(code remoteinput.Code) Button {
 		return ButtonStart
 	case remoteinput.ButtonSelect:
 		return ButtonBack
+	case remoteinput.ButtonL2:
+		return ButtonLeftTrigger
+	case remoteinput.ButtonR2:
+		return ButtonRightTrigger
+	case remoteinput.ButtonL3:
+		return ButtonLeftStick
+	case remoteinput.ButtonR3:
+		return ButtonRightStick
 	default:
 		return ButtonNone
 	}
@@ -127,6 +143,14 @@ func LogicalFromButton(button Button) remoteinput.Code {
 		return remoteinput.ButtonStart
 	case ButtonBack:
 		return remoteinput.ButtonSelect
+	case ButtonLeftTrigger:
+		return remoteinput.ButtonL2
+	case ButtonRightTrigger:
+		return remoteinput.ButtonR2
+	case ButtonLeftStick:
+		return remoteinput.ButtonL3
+	case ButtonRightStick:
+		return remoteinput.ButtonR3
 	default:
 		return 0
 	}
@@ -561,6 +585,8 @@ func (c Command) String() string {
 		return "filters"
 	case CmdTab:
 		return "tab"
+	case CmdNextDisk:
+		return "next-disk"
 	case CmdTabPrev:
 		return "tab-prev"
 	case CmdHome:

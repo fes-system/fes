@@ -12,7 +12,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/psci"
 )
 
-const workerStackBytes = 16 << 10
+const workerStackBytes = 64 << 10
 
 // Static no-pointer BSS arenas guarantee identity-mapped physical addresses
 // that never move across Go GC cycles.

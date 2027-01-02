@@ -10,7 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -51,6 +51,7 @@ type settingsWrite struct {
 	ExpectedLibrariesRevision *string                  `json:"expected_libraries_revision"`
 	Targets                   *[]settingsTargetWrite   `json:"targets"`
 	SelectedTarget            *string                  `json:"selected_target"`
+	ScanInBackground          bool                     `json:"scan_in_background"`
 }
 
 type settingsLibraryAddition struct {
@@ -168,6 +169,7 @@ func applyLibrarySettingsWrite(r *http.Request, writer librarySettingsService, p
 		ExpectedLibrariesRevision: patch.ExpectedLibrariesRevision,
 		Targets:                   targetConfigsPointer(next.Targets, patch.Targets != nil),
 		SelectedTarget:            patch.SelectedTarget,
+		ScanInBackground:          patch.ScanInBackground,
 	})
 }
 

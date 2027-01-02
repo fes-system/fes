@@ -1,8 +1,6 @@
 package tenfoot
 
 import (
-	"strings"
-
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
@@ -54,42 +52,27 @@ func NewPadPrompts(f gfx.PromptFamily, remap *inputmap.Remapper) PadPrompts {
 	return p
 }
 
-// apply draws a gamepad hint's button words as p's glyphs. Only a word that
-// opens a prompt is a button: at the start, after the double space or "·"
-// that separates prompts, or after "hold". "LB/RB" becomes both glyphs.
-func (p PadPrompts) apply(hint string) string {
-	if len(p) == 0 {
-		return hint
+// apply draws a gamepad hint's button words as p's glyphs.
+func (p PadPrompts) apply(hint string) string { return gfx.PromptHint(hint, p) }
+
+// affinityPromptsLocked is the glyph set of the pad in use. While a keyboard
+// or mouse owns the hints it is the last pad used: rooms and fixed texts name
+// pad buttons whatever was used last, and a pad that sleeps keeps its look.
+func (a *App) affinityPromptsLocked() PadPrompts {
+	if a.affinity.current.Kind == InputGamepad {
+		return a.padPrompts[a.affinity.current.ID]
 	}
-	words := strings.Split(hint, " ")
-	for i, w := range words {
-		if i > 0 {
-			switch words[i-1] {
-			case "", "·", "|", "hold", "Hold":
-			default:
-				continue
-			}
-		}
-		var glyphs strings.Builder
-		for _, part := range strings.Split(w, "/") {
-			g, ok := p[part]
-			if !ok {
-				glyphs.Reset()
-				break
-			}
-			glyphs.WriteString(g)
-		}
-		if glyphs.Len() > 0 {
-			words[i] = glyphs.String()
+	for _, used := range a.affinity.recents {
+		if p := a.padPrompts[used.ID]; used.Kind == InputGamepad && p != nil {
+			return p
 		}
 	}
-	return strings.Join(words, " ")
+	for _, id := range a.padIDsLocked() {
+		return a.padPrompts[id]
+	}
+	return a.lostPadPrompts
 }
 
-// affinityPromptsLocked is the glyph set of the pad that owns the hints.
-func (a *App) affinityPromptsLocked() PadPrompts {
-	if a.affinity.current.Kind != InputGamepad {
-		return nil
-	}
-	return a.padPrompts[a.affinity.current.ID]
-}
+// padHintLocked draws hint's button words as the affinity pad's glyphs, for
+// text built apart from the snapshot's own hints.
+func (a *App) padHintLocked(hint string) string { return a.affinityPromptsLocked().apply(hint) }

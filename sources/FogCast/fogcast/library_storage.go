@@ -21,6 +21,7 @@ var (
 type libraryStorageCatalog interface {
 	MediaStorage(context.Context) (catalog.MediaStorage, error)
 	RemoveUnusedMedia(context.Context) (catalog.UnusedMediaCleanup, error)
+	RemoveUnusedMediaObject(context.Context, string) (catalog.UnusedMediaCleanup, error)
 }
 
 // DataPartitionExpander inspects and expands or creates the appliance data
@@ -126,6 +127,20 @@ func (s *Service) ExpandDataPartition(ctx context.Context) (hostclient.DataParti
 // admission so it does not interleave with launch preparation or title edits
 // in this host; the catalog transaction guards other processes.
 func (s *Service) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, error) {
+	return s.cleanUnusedMedia(ctx, func(store libraryStorageCatalog) (catalog.UnusedMediaCleanup, error) {
+		return store.RemoveUnusedMedia(ctx)
+	})
+}
+
+// RemoveUnusedMediaObject deletes one object by its media ID, under the same
+// admission. It refuses an object that a title uses.
+func (s *Service) RemoveUnusedMediaObject(ctx context.Context, mediaID string) (UnusedMediaCleanup, error) {
+	return s.cleanUnusedMedia(ctx, func(store libraryStorageCatalog) (catalog.UnusedMediaCleanup, error) {
+		return store.RemoveUnusedMediaObject(ctx, mediaID)
+	})
+}
+
+func (s *Service) cleanUnusedMedia(ctx context.Context, remove func(libraryStorageCatalog) (catalog.UnusedMediaCleanup, error)) (UnusedMediaCleanup, error) {
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
 		return UnusedMediaCleanup{}, err
@@ -135,7 +150,7 @@ func (s *Service) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, er
 	if !ok {
 		return UnusedMediaCleanup{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	result, err := store.RemoveUnusedMedia(ctx)
+	result, err := remove(store)
 	if err != nil {
 		return UnusedMediaCleanup{}, mapCoreMediaError(err)
 	}
@@ -144,4 +159,34 @@ func (s *Service) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, er
 		DeletedBytes:   result.DeletedBytes,
 		Storage:        s.withDisk(result.Storage),
 	}, nil
+}
+
+type zx81SaveStorageCatalog interface {
+	ListAllZX81Saves(context.Context) ([]catalog.ZX81SaveEntry, error)
+	DeleteZX81Save(context.Context, string, string) (catalog.UnusedMediaCleanup, error)
+}
+
+// ListAllZX81Saves is Settings › Storage's view of every program SAVE kept.
+func (s *Service) ListAllZX81Saves(ctx context.Context) ([]catalog.ZX81SaveEntry, error) {
+	if s == nil {
+		return nil, nil
+	}
+	store, ok := s.catalog.(zx81SaveStorageCatalog)
+	if !ok {
+		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	saves, err := store.ListAllZX81Saves(ctx)
+	return saves, mapCoreMediaError(err)
+}
+
+// DeleteZX81Save forgets one saved program, under the same admission as
+// unused-media cleanup, and frees its bytes when nothing else uses them.
+func (s *Service) DeleteZX81Save(ctx context.Context, gameID, mediaID string) (UnusedMediaCleanup, error) {
+	store, ok := s.catalog.(zx81SaveStorageCatalog)
+	if !ok {
+		return UnusedMediaCleanup{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	return s.cleanUnusedMedia(ctx, func(libraryStorageCatalog) (catalog.UnusedMediaCleanup, error) {
+		return store.DeleteZX81Save(ctx, gameID, mediaID)
+	})
 }

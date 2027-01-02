@@ -35,10 +35,6 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | Path | Component | Licence | Upstream | Used by |
 | --- | --- | --- | --- | --- |
 | `sources/misteross/cores/fes-common/sim/m68000/vendor/singlesteptests` | SingleStepTests 68000 vectors (simulation-only test data) | MIT | [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) `64b25311` | 68000 tests; not in any package |
-| `sources/misteross/cores/fes-common/rtl/tv80` | TV80 Z80 (Guy Hutchison, after Daniel Wallner's T80) | MIT-style | OpenCores tv80 | Coleco, SMS |
-| `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
-| `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |
-| `sources/misteross/cores/fes-zx81/rtl/t80` | T80 VHDL (Daniel Wallner, Sorgelig) | BSD-style; synthesized forms must reproduce the notice | MiSTer-devel/ZX81_MiSTer `9b24af6d` | retained, not compiled by any producer |
 | `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386, PC286 speaker simulation |
 | `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
 | `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
@@ -47,9 +43,6 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc286/sim/reference` | SingleStepTests/80286 hardware trace subset (Daniel Balsom) | MIT | [SingleStepTests/80286](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06) `9f14df00` | PC286 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
-| `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
-| `sources/misteross/cores/fes-c64/rtl/c64_cia.COPYING` (and the CIA file beside it) | VICE 3.10-derived CIA timer and interrupt RTL | GPL-2.0-or-later | VICE 3.10.0 (`VICE-Team/svn-mirror`) | C64 |
-| `sources/misteross/cores/fes-atari-st/data`, `sources/misteross/cores/fes-atari-st/rtl/st_ym_mix_rom.sv` | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
 
 ## Firmware and media in Git
 
@@ -61,9 +54,14 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](../../sources/misteross/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
 | `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
-| `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
+| `sources/FogCast/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
 | `image/firmware/rtl_bt`, `platform/embedded/fesos/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
+
+Core families in their own repositories record their third-party files there. The
+Atari ST's YM2149 tables from Hatari are in [fes-atari-st](https://github.com/fes-system/fes-atari-st),
+and the C64's reSID-derived SID and VICE-derived CIA files are in
+[fes-c64](https://github.com/fes-system/fes-c64).
 
 Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
 EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).
@@ -94,11 +92,11 @@ package that is compliant.
    text is available through its pinned link to fit the runtime's 16 KiB
    notice limit. DE25 Atari ST (`fes.atari-st`) and DE25 C64 (`fes.c64`)
    manifests also carry their `[source]` licence notices, pinned GPL licence
-   and provenance links, exact-commit source archive URLs, and (for C64) the
-   verbatim `verilog-6502` permission notice. The remaining DE25 and DE10
+   and provenance links and exact-commit source archive URLs.
+   The remaining DE25 and DE10
    `.fcore` producers containing GPL or LGPL RTL still need their licence texts
-   and exact-commit corresponding-source notices. The TV80 and T80pa permission
-   notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
+   and exact-commit corresponding-source notices.
+   Proposed fix: generate `NOTICE` and
    `SOURCE.md` into every package from the rows above, as
    `image/scripts/ramtest-notices.py` does for RAM Tester.
 2. **Source URLs point at `DeanoC/fes`.** `image/licenses/fes.ramtest/SOURCE.md`
@@ -118,8 +116,11 @@ package that is compliant.
    ([#79](https://github.com/fes-system/fes/issues/79)); the shipped kernel,
    modules and U-Boot are MiSTer's prebuilt binaries, so their source is named
    by commit rather than proven
-   ([#78](https://github.com/fes-system/fes/issues/78)); and DE25 images have
-   no archive yet ([#80](https://github.com/fes-system/fes/issues/80)).
+   ([#78](https://github.com/fes-system/fes/issues/78)).
+   `scripts/de25_sources_archive.py` packs the same for one DE25 card image,
+   with the kernel, U-Boot and Trusted Firmware-A sources and the sources of
+   the bundled free firmware ([appliance releases](../appliance-releases.md#pack-the-source-code-of-a-de25-card)).
+   It is not published yet either ([#80](https://github.com/fes-system/fes/issues/80)).
 4. **Kit-software notices.** Every bundle ships
    `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go

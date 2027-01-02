@@ -1,7 +1,8 @@
 #!/bin/bash
-# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
-# isolate the host DB, smoke the package,
-# and release FREE only after native restore and a structured MENU-up marker.
+# Exact-head HIL on a DE25 kit from the live pool (lab kit or a kit that
+# joined by itself): claim both of its locks, isolate the host DB, smoke
+# the package, and release FREE only after native restore and a structured
+# MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -82,7 +83,9 @@ STATUS=$KS/de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
 TARGET=de25
 export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
-ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
+# The clone that exact-head sources are checked out from. It lives with the other
+# lasting test assets, never in a dated work folder that a cleanup may remove.
+ROOT=/home/deano/hil-assets/de25-source
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
 mkdir -p "$D/logs" "$D/out"
@@ -146,6 +149,7 @@ trap cleanup EXIT
 TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
+bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
 FES_SOURCE=$ROOT/wt
 if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
   FES_SOURCE=$D/fes-source
@@ -259,6 +263,23 @@ NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
+    fes.nds)
+      # No generic launch exists for DS. Verify the sealed archive, original
+      # family cards and client before contacting the target or activating software.
+      NDS_SMOKE=$TMPDIR_PATH/nds-smoke
+      NDS_DIR=$TMPDIR_PATH/nds-$i
+      NDS_OPTIONS=(--output "$NDS_DIR")
+      if [ -n "${FES_DE25_NDS_CARDS:-}" ]; then NDS_OPTIONS+=(--prebuilt "$FES_DE25_NDS_CARDS"); fi
+      if [ "${DE25_POOL_HELD:-}" != 1 ] || [ "${DE25_SERIAL:-}" != "$SERIAL" ] || [ -z "${DE25_CLAIM_TOKEN:-}" ] ||
+         ! (cd "$FES_SOURCE/sources/FogCast" &&
+            timeout 900 go build -mod=readonly -buildvcs=false -o "$NDS_SMOKE" "$SMOKE_TOOLS/powerboat/de25_nds_smoke/main.go") >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! timeout 240 python3 "$SMOKE_TOOLS/de25_nds_fixture.py" --package "${PKGS[$i]}" "${NDS_OPTIONS[@]}" >>"$D/logs/nds-preflight.log" 2>&1 ||
+         ! C_PKG="${PKGS[$i]}" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_DIR="$NDS_DIR" "$NDS_SMOKE" --preflight >>"$D/logs/nds-preflight.log" 2>&1; then
+        echo NOTSTARTED > "$D/verdict"
+        echo "DE25 DS needs a pool claim, all reviewed test cards and an exact family package"
+        exit 3
+      fi
+      ;;
     fes.pc386|fes.pcp5)
       if ! python3 "$PC386_SMOKE" --preflight --drives "$PC386_DRIVES" --head "$HEAD" \
         --package "${PKGS[$i]}" --slug "${SLUGS[$i]}" >>"$D/logs/pc386-preflight.log" 2>&1; then
@@ -273,7 +294,7 @@ done
 # Several ports show and play nothing without a game, which cannot be shipped.
 # Their games come from this host's own files, and go when the run ends.
 HIL_GAMES=$TMPDIR_PATH/games
-if [[ " ${CORE_IDS[*]}" = *" mister."* ]] &&
+if [[ " ${CORE_IDS[*]}" = *" mister."* || " ${CORE_IDS[*]}" = *" fes."* ]] &&
    ! python3 "$SMOKE_TOOLS/powerboat/de25_hil_games.py" --out "$HIL_GAMES" "${CORE_IDS[@]}" >"$D/logs/games.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "could not stage the test games: $(tail -n 1 "$D/logs/games.log")"; exit 3
 fi
@@ -281,6 +302,7 @@ fi
 # (docs/native-core-repos.md). Other packages keep hil_rom.py's table.
 SMOKE_ROMS=$TMPDIR_PATH/smoke-roms; mkdir -p "$SMOKE_ROMS"
 for i in "${!PKGS[@]}"; do
+  [ "${CORE_IDS[$i]}" != fes.nds ] || continue  # All diagnostic cards were verified above.
   tar -xOf "${PKGS[$i]}" manifest.toml | grep '^repository = "https://github.com/fes-system/fes-' >/dev/null || continue
   if ! python3 "$SMOKE_TOOLS/native_core.py" smoke-rom --package "${PKGS[$i]}" --output "$SMOKE_ROMS/${CORE_IDS[$i]}" >"$D/logs/smoke-rom.log" 2>&1; then
     echo NOTSTARTED > "$D/verdict"; echo "could not fetch the smoke ROM of ${CORE_IDS[$i]}: $(tail -n 1 "$D/logs/smoke-rom.log")"; exit 3
@@ -289,19 +311,35 @@ done
 if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   SMOKE_DRIVER=$TMPDIR_PATH/hil-de25-core.py
   cp "$Q/hilcore.py" "$SMOKE_DRIVER"
+  export FES_HIL_PATCH_CORES="${CORE_IDS[*]}"
   python3 - "$SMOKE_DRIVER" <<'PY' || { echo NOTSTARTED > "$D/verdict"; echo "D25 smoke patch generation failed"; exit 3; }
 from pathlib import Path
+import os
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
-new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
+new='''ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")
+def home_frame_ok(name, s):
+    # The grab's own bright_frac covers only the middle of the picture, which is
+    # black when Home opens on a tab with an empty page. Judge the whole saved
+    # frame, where the tab bar and the page text always show.
+    if not s:
+        return False
+    try:
+        pixels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(FR / (name + ".png")), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    s["frame_bright_frac"] = round(sum(level > 40 for level in pixels) / max(1, len(pixels)), 4)
+    return s["frame_bright_frac"] > 0.001'''
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
 for old_home, new_home, err in (
     ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
-     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok("00-home", s), str(s))',
      'HIL smoke home renders check changed'),
     ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
-     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok("20-home-after-stop", s), str(s))',
      'HIL smoke home after stop check changed'),
 ):
     if old_home not in s: raise SystemExit(err)
@@ -310,6 +348,41 @@ for old_home, new_home, err in (
 # bundled default for the named XT ROM, while leaving its ordinary ROM plan
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
+old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
+new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
+            cli("scan-arcade-diagnostic", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-arcade-diagnostic")
+            import runpy
+            fixtures = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])
+            game = fixtures["select"](os.environ["C_CORE_ID"], listed.get("games") or [])
+            entry = {"core_id": os.environ["C_CORE_ID"], "game_id": game}
+            check("synthetic_fixture", True, f"arcade diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "mister.rshnatk":
+            cli("scan-rshnatk", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-rshnatk")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_rushnattack_diagnostic"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.rshnatk", "game_id": game}
+            check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "fes.model3":
+            cli("scan-model3", "scan")
+            listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
+            matches = [g for g in (listed.get("games") or []) if g.get("system") == "model3"]
+            matches.sort(key=lambda g: g.get("relative_path") != "vf3.zip")
+            if not matches:
+                raise RuntimeError("staged Model 3 smoke game Virtua Fighter 3 not found after scan")
+            game = matches[0]["id"]
+            entry = {"core_id": "fes.model3", "game_id": game}
+        else:
+            entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
+if old_entry in s:
+    s = s.replace(old_entry, new_entry, 1)
+elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
+    raise SystemExit('HIL smoke core-entry declaration changed')
+elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
+        "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"}:
+    raise SystemExit('HIL smoke arcade-entry declaration changed')
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -342,6 +415,14 @@ old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-co
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")
+    if core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])["frame_matches"]
+        check("arcade_diagnostic_frame", frame_ok(core_id, s1) and frame_ok(core_id, s2), f"{s1} / {s2}")
+    if core_id == "mister.rshnatk":
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_GAME_TOOL"])["rushnattack_diagnostic_frame"]
+        check("rshnatk_diagnostic_frame", frame_ok(s1) and frame_ok(s2), f"{s1} / {s2}")
     if core_id == "fes.ramtest":
         # Bind RAM Tester progress to one package and runtime generation.
         # Repeated stale PASS frames cannot satisfy this gate.
@@ -434,6 +515,14 @@ new_frames = old_frames + """
             names = ("10-core-raw", "11-core-raw")
             for name in names:
                 grab(name, 1, video=raw_url)
+        if core_id == "fes.amiga" or core_id.startswith("fes.amiga-"):
+            # The Amiga's own diagnostic takes some seconds, then shows its result.
+            import runpy
+            unfinished = runpy.run_path(tool)["amiga_unfinished"]
+            wait_until = time.monotonic() + 90
+            while time.monotonic() < wait_until and any(unfinished(str(FR / (n + ".png"))) for n in names):
+                for name in names:
+                    grab(name, 3)
         frames = [str(FR / (n + ".png")) for n in names if (FR / (n + ".png")).is_file()]
         flags = ["--pcxt-fes-xt"] if core_id == "fes.pcxt-dos" else []
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *flags, *frames], capture_output=True, text=True, timeout=180)
@@ -484,6 +573,9 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
+    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
+            and name in ("10-core", "11-core")):
+        url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
     # HDMI-equipped kits. The guest viewport uses the native capture API.
     if (os.environ.get("C_CORE_ID") == "fes.pcxt-dos"
@@ -523,8 +615,33 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
                     hsh.update(pixel)
                     bright += sum(pixel) > 120
                     total += 1
-            return {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
-                    "bright_frac": round(bright / max(1, total), 4)}
+            frame = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                     "bright_frac": round(bright / max(1, total), 4)}
+            if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
+                    and name in ("10-core", "11-core")):
+                # Average 8x8 regions of the unscaled RGB frame. This retains
+                # the diagnostic's spatial pattern while tolerating a few
+                # moving sprite pixels between otherwise valid frames.
+                sums, counts = [0] * 64, [0] * 64
+                for y in range(h):
+                    for x in range(w):
+                        cell = (y * 8 // h) * 8 + x * 8 // w
+                        offset = (y * w + x) * 3
+                        sums[cell] += sum(decoded[offset:offset + 3])
+                        counts[cell] += 3
+                if not all(counts):
+                    raise ValueError("frame is too small for diagnostic grid")
+                frame["arcade_grid"] = bytes(a // b for a, b in zip(sums, counts)).hex()
+            return frame
+        except urllib.error.HTTPError as error:
+            # HTTPError.__str__ omits the API's error code and message. Keep a
+            # bounded response body so a failed capture can be diagnosed.
+            try:
+                detail = error.read(1024).decode("utf-8", errors="replace")
+            except OSError:
+                detail = ""
+            log("native capture failed", name, str(error), detail)
+            return None
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             log("native capture failed", name, str(error))
             return None
@@ -559,7 +676,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad
@@ -568,6 +685,7 @@ compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
+  unset FES_HIL_PATCH_CORES
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
@@ -605,8 +723,27 @@ rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+# The schema of the kit's games library: SQLite keeps user_version in bytes
+# 60-63 of the file header. Prints nothing when the kit has no library yet.
+kit_library_schema(){
+  local bytes
+  bytes=$(/home/deano/lander-hilq/kits/kssh "$1" 'f=/run/fogcast/fesdata3/fogcast-host/state/library.sqlite3; [ ! -f "$f" ] || dd if="$f" bs=1 skip=60 count=4 2>/dev/null | od -An -tu1') || return 1
+  set -- $bytes
+  [ $# = 4 ] || return 0
+  echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+}
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
 if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0/address)\" = $MAC" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+# Kit software can't open a games library newer than its own catalog schema:
+# it never reports ready and the kit rolls back. Leave the kit untouched and
+# say why, so the nightly holds the cell instead of failing it.
+SW_SCHEMA=$(sed -n 's/^const schemaVersion = \([0-9][0-9]*\)$/\1/p' "$FES_SOURCE/sources/FogCast/catalog/schema.go")
+KIT_SCHEMA=$(kit_library_schema "$KIT" || true)
+if [ -n "$SW_SCHEMA" ] && [ -n "$KIT_SCHEMA" ] && [ "$KIT_SCHEMA" -gt "$SW_SCHEMA" ]; then
+  printf 'needs software: the kit games library is catalog schema %s; kit software from %s opens schema %s at most\n' \
+    "$KIT_SCHEMA" "${SW_HEAD:0:12}" "$SW_SCHEMA" | tee "$D/out/needs-software.txt" | tee -a "$D/logs/driver.log"
+  echo NEEDSSOFTWARE > "$D/verdict"; exit 3
+fi
 # Copy the host library to a run-local home and point a private API at the kit.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
@@ -623,11 +760,12 @@ fi
 PRIVATE_API=$SWAP_HOME/bin/fogcast-api; PRIVATE_FOGCAST=$SWAP_HOME/bin/fogcast
 AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
 [[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid $SERIAL API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
-# The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk.
-# Stage the exact-head XT firmware with the disk. Other cores retain their own smoke fixtures.
+# The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk,
+# and pc386 defaults to the bundled free TimGM6mb General MIDI SoundFont.
+# Stage the exact-head XT firmware, FreeDOS disk, and SoundFont.
 BUNDLED=$SWAP_HOME/firmware
-if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
-  fail "could not stage the FES XT firmware and FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
+if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios", "timgm6mb")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
+  fail "could not stage bundled firmware, FreeDOS disk, and SoundFont"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
 HIL_GAMES="$HIL_GAMES" FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
 from pathlib import Path
@@ -961,6 +1099,25 @@ software_status(){
   local output=$1
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 120 "${SOFTWARE_CLI[@]}" --action status) >"$output" 2>"$D/logs/software-status-poll.log"
 }
+# Active software can differ from the selected bundle during activation or
+# rollback. Require a live, settled selection as well as a matching runtime.
+software_settled(){
+  local expected=$1 receipt=$2
+  software_status "$receipt" &&
+    jq -e --arg id "$expected" '.selected == $id and .active_bundle == $id and .pending == null' "$receipt" >/dev/null
+}
+wait_for_bundle(){
+  local expected=$1 snapshot=$2 receipt=$3 attempt
+  for attempt in $(seq 1 36); do
+    if python3 "$D/snapshot.py" "http://$API" "$KIT" "$snapshot" >/dev/null 2>&1 &&
+      software_settled "$expected" "$receipt" &&
+      jq -e --arg id "$expected" '.host_health.target.software.active_bundle == $id' "$snapshot" >/dev/null; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
 MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
@@ -976,21 +1133,11 @@ if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
     fi
   fi
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
-  for attempt in $(seq 1 36); do
-    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true
-    if software_status "$D/out/software-status-candidate.json" && \
-      [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
-      [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" = clear ]; then break; fi
-    sleep 5
-  done
-  if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" != "$SW_BUNDLE_ID" ] || \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" != clear ]; then
+  if ! wait_for_bundle "$SW_BUNDLE_ID" "$D/out/candidate-active.json" "$D/out/software-status-candidate.json"; then
     fail "exact-head kit-software activation did not settle on the selected bundle"; echo FAIL > "$D/verdict"
-  fi
-  /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log" || fail "could not read running mister-runtime digest"
-  if python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
+  elif ! /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log"; then
+    fail "could not read running mister-runtime digest"; echo FAIL > "$D/verdict"
+  elif python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
     SW_READY=1
   else
     fail "running runtime differs from software manifest"; echo FAIL > "$D/verdict"
@@ -1016,6 +1163,11 @@ for i in "${!PKGS[@]}"; do
   if [ "$SW_READY" != 1 ]; then
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
+  elif [ "$CORE_ID" = fes.nds ]; then
+    C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_NDS_DIR="$TMPDIR_PATH/nds-$i" \
+      C_CONFIG="$SWAP_HOME/.config/fogcast/config.toml" C_BUNDLE="$SW_BUNDLE_ID" C_HEAD="$HEAD" C_SOFTWARE_HEAD="$SW_HEAD" C_OUT="$OUT" \
+      timeout --kill-after=15s 600 "$NDS_SMOKE" >"$SMOKE_LOG" 2>&1
+    SMOKE_RC=$?
   elif [ "$CORE_ID" = fes.menu ]; then
     MENU_SMOKE="$FES_SOURCE/scripts/powerboat/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
@@ -1079,7 +1231,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_GAME_TOOL="$SMOKE_TOOLS/powerboat/de25_hil_games.py" C_ARCADE_FIXTURES="$SMOKE_TOOLS/powerboat/de25_arcade_fixtures.py" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi
@@ -1149,20 +1301,13 @@ curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"t
 sleep 2
 BASE_SW=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["kit_sw"])' "$BASE")
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore") >"$D/out/software-restore.json" 2>"$D/logs/software-restore.log" || fail "recorded baseline software reactivation failed"
-for attempt in $(seq 1 36); do
-  python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" >/dev/null 2>&1 || true
-  if software_status "$D/out/software-status-baseline-restore.json" && \
-    [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = "$BASE_SW" ] && \
-    [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = clear ]; then break; fi
-  sleep 5
-done
-if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != "$BASE_SW" ] || \
-  [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != clear ]; then
+if ! wait_for_bundle "$BASE_SW" "$D/out/baseline-after.json" "$D/out/software-status-baseline-restore.json"; then
   fail "baseline software activation did not settle on the recorded bundle"
 fi
-python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fail "after snapshot failed"
+# Never let a failed final read reuse an earlier baseline snapshot.
+python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || {
+  fail "after snapshot failed"; : > "$D/out/baseline-after.json"
+}
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
@@ -1513,6 +1658,21 @@ check_restored_menu(){
   done
 }
 
+# de25_restore checks the active bundle. Also confirm that the supervisor
+# has selected it with no pending replacement before releasing this claim.
+verify_restore(){
+  local snapshot=$1 verdict
+  verdict=$(python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" --after "$snapshot") || {
+    printf '%s\n' "$verdict"
+    return 1
+  }
+  if software_settled "$BASE_SW" "$D/out/software-status-baseline-restore.json"; then
+    printf '%s\n' "$verdict"
+    return 0
+  fi
+  jq '.checks.after_activation = false | .passed = false' <<<"$verdict"
+  return 1
+}
 restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
 # One snapshot right after activation can catch the kit still settling (lease
 # held, runtime not idle, bundle not yet active). Re-check only when every
@@ -1525,7 +1685,7 @@ restore_settleable(){
   local failed=$1 check
   [ -n "$failed" ] || return 1
   for check in ${failed//,/ }; do
-    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free|after_activation) ;; *) return 1 ;; esac
   done
 }
 restore_recheck(){
@@ -1544,8 +1704,7 @@ restore_recheck(){
       (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
     fi
     python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
-    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+    if verify_restore "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
       cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
       cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
       mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
@@ -1583,8 +1742,7 @@ PY
 
 # Preserve the claim and the evidence if either restore check fails.
 VERIFIED=0
-if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-  --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
+if verify_restore "$D/out/baseline-after.json" >"$D/out/restore-verification.json"; then
   VERIFIED=1
 else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"

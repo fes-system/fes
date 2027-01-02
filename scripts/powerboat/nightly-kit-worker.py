@@ -103,7 +103,11 @@ NEEDS_IMAGE_EXIT = 5
 
 
 class NeedsImage(Exception):
-    """The cell runs only on a kit image that already holds its package."""
+    """The cell needs a kit image or kit software that the kits don't have yet.
+
+    The nightly holds such a cell back with the reason and tries it again the
+    next night, instead of failing it.
+    """
 
 
 def baseline_menu_package():
@@ -399,7 +403,6 @@ def accept(binding):
                 subprocess.run(["rsync", "-a", "--no-links", FARM + ":" + STORE + "/candidates/" + slot + "/", copy], check=True)
                 copy.rename(build)
         provenance = {}
-        candidate_arguments(build / "prepared.json", provenance)
         prepared = json.loads((build / "prepared.json").read_bytes())
         # A native family's package is built in its assembled tree (ADR 0013);
         # the kit still runs host and kit software at the nightly main.
@@ -409,6 +412,10 @@ def accept(binding):
                                    not all(re.fullmatch("[a-f0-9]{40}", native[k])
                                            for k in ("commit", "fes_ref", "assembled"))):
             raise ValueError("invalid native build location")
+        if native is not None:
+            candidate_arguments(build / "prepared.json", provenance, native=native)
+        else:
+            candidate_arguments(build / "prepared.json", provenance)
         built = native["assembled"] if native else head
         if (prepared["sources"]["misteross"] != built or
                 any(req[k] != provenance[k] for k in ("package_id", "prepared_sha256", "archive_sha256")) or
@@ -469,6 +476,9 @@ def accept(binding):
             if verdict == "NOTSTARTED":
                 kit_log(f"kit {kit} did not start the run, see {evidence}")
                 return None
+            if verdict == "NEEDSSOFTWARE":
+                reason = (evidence / "out/needs-software.txt").read_text().strip()
+                raise NeedsImage(f"{reason} (kit {kit} left unchanged, see {evidence})")
             if returncode or verdict != "PASS":
                 (run / "failed").touch()
                 raise ValueError(f"kit {kit} failed, see {evidence}")

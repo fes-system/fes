@@ -27,9 +27,8 @@ Boards, toolchains and support tiers for these cores are the parent
 live in FES `config/core-recipes.toml`. The bootstrap
 image installs the idle display `fes.menu` only (fes#919); first-party playable
 offerings are core-library installations with a standing in
-`config/core-library.toml`. SMS and SG-1000 retain development recipes but
-are outside the first-party catalog. `fes.coleco` and `fes.atari-st` are
-video-socket shells whose sealed Direct and Scanlines parts install alongside them. ST
+`config/core-library.toml`. `fes.atari-st` is a
+video-socket shell whose sealed Direct and Scanlines parts install alongside them. ST
 firmware remains a separate user input. A producer in this module registers
 nothing by itself.
 
@@ -37,16 +36,11 @@ nothing by itself.
 | --- | --- | --- | --- | --- | --- |
 | `fes.menu` | `cores/fes-menu` | `fes.application` with menu display and HPS DDR | `cores/fes-menu/toolchain.lock` | `make build-fes-menu-package` | bootstrap image; idle display, not playable |
 | `fes.pong` | `cores/fes-pong` | `fes.simple-game` | `cores/fes-pong/toolchain.lock` | `make build-fes-pong` | supported |
-| `fes.zx81` | `cores/fes-zx81` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-zx81/toolchain.lock` | `make build-fes-zx81` | supported; ZX81, ZX80, TS1000 and TS1500 by setting |
-| `fes.coleco` | `cores/fes-coleco` | `fes.application` with session display and HPS DDR | `cores/fes-coleco/toolchain.lock` | `make build-fes-coleco-native-video` (FES selects the native variant) | supported; optional Coleco bus 2.0 and mandatory linked native video; Direct and Scanlines parts ship alongside |
-| `fes.sms` | `cores/fes-sms` | `fes.simple-computer` | `cores/fes-sms/toolchain.lock` | `make build-fes-sms` | outside first-party catalog |
-| `fes.sg1000` | `cores/fes-sg1000` | `fes.application` | `cores/fes-sg1000/toolchain.lock` | `make build-fes-sg1000` | outside first-party catalog |
-| `fes.apple2` | `cores/fes-apple2` | `fes.computer` | `cores/fes-apple2/toolchain.lock` | `make build-fes-apple2` (HIP default; shared-pin seal still open) | experimental; per-slot cards via `scripts/build_apple2_slot_card.py` |
-| `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
+| `fes.zx81` | [fes-zx81](https://github.com/fes-system/fes-zx81) | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | in that repository | `make build-fes-zx81-quartus` in the assembled tree | supported; ZX81, ZX80, TS1000 and TS1500 by setting |
+| `fes.c64` | [fes-c64](https://github.com/fes-system/fes-c64) | `fes.computer` with session display and HPS DDR | in that repository | `make build-fes-c64` in the assembled tree | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
 | `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
-| `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
-| `fes.riscv` | `cores/fes-riscv` | `fes.application` with `fes.gamepad` | `cores/fes-riscv/toolchain.lock` | `make build-fes-riscv` | experimental; original RV32I CPU from `cores/fes-common/rtl/riscv` |
+| `fes.atari-st` | [fes-atari-st](https://github.com/fes-system/fes-atari-st) | `fes.computer` | in that repository | `make build-fes-atari-st` in the assembled tree | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
 | `fes.pc286` | `cores/fes-pc286` | `fes.computer` 1.1 with session display, ATA and HPS DDR | `cores/fes-pc386/toolchain.lock` (Yosys), `cores/fes-pc286/quartus.lock` | `make build-fes-pc286` | experimental real-mode 12 MHz AT |
 | `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer); DE25 uses the GPU-off (`OFF`) Yosys slot | experimental; pc386 M5 bring-up |
 | splash / idle | `cores/fes-splash` | none | generic `toolchain.lock`, GPU router off | `make build-fes-splash` | not a play package; pinned as `sealed/fes-splash.rbf` |
@@ -57,89 +51,30 @@ validator. Their manifest, payload and content-derived package ID must match
 the fresh build bytes; a prior candidate is not reused as build evidence.
 
 `cores/pong` is the standalone Pong game module (`make sim-pong`). It is not
-a package. The package is `cores/fes-pong`. ZX81 has no
-`cores/fes-zx81/README.md`. Its machine contract is the ZX81 sections of
-[the architecture](architecture.md).
-
-Do not use `fes.mastersystem`. The Sega Master System package id is `fes.sms`.
+a package. The package is `cores/fes-pong`. The ZX81's machine contract is the ZX81
+sections of [the architecture](architecture.md).
 
 Currency against the shared HIP pin, the first-party Z80 and the two display
 contracts is [core alignment](../../../docs/core-alignment.md). A dedicated
 lock in the table above is the pin that producer authenticates today. It is
 not permission to add another lock.
 
-Quartus recipes `build-fes-coleco-quartus`, `build-fes-sg1000-quartus` and
-`build-fes-sms-quartus` are bring-up oracles. `make build-fes-zx81-quartus`
-is the ZX81-family Quartus Lite producer: a format-3 package with blank ROM
-lanes and the same ROM map as the OSS package, without the expansion socket.
 A failed HIP route does not fall back to Quartus. Quartus never programs a kit.
 `--compile-only`, where the recipe has it, writes an RBF and timing evidence
 without sealing. `--synth-only` on the OSS producers is a dirty-tree Yosys
 probe and does not seal.
 
-## Video-parts development lane
+## Video parts
 
-The native-pixel development lane moves framebuffer and HDMI timing into the
-linked part. Run
-`make sim-fes-native-video` for Direct/Scanlines, complete-frame publication
-and unrelated-clock transport, and `make sim-fes-coleco-native` for the actual
-registered VDP source at its fractional raster cadence. Its optional
-`FES_COLECO_NATIVE_VIDEO_DEV` top branch supports an inline consumer for simulation;
-`make build-fes-coleco-native-video` also selects
-`FES_COLECO_NATIVE_VIDEO_PART_DEV` to seal the source adapter, clock crossing and
-vacant physical socket. The shell needs one native video part to produce HDMI.
-`make sim-fes-native-socket` tests Direct and Scanlines through that socket.
-See [the architecture](architecture/identity-and-lanes.md#video-parts) for that boundary and the
-new native contract. `make synth-fes-native-video CACHE_ROOT=/absolute/cache`
-checks Direct and Scanlines RAM mapping with the locked compiler and writes
-diagnostics beneath `build/synth/fes-native-video/`; it accepts working-tree
-sources and does not route, seal or program them. For a sealed native build,
-use the commands below with `build-fes-coleco-native-video` and
-`VIDEO_SHELL="$PWD/build/fes-coleco-native-video"`. The part producer chooses the
-native profile from that package's exact marker. Its 48 M10Ks must fit the
-wider reserved slot, meet timing and leave every CRAM bit outside the native
-fence unchanged before publication. The factory selects this native shell and
-publishes both exact-shell companions. Normal library Play links the saved
-video preference and optional CPU expansion before download; it rejects an
-uncomposed native shell. Developer parts loads remain available.
+A machine shell can leave its video output to a linked part: Direct, or
+Scanlines. The part RTL (`fes_video_part_direct.v`, `fes_video_part_scanlines.v`)
+is shared here and `make sim-fes-video-parts` checks it. The shell and the
+producers are the core's own: the Atari ST is the one core that has them, in
+[fes-atari-st](https://github.com/fes-system/fes-atari-st).
+[The architecture](architecture/identity-and-lanes.md#video-parts) describes the
+physical boundary and the composition, and the
+[fabric contract](../../mister-packages/docs/video-parts.md) the public RTL ports.
 
-The [native Kit 2 record](../../../docs/validation/2026-10-03-native-video-parts-kit2.md)
-binds routed Direct/Scanlines parts, full-CRAM composition equality and clean
-HDMI video/audio captures. Acceptance is limited to those named developer
-artifacts. The [native factory host record](../../../docs/validation/2026-10-03-native-video-factory-build.md)
-binds the later exact-shell Direct/Scanlines and SGM composition proofs. The
-[factory Kit 2 follow-up](../../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the exact `6ed1dad4` image with those FPGA bytes through normal library
-Play, including saved preferences, optional SGM and captured video/audio from
-the named open diagnostics.
-
-The first slice is a Coleco shell with a fixed 720p60 RGB888
-pixel-clock interface. Choose a direct part or a simple scanline part;
-an independently built Coleco bus 2.0 expansion can share the same frozen
-shell. Select this raster variant of `build_fes_coleco_socket_v2.py` explicitly;
-both raster and native parts use `build_video_part.py`. The standalone
-`make build-fes-coleco` default still
-builds the CPU-only socket.
-The [fabric contract](../../mister-packages/docs/video-parts.md) describes
-the public RTL ports; [the architecture](architecture/identity-and-lanes.md#video-parts)
-describes physical containment and composition.
-
-From a clean committed `sources/misteross` tree:
-
-```sh
-make sim-fes-video-parts
-make build-fes-coleco-video CACHE_ROOT=/absolute/cache
-make build-fes-video-part VIDEO_VARIANT=direct \
-  VIDEO_SHELL="$PWD/build/fes-coleco-video" \
-  VIDEO_PACKAGE="$PWD/build/packages/<package-id>" CACHE_ROOT=/absolute/cache
-make build-fes-video-part VIDEO_VARIANT=scanlines \
-  VIDEO_SHELL="$PWD/build/fes-coleco-video" \
-  VIDEO_PACKAGE="$PWD/build/packages/<package-id>" CACHE_ROOT=/absolute/cache
-```
-
-Use the exact package directory printed by the shell producer. The part
-producer prints its archive beneath `build/video-parts/<variant>/<recipe>/`;
-that directory also contains timing, clock and CRAM containment evidence.
 Both parts bind the exact base package. Rebuilding the shell requires
 rebuilding its parts and any selected CPU expansion.
 
@@ -153,11 +88,7 @@ containment; older source revisions are retained as original provenance.
 
 For offline composition, run `expansion/cmd/fes-parts-link` with `-shell`,
 `-package-id`, `-build-id`, `-video`, optional `-expansion`, and `-output`.
-For a contained developer transfer, FogCast's `cmd/fes-parts` packages the
-base and selected parts for the target's parts inspect/load routes. See
-[FogCast development](../../FogCast/docs/DEVELOPMENT.md). An inspect does
-not program hardware; a load follows the existing designated-kit lease and
-physical lifecycle. FogCast's library video preference selects the installed
+FogCast's library video preference selects the installed
 direct or scanline part for its exact package and can combine it with a matching
 CPU expansion. Audio follows the shell's existing machine path.
 
@@ -167,7 +98,7 @@ CPU expansion. Audio follows the shell's existing machine path.
 | --- | --- | --- |
 | `make sim-fes-*` | Host simulation of the RTL you ran | An RBF, timing, HDMI, audio, or a kit |
 | `make build-fes-*` (OSS) | A sealed artifact when the clean-tree checks and timing pass | Kit behavior, or acceptance of an older seal |
-| `make build-fes-*-quartus` | A sealed artifact for a registered Quartus producer (the ZX81 family); otherwise the Quartus oracle for that recipe | Kit behavior; for an oracle recipe, the product bitstream |
+| `make build-fes-*-quartus` | A sealed artifact for a registered Quartus producer; otherwise the Quartus oracle for that recipe | Kit behavior; for an oracle recipe, the product bitstream |
 
 Simulation targets refuse a shared toolchain cache. Unset
 `FES_TOOLCHAIN_CACHE_ROOT` and do not pass `CACHE_ROOT` to `make sim-fes-*`.
@@ -223,17 +154,6 @@ This is a diagnostic builder, not a package producer. Routed timing and SDRAM
 pad qualification, media, HID keyboard translation, physical socket routing and
 kit hardware acceptance remain open.
 
-## Original RV32I
-
-`make sim-fes-riscv` validates the original machine-mode RV32I CPU in
-`cores/fes-common/rtl/riscv` against an independent instruction-level model,
-then the `fes.riscv` system and board shell with the checked-in firmware.
-The [CPU contract](../cores/fes-common/rtl/riscv/README.md) lists the bus,
-CSRs, exceptions and tests; the [core README](../cores/fes-riscv/README.md)
-lists the memory map, firmware and seal. Firmware is assembled by
-`cores/fes-riscv/firmware/assemble.py`; regenerate the lane images after
-editing `firmware.S`, because the producer rejects stale images.
-
 ## Shared 68000
 
 `make sim-fes-m68000` tests the cycle-accurate 68000 in
@@ -242,13 +162,37 @@ pins and a program under wait states, interrupts and DMA. It takes about a
 minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
 how to connect it and what each test covers. Atari ST uses it.
 
+## Shared 68EC020 and 68EC030
+
+`make sim-fes-m68020` tests the 68EC020 and 68EC030 in `cores/fes-common/rtl/m68020`: random
+instructions against QEMU's 68020, directed programs and Motorola's clock counts.
+It takes one to two minutes. The [CPU README](../cores/fes-common/rtl/m68020/README.md)
+explains how to connect them and how they differ from the real parts. The Amiga 1200
+and CD32 in [fes-amiga](https://github.com/fes-system/fes-amiga) use the 68EC020.
+The 68EC030 is not finished and no core uses it yet.
+
+## Shared 68882
+
+`make sim-fes-m68882` tests the floating-point coprocessor in `cores/fes-common/rtl/m68882` on the shared 68030:
+random instructions against an exact model, with bus errors, page faults and interrupts, and directed tests
+of its exceptions and state frames. It takes about a minute. The
+[FPU README](../cores/fes-common/rtl/m68882/README.md) explains how to connect it and how it differs from the
+real part. No core uses it yet.
+
+## Shared fast 680x0
+
+`make sim-fes-fast68k` tests the pipelined 68040-compatible processor in `cores/fes-common/rtl/fast68k`: random and
+dense programs against QEMU's 68020 and the shared one, directed programs for exceptions, caches and the MMU, and
+programs whose pages come and go. It takes about two minutes. The
+[CPU README](../cores/fes-common/rtl/fast68k/README.md) explains how to connect it and what it leaves out.
+
 ## Original Z80
 
 `make sim-fes-z80` validates original NMOS and documented fast CPU variants in
 `cores/fes-common/rtl/z80`. This is a shared CPU development lane, not a play
 package. The [CPU contract](../cores/fes-common/rtl/z80/README.md) lists the
 interfaces, published behavior sources, tests and contained Cyclone V timing
-diagnostic. SG-1000, ZX81 and the Spectrum models select the NMOS CPU. Each
+diagnostic. ZX81 and the Spectrum models select the NMOS CPU. Each
 full shell must pass its clock constraints before sealing; CPU-only timing
 does not establish that.
 Optimizer handoffs can pass `--max-aluts` to `scripts/build_fes_spectrum_oss.py`
@@ -260,33 +204,24 @@ zero-build-ID synthesis does not qualify a handoff.
 ## Update an existing core
 
 1. Read that core's `README.md` if it has one, and the matching section of
-   [the architecture](architecture.md). SMS and SG-1000 also have an `-oss`
-   simulation lane. Run that lane when you touch OSS-conditional RTL
-   (`FES_SMS_OSS`, `FES_SG1000_OSS`, `FES_COLECO_OSS`). Both defines are
-   required on the SMS and SG-1000 OSS sims. `FES_SMS_OSS` or
-   `FES_SG1000_OSS` alone does not select the Coleco M10K and VDP wrappers.
+   [the architecture](architecture.md).
 2. Edit that core's RTL, constraints and tests. `cores/fes-common/rtl` is
-   shared. The CPU wrapper, TV80, PLLs, RAMs, TMS9918 path and
-   simple-computer mailbox there are used by more than one of Coleco, SMS
-   and SG-1000. `fes_video_720p.v` is also on the Pong path. A
+   shared. The CPUs, PLLs and RAMs there serve
+   several cores. `fes_video_720p.v` is also on the Pong path. A
    change in `fes-common` is not local to the core directory you opened.
-3. Run the focused simulation (`make help` for the full list). Coleco's
-   aggregate is `make sim-fes-coleco`. One board case is
-   `make sim-fes-coleco-board-CASE` with `graphics`, `stream`,
-   `interactive`, `controllers`, `vdp-io` or `sprites`.
+3. Run the focused simulation (`make help` for the full list).
 4. Seal only from a clean committed tree. From this module:
 
 ```sh
-make toolchain-fes-sms
-make build-fes-sms CACHE_ROOT=/absolute/cache
+make toolchain-fes-pong
+make build-fes-pong CACHE_ROOT=/absolute/cache
 ```
 
 Use the toolchain target that matches the lock in the table above.
 `CACHE_ROOT` is optional. Omit it to use the repository-local HIP install.
-`CACHE_ROOT=/absolute/cache make build-fes-sms` and
-`make build-fes-sms CACHE_ROOT=/absolute/cache` are both valid. The same
-spelling works for `build-fes-pong`, `build-fes-zx81`, `build-fes-coleco`
-and `build-fes-sg1000`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
+`CACHE_ROOT=/absolute/cache make build-fes-pong` and
+`make build-fes-pong CACHE_ROOT=/absolute/cache` are both valid. The same
+spelling works for `build-fes-ramtest`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
 select that cache. If both variables are set they must be the same absolute
 path.
 
@@ -294,18 +229,16 @@ Each registered package authenticates the lock named by its `lock_path` in
 `config/core-recipes.toml`. A lock can move to another nextpnr that
 `scripts/pnr_recipe.py` classifies; the shared cache then adds that nextpnr's
 install and keeps sharing the other tools. Pong's
-lock pins nextpnr `552ba246`, Menu's and ZX81's pin `1eecf877` (Menu moved
-when its blitter took DSP multipliers), RISC-V's pins `8f453ebc`, and
-Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
-Apple II (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
-F0/F1 boundary `$ROUTETHRU` map, and Spectrum and C64 pin nextpnr main `bd7a1c0d`
-(#1001, which contains #276 as merged). The cache holds one install per tool
+lock pins nextpnr `552ba246`, and Menu's pins `1eecf877` (it moved
+when its blitter took DSP multipliers). Every lock pins Yosys `a4f4f071`.
+Atari ST (#910) pins nextpnr `5fe55f3d` for its
+F0/F1 boundary `$ROUTETHRU` map. Spectrum pins nextpnr `bd7a1c0d` (#1001) and
+C64 pins `219c260e`. Both still require the F0/F1 map for the socket. The cache holds one install per tool
 and commit. Every toolchain.lock pins Yosys `a4f4f071` (bumped from
 `d273c1cb`; gcc-14/g++-14, #277), so they share one Yosys install. The
-2026-11-23 record left C64, PC/XT, the ZX81 family and Coleco on older Yosys
+2026-11-23 record left C64, PC/XT and the ZX81 family on older Yosys
 pins after producer or timing misses; this unification retires those
-exclusions. Coleco's display-plane check follows the lock and now requires
-`A_SIGNED`/`B_SIGNED`. The next build of each core reseals against the new
+exclusions. The next build of each core reseals against the new
 pin. Use the matching
 `make toolchain-fes-<core>` target to provision a local toolchain.
 The splash continues to select the repository-level `toolchain.lock`.
@@ -314,18 +247,6 @@ For those HIP play-package producers, the route log must name a live HIP
 backend. A command line that merely contains `--router gpu` is not enough.
 CPU-reference fallback is rejected. The splash producer is the exception:
 it stays on the generic GPU-off toolchain.
-
-SMS place-and-route is a first-pass search: it starts at seed 3 / HeAP 1000,
-then the remaining `PLACER_SEEDS` and weight 300. Final structured `clk_sys`
-and `pixel_clk` rows must meet 52 MHz and 74.25 MHz.
-
-SG-1000's format-3 producer uses a bounded 20-candidate first-pass placement
-search from a clean tree. It exports a
-blank 16 KiB cartridge ROM and authenticated map for download-time linking.
-The 2026-09-16 gap ladder records a HIP route of the earlier synth-only
-netlist (`BUILD_ID` all zeros), not acceptance of the new sealed bitstream.
-The recipe is registered in `config/core-recipes.toml`; the package installs
-through the core library.
 
 5. Stop at the RBF unless the task also includes a parent change. Registering
    a recipe, preparing a package, and kit use are FES steps:
@@ -344,25 +265,10 @@ Copy the closest sibling. Do not start from an experiment, and do not fork a
 second CPU, VDP or PLL when `cores/fes-common` already has the one this
 mailbox uses.
 
-The Atari ST producer selects `cores/fes-atari-st/toolchain.lock`
-(Yosys `a4f4f071`, nextpnr `5fe55f3d`). The factory recipe stays HIP.
-A CUDA route is a separate package. RAM Tester uses the repository-level
-lock's pins, while menu's lock pins nextpnr `1eecf877`. The Quartus
+A core whose timing needs newer tools has its own lock. RAM Tester uses the
+repository-level lock's pins, while menu's lock pins nextpnr `1eecf877`. The Quartus
 RAM Tester timing comparison authenticates its own
 `cores/fes-ramtest/quartus.lock`, not the OSS `toolchain.lock`.
-The [2026-10-04 nextpnr-head validation record](../../../docs/validation/2026-10-04-atari-st-nextpnr-head.md)
-qualifies the earlier private pin and its read-only shell; it does not
-qualify the current `5fe55f3d` pin. The October kit notes do not accept
-these bytes.
-
-The [Atari 520ST](../cores/fes-atari-st/README.md) is the first 16-bit core.
-`make sim-fes-atari-st` covers the full CPU, MMU aliases, peripherals,
-physical SDRAM commands, dual-clock video and complete disk upload.
-`sim-fes-atari-st-emutos` accepts an external 192 KiB EmuTOS image; the
-fetch target pins the official free ROM. Native producer qualification and
-hardware acceptance remain distinct from these host checks. The factory
-image selects the firmware shell and its Direct/Scanlines parts without bundling
-EmuTOS or Atari ROMs.
 
 1. Pick an existing ABI unless the task includes a new one. A new mailbox or
    transport is mister-packages plus libmister-runtime, then RTL. A producer
@@ -370,14 +276,12 @@ EmuTOS or Atari ROMs.
    implement.
 2. Add `cores/fes-<id>/` with RTL, constraints, simulation and a README that
    says what the slice implements and what it does not. Package id, FogCast
-   system name and directory name must be one choice. SMS is the example:
-   directory `fes-sms`, id `fes.sms`, not a second spelling.
-3. Add a producer next to `scripts/build_fes_sms_oss.py` or the closest
+   system name and directory name must be one choice. RAM Tester is the example:
+   directory `fes-ramtest`, id `fes.ramtest`, not a second spelling.
+3. Add a producer next to `scripts/build_fes_ramtest.py` or the closest
    sibling. It authenticates one lock, requires a clean committed module,
    and never programs hardware. A new core with a ROM embedded in CRAM seals
    a producer-derived ROM map in format 3. ROM-less cores keep format 2.
-   The factory Coleco recipe emits format 4: an exact 8 KiB `coleco-bios` and
-   16 KiB `coleco-cart`.
    Currency and retirement
    are the FES [core alignment](../../../docs/core-alignment.md) contract.
    Wire `make sim-…` and
@@ -415,13 +319,6 @@ framebuffer `0x002f`. Idle handling must not send those commands.
 
 ## Status that is easy to get wrong
 
-- `fes.sms` is outside the first-party catalog. Historical parent pins and launch/Stop
-  records do not accept HDMI audio on a bitstream built later. Kit HDMI-audio
-  acceptance of the current tree is not recorded here.
-- `fes.sg1000` is outside the first-party catalog. A historical launch/Stop note does not
-  accept the current bitstream.
-- Coleco audio is in the core (`make sim-fes-coleco-audio`, shared SN76489
-  and 48 kHz I2S). It is not an unimplemented slice.
 - Host simulation of a diagnostic ROM is not a photograph of HDMI and not a
   recording of HDMI audio.
 

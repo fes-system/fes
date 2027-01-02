@@ -23,6 +23,9 @@ func (c *Client) Session(ctx context.Context) (SessionResult, error) {
 	return result, err
 }
 
+// coreEntryIDPrefix starts the game ID of every core entry (catalog.CorePlatform).
+const coreEntryIDPrefix = "fpga-"
+
 // Launch posts {game_id} to POST /api/v1/session/launch with client clocks.
 func (c *Client) Launch(ctx context.Context, gameID string) (SessionResult, error) {
 	return c.LaunchStamped(ctx, gameID, ClientStampNow())
@@ -34,21 +37,107 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if gameID == "" {
 		return SessionResult{}, fmt.Errorf("game id is empty")
 	}
+	return c.launchStamped(ctx, gameID, nil, false, stamp)
+}
+
+// LaunchLoaded is LaunchStamped for the menu: a computer that needs a command
+// to read its tape or disk has it typed by the host.
+func (c *Client) LaunchLoaded(ctx context.Context, gameID string, stamp ClientStamp) (SessionResult, error) {
+	gameID = strings.TrimSpace(gameID)
+	if gameID == "" {
+		return SessionResult{}, fmt.Errorf("game id is empty")
+	}
+	return c.launchStamped(ctx, gameID, nil, true, stamp)
+}
+
+func (c *Client) directMediaHTTP() *http.Client {
+	client := *c.launchHTTP
+	client.Timeout = max(client.Timeout, 5*time.Minute)
+	return &client
+}
+
+func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, load bool, stamp ClientStamp) (SessionResult, error) {
 	payload, err := json.Marshal(struct {
-		GameID string `json:"game_id"`
-	}{GameID: gameID})
+		GameID string                 `json:"game_id"`
+		NDS    *protocol.NDSSelection `json:"nds,omitempty"`
+		Load   bool                   `json:"load,omitempty"`
+	}{GameID: gameID, NDS: nds, Load: load})
 	if err != nil {
 		return SessionResult{}, err
 	}
 	client := c.launchHTTP
-	if strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
+	if strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
+		// A client that did not prepare the disc has it copied by the launch.
+		disc := *client
+		disc.Timeout = discPrepareTimeout + 5*time.Minute
+		client = &disc
+	} else if nds != nil || strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") ||
 		strings.HasPrefix(gameID, string(protocol.NeoGeoPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.PsxPlatform)+"-") ||
-		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.DreamcastPlatform)+"-") {
-		discClient := *client
-		discClient.Timeout = max(discClient.Timeout, 5*time.Minute)
-		client = &discClient
+		strings.HasPrefix(gameID, string(protocol.N64Platform)+"-") || strings.HasPrefix(gameID, string(protocol.ArcadePlatform)+"-") || strings.HasPrefix(gameID, string(protocol.Model3Platform)+"-") {
+		client = c.directMediaHTTP()
+	} else if strings.HasPrefix(gameID, coreEntryIDPrefix) {
+		diskClient := *client
+		diskClient.Timeout = max(diskClient.Timeout, diskLaunchTimeout)
+		client = &diskClient
 	}
 	return c.mutateSession(ctx, http.MethodPost, "/api/v1/session/launch", bytes.NewReader(payload), client, stamp, "launch", "active")
+}
+
+// discPrepareTimeout is longer than the host's own limit for one disc.
+const discPrepareTimeout = 21 * time.Minute
+
+// NeedsDiscPreparation reports a game whose disc or hard disk the host copies
+// to the kit before the core loads.
+func (g Game) NeedsDiscPreparation() bool {
+	if g.HasHardDisk() {
+		return true
+	}
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtapiCdUnit && m.Role == protocol.CDRole {
+			return true
+		}
+	}
+	switch protocol.System(g.System) {
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
+		return true
+	}
+	return false
+}
+
+// HasHardDisk reports a core entry with a hard disk image.
+func (g Game) HasHardDisk() bool {
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtaDiskUnit && m.Role == protocol.HardDiskRole {
+			return true
+		}
+	}
+	return false
+}
+
+// PrepareDisc copies a game's disc or hard disk to the kit and returns once a
+// launch can use it. The running core and the menu stay as they are.
+func (c *Client) PrepareDisc(ctx context.Context, gameID string) error {
+	client := *c.launchHTTP
+	client.Timeout = discPrepareTimeout
+	if strings.HasPrefix(gameID, coreEntryIDPrefix) {
+		client.Timeout = diskLaunchTimeout
+	}
+	return c.doJSONWith(ctx, &client, http.MethodPost, "/api/v1/session/disc", map[string]string{"game_id": gameID}, nil, http.StatusNoContent)
+}
+
+// DiscProgress is how much of a game's disc or hard disk has been copied. GameID is empty
+// when no copy is running.
+type DiscProgress struct {
+	GameID     string `json:"game_id"`
+	DoneBytes  int64  `json:"done_bytes"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+// DiscProgress reads the copy that is running on the host.
+func (c *Client) DiscProgress(ctx context.Context) (DiscProgress, error) {
+	var progress DiscProgress
+	err := c.doJSON(ctx, http.MethodGet, "/api/v1/session/disc", nil, &progress)
+	return progress, err
 }
 
 // LoadDevelopmentRBF posts a bounded application/octet-stream body to
@@ -340,6 +429,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, d
 // doJSONStatuses is doJSON for a route whose success is 200 or another
 // explicit status. Callers list only the statuses that route documents.
 func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payload any, dest any, statuses ...int) error {
+	return c.doJSONWith(ctx, c.httpClient, method, path, payload, dest, statuses...)
+}
+
+// doJSONWith is doJSONStatuses through httpClient, for a route that answers
+// slower than the ordinary timeout allows.
+func (c *Client) doJSONWith(ctx context.Context, httpClient *http.Client, method, path string, payload any, dest any, statuses ...int) error {
 	var bodyReader io.Reader = http.NoBody
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -356,7 +451,7 @@ func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payloa
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,11 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
+The [DE25 Model 3 loader](docs/support-matrix.md#de25-sega-model-3-fesfabricde25-model3-loader-10--11)
+initializes the 128 KiB Backup RAM on every launch. With no RAM save it
+starts from zero before applying image data. A saved RAM image takes
+precedence over image data. The 93C46 EEPROM has its own save file.
+
 The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCast/docs/core-package-library.md#dreamcast-gdi)
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
@@ -124,6 +129,20 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
+The shell publishes the effective digital button names in the optional
+protocol 2 status capability `pad_actions`. Keys name logical FES buttons
+before conversion to joystick bits. Loading arcade media replaces the
+names with those from the resulting game map. Drivers without labels omit
+the field. Deploy the runtime and strict protocol reader together.
+A port that also declares `fes.gamepad.analog` 1.0 (required) takes the
+pad's sticks, triggers and stick clicks (`SetAnalogController`): the left
+stick reaches `joystick_l_analog_0/1` (user I/O 0x1a) and the right
+`joystick_r_analog_0/1` (0x3d), scaled to -127..127. Its `jn` line may name
+`L2`, `R2`, `L3`, `R3` and the right stick's directions (`RS Up`, `RS Right`,
+`RS Down`, `RS Left`, pressed past half way), and `/` between several controls
+for one core button. For the N64 the left stick is shaped as Main_MiSTer
+shapes it, onto the octagon of the console's own stick: 85 along an axis and
+69 on each axis of a diagonal (`MisterN64Stick`).
 A port that declares `fes.keyboard.hid` 1.0 (required) also takes a keyboard:
 `MisterKeyboard` turns each key's press and release into the PS/2 set 2 bytes
 Main_MiSTer sends (user I/O 0x05), modifiers first on a press and last on a
@@ -146,7 +165,23 @@ whose configuration string names SNES, `MisterSnesImage` first does what Main's
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
 mirrored up to a power of two. Like Main, it leaves the block empty for a
 Sufami Turbo cartridge loaded on its own at offset zero.
-The PSX core (`mister.psx`) takes a bound library disc instead: a raw
+
+The experimental DE25 Linux PC Engine port (`mister.fes-pce`) accepts
+a library disc and the user's headerless 256 KiB System Card. An ISO uses
+a single Mode 1 data track. BIN/CUE and CHD use a port with `S0,ISOPCD`
+and can contain both Mode 1 and audio tracks. The 900 MiB stream limit
+includes the card and disc metadata. The runtime keeps the disc read-only
+and serves sectors on demand. This launch path does not export backup RAM.
+Cartridges still use the ordinary file path.
+
+The experimental DE25 Linux Sega CD port (`mister.megacd`) uses the same
+bound `FESMCD1` stream as DE10. Supply a local 128 KiB BIOS and a BIN/CUE
+or CHD game through FogCast. The runtime services the drive through the
+wide MiSTer shell, mounts internal backup RAM at launch and reads all
+8 KiB before Stop. An incomplete read leaves the previous save intact.
+The 32X and external RAM cartridge are outside this path.
+
+The PSX core (`mister.psx`) takes a bound library disc through a raw
 `FESPSX1` stream (the shared raw-CD track table, the user's 512 KiB BIOS, then
 2352-byte sectors) of up to 900 MiB, checked against the bound media digest.
 `MisterPsxDisc` does what Main's `support/psx/psx.cpp` does when a disc is
@@ -201,6 +236,15 @@ declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
 the MRA names, and the presenter uses it in place of the core's rotation until
 the next game or session. The picture's shape stays the core's.
 
+The experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports use that file path
+for every download and require a nonempty ROM at index 0.
+For `mister.jtcps15`, the runtime sends the MRA's EEPROM defaults at
+index 2 and restores any saved settings before releasing reset.
+For `mister.jtcps2` a library-bound FESMRA1 stream can reach 64 MiB.
+The runtime checks the staged file's size, download table and full library
+digest before transfer. Unbound media and other arcade streams keep their
+32 MiB limit.
+
 A shell image of 1.7 or later built for a port whose SDRAM table asks for
 both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives
 P and the sprites 128 MiB instead of one chip's 64 MiB, and, with the core
@@ -225,11 +269,12 @@ name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
 restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
 without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
-`fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
+`fes.c64` (the shell plus `fes.media.c64-disk` 1.0, with
+`fes.media.c64-disk-write` and `fes.media.c64-tape` on the standalone
+family package) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
-`fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). A core that holds a whole machine family adds
+`fes.pcxt.machine` 1.0 on `fes.computer` 1.1). A core that holds a whole machine family adds
 `fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
 saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.
@@ -244,9 +289,9 @@ an interface without the ones it extends, or any other format or version is
 refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
-`misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
-DE25 transport against the Verilated RTL of all three machines. Host software
-coverage only; DE25 hardware acceptance of these machines does not exist.
+The Atari ST family's `boards/de25nano/atari-st/driver_proof.py` runs this
+driver and its DE25 transport against that machine's Verilated RTL. Host
+software coverage only; no hardware is involved.
 
 The static format5 variant additionally requires the optional
 `fes.expansion.zx81-bus` 2.0 declaration. It retains all nine required standard
@@ -575,17 +620,8 @@ sealed package id stays the admitted package. Library loads
 explicitly bind durable core data; development loads remain volatile. Failed
 save publication retains session ownership and captured data for retry.
 
-Developer Coleco parts admission distinguishes raster RGB and native indexed
-video sockets by their sealed marker, map and layout. The native 1.0 socket
-fixes a 256 by 192 four-bit TMS9918 palette source and requires a video part;
-inspection alone does not authorize an uncomposed package load. These admission
-and lifecycle guards have host test coverage. The [native factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the named `6ed1dad4` image, Direct/Scanlines parts and open ROMs through
-normal library Play, including optional SGM, captured audio and Stop/relaunch.
-
 Hardware-supported package paths: 0.
-General package qualification remains pending; the bounded Coleco acceptance
-above covers only its named artifacts and operations. The historical
+General package qualification remains pending. The historical
 [Mega Drive baseline](../FogCast/docs/hardware/native-megadrive-baseline.md)
 records a retired path and does not validate the current package artifacts.
 
@@ -623,7 +659,7 @@ optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016
 `OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
 contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
 admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
-declared slots. For non-PSX/non-NeoGeo/non-N64 MiSTer shell cores, `NativeHardware`
+declared slots. For MiSTer shell cores other than PSX, PC Engine, Sega CD, Neo Geo, N64 and CPS-2, `NativeHardware`
 also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
 payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
 `ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the
@@ -631,6 +667,20 @@ MiSTer shell, and `LoadMisterShellMedia` enforces the 4 MiB envelope and 32 MiB
 payload limits separately so raw streams and game payloads past 32 MiB stay
 refused. This path has host software coverage only and adds no hardware
 acceptance claim.
+
+For `fes.core` 2.0 (`de25-core-v2`), `FesGpCoreDriver` also implements the full
+primitive set: `KEYBOARD_MODE` discovery (preferring HID rows when both mode
+bits are set, routing `ServiceKeyboard` with `fes.core` event/status opcodes on
+event-queue-only cores), `SetGamepadAnalog`, `SendPointerRelative` and
+`SendPointerAbsolute`, writable removable `MediaSnapshot` capture/save/resume
+(including odd-byte tails), `Block` storage (`ReadBlockInfo`, `BlockControl`,
+`CommitBlock`, `ReadBlockDirty`, plus `block` slot discovery during `Identify`),
+and `Persist` state words (`PersistCapable`, `persist_layout`, `CaptureData` /
+`RestoreData` / `ResumeData`). `GAMEPAD_ANALOG`, `KEYPAD_STATE`, event-queue
+keyboards, `POINTER_ABSOLUTE`, writable removable snapshots, `Block` ops 48..51,
+and `Persist` ops 56..59 have host unit and Verilator coverage only; sealed DE25
+hardware HIL currently covers the `fes.core-pilot` subset (see
+`docs/support-matrix.md`).
 
 A DE25 firmware-upload package is format 3 without a linker: `load_rom_core`
 and `load_rom_library_core` take `firmware_path`, the ROM source file, in place
@@ -726,6 +776,65 @@ software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
 
+For DE25 Format-6 packages declaring `[cpu]` (`abi = "fes.appcore.v1"`,
+ADR 0020 Phase 1), `ResolveCoreCpuTopology` resolves the three core-allocatable
+App Core slots (`perf1`, `perf0`, `eff0`) across modes `off`, `exclusive`, and
+`pipeline` and built-in routines `fes.routine.hdmi_scanout`,
+`fes.routine.hdmi_helper`, `fes.routine.usb_input`, `fes.routine.audio_fifo`,
+`fes.routine.ata_paged`, and `fes.routine.atapi_cd`. Without `[cpu]`, the
+implicit default keeps `perf1 = hdmi_scanout`, `perf0 = hdmi_helper`, and
+`eff0 = [usb_input, audio_fifo]`. When a package omits
+`fes.routine.hdmi_scanout`, `AllowsCpuHdmiByTopologyLocked` suppresses
+`CpuHdmiWorker` auto-start; when `perf0` is `off` or omits
+`fes.routine.hdmi_helper`, `ResolveLinuxCpuHdmiSlotPolicy` disables the second
+Cortex-A76 helper thread and keeps single-core CPU-HDMI scaling.
+`LinuxAppCoreSlotSession` starts non-HDMI slot threads mapped to the resolved
+`perf1`/`perf0`/`eff0` CPUs and receives live `SetController` and
+`SetKeyboardHid` snapshots (including queued `ServiceKeyboard` updates) to
+update its USB input snapshot and reserved chord flags (`Ctrl+Alt+Escape`,
+`F12`). Host unit tests cover schema/topology resolution, CPU-HDMI slot policy,
+and live input mirroring; exact-package DE25 Linux and bare-metal FesOS kit
+qualification remains pending.
+
+Phase 2 extends Format-6 `[cpu]` with `custom:<name>` exports, optional
+`scanout_role = "presenter"` on `perf1`, `[cpu.binary]` (`appcore.elf` 3-member
+`.fcore` archives with decoupled `package_id` resealing), and
+`[cpu.fpga_coupling]` (`mmio_aperture = "core-64k"`, `burst_window`,
+`hps_window_slice`, `coherent_bytes`, and `fpga_irqs`). The runtime validates
+`appcore.elf` via `src/native/appcore_elf.{hpp,cpp}` (all 7 ADR 0020 §6 rules
+plus export checks) and hosts custom routines in an isolated
+`/proc/self/exe --appcore-host` worker (`src/linux/appcore_host.{hpp,cpp}`)
+using `memfd` arenas, strict `W^X` mappings, `PR_SET_NO_NEW_PRIVS` +
+`seccomp-bpf` (`SECCOMP_FILTER_FLAG_TSYNC`), a `2 ms` `SIGUSR1` cooperative
+`step()` fuse, a `5 ms` `SIGKILL` force-park, and a `0x400`-byte SPSC
+`MediaRing`. Host tests (`core_package_test`, `appcore_host_test`) verify
+3-member admission, `seccomp` `SIGSYS` kill on forbidden `openat`, `SIGSEGV`
+containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing` round-trip. Phase 4
+adds the Tier B L3-coherent FPGA↔CPU arena (`fes.fabric.de25-coherent-arena`
+1.0, SMMU StreamID `14`, LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two
+naturally aligned Normal-WB ISH arena): `src/native/linux/coherent_arena_driver.{hpp,cpp}`
+loads `share/fes-de25-coherent/fes_de25_coherent.ko` (`/dev/fes-de25-coherent`,
+built by `image/scripts/build-fes-de25-coherent.sh` and staged by
+`scripts/kit_software.py --board de25-nano`), allocates a bounded grant FD
+(`VM_MAYEXEC` cleared, no DT overlay needed), and passes it to the isolated
+`appcore-host` worker via `external_coherent_fd` (covered by
+`coherent_arena_driver_test` and `appcore_host_test` cases 17 & 18).
+
+For DE25 packages embedding `appcore.elf` with
+`cpu.slots.perf1.scanout_role = "presenter"`, `Runtime::LoadCore` automatically
+opens session display (`SetSessionDisplay(true, false)`) and closes it again if
+app-core slot startup fails. On Linux, `CreateLinuxCpuHdmiBackend(hardware_,
+/*require_capture=*/false)` treats raw-capture DMA window mapping as optional so
+procedural/BRAM presenters (such as `fes.appcore-bench`) launch without a
+capture window while cores carrying `FVC1`/`FV56`/`FV24`/`FVI1`/`FVD1` raw
+capture frames (such as `fes.nds`) map tear-free capture slots.
+`FulfillPresenterFrameCapture` serves `source=raw`/`auto` from the FPGA raw
+capture slots when available before falling back to presenter scanout slot
+pixels, and serves `source=display` from the presenter scanout slot. Custom
+presenters publish their active `back_slot` (`fes_viewport_hint_t.back_slot`)
+and dynamic bottom-screen touch rectangle (`fes_presenter_touch_rect_t` at
+`shared_mem + 0x400`), consumed by `AppCoreSlotManager::MapNdsTouchPixel`.
+
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
 plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,
@@ -739,3 +848,35 @@ lexicographical `*.sf2`), logging and falling back to a silent sink if absent
 or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
+
+For DE25 `pc386` packages declaring optional `fes.fabric.pc386-net` `1.0`,
+`Pc386NetService` services the paravirtualized Ethernet frame ring
+(`0x300`–`0x30F`, IRQ 10, HPS DDR window `[0x025A0000, 0x025C0000)`, 16-slot TX
+and RX rings, paired with the Crynwr DOS packet driver `FESPKT.COM`).
+`load_library_core` accepts an optional
+`"net": {"mode": "off"|"nat"|"ipx_client"|"ipx_server"|"udp_l2", "remote": string, "listen_port": uint16, "mac": string}`
+object. Mode `nat` provides user-mode ARP, DHCP (`10.0.2.15/24`, router
+`10.0.2.2`, DNS proxy `10.0.2.3`), ICMP echo (local + unprivileged
+`SOCK_DGRAM` `IPPROTO_ICMP` fallback), and non-blocking UDP/TCP NAT flows.
+Modes `ipx_client` and `ipx_server` speak the wire-compatible DOSBox `IPXNET`
+UDP protocol across Ethernet II (`0x8137`), raw Novell 802.3, and 802.2 LLC
+frames; `udp_l2` tunnels raw Ethernet frames over UDP. Host unit tests
+(`pc386_net_test`, `pc386_net_service_test`, `protocol_test`,
+`production_hardware_test`) and Verilator co-sim (`net_bridge_tb`) pass;
+exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) is pending.
+For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
+interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
+`Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`
+(pure AT command state machine with guard-time `+++` escape and incomplete-escape
+flush), and `Pc386SerialService` (dedicated non-blocking POSIX TCP worker with
+off-mutex async hostname resolution and pending-call disconnect monitoring) bridge
+COM1 (NS16550A at `0x3F8`) in four modes: `off`, `modem`, `tcp_client`, and
+`tcp_listen`. `load_library_core` accepts an optional `"serial"` object
+(`{"mode": string, "remote": string, "listen_port": uint16, "turbo_baud": bool}`)
+validated and bound in `PreparePc386Serial`; cores that do not declare
+`fes.fabric.pc386-serial` reject any mode other than `off` before quiescing or
+reprogramming a running core. Changes take effect on the next core launch.
+Host unit and ASan/UBSan tests (`pc386_serial_test`, `pc386_serial_service_test`,
+`protocol_test`, `production_hardware_test`) pass and DE25 `core+sw` smoke HIL
+passed on `724dd0565`; live COM1 `COM1TEST.COM` end-to-end modem/TCP hardware
+acceptance remains pending.

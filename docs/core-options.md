@@ -11,7 +11,10 @@ library data. It illustrates the DE25 FesOS launcher.
 
 ## Editing a setting
 
-Open **Settings → Core settings**. From **Game info**, opening Settings goes
+Open **Settings → Core settings**, or press Y on a core's own page and choose
+**Core settings**, which starts on that core and returns to its page. A MiSTer
+port on DE25 Linux lists its settings itself, so play a game on it once first.
+From **Game info**, opening Settings goes
 straight to the selected game when it has options. The panel only appears
 when the backend can offer controls. Pick a core and title, then choose
 where the change belongs.
@@ -76,7 +79,7 @@ single-control declaration looks like this.
    letters, digits, dots, underscores or hyphens, up to 64 bytes. Labels,
    help, grouping and display order can change freely. A removed choice is
    ignored when resolving a saved profile. Give a new meaning a new ID.
-3. Publish the declaration with the core's [catalog row](../config/catalog-v2/README.md#core-options).
+3. Publish the declaration with the core's [catalog row](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#core-options).
    The publisher checks the sealed package, interface, duplicate words and
    schema. The signed entry carries the definition. A refresh can update
    labels and choices for the same package. Reopen Settings to pick it up.
@@ -101,7 +104,7 @@ controls before they can be offered.
 
 ## MiSTer cores
 
-The [shell adapter](../platform/embedded/fesos/mistershell/options.go)
+The [shell adapter](../platform/de25runtime/mistershell/options.go)
 reads the running core's `CONF_STR`. For example, a core could declare
 `O[72:70],System Type,Auto,NTSC,PAL;` and `H8O[73],DIP 1,Off,On;`.
 The core must implement the corresponding status bits. Standard finite
@@ -140,9 +143,9 @@ entry, so a core installed without one shows no rows.
 
 ### Linux MiSTer sessions
 
-During play, press **Guide** or **Select** to open the system workbench,
-then **X** for **Core settings**. On a keyboard use **Home** then **O**.
-Press **B** once to return to the workbench and again to resume play. The kit
+During play, press **Guide** or **F12** for the play menu, or hold **Select**
+on a pad without a Guide button, then choose **Core settings**.
+Press **B** once to return to the play menu and again to resume play. The kit
 offers **This game** when it has confirmed a library cartridge and **Core**
 for the shared defaults. Unavailable settings cannot be changed. Most changes
 apply immediately. The inspector identifies changes that wait until the next
@@ -159,9 +162,10 @@ own stores. PC machine and hard disk profiles currently use FesOS.
 Volatile FesOS development launches bypass preferences. Existing global
 Display and Screen FX overrides remain separate.
 
-Update catalog readers **before** enabling options on a shared feed. Old
-strict v2 readers reject an unknown field. Nightly staging requires
-`stage --core-options`. Direct publishing honours an explicit `options_file`.
+A feed carries the declarations in `core-options.json`, signed beside
+`index.json`. Kit software that predates the file ignores it and shows no
+settings. If the file is missing or its signature fails, the kit uses its cached
+copy or shows no settings; the core list still loads.
 On writable kits the catalog caches exact installed records for offline
 use. An unrelated package for the same platform cannot inherit a binding.
 

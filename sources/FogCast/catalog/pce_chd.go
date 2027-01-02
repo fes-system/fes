@@ -2,10 +2,7 @@ package catalog
 
 import (
 	"bytes"
-	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +12,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
+func openPceCHD(libraryRoot, discPath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -129,28 +126,6 @@ func openPceCHD(ctx context.Context, libraryRoot, discPath, systemCard string, k
 		}
 		return io.MultiReader(sections...)
 	}
-	hash := sha256.New()
-	r := reader()
-	buf := make([]byte, 128<<10)
-	var read int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		n, err := r.Read(buf)
-		hash.Write(buf[:n])
-		read += int64(n)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if read != image.Size {
-		return nil, io.ErrUnexpectedEOF
-	}
-	image.Digest = hex.EncodeToString(hash.Sum(nil))
-	image.Reader = reader()
+	image.Reader, image.open = reader(), reader
 	return image, nil
 }

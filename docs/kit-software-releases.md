@@ -232,10 +232,35 @@ network failure up to three times, and each of those reads fails within
 30 seconds. Install, activate, and cancel are not retried. A kit that still
 does not answer reports that it is not ready.
 
+## Old releases
+
+The supervisor deletes installed releases that nothing can return to. It keeps:
+
+- the running release, the current selection and the previous one;
+- the last five different releases that were accepted, counting those two, as
+  far back as the receipt ledger goes (about 64 activations);
+- the factory release of the running image;
+- the three newest installs, so a bundle can be installed now and activated
+  later;
+- the factory release that wrote each retained catalog snapshot, because
+  restoring that snapshot needs its helper.
+
+It deletes one release per second, and only while no core runs and no
+activation is pending or unreleased. It starts after the supervisor starts and
+again after each accepted activation. An error is logged, and the cleanup waits
+for the next of those two moments. A deleted release can be installed again
+from its bundle.
+
+A script that returns a kit to a release must read that release from the kit's
+selection when it starts, or install the bundle again before it activates it.
+
+The cleanup is part of the OS-owned supervisor, so a kit gets it with an OS
+image, not with a kit software bundle.
+
 ## Install from the catalog
 
 A kit whose software the supervisor manages also follows its update channel
-(Settings > Updates > Update channel). Tenfoot reads the `kit_software` entries
+(Settings > Updates > Update channel, Stable or Nightly). Tenfoot reads the `kit_software` entries
 of the official catalog sources only; a community source never supplies kit
 software. It matches an entry's `platform` to the board of the running release
 (`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that
@@ -267,6 +292,12 @@ cancelled. Any other newer entry, for example after an operator installed a
 bundle by hand or after a channel change, waits in Settings > Updates >
 Kit software, where Select installs it. Activations from the catalog record the
 requester `catalog-updater` (Select) or `catalog-updater-auto`.
+
+A kit with the file `/media/fat/fogcast/pool-updates` takes neither software nor
+an OS image by itself; Settings still installs both. The shared DE25 test kits
+have it, because only the
+[test pool's updater](ops/kit-provisioning.md#de25-test-kits-follow-main) moves
+them. A test of automatic updates must remove the file and put it back.
 
 ## Activation and recovery
 

@@ -73,10 +73,10 @@ type launchSnapshot struct {
 	// remote-source download even when mesh Ensure is disabled.
 	remoteTargetFrozen bool
 	remoteSelection    *remoteSelectionSnapshot
-	// romSources is the Coleco format-4 BIOS and cartridge pair
+	// romSources is the format-4 two-ROM (BIOS and cartridge) pair
 	// captured at launch start. Nil when this launch is not that load.
 	romSources *twoROMSourceSnapshot
-	directCD   *catalog.CoreEntry
+	directCD   *directCDSelection
 }
 
 type twoROMSourceSnapshot struct {
@@ -99,11 +99,15 @@ func (s *Service) captureTwoROMSources(gameID string) (*twoROMSourceSnapshot, er
 	if err != nil {
 		return nil, mapCoreEntryError(err)
 	}
-	if entry.CoreID != "fes.coleco" {
+	if s.corePackages == nil || entry.PackageID == "" {
 		return nil, nil
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
 	if err != nil {
+		var apiErr *protocol.APIError
+		if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeCorePackageNotFound {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if inspection.Descriptor.Format != 4 || len(inspection.Descriptor.ROMs) != 2 {

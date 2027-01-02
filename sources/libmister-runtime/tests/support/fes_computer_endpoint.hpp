@@ -134,7 +134,7 @@ public:
 		}
 		if (op == FesComputerOpcodeDiskInfo || op == FesComputerOpcodeDiskControl ||
 			op == FesComputerOpcodeDiskCommit || op == FesComputerOpcodeDiskDirty) {
-			if (!(capabilities_ & FesComputerCapabilityMediaAtaDisk)) return {opcode_error, 0};
+			if (!(capabilities_ & (FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityMediaAtapiCd))) return {opcode_error, 0};
 			// fes.media.pc-floppy's drives A: and B: on units 1 and 2.
 			const unsigned unit = op == FesComputerOpcodeDiskControl ? index : index >> 3;
 			if ((capabilities_ & FesComputerCapabilityMediaPcFloppy) && op != FesComputerOpcodeDiskDirty &&
@@ -170,9 +170,10 @@ public:
 		}
 		if (op >= FesComputerOpcodeMediaSnapshotInfo && op <= FesComputerOpcodeMediaSnapshotData) {
 			const bool zx81 = (capabilities_ & FesComputerCapabilityMediaZx81TapeWrite) != 0;
+			const bool c64 = (capabilities_ & FesComputerCapabilityMediaC64DiskWrite) != 0;
 			const bool pcxt = (capabilities_ & FesComputerCapabilityMediaPcxtFloppyWrite) != 0;
 			if (!(capabilities_ & (FesComputerCapabilityMediaAtariStFloppyWrite |
-				FesComputerCapabilityMediaZx81TapeWrite | FesComputerCapabilityMediaPcxtFloppyWrite))) return {opcode_error, 0};
+				FesComputerCapabilityMediaZx81TapeWrite | FesComputerCapabilityMediaC64DiskWrite | FesComputerCapabilityMediaPcxtFloppyWrite))) return {opcode_error, 0};
 			Unit& u = units_.at(0);
 			if (op == FesComputerOpcodeMediaSnapshotInfo) {
 				if (index > 7) return {index_error, 0};
@@ -180,8 +181,8 @@ public:
 				const std::vector<std::uint8_t>& snapshot = zx81 ? zx81_snapshot_ : u.data;
 				const std::uint16_t info[8] = {
 					static_cast<std::uint16_t>(((zx81 ? save_ready : u.state == 3) ? 1 : 0) | (dirty ? 2 : 0) | (frozen ? 4 : 0) | (write_busy ? 8 : 0)),
-					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutTag : pcxt ? FesComputerPcxtFloppyLayoutTag : 1), 1,
-					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutMinor : pcxt || u.data.size() == FesComputerAtariStFloppyBytes ? 0 : 1),
+					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutTag : c64 ? FesComputerC64DiskLayoutTag : pcxt ? FesComputerPcxtFloppyLayoutTag : 1), 1,
+					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutMinor : c64 || pcxt || u.data.size() == FesComputerAtariStFloppyBytes ? 0 : 1),
 					static_cast<std::uint16_t>(snapshot.size()),
 					static_cast<std::uint16_t>(snapshot.size() >> 16), 512, epoch};
 				return {0, info[index]};
@@ -250,7 +251,7 @@ public:
 		if (op == FesComputerOpcodeMediaBegin) {
 			const unsigned unit = index >> 2, word = index & 3;
 			if (!units_.count(unit)) return {index_error, 0};
-			if (active_ >= 0 || write_busy || (frozen && !saved)) return {state_error, 0};
+			if (active_ >= 0 || (unit == 0 && (write_busy || (frozen && !saved)))) return {state_error, 0};
 			if (begin_unit_ < 0) {
 				if (word != 0) return {index_error, 0};
 			} else if (static_cast<int>(unit) != begin_unit_ || word != begin_words_.size()) {
@@ -259,7 +260,8 @@ public:
 			if (word == 3) {
 				const std::uint32_t total = begin_words_[0] | (static_cast<std::uint32_t>(begin_words_[1]) << 16);
 				Unit& u = units_[unit];
-				if (total < u.minimum || total > u.maximum) return {argument_error, 0};
+				if ((total < u.minimum || total > u.maximum) && !(st_tracks && unit == 0 && total == 2752512))
+					return {argument_error, 0};
 				active_ = static_cast<int>(unit);
 				total_ = total;
 				expected_crc_ = begin_words_[2] | (static_cast<std::uint32_t>(arg) << 16);
@@ -271,7 +273,7 @@ public:
 				return {0, 0};
 			}
 			if (word == 0) {
-                frozen=false;saved=false;dirty=false;
+				if (unit == 0) frozen = saved = dirty = false;
 				begin_unit_ = static_cast<int>(unit);
 				units_[unit].state = 2;
 			}
@@ -332,13 +334,13 @@ public:
 			return {0, 0};
 		}
 		if (op == FesComputerOpcodeMediaEject) {
-            if(write_busy || (frozen&&!saved))return {state_error,0};
+			if (index == 0 && (write_busy || (frozen && !saved))) return {state_error, 0};
 			if (index >= 8 || !units_.count(index)) return {index_error, 0};
 			if (arg) return {argument_error, 0};
 			if (active_ == static_cast<int>(index) || begin_unit_ == static_cast<int>(index))
 				ClearTransfer();
 			units_[index].state = 1;
-            frozen=false;saved=false;dirty=false;
+			if (index == 0) frozen = saved = dirty = false;
 			return {0, 0};
 		}
 		return {opcode_error, 0};
@@ -600,11 +602,17 @@ public:
 		}
 	};
 	Floppy floppies[2];
+	// fes.media.atari-st-floppy-tracks: unit 0 takes an image of raw tracks.
+	bool st_tracks = false;
 	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
 	bool floppy_adf = false;
+	// fes.media.pc-floppy-tracks: and raw tracks.
+	bool floppy_tracks = false;
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
+	// fes.fabric.de25-ata-paged-large
+	bool ata_large = false;
 	unsigned disk_state = 1, verify_left = 0, verify_result = 1;
 	bool disk_frozen = false, disk_saved = false, disk_error = false, writer_busy = false;
 	std::uint32_t pending_sector = 0;
@@ -626,7 +634,7 @@ private:
 	unsigned firmware_header_[3] = {0, 0, 0};
 	static bool MachineValid(const std::vector<std::uint16_t>& w)
 	{
-		if (w[0] > 7 || w[2] > 1 || w[3] > 1 || w[7] != 0 || w[6] != 1) return false;
+		if (w[0] > 7 || w[2] > 1 || w[3] > 1 || w[7] > 2 || w[6] != 1) return false;
 		if (w[1] != 0 && (w[0] == 0 || w[1] < 10 || w[1] > 1000)) return false;
 		return (w[4] == 0x220 || w[4] == 0x240) && (w[5] == 2 || w[5] == 3 || w[5] == 5 || w[5] == 7);
 	}
@@ -755,7 +763,8 @@ private:
 			for (const auto& format : formats)
 				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
 			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
-			bad = !known || w[2] * w[3] * arg != (w[0] | w[1] << 16);
+			known |= floppy_tracks && w[2] == 84 && w[3] == 2 && arg == 32;
+			bad = !known || w[2] * w[3] * arg != (w[0] | std::uint64_t(w[1]) << 16);
 		}
 		if (word == 7) bad = arg & ~1u;
 		if (bad) return {argument_error, 0};
@@ -878,11 +887,11 @@ private:
 			bool bad = false;
 			if (index == 1) {
 				const std::uint32_t size = static_cast<std::uint32_t>(w[0]) | (static_cast<std::uint32_t>(arg) << 16);
-				bad = size < 2048u || size > (ata_paged ? 4194304u : 262144u);
+				bad = size < 2048u || size > (ata_large ? 0x0fffffffu : ata_paged ? 4194304u : 262144u);
 			}
-			if (index == 2) bad = arg < 1 || arg > 16383;
+			if (index == 2) bad = arg < 1 || arg > (ata_large ? 65535u : 16383u);
 			if (index == 3) bad = arg < 1 || arg > 16;
-			if (index == 4) bad = arg < 1 || arg > 63 || std::uint64_t(w[2]) * w[3] * arg > (w[0] | w[1] << 16);
+			if (index == 4) bad = arg < 1 || arg > 63 || std::uint64_t(w[2]) * w[3] * arg > (w[0] | std::uint64_t(w[1]) << 16);
 			if (index == 7) bad = ata_paged ? (arg & ~3u) != 0 : arg != 0;
 			if (bad) return {argument_error, 0};
 			disk_staged.push_back(arg);

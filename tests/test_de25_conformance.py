@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -26,16 +27,17 @@ class Fixtures(unittest.TestCase):
     def test_zx81_p_layout(self):
         data = conf.zx81_p("FES TAPE OK")
         d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
-        self.assertEqual(d_file, 0x407D)
         self.assertEqual(0x4009 + len(data), e_line)
         self.assertEqual(vars_ + 1, e_line)
         self.assertEqual(data[-1], 0x80)
-        display = data[d_file - 0x4009:vars_ - 0x4009]
-        self.assertEqual(len(display), 1 + 24 * 33)
-        self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
-        self.assertEqual(display.count(0x76), 25)
+        # The Sinclair ROM clears a loaded display on 1 and 2 KiB machines, so
+        # the text must come from a program that LOAD starts.
+        program = data[0x407D - 0x4009:d_file - 0x4009]
+        line = b"\xf5\x0b" + conf.zx81_text("FES TAPE OK") + b"\x0b\x76"
+        self.assertEqual(program, b"\x00\x0a" + struct.pack("<H", len(line)) + line)
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
-        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
+        self.assertEqual(nxtlin, 0x407D, "LOAD must run the program")
+        self.assertEqual(data[d_file - 0x4009:vars_ - 0x4009], b"\x76" * 25)
 
     def test_zx80_o_layout(self):
         data = conf.zx80_o("FES TAPE OK")
@@ -319,15 +321,15 @@ class Fixtures(unittest.TestCase):
             conf.nes_text_rom("X" * 17)
 
     @staticmethod
-    def run_nes(data, frame_cycles, miss=False, limit=2_000_000):
-        """Run an NROM cartridge's CPU on just the opcodes the test cartridges use,
+    def run_nes(data, frame_cycles, miss=False, limit=2_000_000, screen=(0x21C0, 0x2200)):
+        """Run an NROM or UNROM cartridge's CPU on just the opcodes the test cartridges use,
         with a PPU that raises the vblank flag every `frame_cycles` CPU cycles.
-        Returns nametable rows 14 and 15 ($21C0, 64 bytes) once it idles. With
+        Returns `screen` of the PPU's memory, rows 14 and 15, once it idles. With
         miss, the read that meets the third rise sees 0: the timed frame's flag
         is lost, as when a read lands on the cycle it rises."""
-        prg = data[16:16 + 16384]
+        prg = data[16:16 + 16384 * data[4]]
         ram, vram = bytearray(0x800), bytearray(0x4000)
-        state = {"flag": False, "next": frame_cycles, "addr": 0, "latch": [], "rises": 0, "missed": False}
+        state = {"bank": 0, "flag": False, "next": frame_cycles, "addr": 0, "latch": [], "rises": 0, "missed": False}
         a = x = y = 0
         c = z = n = False
         cycles = 0
@@ -342,7 +344,7 @@ class Fixtures(unittest.TestCase):
                     return 0
                 return 0x80 if flag else 0
             if addr >= 0x8000:
-                return prg[addr & 0x3FFF]
+                return prg[addr - 0x10000 if addr >= 0xC000 else 16384 * state["bank"] + (addr & 0x3FFF)]
             raise AssertionError("read %04X" % addr)
 
         def write(addr, value):
@@ -356,6 +358,9 @@ class Fixtures(unittest.TestCase):
             elif addr == 0x2007:
                 vram[state["addr"] & 0x3FFF] = value
                 state["addr"] += 1
+            elif addr >= 0x8000 and data[6] >> 4 == 2:
+                assert read(addr) == value, "bus conflict at %04X" % addr
+                state["bank"] = value & 7
             elif addr not in (0x2000, 0x2001, 0x2005):
                 raise AssertionError("write %04X" % addr)
 
@@ -419,14 +424,39 @@ class Fixtures(unittest.TestCase):
                 value = read(pc); pc += 1; cycles += 2
                 c = reg >= value
                 nz((reg - value) & 0xFF)
-            elif op in (0x10, 0xD0, 0x90, 0xB0):
+            elif op in (0xC9, 0xD1):
+                value = read(pc) if op == 0xC9 else read((read(read(pc)) | read(read(pc) + 1) << 8) + y)
+                pc += 1; cycles += 2 if op == 0xC9 else 5
+                c = a >= value
+                nz((a - value) & 0xFF)
+            elif op in (0x8A, 0x98):
+                a = nz(x if op == 0x8A else y); cycles += 2
+            elif op == 0x9D:
+                write(word(pc) + x, a); pc += 2; cycles += 5
+            elif op in (0xAD, 0xAE, 0xAC):
+                value = nz(read(word(pc))); pc += 2; cycles += 4
+                a, x, y = (value if op == code else reg for code, reg in ((0xAD, a), (0xAE, x), (0xAC, y)))
+            elif op in (0xA5, 0x45, 0x05):
+                value = read(read(pc)); pc += 1; cycles += 3
+                a = nz({0xA5: value, 0x45: a ^ value, 0x05: a | value}[op])
+            elif op == 0x5D:
+                a = nz(a ^ read(word(pc) + x)); pc += 2; cycles += 4
+            elif op in (0xE6, 0xC6):
+                at = read(pc); pc += 1; cycles += 5
+                write(at, nz((read(at) + (1 if op == 0xE6 else -1)) & 0xFF))
+            elif op in (0x06, 0x26):
+                at = read(pc); pc += 1; cycles += 5
+                value = read(at) << 1 | (c and op == 0x26)
+                c = value > 0xFF
+                write(at, nz(value & 0xFF))
+            elif op in (0x10, 0xD0, 0xF0, 0x90, 0xB0):
                 cycles += 2
-                branch({0x10: not n, 0xD0: not z, 0x90: not c, 0xB0: c}[op])
+                branch({0x10: not n, 0xD0: not z, 0xF0: z, 0x90: not c, 0xB0: c}[op])
             elif op == 0x4C:
                 target = word(pc)
                 if target == pc - 1:
                     assert state["missed"] == miss
-                    return bytes(vram[0x21C0:0x2200])
+                    return bytes(vram[slice(*screen)])
                 pc = target; cycles += 3
             else:
                 raise AssertionError("opcode %02X at %04X" % (op, pc - 1))
@@ -452,6 +482,123 @@ class Fixtures(unittest.TestCase):
         # The text cartridge runs on the same model.
         text = conf.nes_text_rom("FES NES OK")
         self.assertEqual(self.run_nes(text, 29781), text[16 + 0x90:16 + 0xD0])
+
+    def test_nes_data_cartridge_counts_wrong_bytes(self):
+        data = conf.nes_data_rom(1)
+        # iNES UNROM: eight 16 KiB PRG banks, CHR RAM, mapper 2.
+        self.assertEqual(data[:8], b"NES\x1a\x08\x00\x20\x00")
+        self.assertEqual(len(data), 16 + 8 * 16384)
+        tiles, (good, bad) = conf._nes_text_tiles([conf.NES_DATA_GOOD_TEXT, conf.NES_DATA_BAD_TEXT])
+        self.assertEqual(self.run_nes(data, 29781, limit=8_000_000), good)
+        # Three wrong bytes, one in the first bank and two in the last one checked.
+        worn = bytearray(data)
+        for at in (0, 7 * 16384 - 2, 7 * 16384 - 1):
+            worn[16 + at] ^= 0x10
+        screen = self.run_nes(bytes(worn), 29781, limit=8_000_000, screen=(0, 0x2400))
+        self.assertEqual(screen[0x21C0:0x2200], bad)
+        self.assertEqual([bool(tile) for tile in screen[0x2248:0x2258]], [False] * 14 + [True] * 2)
+        # The letters went into CHR RAM, and the count's tile is solid.
+        self.assertEqual(screen[:0x250], tiles[:0x250])
+        self.assertEqual(screen[16 * screen[0x2257]:][:8], b"\xff" * 8)
+        # X and Y of the wait: 30 seconds are 1800 frames.
+        low, high = conf.FIXTURES["nes-fes-data.nes"]()[16 + 7 * 16384 + 0x204:][:2]
+        self.assertEqual(((low or 256) + 256 * (high - 1)), 1800)
+        for seconds in (0, 1001):
+            with self.assertRaises(ValueError):
+                conf.nes_data_rom(seconds)
+
+    def test_pce_text_cartridge(self):
+        # Execute the HuCard's HuC6280 subset from reset. Sample the display
+        # while pressing II, then I, then after the cartridge stops polling.
+        spec = conf.load_spec()["cores"]["mister.fes-pce"]
+        self.assertIn("no_media_video", spec)
+        steps = {step["name"]: step for step in spec["steps"]}
+        fixture = steps["rom_imported"]["cli"][1].removeprefix("fixture:")
+        self.assertEqual(steps["rom_entry"]["cli"][-1], "{rom}=" + fixture)
+        rom = conf.FIXTURES[fixture]()
+        self.assertEqual(len(rom), 32768)
+        pc = struct.unpack_from("<H", rom, 0x1FFE)[0] - 0xE000
+        io, vdc, vram, screens = {}, {}, [None] * 32768, []
+        a = x = y = reg = lo = address = 0
+        zero = False
+
+        def fetch():
+            nonlocal pc
+            self.assertTrue(0 <= pc < 0x1FFE)
+            pc += 1
+            return rom[pc - 1]
+
+        for _ in range(10_000):
+            op = fetch()
+            if op in (0x78, 0xD4, 0xD8, 0x9A, 0xEA):  # SEI, CSH, CLD, TXS, NOP
+                continue
+            if op == 0x53:
+                self.assertEqual(a, {1: 0xFF, 2: 0xF8}[fetch()])
+            elif op == 0xA9: a = fetch()
+            elif op == 0xA2: x = fetch()
+            elif op == 0xA0: y = fetch()
+            elif op == 0x03: reg = fetch()
+            elif op == 0x13: lo = fetch()
+            elif op == 0x23:
+                value = lo | fetch() << 8
+                vdc[reg] = value
+                if reg == 0:
+                    address = value
+                if reg == 2:
+                    vram[address] = value
+                    address += 1
+            elif op in (0x8D, 0x9C):
+                io.setdefault(fetch() | fetch() << 8, []).append(a if op == 0x8D else 0)
+            elif op == 0xAD:
+                self.assertEqual(fetch() | fetch() << 8, 0x1000)
+                self.assertEqual(io[0x1000], [1, 3, 1, 0])
+                screens.append(vram[:1024])
+                a = (0xFD, 0xFE)[len(screens) - 1]  # buttons II and I, active low
+            elif op == 0x29:
+                a &= fetch()
+                zero = a == 0
+            elif op == 0xCA:
+                x = (x - 1) & 255
+                zero = x == 0
+            elif op == 0x88:
+                y = (y - 1) & 255
+                zero = y == 0
+            elif op == 0xD0:
+                offset = fetch()
+                if not zero:
+                    pc += offset - 256 if offset >= 128 else offset
+            elif op == 0x80:
+                self.assertEqual(fetch(), 0xFE)
+                break
+            else:
+                self.fail(f"unexpected opcode {op:02x} at {pc - 1:04x}")
+        else:
+            self.fail("never reached the idle loop")
+
+        pad = steps["pad_and_tone"]
+        self.assertEqual(pad["pad"], ["b"])  # I, a PC Engine pad's right button
+        tiles, (boot, pressed) = conf._nes_text_tiles(
+            [steps["rom_runs"]["expect"]["ocr"], pad["expect"]["ocr"]])
+        self.assertNotEqual(boot, pressed)
+        self.assertEqual(vdc[5], 0x80)
+        self.assertEqual(io[0x404], [255, 0])
+        self.assertEqual(io[0x405], [1, 0])
+        self.assertEqual(len(screens), 2)
+        for screen, rows in zip([*screens, vram[:1024]], [boot, boot, pressed]):
+            expected = [64] * 1024
+            expected[13 * 32:15 * 32] = [64 + t for t in rows]
+            self.assertEqual(screen, expected)
+        for i in range(1 + max(boot + pressed)):
+            self.assertEqual(vram[1024 + i * 16:1040 + i * 16], list(tiles[i * 16:i * 16 + 8]) + [0] * 8)
+        audio = pad["expect"]["audio"]
+        self.assertTrue(audio["required"])
+        self.assertEqual(io[0x800], [0])
+        self.assertEqual(io[0x801], [0xFF])
+        self.assertEqual(io[0x804], [0, 0x9F])
+        self.assertEqual(io[0x805], [0xFF])
+        self.assertEqual(io[0x806], [5] * 16 + [27] * 16)
+        period = io[0x802][0] | io[0x803][0] << 8
+        self.assertEqual(audio["tone_hz"], round(3579545 / (32 * period)))
 
     @staticmethod
     def run_snes(rom, limit=200_000):
@@ -858,16 +1005,23 @@ class Spec(unittest.TestCase):
                              "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos",
                              "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
                              "fes.media.spectrum-snapshot-plus3", "fes.machine.model"],
-            "fes.c64": [audio, "fes.media.c64-disk", "fes.machine.model"],
+            "fes.c64": [audio, "fes.media.c64-disk", "fes.media.c64-disk-write",
+                        "fes.media.c64-tape", "fes.machine.model"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+            "fes.model3": [audio],
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.fes-pce": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.megacd": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "neogeo", "psx", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18",
+                "jtoutrun", "jtharier", "jtshanon",
+                "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -905,6 +1059,26 @@ class Spec(unittest.TestCase):
         # The kit takes a setting only while nothing runs.
         running = [s["cli"][0] if "cli" in s else "put" for s in steps if "put" in s or s.get("cli", [""])[0] in ("stop", "launch")]
         self.assertEqual(running, ["stop", "put", "launch"] * 3 + ["stop", "put"])
+
+    def test_c64_media_extensions_follow_the_sealed_package(self):
+        steps = conf.load_spec()["cores"]["fes.c64"]["steps"]
+        disk = "fes.media.c64-disk"
+        tape = "fes.media.c64-tape"
+
+        def selected(*extensions):
+            return {s.get("name"): s for s in conf.applicable_steps(steps, [disk, *extensions])}
+
+        self.assertIn("program_runs", selected())
+        self.assertNotIn("work_disk_made", selected(tape))
+        self.assertNotIn("c64_tape_mounts", selected(disk + "-write"))
+        current = selected(tape, disk + "-write")
+        self.assertEqual(current["fresh_disk_changed"]["expect"], {"shelf_kept": "{work}"})
+        tap = conf.FIXTURES[current["c64_tape_mounts"]["media"][1]]()
+        self.assertEqual(tap[:14], b"C64-TAPE-RAW\x01\x00")
+        self.assertEqual(int.from_bytes(tap[16:20], "little"), len(tap) - 20)
+        self.assertEqual(current["c64_tape_runs"]["expect"]["ocr"], "REAL TAPE 42")
+        with self.assertRaisesRegex(ValueError, "requires_interface"):
+            conf.load_spec(self.write({"fes.x": {"steps": [{"keys": ["x"], "requires_interface": tape}]}}))
 
     def test_c64_runs_as_every_model_and_is_put_back(self):
         steps = conf.load_spec()["cores"]["fes.c64"]["steps"]
@@ -1885,6 +2059,19 @@ class Main(unittest.TestCase):
                 cli.assert_called_once_with("launch", "/games/a.bin")
                 events = [call.args[1]["event"] for call in req.call_args_list]
                 self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
+                self.assertEqual(report["verdict"], verdict)
+
+    def test_a_pad_step_attaches_input_without_a_launch_or_keys(self):
+        for session, pressed, verdict in (("s1", ["left", "up"], "PASS"), ("", [], "FAIL")):
+            with self.subTest(session=session), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = session
+                host.press.return_value = {}
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("fes.cdi", [{"name": "moves", "pad": ["left", "up"]}], [], host,
+                                      "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual([call.args[0] for call in host.press.call_args_list], pressed)
                 self.assertEqual(report["verdict"], verdict)
 
     def test_game_missing_from_the_library_fails(self) -> None:

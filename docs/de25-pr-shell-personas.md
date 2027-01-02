@@ -12,10 +12,9 @@ is [cpu-hdmi-capture-path.md](design/cpu-hdmi-capture-path.md).
 
 `hdmi_pr_shell_personas.py` discovers persona modules from
 `boards/de25nano/producers/hdmi_pr_personas/persona_*.py` and from each
-in-tree family's `hdmi_pr_personas` list. Spectrum's module lives at
-`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py` and is
-named by
-`sources/misteross/cores/fes-spectrum/fes/core.toml`.
+family's `hdmi_pr_personas` list. The Spectrum's module lives in
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) at
+`boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
 
 The default `--personas` list is `PERSONA_ORDER`:
 
@@ -25,19 +24,19 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `zx81` | `0xc0030002` | `fes.zx81` | `persona_zx81_b2` |
 | `486sx` | `0xc0030003` | `fes.pc386` | `persona_486sx_b2` |
 | `pong` | `0xc0030004` | `fes.pong` | `persona_pong_b2` |
-| `riscv` | `0xc0030005` | `fes.riscv` | `persona_riscv_b2` |
 | `spectrum` | `0xc0030006` | `fes.spectrum` | `persona_spectrum_b2` |
 | `c64` | `0xc0030007` | `fes.c64` | `persona_c64_b2` |
 | `pcxt` | `0xc0030008` | `fes.pcxt-dos` | `persona_pcxt_b2` |
 | `atari_st` | `0xc0030009` | `fes.atari-st` | `persona_atari_st_b2` |
-| `apple2` | `0xc003000a` | `fes.apple2` | `persona_apple2_b2` |
 | `pc286` | `0xc003000b` | `fes.pc286` | `persona_pc286_b2` |
-| `sg1000` | `0xc003000c` | `fes.sg1000` | `persona_sg1000_b2` |
-| `coleco` | `0xc003000d` | `fes.coleco` | `persona_coleco_b2` |
-| `sms` | `0xc003000e` | `fes.sms` | `persona_sms_b2` |
 
-Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`,
-`apple2`), 36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).
+`0xc0030005` belonged to the removed RISC-V demo core, `0xc003000a` to Apple
+II, `0xc003000c` to SG-1000, `0xc003000d` to our own ColecoVision and
+`0xc003000e` to Master System. Released shell bundles still carry them, so
+don't give these IDs to another persona.
+
+Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`),
+36 KiB (`c64`), 73,728 bytes (`pcxt`), 192 KiB (`atari_st`).
 Reviewed Logic Lock placement is `X2 Y5 X100 Y49`; routing is
 `X1 Y4 X101 Y50`.
 

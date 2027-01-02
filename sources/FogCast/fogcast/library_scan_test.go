@@ -64,6 +64,7 @@ func TestAsyncLibraryScanLifecycleAndIdempotency(t *testing.T) {
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 		progresses: []catalog.ScanProgress{
+			{RootID: "lib-spectrum", System: "spectrum", State: "scanning", Checked: 2, Games: 1, Saved: true},
 			{RootID: "lib-spectrum", System: "spectrum", State: "scanning", Checked: 4, Unrecognised: 1},
 		},
 		report: catalog.ScanReport{Roots: []catalog.RootReport{
@@ -107,6 +108,9 @@ func TestAsyncLibraryScanLifecycleAndIdempotency(t *testing.T) {
 	}
 
 	mid := service.LibraryScanStatus()
+	if mid.LibraryRevision != 1 || mid.Roots[0].Games != 1 {
+		t.Fatalf("a save during the scan left revision %d and %d games, want 1 and 1", mid.LibraryRevision, mid.Roots[0].Games)
+	}
 	if !mid.Running || mid.Roots[0].State != "scanning" || mid.Roots[0].Checked != 4 || mid.Roots[0].Unrecognised != 1 {
 		t.Fatalf("unexpected mid-scan progress: %+v", mid)
 	}
@@ -353,4 +357,52 @@ func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
 		t.Fatal("stale finishAsyncLibraryScanSuccess mutated active generation")
 	}
 	close(scanner.release)
+}
+
+// The library revision moves for a scan that adds, updates or newly loses
+// games, and stays for one that finds the library as it was. A root that
+// still lacks the same games is no change.
+func TestLibraryRevisionMovesOnlyWhenTheGamesChange(t *testing.T) {
+	scanner := &blockingProgressScanner{}
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "lib-nes", System: "nes", Path: t.TempDir()}},
+			RequestTimeout: time.Second,
+			UploadTimeout:  2 * time.Second,
+		},
+		Paths{Staging: t.TempDir()},
+		&fakeServiceCatalog{},
+		scanner,
+		&fakeServicePreparer{},
+		&fakeServiceClient{},
+	)
+	defer service.Close()
+
+	revision := service.LibraryScanStatus().LibraryRevision
+	for _, step := range []struct {
+		name   string
+		report catalog.RootReport
+		moves  bool
+	}{
+		{"added", catalog.RootReport{Added: 2}, true},
+		{"unchanged", catalog.RootReport{Unchanged: 2}, false},
+		{"updated", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"one lost", catalog.RootReport{Unchanged: 1, Missing: 1}, true},
+		{"still lost", catalog.RootReport{Unchanged: 1, Missing: 1}, false},
+		{"back", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"unrecognised only", catalog.RootReport{Unchanged: 2, Unrecognised: 3}, false},
+	} {
+		step.report.RootID, step.report.System = "lib-nes", "nes"
+		scanner.mu.Lock()
+		scanner.report = catalog.ScanReport{Roots: []catalog.RootReport{step.report}}
+		scanner.mu.Unlock()
+		if _, err := service.Scan(context.Background()); err != nil {
+			t.Fatalf("%s: Scan: %v", step.name, err)
+		}
+		got := service.LibraryScanStatus().LibraryRevision
+		if moved := got != revision; moved != step.moves {
+			t.Fatalf("%s: revision %d -> %d, want moved=%v", step.name, revision, got, step.moves)
+		}
+		revision = got
+	}
 }

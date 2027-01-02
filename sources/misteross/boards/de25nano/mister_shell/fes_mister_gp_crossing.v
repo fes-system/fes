@@ -25,7 +25,8 @@ module fes_mister_gp_crossing (
 );
     // ------------------------------------------------------ transport -> core
     (* preserve, dont_merge *) reg [31:0] request_payload = 32'd0;
-    (* preserve, dont_merge *) reg request_toggle = 1'b0;
+    // The timing guard requires one launch register for each crossing.
+    (* preserve, dont_merge, dont_replicate *) reg request_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] request_sync = 2'b00;
     (* preserve, dont_merge *) reg request_seen = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] request_echo = 2'b00;
@@ -46,8 +47,8 @@ module fes_mister_gp_crossing (
     end
 
     // ------------------------------------------------------ core -> transport
-    (* preserve, dont_merge *) reg [31:0] reply_payload = 32'd0;
-    (* preserve, dont_merge *) reg reply_toggle = 1'b0;
+    (* preserve, dont_merge, dont_replicate *) reg [31:0] reply_payload = 32'd0;
+    (* preserve, dont_merge, dont_replicate *) reg reply_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] reply_sync = 2'b00;
     (* preserve, dont_merge *) reg reply_seen = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] reply_echo = 2'b00;

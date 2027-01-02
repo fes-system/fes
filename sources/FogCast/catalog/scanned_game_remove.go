@@ -9,6 +9,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var (
@@ -34,14 +36,15 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	}
 	defer func() { err = errors.Join(err, release()) }()
 
+	var system protocol.System
 	var relativePath, kind string
 	var size, modified int64
 	err = s.db.QueryRowContext(ctx, `
-		SELECT g.relative_path, g.source_kind, g.source_size, g.modified_ns
+		SELECT g.system, g.relative_path, g.source_kind, g.source_size, g.modified_ns
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_id = ? AND g.source_kind IN ('raw', 'zip')
 		  AND l.id = ? AND l.system = ? AND l.root = ?`,
-		gameID, root.ID, root.System, root.Path).Scan(&relativePath, &kind, &size, &modified)
+		gameID, root.ID, root.System, root.Path).Scan(&system, &relativePath, &kind, &size, &modified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrScannedGameNotFound
 	}
@@ -51,6 +54,24 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	relativePath, err = NormalizeRelativePath(relativePath)
 	if err != nil {
 		return ErrScannedGameNotFound
+	}
+	if system == protocol.Model3Platform {
+		if strings.Contains(relativePath, "#") {
+			if _, set := SplitModel3Path(relativePath); set != nil {
+				return ErrScannedGameShared
+			}
+		}
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(relativePath)
+		var childCount int
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM games
+			WHERE library_id = ? AND relative_path LIKE ? ESCAPE '\'`,
+			root.ID, escaped+"#%").Scan(&childCount); err != nil {
+			return fmt.Errorf("check merged games: %w", err)
+		}
+		if childCount > 0 {
+			return ErrScannedGameShared
+		}
 	}
 	directory, err := os.OpenRoot(root.Path)
 	if err != nil {

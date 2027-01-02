@@ -346,8 +346,8 @@ The design package alone establishes none of the latter. See [acceptance](accept
 destination panel, which were removed. Captures are in the
 [references](references/README.md#home-game-info-and-the-system-view).
 
-- **Two tabs.** LB/RB switch between GAMES and SYSTEMS; the last tab used
-  opens next time. Home publishes its own destination
+- **Two tabs.** LB/RB step through the top bar: GAMES, SYSTEMS, Get More and
+  Settings, the same on all four. The last of the two tabs used opens next time. Home publishes its own destination
   (`destination_panel = "none"`), so the launcher draws no panel over it.
 - **GAMES.** A Continue strip (recently played, or a Finish setup banner
   while setup is unfinished), a filter rail and a cover shelf read a page at
@@ -359,15 +359,19 @@ destination panel, which were removed. Captures are in the
   first letter.
 - **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
   Utilities) with counts, and a wall of machine tiles grouped by maker under
-  headings. A tile names the machine and its game count. Only a machine with
-  a MiSTer port is badged (PORT, or +PORT beside FES models). Where the words
-  don't fit, as beside the badge, the count is the number alone; it is never
-  cut short. The wall turns whole pages as focus moves.
+  headings. Every installed machine is here, with or without games: a family
+  with two or more models installed has a tile per model. A tile names the machine and its game count, and the band across
+  its top names the project its cores come from (FES, MiSTer, JTCORES; a "+"
+  after the name says there are more). Where the words don't fit, the count
+  is the number alone; it is never cut short. The wall turns whole pages as focus moves.
 - **System view.** Every machine opens the same screen: the model row
-  (LB/RB), a machine card with an FES or PORT badge, readiness and up to five
+  (LB/RB), a machine card badged with the project the core comes from, readiness and up to five
   facts over one Start button, the drive row, and every game for the model,
-  read 50 at a time as the list scrolls, with X jumping by letter. Y opens the
-  menu: About (facts, origin and catalog credits), Firmware, Expansions, Your
+  read 50 at a time as the list scrolls, with X jumping by letter. A list
+  longer than the screen has a search field over it, also reached with Search
+  games under Y from anywhere in the list. It opens the same on-screen keys as
+  Home's Search, and B clears the results back to the whole list. Y opens the
+  menu: Search games, About (facts, origin and catalog credits), Firmware, Expansions, Your
   disks and Add a disk.
 - **Readiness.** The shelf and Play on list use the four names (Checking,
   Ready, Needs a choice, Unavailable) with a mark beside the word, so colour
@@ -387,8 +391,9 @@ destination panel, which were removed. Captures are in the
 - **Not yet.** Menu sounds need an audio path in the MENU core
   ([#211](https://github.com/fes-system/fes/issues/211)).
 - **Gameplay exit.** Holding Select+Start on one pad for one second stops
-  the active kit session. F12 and Guide can open playing controls when
-  available; in supported roomless sessions they stop instead.
+  the active kit session. F12 and Guide open the play menu, the same
+  short list on every core; in a session it cannot be shown over they stop
+  instead.
 
 ## Library and Details: second-slice decisions
 
@@ -468,37 +473,13 @@ restart, BASIC continuity and two-client cases still need their own evidence.
   read-only explanation when that capability is absent. Physical runtime
   ownership remains unchanged.
 
-## Coleco cartridge picker: retro restyle
-
-`example.coleco-arcade`, the in-play title selector for a running Coleco
-cartridge, uses the retro look (2026-12): FES header with the TMS9918 chips,
-the found cabinets as a list, box art or cover and the cabinet note, and its
-own legend (A Choose, B Back). It draws its own panel (`destination_panel =
-"none"`). The launcher's status for any no-panel room now sits on the right
-of the room's retro footer bar, in an ink that reads on it, so it no longer
-covers the legend; here it says the running cartridge is fixed. Capture in
-[references/coleco](references/coleco/).
-
 ## Get More: retro restyle
 
-`example.catalog` uses the retro look (2026-12): FES header, CORES / ROOMS /
-THEMES / ACTIVITY tabs (LB/RB from anywhere), core class filters, a list with
+`example.catalog` uses the retro look (2026-12): the top bar, CORES / ROOMS /
+THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with
 a detail panel, and its own legend (A install/apply, Y remove or cancel, X
 refresh, B back). It publishes no destination, so Confirm and Y reach the
 room. Captures in [references/get-more](references/get-more/).
-
-## In-game menu: retro restyle
-
-The machine setup menu (`example.system`, stdlib `widgets/system_workbench`),
-opened over a running machine and for setups without their own room, uses
-the retro look (2026-12): FES header, the family's setup title and running
-line, the machine panel (saved entry, media, hint), selected expansion cards,
-and a three-column action grid with Start first. It draws its own legend
-(A Choose, B Back, Hold B Home) and `destination_panel = "none"`. The Go
-workbench footer (a 52 px strip under the room) is gone; the session, health
-and lease line it carried now shows on the right of the retro footer.
-Disabled actions are sunk, not faded, so their labels keep full contrast.
-Captures in [references/in-game-menu](references/in-game-menu/).
 
 ## Remaining validation and later decisions
 

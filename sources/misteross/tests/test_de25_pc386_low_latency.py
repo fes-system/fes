@@ -1096,8 +1096,8 @@ int main(int argc, char** argv) {
     require(fvi1.sig_crc == fvc1.sig_crc, "FVI1 SIGNATURE CRC32 != FVC1 CRC32");
 
     // Verify FVI1 palette-expanded pixels match FVC1 bit-for-bit and contain non-zero pixels!
-    uint32_t width = fvi1.dims & 0xffffu;
-    uint32_t height = (fvi1.dims >> 16) & 0xffffu;
+    uint32_t width = fvi1.dims & 0x3ffu;
+    uint32_t height = (fvi1.dims >> 16) & 0x3ffu;
     require(width > 0 && height > 0, "invalid captured frame dimensions");
     uint32_t nonzero_px = 0;
     for (uint32_t y = 0; y < height; ++y) {
@@ -1722,7 +1722,9 @@ int main(int argc, char** argv) {
             mdir = work / 'obj'
             subprocess.run([
                 'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
-                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public', '--top-module', 'pc386_vga_scanout',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC',
+                # --public costs optimization on purpose; 5.054 warns, 5.032 rejects the waiver.
+                *(('-Wno-UNOPTPUBLIC',) if lint_config() else ()), '--public', '--top-module', 'pc386_vga_scanout',
                 '-GNATIVE_CAPTURE=1',
                 '--Mdir', str(mdir),
                 str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
@@ -2145,6 +2147,85 @@ int main(int argc, char** argv) {
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS index8 fallback reclaims token on dac_write+unblank while real capture_drop still skips', res.stdout)
+
+    def test_vga_scanout_uncompressed_capture_rides_out_write_stalls(self):
+        # Mode 13h at the fes.pcp5 package clock (76.42 MHz). DDR can refuse
+        # capture writes for tens of microseconds; a BGRX8888 frame must keep
+        # its token through that, or strict native recording sees a gap.
+        derive = load(PC386 / 'derive.py', 'test_low_latency_stall_derive')
+        tb_cpp = r"""
+#include "Vpc386_vga_scanout.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+
+int main() {
+    const uint64_t kStall = 4585;  // 60 us
+    Vpc386_vga_scanout d;
+    d.clk=0; d.reset=1; d.system_clocks=0; d.misc=0x63; d.video_enable=1; d.crtc_written=1; d.seq_reset=3; d.seq_clocking=1;
+    d.char_map=0; d.shift_mode=2; d.graphics=1; d.crtc0=0x5f; d.crtc1=0x4f; d.crtc6=0xbf; d.crtc7=0x1f; d.crtc8=0; d.crtc9=0x41;
+    d.crtc10=0; d.crtc11=0; d.crtc12=0; d.crtc13=0; d.crtc14=0; d.crtc15=0; d.crtc16=0x9c; d.crtc17=0x8e; d.crtc18=0x8f; d.crtc19=0x28;
+    d.crtc20=0x40; d.crtc23=0xa3; d.crtc24=0xff; d.attr_pas=1; d.attr_mode=0x41; d.overscan=0; d.plane_enable=15; d.pel_pan=0;
+    d.color_select=0; d.pel_mask=0xff; d.palette_value=0; d.dac_write=0; d.dac_write_index=0; d.dac_write_data=0; d.dac_8bit=0;
+    d.dac_read_index=0; d.dac_read_cycle=0; d.vbe_enabled=0; d.vbe_bpp=8; d.vbe_xres=0; d.vbe_yres=0; d.vbe_line_offset=0; d.vbe_start=0;
+    d.fetch_grant=1; d.fetch_valid=1; d.fetch_data=0x1122334455667788ull; d.font_shadow_data=0; d.cap_waitrequest=0;
+    d.present_buffer=0; d.compact_index8=0; d.beacon_valid=0; d.beacon_word=0;
+    uint64_t cycle = 0;
+    uint32_t left = 0, address = 0, beats = 0, commits = 0, token = 0;
+    auto tick = [&] {
+        d.clk = 0; d.system_clocks = cycle; d.eval();
+        if (!d.reset && d.cap_write && !d.cap_waitrequest) {
+            if (!left) { left = d.cap_burstcount; address = d.cap_address; } else ++address;
+            const uint32_t word = (address - 0x06140000u) & 0x3ffffu;
+            if (word < 0x3ff00u) ++beats;
+            if (word == 0x3fff8u && uint32_t(d.cap_writedata)) { ++commits; token = uint32_t(d.cap_writedata); }
+            --left;
+        }
+        d.clk = 1; d.eval(); ++cycle;
+    };
+    auto next_commit = [&] {
+        const uint32_t n = commits;
+        for (uint64_t end = cycle + 3000000; commits == n && cycle < end;) tick();
+    };
+    for (int i = 0; i < 16; ++i) tick();
+    d.reset = 0;
+    next_commit(); next_commit();
+    const uint32_t before = token;
+    beats = 0;
+    for (int i = 0; i < 6; ++i) {  // each stall at another place in a line
+        for (uint64_t end = cycle + 3000000; beats < 8000u * (i + 1) + 11u * i && cycle < end;) tick();
+        d.cap_waitrequest = 1;
+        for (uint64_t n = 0; n < kStall; ++n) tick();
+        d.cap_waitrequest = 0;
+    }
+    next_commit(); next_commit();
+    if (d.capture_drops || token != before + 2 || commits != 4) {
+        std::printf("FAIL drops=%u token=%u after %u commits=%u\n", d.capture_drops, token, before, commits);
+        return 1;
+    }
+    std::printf("PASS uncompressed capture rides out 60 us stalls\n");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-stall-') as tmp:
+            work = Path(tmp)
+            derived = work / 'pc386_vga_scanout.sv'
+            derived.write_bytes(derive.retarget_vga_scanout(
+                (ROOT / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes())[0])
+            cpp = work / 'stall_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--top-module', 'pc386_vga_scanout',
+                '-GNATIVE_CAPTURE=1', '-GDOT0_N=123861', '-GDOT0_D=376000',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(derived), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
 
 
 if __name__ == '__main__':

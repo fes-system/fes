@@ -44,6 +44,13 @@ func encodeGameListQuery(query GameListQuery) url.Values {
 			values.Add("core_id", coreID)
 		}
 	}
+	if len(query.CoreIDs) > 0 {
+		for _, system := range query.CoreSystems {
+			if system = strings.TrimSpace(system); system != "" {
+				values.Add("core_system", system)
+			}
+		}
+	}
 	if query.CoreEntryKind != "" {
 		values.Set("core_entry_kind", query.CoreEntryKind)
 	}
@@ -112,11 +119,20 @@ func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameW
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
 		values.Set("letter", letter)
 	}
+	if wq.Around != "" {
+		values.Set("around", wq.Around)
+	}
 	if wq.FavoritesOnly {
 		values.Set("favorites_only", "1")
 	}
 	if wq.PlayedOnly {
 		values.Set("played_only", "1")
+	}
+	if wq.HiddenOn != "" {
+		values.Set("hidden_on", wq.HiddenOn)
+	}
+	if wq.ShowHidden {
+		values.Set("show_hidden", "1")
 	}
 	var page GameWindowPage
 	if err := c.getJSON(ctx, "/api/v1/games/window?"+values.Encode(), &page); err != nil {
@@ -176,6 +192,7 @@ func (c *Client) CoreLibrary(ctx context.Context) (CoreLibrary, error) {
 			Name:          strings.TrimSpace(packageInfo.Descriptor.Core.Name),
 			Version:       strings.TrimSpace(packageInfo.Descriptor.Core.Version),
 			Compatibility: strings.TrimSpace(packageInfo.Compatibility),
+			Descriptor:    packageInfo.Descriptor,
 		})
 	}
 	return result, nil
@@ -346,6 +363,16 @@ func (c *Client) SetFavorite(ctx context.Context, gameID string, favorite bool) 
 		return fmt.Errorf("host API favorite = %v, want %v", result.Favorite, favorite)
 	}
 	return nil
+}
+
+// SetHidden hides a game on one core, or keeps it in that core's list
+// (PUT /api/v1/library/hidden-games/{id}).
+func (c *Client) SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error {
+	var result struct {
+		Hidden bool `json:"hidden"`
+	}
+	return c.doJSON(ctx, http.MethodPut, "/api/v1/library/hidden-games/"+url.PathEscape(gameID),
+		map[string]any{"core_id": coreID, "hidden": hidden}, &result)
 }
 
 // EditionPreferences loads GET /api/v1/library/edition-preferences.

@@ -96,7 +96,7 @@ func TestRoomLaunchSelectsRequestedPackageBeforeOrdinaryLaunch(t *testing.T) {
 	}))
 	defer server.Close()
 	app := &App{client: NewClient(server.URL, server.Client()), launch: LaunchSnapshot{GameID: gameID, Phase: "launching"}}
-	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), hostclient.Game{ID: gameID, Title: "Workshop ZX81"}, ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if len(calls) != 2 || calls[0] != "select" || calls[1] != "launch" {
 		t.Fatalf("launch order %v", calls)
 	}
@@ -329,7 +329,7 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 		launch:          LaunchSnapshot{GameID: gameID, Phase: "launching"},
 		launchPackageID: nextPackage, launchExpectedPackageID: oldPackage,
 	}
-	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, nextPackage, oldPackage)
+	app.doLaunch(context.Background(), availableGame(gameID, "Workshop ZX81", "zx81"), ClientStamp{}, launchPlan{packageID: nextPackage, expectedPackageID: oldPackage})
 	if app.launch.Phase != "error" || !strings.Contains(app.launch.Message, "saved package selection changed") {
 		t.Fatalf("changed package was not reported as a conflict: %+v", app.launch)
 	}
@@ -340,6 +340,9 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 
 type roomHost struct {
 	mu sync.Mutex
+	// selectRefusal, when set, is the 400 body a package selection
+	// (PUT /api/v1/library/core-entries/{game}) answers.
+	selectRefusal string
 	// noCovers answers every presentation read with 404, so rooms draw
 	// their own box art.
 	noCovers bool
@@ -368,6 +371,11 @@ type roomHost struct {
 	pairedLeaseBody string
 	// inputs counts pad posts that must stay on the kit socket.
 	inputs int
+	// contentPage, when set, is the kit's games page reply.
+	contentPage string
+	// replies are fixed JSON answers to GET paths the cases above don't
+	// cover.
+	replies map[string]string
 }
 
 func newRoomHost(t *testing.T) *roomHost {
@@ -477,7 +485,17 @@ func newRoomHost(t *testing.T) *roomHost {
 			if limit <= 0 || offset+limit > total {
 				limit = total - offset
 			}
-			_ = json.NewEncoder(w).Encode(hostclient.GameWindowPage{Games: rows[offset : offset+limit], Total: total, Offset: offset})
+			letters := map[string]int{}
+			for i, game := range rows {
+				letter := "#"
+				if c := strings.ToUpper(game.Title + " ")[:1]; c >= "A" && c <= "Z" {
+					letter = c
+				}
+				if _, ok := letters[letter]; !ok {
+					letters[letter] = i
+				}
+			}
+			_ = json.NewEncoder(w).Encode(hostclient.GameWindowPage{Games: rows[offset : offset+limit], Total: total, Offset: offset, LetterOffsets: letters})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/releases":
 			key := r.URL.Query().Get("game_key")
 			h.mu.Lock()
@@ -620,6 +638,17 @@ func newRoomHost(t *testing.T) *roomHost {
 			h.mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
+			_, _ = io.WriteString(w, h.contentPage)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/places" && h.replies[r.URL.Path] != "":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
+		case r.Method == http.MethodGet && h.replies[r.URL.Path] != "":
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/library/core-entries/") && h.selectRefusal != "":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, h.selectRefusal)
 		default:
 			http.NotFound(w, r)
 		}

@@ -33,13 +33,6 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(selected['command'], test_changed.runtime_tests.command(paths))
         self.assertEqual(result['commands'][0]['argv'], argv)
 
-    def test_native_video_changes_run_frame_cdc_and_actual_vdp_oracles(self):
-        self.change("sources/misteross/cores/fes-common/rtl/fes_native_video.v")
-        result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["coleco"])
-        for target in ("sim-fes-native-video", "sim-fes-coleco-native", "sim-fes-native-socket"):
-            self.assertTrue(any(target in c["argv"] for c in result["commands"]))
-
     def test_pc286_private_disks_opt_in_only_for_pc286(self):
         with patch.dict(os.environ, PC286_WINDOWS_DISK="", PC286_OS2_DISK=""):
             self.change("sources/misteross/cores/fes-pc286/rtl/pc286_cpu.sv")
@@ -63,21 +56,19 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(targets, ["sim-fes-pcxt", "sim-fes-pcxt-fdc", "sim-fes-pcxt-write",
                                    "sim-fes-pcxt-media", "sim-fes-pcxt-mailbox", "sim-fes-pcxt-dos"])
 
-    def test_atari_st_and_68000_changes_select_machine_and_video_simulation(self):
+    def test_shared_68000_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/m68000/m68000.sv")
-        self.change("sources/misteross/cores/fes-atari-st/rtl/st_machine.sv")
         result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["atari-st", "m68000"])
+        self.assertEqual(result["impact"]["cores"], ["m68000"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        self.assertEqual(targets, ["sim-fes-atari-st", "sim-fes-m68000"])
+        self.assertEqual(targets, ["sim-fes-m68000"])
 
     def test_original_z80_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv")
         self.change("sources/misteross/cores/fes-common/sim/z80/cpu_tb.cpp")
         self.change("sources/misteross/scripts/sim_fes_z80.py")
         result = self.plan()
-        # SG-1000, Spectrum and ZX81 consume the Z80; the nightly suite covers them.
         self.assertEqual(result["impact"]["cores"], ["z80"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
@@ -98,7 +89,7 @@ class TestChangedTest(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result["impact"]["cores"], ["menu"])
         self.assertTrue(any("sim-fes-menu" in c["argv"] for c in result["commands"]))
-        self.assertFalse(any("sim-fes-zx81" in c["argv"] for c in result["commands"]))
+        self.assertFalse(any("sim-fes-pc386" in c["argv"] for c in result["commands"]))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -319,7 +310,7 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(result["impact"]["skipped"], list(test_changed.affected.LANES))
 
     def test_producer_change_runs_software_without_gameplay_simulations(self):
-        self.change("sources/misteross/scripts/build_fes_coleco_oss.py")
+        self.change("sources/misteross/scripts/build_fes_pong.py")
         result = self.plan()
         fpga = [c for c in result["commands"] if c["lane"] == "fpga"]
         self.assertTrue(fpga)
@@ -339,19 +330,6 @@ class TestChangedTest(unittest.TestCase):
         self.assertFalse(any(c["argv"][0] == "make" for c in fpga))
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
-
-    def test_vdp_change_runs_each_shared_consumer_and_oss_lane(self):
-        self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
-        result = self.plan()
-        targets = [c["argv"][1] for c in result["commands"]
-                   if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        # No unit bench compiles the VDP, so every consumer still runs.
-        self.assertEqual(set(targets), {"sim-fes-coleco", "sim-fes-sg1000",
-                                      "sim-fes-native-video", "sim-fes-coleco-native",
-                                      "sim-fes-native-socket", "sim-fes-coleco-session",
-                                      "sim-fes-sg1000-oss", "sim-fes-sg1000-rom-link",
-                                      "sim-fes-sg1000-gp-audio",
-                                      "sim-fes-sms", "sim-fes-sms-oss"})
 
     def test_staged_and_untracked_changes_are_included_without_mutation(self):
         self.change("sources/FogCast/new.go")
@@ -399,7 +377,7 @@ class TestChangedTest(unittest.TestCase):
 
     def test_executor_uses_argument_arrays_native_env_and_stops_on_failure(self):
         result = self.plan()
-        with patch.object(test_changed, "preflight"), patch.object(test_changed.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run, patch.dict(os.environ, {"GOOS": "linux", "GOARCH": "arm", "MAKEFLAGS": "w", "MFLAGS": "w", "MAKELEVEL": "1"}):
+        with patch.object(test_changed, "preflight"), patch.object(test_changed.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run, patch.dict(os.environ, {"GOOS": "linux", "GOARCH": "arm", "MAKEFLAGS": "w", "MFLAGS": "w", "MAKELEVEL": "1", "GIT_DIR": "elsewhere", "GIT_WORK_TREE": "elsewhere"}):
             # revision uses check_output internally, so keep the exact prior HEAD
             # observation independent of the mocked command executor.
             with patch.object(test_changed, "revision", return_value=result["head"]):
@@ -408,7 +386,7 @@ class TestChangedTest(unittest.TestCase):
         self.assertIsInstance(run.call_args.args[0], list)
         self.assertNotIn("shell", run.call_args.kwargs)
         self.assertNotIn("GOARCH", run.call_args.kwargs["env"])
-        for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
+        for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GIT_DIR", "GIT_WORK_TREE"):
             self.assertNotIn(key, run.call_args.kwargs["env"])
         self.assertEqual(result["status"], "failed")
         self.assertTrue(result["not_started"])
@@ -436,7 +414,7 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_native_compatibility_tracks_both_runtime_implementations(self):
-        for path in ('platform/embedded/fesos/runtimeadmission/computer_contract.go',
+        for path in ('platform/de25runtime/runtimeadmission/computer_contract.go',
                      'sources/libmister-runtime/src/native/core_package.cpp',
                      'sources/mister-packages/packages/abi/fes_application.yaml'):
             with self.subTest(path=path):
@@ -446,20 +424,20 @@ class TestChangedTest(unittest.TestCase):
                 self.assertEqual(command['cwd'], '.')
                 self.assertEqual(command['argv'][1:], ['platform/embedded/runtime/verify_compatibility.py'])
                 (self.root / path).unlink()
-        self.change('platform/embedded/fesos/runtimeadmission/README.md')
+        self.change('platform/de25runtime/runtimeadmission/README.md')
         self.assertFalse(any(c['label'] == 'native Go and runtime package compatibility parity'
                              for c in self.plan()['commands']))
 
 
     def test_native_computer_schedules_portable_control_checks(self):
-        self.change('platform/embedded/fesos/computer/computer.go')
+        self.change('platform/de25runtime/computer/computer.go')
         result = self.plan()
         self.assertEqual(result['impact']['cores'], [])
         command = next(c for c in result['commands'] if c['label'] == 'native computer transport and command failures')
-        self.assertEqual(command['cwd'], 'platform/embedded/fesos')
+        self.assertEqual(command['cwd'], 'platform/de25runtime')
         self.assertEqual(command['argv'], ['go', 'test', '-race', '-count=1', '-timeout', '90s', './computer/...'])
         self.assertEqual([str(Path(command['cwd']) / path) for path in command['files']],
-                         ['platform/embedded/fesos/go.mod'])
+                         ['platform/de25runtime/go.mod'])
 
 
     def test_de25_board_control_schedules_standalone_avalon_check(self):

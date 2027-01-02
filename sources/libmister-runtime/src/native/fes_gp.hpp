@@ -65,6 +65,11 @@ public:
 	Error Exchange(std::uint8_t opcode, std::uint8_t index,
 		std::uint16_t argument, std::uint64_t absolute_deadline_ms,
 		std::uint16_t* response) override;
+	// Send up to 512 bytes of an image, two per word, word N under index N. The
+	// DE25 bridges take each word once the one before is acknowledged, and check
+	// their state and the held command once for all: the image's CRC covers its bytes.
+	Error SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size_t length,
+		std::uint64_t absolute_deadline_ms);
 	// Realign, then re-identify the same core.
 	Error Recover(const CoreDescriptor&, std::uint64_t absolute_deadline_ms) override;
 	Error Identify(const CoreDescriptor&, std::uint64_t absolute_deadline_ms,
@@ -111,6 +116,8 @@ public:
 	Error SetKeyboardMatrix(std::uint64_t matrix, std::uint64_t deadline);
 	Error SetController(std::uint8_t port, std::uint16_t buttons,
 		std::uint16_t keypad, std::uint64_t deadline);
+	Error SetGamepadAnalog(std::uint8_t port, std::uint8_t axis,
+		std::int16_t value, std::uint64_t deadline);
 	// Launch-time primary bind: Quiesce (hold reset) → begin/data/commit → release.
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
 	// Mid-session replace: begin/data/commit while execution stays released.
@@ -133,6 +140,18 @@ public:
 	// Full 64-bit capability mask for fes.core 2.0 (lower 32 bits for v1 ABIs).
 	std::uint64_t observed_capabilities64() const { return observed_capabilities64_; }
 	bool fes_core() const { return fes_core_; }
+	bool OverlayCapable() const { return fes_core_overlay_; }
+	bool BlitterCapable() const { return fes_core_blitter_; }
+	bool HostAudioCapable() const { return fes_core_host_audio_; }
+	std::uint16_t KeyboardMode() const { return fes_core_keyboard_mode_; }
+	bool BlockCapable() const { return fes_core_block_; }
+	bool PersistCapable() const { return fes_core_persist_ && persistence_verified_; }
+	struct PersistLayout {
+		std::uint16_t word_count = 0, tag = 0, major = 0, minor = 0;
+	};
+	PersistLayout persist_layout() const {
+		return {data_.word_count, data_.tag, persist_major_, persist_minor_};
+	}
 
 	// fes.computer. Rows that equal the last acknowledged state are not
 	// written; after Start every row is written once, in ascending order.
@@ -140,6 +159,10 @@ public:
 	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons,
 		std::uint64_t deadline);
+	Error SendPointerRelative(std::uint8_t port, std::int16_t dx, std::int16_t dy,
+		std::uint8_t buttons, std::uint64_t deadline);
+	Error SendPointerAbsolute(std::uint8_t port, std::uint16_t x, std::uint16_t y,
+		std::uint8_t buttons, std::uint64_t deadline);
 	Error CaptureMedia(std::uint8_t unit, Clock&, std::uint64_t deadline, std::vector<unsigned char>*);
 	Error CaptureZx81Tape(Clock&, std::uint64_t deadline, std::vector<unsigned char>*);
 	Error AcknowledgeZx81Tape(std::uint64_t deadline);
@@ -163,6 +186,8 @@ public:
 	bool MediaWriteCapable(std::uint8_t unit) const;
 	bool TapeWriteCapable() const;
     bool MediaGeometryCapable(std::uint8_t unit) const;
+    // fes.media.atari-st-floppy-tracks 1.0: unit 0 takes an image of raw tracks.
+    bool MediaTracksCapable(std::uint8_t unit) const;
 	bool home_computer() const { return home_computer_; }
 	// fes.media.ata-disk 1.0 on unit 0. The image lives in the HPS DDR window;
 	// the mailbox carries control, geometry, the CRC and the dirty map.
@@ -184,11 +209,20 @@ public:
 		std::uint16_t flags = 0);
 	// After Freeze: the ascending chunk indices of the dirty map.
 	Error ReadAtaDirty(std::uint64_t deadline, std::vector<std::uint32_t>* chunks);
+	// Generic fes.core block storage (opcodes 48..51).
+	Error ReadBlockInfo(std::uint8_t unit, std::uint64_t deadline, AtaDiskInfo* info);
+	Error BlockControl(std::uint8_t unit, std::uint16_t argument, std::uint64_t deadline);
+	Error CommitBlock(std::uint8_t unit, std::uint32_t sectors, std::uint16_t cylinders,
+		std::uint16_t heads, std::uint16_t sectors_per_track, std::uint32_t crc,
+		std::uint16_t flags, std::uint64_t deadline);
+	Error ReadBlockDirty(std::uint8_t unit, std::uint64_t deadline, std::vector<std::uint32_t>* chunks);
 	// fes.media.pc-floppy 1.0: drives A: (unit 1) and B: (unit 2) beside the
 	// ATA disk, on the same Disk operations, valid while execution runs.
 	bool PcFloppyCapable() const { return pc_floppy_; }
 	// fes.media.pc-floppy-adf 1.0: those drives hold ADF images, not PC disks.
 	bool PcFloppyAdf() const { return pc_floppy_adf_; }
+	// fes.media.pc-floppy-tracks 1.0: they take images of raw tracks too.
+	bool PcFloppyTracks() const { return pc_floppy_tracks_; }
 	Error FloppyControl(std::uint8_t unit, std::uint16_t argument, std::uint64_t deadline);
 	// DiskCommit words unit*8+0..7 (word 7 write-protect) and Commit, then
 	// DiskInfo until the core's CRC pass ends, as CommitAtaDisk.
@@ -278,6 +312,8 @@ private:
 	std::uint64_t observed_capabilities64_ = 0;
 	bool fes_core_ = false;
 	bool fes_core_overlay_ = false;
+	bool fes_core_blitter_ = false;
+	bool fes_core_host_audio_ = false;
 	bool fes_core_gamepad_ = false;
 	bool fes_core_keypad_ = false;
 	bool fes_core_pointer_ = false;
@@ -286,6 +322,9 @@ private:
 	bool fes_core_block_ = false;
 	bool fes_core_persist_ = false;
 	bool fes_core_wall_clock_ = false;
+	std::uint16_t fes_core_keyboard_mode_ = 0;
+	std::uint16_t persist_major_ = 0;
+	std::uint16_t persist_minor_ = 0;
 	std::array<std::uint16_t, 8> fes_core_video_info_{};
 	std::array<std::uint16_t, 8> fes_core_unit_flags_{};
 	MediaStreamInfo stream_info_;
@@ -299,6 +338,7 @@ private:
 	bool mouse_relative_ = false;
 	bool floppy_write_ = false;
 	bool pcxt_floppy_write_ = false;
+	bool c64_disk_write_ = false;
 	bool tape_write_ = false;
 	bool wall_clock_ = false;
 	bool pc386_machine_ = false;
@@ -307,6 +347,8 @@ private:
 	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;
 	bool pc_floppy_adf_ = false;
+	bool pc_floppy_tracks_ = false;
+	bool st_floppy_tracks_ = false;
 	bool atapi_cd_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.

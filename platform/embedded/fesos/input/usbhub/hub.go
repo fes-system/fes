@@ -50,6 +50,8 @@ type GamepadPadState struct {
 	Buttons    controllers.Button
 	LeftX      int16
 	LeftY      int16
+	RightX     int16
+	RightY     int16
 	RawButtons uint32
 	RawAxes    [6]int16
 }
@@ -142,6 +144,7 @@ type BluetoothSnapshot struct {
 	DongleName       string
 	PairingActive    bool
 	PairingRemaining time.Duration
+	PairingPasskey   string
 	ConnectedCount   int
 	Devices          []BluetoothDevice
 	BondsPending     bool
@@ -163,6 +166,8 @@ type GamepadDevice struct {
 	Buttons      controllers.Button
 	LeftX        int16
 	LeftY        int16
+	RightX       int16
+	RightY       int16
 	RawButtons   uint32
 	RawAxes      [6]int16
 }
@@ -320,6 +325,10 @@ type activeSplitDrainBus interface {
 	ServiceInFlightSplits() error
 }
 
+type fastServiceBus interface {
+	ServiceFast() error
+}
+
 const (
 	splitPumpMaxWindow = 4 * time.Millisecond
 	splitPumpStepWait  = 125 * time.Microsecond
@@ -394,7 +403,8 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		h.btCtrlState[slot] = state
 		h.btMasks[slot] = state.ToComputerMask()
 		h.btHome[slot] = state.Buttons&controllers.ButtonHome != 0
-		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY {
+		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY ||
+			state.RightX != prevCtrl.RightX || state.RightY != prevCtrl.RightY {
 			h.padGeneration++
 		}
 		h.recomputeGamepad()
@@ -451,6 +461,9 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		}
 		h.btGeneration++
 		h.emit(DeviceEvent{Kind: evKind, Name: spec.Name})
+	}
+	h.bt.OnPasskeyNotification = func(_ l2cap.BDAddr, _ uint32) {
+		h.btGeneration++
 	}
 	return h, nil
 }
@@ -624,20 +637,29 @@ func (h *Hub) pumpActiveSplits(drain activeSplitDrainBus) error {
 	return nil
 }
 
-func (h *Hub) pumpInFlightSplits(sp splitPumpBus) error {
+func (h *Hub) serviceBusOnce(fast bool) error {
+	if fast {
+		if fb, ok := h.bus.(fastServiceBus); ok {
+			return fb.ServiceFast()
+		}
+	}
+	return h.bus.Service()
+}
+
+func (h *Hub) pumpInFlightSplits(sp splitPumpBus, fast bool) error {
 	deadline := h.cfg.Now().Add(splitPumpMaxWindow)
 	ready := h.bus.Ready()
 	for iter := 0; iter < splitPumpMaxIters && sp.HasInFlightSplit() && h.cfg.Now().Before(deadline); iter++ {
 		h.waitSplitStep(ready)
-		if err := h.bus.Service(); err != nil {
+		if err := h.serviceBusOnce(fast); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h *Hub) serviceBusAndSplits() (deferred bool, err error) {
-	if err := h.bus.Service(); err != nil {
+func (h *Hub) serviceBusAndSplits(fast bool) (deferred bool, err error) {
+	if err := h.serviceBusOnce(fast); err != nil {
 		if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
 			return true, nil
 		}
@@ -655,7 +677,7 @@ func (h *Hub) serviceBusAndSplits() (deferred bool, err error) {
 		return false, nil
 	}
 	if sp, ok := h.bus.(splitPumpBus); ok && sp.HasInFlightSplit() {
-		if err := h.pumpInFlightSplits(sp); err != nil {
+		if err := h.pumpInFlightSplits(sp, fast); err != nil {
 			if errors.Is(err, usbcontrol.ErrTransition) || errors.Is(err, usbcontrol.ErrBusy) {
 				return true, nil
 			}
@@ -759,14 +781,16 @@ func (h *Hub) serviceWiredPipes() error {
 	return nil
 }
 
-// ServiceFast advances the USB bus and polls already-attached wired HID and
-// Bluetooth ACL input streams without running blocking HCI commands, pairing
-// window expiry, or dongle enumeration. Safe inside bounded scanout callbacks.
+// ServiceFast advances the USB bus (skipping blocking root/hub hotplug
+// enumeration when supported by the bus) and polls already-attached wired HID
+// and Bluetooth ACL input streams without running blocking HCI commands,
+// pairing window expiry, or dongle enumeration. Safe inside bounded scanout
+// callbacks.
 func (h *Hub) ServiceFast() error {
 	if h == nil || h.bus == nil {
 		return errors.New("usbhub: nil bus host")
 	}
-	if deferred, err := h.serviceBusAndSplits(); err != nil || deferred {
+	if deferred, err := h.serviceBusAndSplits(true); err != nil || deferred {
 		return err
 	}
 	if err := h.serviceWiredPipes(); err != nil {
@@ -782,7 +806,7 @@ func (h *Hub) Service() error {
 	if h == nil || h.bus == nil {
 		return errors.New("usbhub: nil bus host")
 	}
-	if deferred, err := h.serviceBusAndSplits(); err != nil || deferred {
+	if deferred, err := h.serviceBusAndSplits(false); err != nil || deferred {
 		return err
 	}
 	if !h.initialized {
@@ -819,8 +843,10 @@ func (h *Hub) Service() error {
 	}
 	wasPairing := h.bt.PairingActive()
 	wasDirty := h.cfg.Bonds != nil && h.cfg.Bonds.Dirty()
+	_, prevPasskey, hadPasskey := h.bt.ActivePasskey()
 	err := h.bt.ServiceSession()
-	if h.bt.PairingActive() != wasPairing || (h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() != wasDirty) {
+	_, curPasskey, hasPasskey := h.bt.ActivePasskey()
+	if h.bt.PairingActive() != wasPairing || (h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() != wasDirty) || hasPasskey != hadPasskey || (hasPasskey && curPasskey != prevPasskey) {
 		h.btGeneration++
 	}
 	return err

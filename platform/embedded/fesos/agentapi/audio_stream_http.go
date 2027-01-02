@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
+	"github.com/fes-system/fes/platform/de25runtime/monoclock"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

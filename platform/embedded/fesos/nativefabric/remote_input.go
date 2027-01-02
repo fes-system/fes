@@ -91,6 +91,14 @@ func remoteGamepadButtonBit(code uint16) (controllers.Button, bool) {
 		return controllers.ButtonStart, true
 	case 107:
 		return controllers.ButtonSelect, true
+	case protocol.InputCodeButtonL2:
+		return controllers.ButtonL2, true
+	case protocol.InputCodeButtonR2:
+		return controllers.ButtonR2, true
+	case protocol.InputCodeButtonL3:
+		return controllers.ButtonL3, true
+	case protocol.InputCodeButtonR3:
+		return controllers.ButtonR3, true
 	case protocol.InputCodeButtonC:
 		return controllers.ButtonR2, true
 	case protocol.InputCodeButtonX:
@@ -189,6 +197,10 @@ func (v *VirtualMultiSource) ApplyRemoteFrame(_ context.Context, f protocol.Inpu
 				rp.leftX = val
 			case 201:
 				rp.leftY = val
+			case 202:
+				rp.rightX = val
+			case 203:
+				rp.rightY = val
 			default:
 				return errRejectedRemoteFrame
 			}
@@ -337,9 +349,10 @@ type remoteStreamHello struct {
 }
 
 type remoteInputSession struct {
-	session uint64
-	token   []byte
-	core    string
+	session  uint64
+	token    []byte
+	core     string
+	ndsTouch protocol.RuntimeInputIdentity
 }
 
 // RemoteInputBridge implements agentapi.RemoteInputController against a
@@ -449,14 +462,26 @@ func (b *RemoteInputBridge) Attach(ctx context.Context, spec agentapi.RemoteInpu
 
 	b.mu.Lock()
 	b.stopActiveStreamLocked()
+	var prevNDSTouch protocol.RuntimeInputIdentity
+	if b.attached != nil {
+		prevNDSTouch = b.attached.ndsTouch
+	}
+	var ndsTouch protocol.RuntimeInputIdentity
+	if spec.NDSTouch != nil {
+		ndsTouch = *spec.NDSTouch
+	}
 	b.attached = &remoteInputSession{
-		session: spec.Session,
-		token:   bytes.Clone(spec.Token),
-		core:    spec.Core,
+		session:  spec.Session,
+		token:    bytes.Clone(spec.Token),
+		core:     spec.Core,
+		ndsTouch: ndsTouch,
 	}
 	b.localGrant = nil
 	b.mu.Unlock()
 
+	if b.service != nil && prevNDSTouch.Generation != 0 {
+		_ = b.service.SetNDSTouch(ctx, prevNDSTouch, 0, 0, false)
+	}
 	b.src.ReleaseRemoteInput()
 	return b.currentLocalBinding(), nil
 }
@@ -501,10 +526,14 @@ func (b *RemoteInputBridge) Detach(_ context.Context, session uint64) error {
 		b.mu.Unlock()
 		return nil
 	}
+	ndsTouch := b.attached.ndsTouch
 	b.attached = nil
 	b.localGrant = nil
 	b.stopActiveStreamLocked()
 	b.mu.Unlock()
+	if b.service != nil && ndsTouch.Generation != 0 {
+		_ = b.service.SetNDSTouch(context.Background(), ndsTouch, 0, 0, false)
+	}
 	b.src.ReleaseRemoteInput()
 	return nil
 }
@@ -571,6 +600,7 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 	}
 	expectedCore := b.attached.core
 	expectedToken := bytes.Clone(b.attached.token)
+	expectedNDSTouch := b.attached.ndsTouch
 	b.mu.Unlock()
 
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -610,6 +640,9 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 	b.mu.Unlock()
 
 	defer func() {
+		if b.service != nil && expectedNDSTouch.Generation != 0 {
+			_ = b.service.SetNDSTouch(context.Background(), expectedNDSTouch, 0, 0, false)
+		}
 		b.src.ReleaseRemoteInput()
 		b.mu.Lock()
 		if b.streamDone == done {
@@ -746,6 +779,22 @@ func (b *RemoteInputBridge) ServeStream(ctx context.Context, session uint64, con
 		case protocol.InputTypeInput:
 			if f.Header.Session != session {
 				rejectedSinceReceipt = true
+				continue
+			}
+			if f.Device == protocol.InputDeviceNDSTouch {
+				accepted, _ := tracker.ObserveTransient(f.Seq)
+				if !accepted {
+					rejectedSinceReceipt = true
+					continue
+				}
+				x, y, down, ok := f.NDSTouch()
+				if !ok || b.service == nil || expectedNDSTouch.Generation == 0 || f.ServerMonoNS != expectedNDSTouch.Generation {
+					rejectedSinceReceipt = true
+					continue
+				}
+				if err := b.service.SetNDSTouch(ctx, expectedNDSTouch, x, y, down); err != nil {
+					rejectedSinceReceipt = true
+				}
 				continue
 			}
 			var accepted bool

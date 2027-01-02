@@ -137,6 +137,9 @@ int fogcast_poll(FogcastEvent *out, SDL_Renderer *renderer) {
 			out->kind = FC_EV_MOUSE_ADDED;
 			out->which = (int)e.mdevice.which;
 			return 1;
+		case SDL_EVENT_WINDOW_FOCUS_GAINED:
+			out->kind = FC_EV_FOCUS_GAINED;
+			return 1;
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 			out->kind = FC_EV_FOCUS_LOST;
 			return 1;
@@ -155,11 +158,11 @@ SDL_JoystickID fogcast_attach_virtual_gamepad(void) {
 	SDL_VirtualJoystickDesc desc;
 	SDL_INIT_INTERFACE(&desc);
 	desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-	desc.naxes = 2;
+	desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
 	desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
 	desc.nhats = 1;
 	desc.button_mask = 0xffffffffu;
-	desc.axis_mask = 0x00000003u;
+	desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
 	desc.name = "FogCast Smoke Pad";
 	return SDL_AttachVirtualJoystick(&desc);
 }
@@ -224,6 +227,7 @@ const (
 	evMouseAdded   = C.FC_EV_MOUSE_ADDED
 	evMouseRemoved = C.FC_EV_MOUSE_REMOVED
 	evFocusLost    = C.FC_EV_FOCUS_LOST
+	evFocusGained  = C.FC_EV_FOCUS_GAINED
 	evMouseWheel   = C.FC_EV_MOUSE_WHEEL
 )
 
@@ -337,6 +341,9 @@ func runWindow(ctx context.Context, opts Options) (resultErr error) {
 			}
 		}
 		gpuParked = presentFrame(dev, snap, textures, labels, gpuParked)
+		if snap.Preview.nds != nil {
+			app.ndsPresented(snap, textures["preview"])
+		}
 		C.SDL_Delay(1)
 	}
 }

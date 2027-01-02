@@ -88,9 +88,9 @@ class SharedEntrypointTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("program: shared toolchain cache is unsupported", result.stderr)
 
-    def test_make_coleco_shared_command_omits_generated_local_root(self) -> None:
+    def test_make_ramtest_shared_command_omits_generated_local_root(self) -> None:
         result = self._run(
-            ["make", "-n", "toolchain-fes-coleco"],
+            ["make", "-n", "toolchain-fes-ramtest"],
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -99,11 +99,11 @@ class SharedEntrypointTests(unittest.TestCase):
         self.assertIn("FES_TOOLCHAIN_HIP_ARCHITECTURES=", result.stdout)
         self.assertNotIn("FES_TOOLCHAIN_ROOT=", result.stdout)
 
-    def test_make_coleco_local_command_keeps_generated_local_root(self) -> None:
+    def test_make_ramtest_local_command_keeps_generated_local_root(self) -> None:
         environment = os.environ.copy()
         environment.pop("FES_TOOLCHAIN_CACHE_ROOT", None)
         result = self._run(
-            ["make", "-n", "toolchain-fes-coleco"],
+            ["make", "-n", "toolchain-fes-ramtest"],
             env=environment,
         )
 
@@ -123,11 +123,11 @@ class SharedEntrypointTests(unittest.TestCase):
         self.assertIn("FES_TOOLCHAIN_GPU_ROUTER=HIP", result.stdout)
         self.assertNotIn("FES_TOOLCHAIN_ROOT=", result.stdout)
 
-    def test_make_cache_root_selects_shared_coleco_toolchain(self) -> None:
+    def test_make_cache_root_selects_shared_ramtest_toolchain(self) -> None:
         environment = os.environ.copy()
         environment.pop("FES_TOOLCHAIN_CACHE_ROOT", None)
         result = self._run(
-            ["make", "-n", "toolchain-fes-coleco", f"CACHE_ROOT={self.cache}"],
+            ["make", "-n", "toolchain-fes-ramtest", f"CACHE_ROOT={self.cache}"],
             env=environment,
         )
 
@@ -176,7 +176,7 @@ class SharedEntrypointTests(unittest.TestCase):
         )
         shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
         result = self._run(
-            ["make", "-s", "sim-fes-coleco-oss", f"SHELL={shell}"]
+            ["make", "-s", "sim-fes-splash", f"SHELL={shell}"]
         )
 
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -204,7 +204,7 @@ class SharedEntrypointTests(unittest.TestCase):
                 "-j8",
                 "-C",
                 str(ROOT),
-                "toolchain-fes-coleco",
+                "toolchain-fes-ramtest",
                 f"SHELL={shell}",
             ],
             env=environment,
@@ -223,10 +223,6 @@ class SharedEntrypointTests(unittest.TestCase):
         environment.pop("PYTHON", None)
         for target, script in (
             ("build-fes-pong", "scripts/build_fes_pong.py"),
-            ("build-fes-zx81", "scripts/build_fes_zx81_oss.py"),
-            ("build-fes-coleco", "scripts/build_fes_coleco_socket_v2.py"),
-            ("build-fes-sg1000", "scripts/build_fes_sg1000_oss.py"),
-            ("build-fes-sms", "scripts/build_fes_sms_oss.py"),
         ):
             with self.subTest(target=target):
                 shell = self.fixture / f"make-shell-{target}"
@@ -262,7 +258,7 @@ class SharedEntrypointTests(unittest.TestCase):
     def test_make_rejects_explicit_python_override_before_bootstrap(self) -> None:
         environment = self._env(PYTHON="/opt/x")
         result = self._run(
-            ["make", "-s", "toolchain-fes-coleco"],
+            ["make", "-s", "toolchain-fes-ramtest"],
             env=environment,
         )
 

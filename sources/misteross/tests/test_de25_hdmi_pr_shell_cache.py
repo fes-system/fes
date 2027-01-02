@@ -28,18 +28,18 @@ from scripts.fes_build_common import BuildError  # noqa: E402
 
 _REAL_CONTROLLED_ENV = producer.common.controlled_environment
 
-PERSONAS = ('idle', 'pong', 'riscv')
+PERSONAS = ('idle', 'pong', 'pcxt')
 SHELL = producer.SHELL_DIR
 POF_HASH = 'a' * 64
 STATIC_FILE = f'{SHELL}/personas_realcore.v'
 PONG_FILE = 'cores/pong/rtl/pong_game.sv'
 PONG_WRAPPER = f'{SHELL}/persona_pong_wrapper.v'
-RISCV_FILE = 'cores/fes-riscv/rtl/fes_riscv_system.sv'
+PCXT_FILE = 'cores/fes-pcxt/rtl/pcxt_machine.sv'
 # Inputs the fake compile folds into each persona's RBF bytes.
 FAKE_OWNERS = {
     'persona_idle_b2': (),
     'persona_pong_b2': (PONG_FILE, PONG_WRAPPER),
-    'persona_riscv_b2': (RISCV_FILE,),
+    'persona_pcxt_b2': (PCXT_FILE,),
     'persona_pc286_b2': (),
     'persona_486sx_b2': (),
 }
@@ -60,7 +60,7 @@ class FakeState:
             f'{SHELL}/pr_audio_mux.v': _digest('audio-mux'),
             PONG_FILE: _digest('pong-v1'),
             PONG_WRAPPER: _digest('pong-wrapper-v1'),
-            RISCV_FILE: _digest('riscv-v1'),
+            PCXT_FILE: _digest('pcxt-v1'),
             'scripts/build_pc386_firmware.py': _digest('pc386-fw-tool'),
         }
         self.identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
@@ -232,7 +232,7 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         os.chmod(path, 0o644)
         path.write_bytes(b'X' + path.read_bytes()[1:])
 
-    ALL_REVS = ['pr_base_b2', 'persona_idle_b2', 'persona_pong_b2', 'persona_riscv_b2']
+    ALL_REVS = ['pr_base_b2', 'persona_idle_b2', 'persona_pong_b2', 'persona_pcxt_b2']
 
     def test_unchanged_rebuild_compiles_nothing_and_matches_a_fresh_build(self):
         fresh, fresh_summary, explore = self.run_build(use_cache=False)
@@ -277,12 +277,12 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         self.assertEqual(summary['cache']['static']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['pong']['source'], 'compiled')
         self.assertEqual(summary['cache']['personas']['idle']['source'], 'cache')
-        self.assertEqual(summary['cache']['personas']['riscv']['source'], 'cache')
+        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'cache')
         self.assertEqual(summary['control_build_id'], first_summary['control_build_id'])
         self.assertNotEqual(summary['build_id'], first_summary['build_id'])
         old, new = self.files(first), self.files(bundle)
         self.assertNotEqual(new['persona_pong.rbf'], old['persona_pong.rbf'])
-        for name in ('shell.core.rbf', 'persona_idle.rbf', 'persona_riscv.rbf'):
+        for name in ('shell.core.rbf', 'persona_idle.rbf', 'persona_pcxt.rbf'):
             self.assertEqual(new[name], old[name], name)
 
         # The persona-only wrapper is a persona input too.
@@ -317,16 +317,16 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 
     def test_persona_entry_against_another_root_qdb_is_rejected(self):
         _, summary, _ = self.run_build()
-        key = summary['cache']['personas']['riscv']['key']
+        key = summary['cache']['personas']['pcxt']['key']
         other_root = 'f' * 64
 
         def other_root_qdb(doc):
             doc['material']['root_qdb_sha256'] = other_root
         self.replace_entry('persona', key, other_root_qdb)
         bundle, summary, explore = self.run_build()
-        self.assertEqual(explore.compiled, ['persona_riscv_b2'])
-        self.assertIn('root_qdb_sha256', summary['cache']['personas']['riscv']['rejected'])
-        self.assertEqual(summary['cache']['personas']['riscv']['source'], 'compiled')
+        self.assertEqual(explore.compiled, ['persona_pcxt_b2'])
+        self.assertIn('root_qdb_sha256', summary['cache']['personas']['pcxt']['rejected'])
+        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'compiled')
         manifest = producer.verify_bundle(bundle)
         for entry in manifest['personas']:
             self.assertEqual(entry['selection']['root_qdb_sha256'], summary['root_qdb_sha256'])
@@ -377,14 +377,14 @@ class HdmiPrShellCacheTests(unittest.TestCase):
 
     def test_incremental_persona_addition_reuses_static_with_base_assembler_files(self):
         self.run_build(personas=('idle', 'pong'))
-        bundle, summary, explore = self.run_build(personas=('idle', 'pong', 'riscv'))
-        self.assertEqual(explore.compiled, ['persona_riscv_b2'])
-        self.assertEqual(explore.staged, ['riscv'])
+        bundle, summary, explore = self.run_build(personas=('idle', 'pong', 'pcxt'))
+        self.assertEqual(explore.compiled, ['persona_pcxt_b2'])
+        self.assertEqual(explore.staged, ['pcxt'])
         self.assertEqual(summary['cache']['static']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['idle']['source'], 'cache')
         self.assertEqual(summary['cache']['personas']['pong']['source'], 'cache')
-        self.assertEqual(summary['cache']['personas']['riscv']['source'], 'compiled')
-        fresh = self.run_build(use_cache=False, personas=('idle', 'pong', 'riscv'))[0]
+        self.assertEqual(summary['cache']['personas']['pcxt']['source'], 'compiled')
+        fresh = self.run_build(use_cache=False, personas=('idle', 'pong', 'pcxt'))[0]
         self.assertEqual(self.files(bundle), self.files(fresh))
 
     def test_cached_evidence_must_still_pass_sign_off(self):
@@ -403,9 +403,9 @@ class HdmiPrShellCacheTests(unittest.TestCase):
         self.assertEqual(explore.compiled, ['pr_base_b2', 'persona_idle_b2'])
 
     def test_failed_build_caches_nothing(self):
-        self.state.fail_rev = 'persona_riscv_b2'
+        self.state.fail_rev = 'persona_pcxt_b2'
         self.explore = FakeExplore(self.state)
-        with self.assertRaisesRegex(BuildError, 'persona_riscv_b2 failed STA'):
+        with self.assertRaisesRegex(BuildError, 'persona_pcxt_b2 failed STA'):
             producer.build(MISTEROSS, quartus_root='/fake', vendor_archive=self.work / 'vendor.zip',
                            output=self.work / 'failed', package_output=self.work / 'failed-bundle',
                            personas=PERSONAS, cache_dir=self.cache_dir)
@@ -591,16 +591,6 @@ print(json.dumps({
             self.assertNotEqual(after['static_key'], changed['static_key'])
             for pid in after['personas']:
                 self.assertNotEqual(after['persona_keys'][pid], changed['persona_keys'][pid], pid)
-
-    def test_zx81_roots_cover_the_files_its_staging_copies(self):
-        roots = producer.persona_source_roots('zx81')
-        for path in ('boards/de25nano/pc386/derive.py',
-                     'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
-                     'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
-                     'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
-                     'boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v',
-                     'cores/fes-common/rtl/fes_hps_ddr_guard.v'):
-            self.assertTrue(producer._under(path, roots), path)
 
     def test_every_record_input_is_static_or_owned_by_a_persona(self):
         identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}

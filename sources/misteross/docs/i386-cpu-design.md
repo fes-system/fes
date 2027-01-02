@@ -94,7 +94,7 @@ published period-hardware results:
 ### Not in scope
 
 - Cycle-exact 386 bus or instruction timing. The
-  [PC/XT core](architecture/cores-x86-riscv.md#proposed-fes-ibm-pcxt-core) is the place for
+  [PC/XT core](architecture/cores-x86.md#proposed-fes-ibm-pcxt-core) is the place for
   cycle-exact early-PC behaviour; this CPU has the governor instead.
 - Pentium and later ISA: CPUID in the default profile, RDTSC, CMOV, MMX, CR4,
   VME, PSE.
@@ -488,14 +488,14 @@ PC/XT's FFh for unclaimed reads.
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Device | 5CSEBA6U23I7: 41,910 ALMs (83,820 COMB cells), 553 M10K, 112 DSP blocks | [RISC-V QoR](../cores/fes-riscv/qor.md); DSP count from the Cyclone V SE A6 device table |
+| Device | 5CSEBA6U23I7: 41,910 ALMs (83,820 COMB cells), 553 M10K, 112 DSP blocks | [RISC-V QoR](https://github.com/fes-system/fes/blob/031009ae28668e4fcf893de909e281118de8fd26/sources/misteross/cores/fes-riscv/qor.md); DSP count from the Cyclone V SE A6 device table |
 | Compilers | Yosys and nextpnr-mistral with the GPU router, one lock per core. The i386 routes in #1115, #1141 and #1143 use Yosys `238eac9a49`, nextpnr `bd7a1c0d` and Mistral `8fcc4cb4`. The lock now shares Yosys `a4f4f071` (bumped from `d273c1cb`, yosys#81; gcc-14/g++-14) with pc386 and the repository lock; full old/new lockstep and frontend checks cover the compiler move ([dated record](validation/2026-11-22-yosys81-pin-bump/README.md)) | [i386 lock on main](../cores/fes-common/rtl/i386/toolchain.lock), [Yosys pin record](./validation/2026-10-25-i386-yosys-238eac9a49.md) |
-| CPU clocks seen | Pipelined RV32I cores 79.7–83.6 MHz in the QoR harness; the sealed `fes.riscv` system 75–79 MHz | [RISC-V QoR](../cores/fes-riscv/qor.md) |
+| CPU clocks seen | Pipelined RV32I cores 79.7–83.6 MHz in the QoR harness; the sealed `fes.riscv` system 75–79 MHz | [RISC-V QoR](https://github.com/fes-system/fes/blob/031009ae28668e4fcf893de909e281118de8fd26/sources/misteross/cores/fes-riscv/qor.md) |
 | i386 Phase 1 spikes | Historical four-seed isolated endpoints, in MHz; F1–Q share the front-end route, D and AG share pre-DC D+AG, and M2 is separate. The #1095 ranges use the older Yosys `3a5accbd`. The later record-RTL reroute on Yosys `d4ac300d9d` measured F1 83.0–105.6, F2 82.6–87.8, L1 89.5–93.2, L2 89.2–94.5, Q 78.7–82.5, D 85.8–90.1 and AG 85.5–95.7. The M2 control spike is 97.8–106.5 MHz (one seed below 100); it was not re-routed for that RTL. These routes predate DC and the data-port freeze | archive DeanoC/fes#1095, [toolchain-lock record](validation/2026-10-25-i386-toolchain-lock.md) |
 | Memory clocks seen | HPS DDR and SDRAM domains ship at 100 MHz; RAM-test experiments reached about 117–118 MHz; 130 MHz is unresolved | [RAM tester](../cores/fes-ramtest/README.md), [dated records](README.md#dated-records) |
 | HPS DDR | 256 MiB core window at `0x30000000`; port 0 is 128-bit, ports 1 and 2 are 64-bit; about 1,570 MB/s measured on port 0 and 700 MB/s on each of the others at 100 MHz. Linear scaling gives about 1,250/560 MB/s at the 80 MHz target, 980–1,020/440–455 at the historical 62.6–64.8 MHz #1115 route, and 1,090–1,170/486–521 at the current 69.43–74.40 MHz far-transfer route | [HPS DDR](../../../docs/hps-ddr.md), [kit diagnostic](../../../docs/validation/2026-09-27-hps-ddr-kit-diagnostic.md), [far-transfer record](./validation/2026-10-26-i386-far.md#result) |
 | RAM rules | M10K reads are synchronous (producers reject asynchronous M10K); current producers forbid MLAB | [Architecture](architecture.md) |
-| DSP | A recipe may permit DSP cells, as the [Atari ST shell](../scripts/build_fes_atari_st_oss.py) does; the RISC-V recipe forbids them. This CPU's recipe permits them | Producer scripts |
+| DSP | A recipe may permit DSP cells, as the [Atari ST shell](https://github.com/fes-system/fes-atari-st/blob/main/scripts/build_fes_atari_st_oss.py) does. This CPU's recipe permits them | Producer scripts |
 
 Rules that follow, checked in review and against every routed critical path:
 
@@ -647,7 +647,7 @@ endpoints are recorded in the [far-transfer record](./validation/2026-10-26-i386
 | Stage | Work | Timing budget | Per-stage endpoint fmax (historical isolated spikes unless noted) |
 | --- | --- | --- | --- |
 | F1 | Choose the fetch address: sequential, BTB, return stack or redirect. Read L1I data and tags, the BTB and the ITLB. | One 28-bit incrementer and a 4:1 select into M10K address registers | 83.0–105.6 MHz |
-| F2 | Compare L1I tags with the ITLB page in eight replicated hit sets, select a way, register 16 bytes, and hold the block until its memory response is ready. A BTB hit redirects F1. | M10K output, equality compares, way mux: M2's shape. No decode, no carry chain | 82.6–87.8 MHz |
+| F2 | Compare L1I tags with the ITLB page once per way, select a way, register 16 bytes, and hold the block until its memory response is ready. A BTB hit redirects F1. | M10K output, equality compares, way mux: M2's shape. No decode, no carry chain | 82.6–87.8 MHz |
 | L1 | Run the 16 per-byte length decoders on F2's register and register each byte's length classes. | Decoder logic from flip-flops; no M10K output, no carry chain | 89.5–93.2 MHz |
 | L2 | Sum each byte's classes, for every 66h/67h accumulator variant, into its length, end and next-half bit; write the fetch buffer. | Small sums built from LUTs; no carry chain | 89.2–94.5 MHz |
 | Q | Pick the stored end at the current start by the accumulator's flags, check availability, strip the last prefix, rotate the instruction bytes. | 32:1 select of a stored end; no add in the loop | 78.7–82.5 MHz, slowest isolated front-end endpoint |
@@ -752,13 +752,10 @@ half. The ITLB has 8 fully associative entries in flip-flops, looked up in F1
 on the chosen block address beside the L1I's read; a miss starts the shared
 page walker ([Phase 5](#itlb-and-fetch)).
 
-F2 compares the ITLB page in eight replicated hit sets, one per two bytes, so
-no hit drives more than 16 way-select bits. Each set compares against its own
-kept copy of the page register, because Yosys merges identical logic even on
-kept wires ([DeanoC/yosys#51](https://github.com/DeanoC/yosys/issues/51)). In
-the pre-`mem_ready` routes, the replicas did not lift F2, which measured
-78–89 MHz; their extra load cost F1, which fell from 100–139 to 88–95 MHz.
-F2's remaining limit is still to trace.
+F1 registers one physical page when it accepts a fetch and holds it during
+a stall. F2 compares each way's tag with that page once and uses the same
+four hit bits for all 16 bytes. This keeps the late fetch enable off seven
+extra banks of page registers. The refill address uses the same held page.
 
 Fetch may run ahead of the CS limit. D checks `EIP + length - 1 <= CS.limit`
 for each instruction and raises #GP only for an instruction that would
@@ -1041,7 +1038,7 @@ descriptor-cache write retires.
 
 - **GPRs:** eight 32-bit registers in flip-flops with byte-lane writes. Eight
   registers, byte writes and four read ports suit flip-flops, not the M10K
-  file the RISC-V uses. A byte or word write merges into the old value, which
+  file the removed RISC-V core used. A byte or word write merges into the old value, which
   is an implicit source.
 - **Segment registers:** six, each with selector, base, limit and attributes.
   At load time each also stores its limit already adjusted for 1-, 2- and
@@ -2173,7 +2170,7 @@ and the L1D's wait (+3.74 ns). The DTLB instead compares in parallel:
 
 Fetch stays linear. The L1I is indexed by linear bits 11:5 and tagged with
 the physical page, and F1 registers the block's physical page for F2's
-eight replicated hit sets.
+four way comparisons.
 
 - **Eight entries, fully associative, in flip-flops, looked up in F1** on
   the block address F1 chooses, in parallel with the L1I's M10K read. The
@@ -2704,7 +2701,7 @@ does not fit under 92%; whether transcendentals match Bochs or follow the
 
 ## Location
 
-The RTL goes in `cores/fes-common/rtl/i386/` beside `z80/` and `riscv/`, with
+The RTL goes in `cores/fes-common/rtl/i386/` beside `z80/`, with
 `fes_i386_cpu` as its top. The microcode source table and its generator go in
 `scripts/`, and the Verilator harness and oracle adapter go in
 `cores/fes-common/sim/`.

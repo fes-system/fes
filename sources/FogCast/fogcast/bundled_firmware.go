@@ -10,7 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -66,6 +66,7 @@ func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 	}
 	var loaded []protocol.BundledFirmware
 	var disks []protocol.BundledDisk
+	var soundFonts []protocol.BundledSoundFont
 	for _, fw := range objects {
 		media, _, err := store.ImportCoreMediaStream(ctx, fw.Size, bytes.NewReader(fw.Image))
 		if err != nil || media.MediaID != fw.SHA256 || media.Size != fw.Size {
@@ -75,6 +76,16 @@ func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 		imported[fw.ID] = true
 		if fw.Kind == bundledfirmware.KindDisk {
 			disks = append(disks, protocol.BundledDisk{
+				ID: fw.ID, Name: fw.Name, Version: fw.Version, CoreID: fw.CoreID, Size: fw.Size,
+				MediaID: media.MediaID, Licence: fw.Licence, LicenceName: fw.LicenceName,
+				LicenceText: fw.LicenceText, Notice: fw.Notice,
+				Origins: bundledLocations(fw.Origins), Sources: bundledLocations(fw.Sources),
+				Catalog: fromCatalog[fw.ID],
+			})
+			continue
+		}
+		if fw.Kind == bundledfirmware.KindSoundFont {
+			soundFonts = append(soundFonts, protocol.BundledSoundFont{
 				ID: fw.ID, Name: fw.Name, Version: fw.Version, CoreID: fw.CoreID, Size: fw.Size,
 				MediaID: media.MediaID, Licence: fw.Licence, LicenceName: fw.LicenceName,
 				LicenceText: fw.LicenceText, Notice: fw.Notice,
@@ -99,6 +110,7 @@ func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 	s.bundledFirmwareMu.Lock()
 	s.bundledFirmware = loaded
 	s.bundledDisks = disks
+	s.bundledSoundFonts = soundFonts
 	s.bundledFirmwareMu.Unlock()
 	return imported
 }
@@ -131,8 +143,9 @@ func (s *Service) BundledFirmware(ctx context.Context) (protocol.BundledFirmware
 	s.bundledFirmwareMu.Lock()
 	defer s.bundledFirmwareMu.Unlock()
 	list := protocol.BundledFirmwareList{
-		Firmware: append([]protocol.BundledFirmware{}, s.bundledFirmware...),
-		Disks:    append([]protocol.BundledDisk(nil), s.bundledDisks...),
+		Firmware:   append([]protocol.BundledFirmware{}, s.bundledFirmware...),
+		Disks:      append([]protocol.BundledDisk(nil), s.bundledDisks...),
+		SoundFonts: append([]protocol.BundledSoundFont(nil), s.bundledSoundFonts...),
 	}
 	for i := range list.Firmware {
 		fw := &list.Firmware[i]
@@ -141,24 +154,49 @@ func (s *Service) BundledFirmware(ctx context.Context) (protocol.BundledFirmware
 	return list, nil
 }
 
-// bundledDiskImage reads the bytes of the disk this host ships for coreID,
+// bundledDiskImage reads a private copy of the selected disk,
 // checked against the digest it was imported under.
-func (s *Service) bundledDiskImage(ctx context.Context, coreID string) ([]byte, error) {
-	disk, ok := s.bundledDisk(coreID)
-	store, isStore := s.catalog.(coreMediaCatalog)
-	if !ok || !isStore {
-		return nil, errShelfNoFreeDOS
+func (s *Service) bundledDiskImage(ctx context.Context, disk protocol.BundledDisk) ([]byte, bool) {
+	store, ok := s.catalog.(coreMediaCatalog)
+	if !ok {
+		return nil, false
 	}
 	_, reader, err := store.OpenCoreMedia(ctx, disk.MediaID)
 	if err != nil {
-		return nil, errShelfNoFreeDOS
+		return nil, false
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, disk.Size+1))
 	if err != nil || int64(len(data)) != disk.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != disk.MediaID {
-		return nil, errShelfNoFreeDOS
+		return nil, false
 	}
-	return data, nil
+	return data, true
+}
+
+// bundledSoundFont is the SoundFont this host ships for coreID, if any.
+func (s *Service) bundledSoundFont(coreID string) (protocol.BundledSoundFont, bool) {
+	s.bundledFirmwareMu.Lock()
+	defer s.bundledFirmwareMu.Unlock()
+	for _, sf := range s.bundledSoundFonts {
+		if sf.CoreID == coreID {
+			return sf, true
+		}
+	}
+	return protocol.BundledSoundFont{}, false
+}
+
+// bundledSoundFontFor returns the SoundFont matching coreID, or the host's
+// sole bundled GM SoundFont when a PC core does not carry a dedicated entry.
+func (s *Service) bundledSoundFontFor(coreID string) (protocol.BundledSoundFont, bool) {
+	if sf, ok := s.bundledSoundFont(coreID); ok {
+		return sf, true
+	}
+	s.bundledFirmwareMu.Lock()
+	defer s.bundledFirmwareMu.Unlock()
+	if len(s.bundledSoundFonts) == 1 {
+		return s.bundledSoundFonts[0], true
+	}
+	return protocol.BundledSoundFont{}, false
 }
 
 // bundledDisk is the disk this host ships for coreID, if any.

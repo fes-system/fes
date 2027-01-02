@@ -45,8 +45,10 @@ type RoomSnapshot struct {
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
-	// WaitAck acknowledges a Confirm received while Checking.
+	// WaitAck acknowledges a Confirm held while its item is Checking.
 	WaitAck bool
+	// Answer is what the launcher says back to the last press.
+	Answer string
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
@@ -55,7 +57,8 @@ type RoomSnapshot struct {
 
 // roomServices adapts the host client for room scripts.
 type roomServices struct {
-	client *Client
+	ndsCards bool
+	client   *Client
 }
 
 var (
@@ -83,10 +86,13 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Query:         query,
 		Offset:        q.Offset,
 		Letter:        q.Letter,
+		Around:        q.Around,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       !q.Editions,
 		ByGame:        q.ByGame,
+		HiddenOn:      q.HiddenOn,
+		ShowHidden:    q.ShowHidden,
 	})
 	if err != nil {
 		return rooms.GameWindowPage{}, err
@@ -96,12 +102,17 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    page.ArcadeSets,
+		Hidden:        page.Hidden,
 	}, nil
 }
 
 func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error) {
 	if !s.connected() {
 		return nil, errNoHostClient
+	}
+	if s.ndsCards {
+		return s.client.GameReleasesWithNDSCards(ctx, gameKey)
 	}
 	return s.client.GameReleases(ctx, gameKey)
 }
@@ -111,6 +122,13 @@ func (s roomServices) SetFavorite(ctx context.Context, gameID string, favorite b
 		return errNoHostClient
 	}
 	return s.client.SetFavorite(ctx, gameID, favorite)
+}
+
+func (s roomServices) SetHidden(ctx context.Context, gameID, coreID string, hidden bool) error {
+	if !s.connected() {
+		return errNoHostClient
+	}
+	return s.client.SetHidden(ctx, gameID, coreID, hidden)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
@@ -222,7 +240,9 @@ func (s roomServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.L
 	if cp == nil {
 		cp = []hostclient.LibraryRoot{}
 	}
-	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp})
+	// Folders on a network share can take minutes to scan: the games
+	// screen follows the scan's progress rather than wait for it here.
+	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp, ScanInBackground: true})
 }
 
 func (s roomServices) LibrarySuggestions(ctx context.Context) ([]hostclient.LibraryFolderSuggestion, error) {
@@ -244,4 +264,97 @@ func (s roomServices) LibraryScanStatus(ctx context.Context) (hostclient.Library
 		return hostclient.LibraryScanStatus{}, errNoHostClient
 	}
 	return s.client.LibraryScanStatus(ctx)
+}
+
+var _ rooms.GamesPlaceServices = roomServices{}
+
+func (s roomServices) ListNetworkShares(ctx context.Context) (hostclient.NetworkShares, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShares{}, errNoHostClient
+	}
+	return s.client.ListNetworkShares(ctx)
+}
+
+func (s roomServices) AddNetworkShare(ctx context.Context, server, share, username, password, domain string) (hostclient.NetworkShare, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShare{}, errNoHostClient
+	}
+	return s.client.AddNetworkShare(ctx, server, share, username, password, domain)
+}
+
+func (s roomServices) FindShareServers(ctx context.Context) ([]hostclient.ShareServer, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.FindShareServers(ctx)
+}
+
+func (s roomServices) ListShares(ctx context.Context, address, username, password, domain string) ([]string, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.ListShares(ctx, address, username, password, domain)
+}
+
+func (s roomServices) USBGameDrives(ctx context.Context) ([]hostclient.USBGameDrive, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.USBGameDrives(ctx)
+}
+
+func (s roomServices) UseUSBGameDrive(ctx context.Context, id string) (hostclient.USBGameDrive, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.USBGameDrive{}, errNoHostClient
+	}
+	return s.client.UseUSBGameDrive(ctx, id)
+}
+
+func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostclient.GamesFolderListing, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesFolderListing{}, errNoHostClient
+	}
+	return s.client.BrowseGamesFolder(ctx, path)
+}
+
+func (s roomServices) GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesPlaces{}, errNoHostClient
+	}
+	return s.client.GamesPlaces(ctx)
+}
+
+func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesPlaces{}, errNoHostClient
+	}
+	return s.client.AddGamesPlace(ctx, path)
+}
+
+func (s roomServices) SharedBIOSFolders(ctx context.Context, offers bool) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.SharedBIOSFolders(ctx, offers)
+}
+
+func (s roomServices) ChooseBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ChooseBIOSFolder(ctx, path)
+}
+
+func (s roomServices) ForgetBIOSFolder(ctx context.Context, path string) (hostclient.BIOSFolders, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.BIOSFolders{}, errNoHostClient
+	}
+	return s.client.ForgetBIOSFolder(ctx, path)
+}
+
+func (s roomServices) UseBIOSShare(ctx context.Context, from, share string) (hostclient.NetworkShare, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.NetworkShare{}, errNoHostClient
+	}
+	return s.client.UseBIOSShare(ctx, from, share)
 }

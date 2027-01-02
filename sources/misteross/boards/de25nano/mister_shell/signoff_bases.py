@@ -16,12 +16,18 @@ TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
 SHELL = 'boards/de25nano/mister_shell/'
 # The bases' arguments rest on these files; the record pins them (build.py SOURCES).
 SOURCES = {
+    'boards/de25nano/mister_shell/fes_mister_ddram.v':
+        'b4b6c008dd17c16fbe00a86a3c5a1350eb7cccc6c1edcb21176efaae175b0302',
+    'boards/de25nano/mister_shell/fes_mister_window.v':
+        'db13b061241969c6741e79392aea6bdfc47b6379b2e0521c67a0dd25e1ffb0b5',
+    'cores/fes-common/rtl/fes_hps_ddr_guard.v':
+        '583572b89a4b4a645981e57e7af3c7ae7e29fe7386814452a1dab150523d8ebf',
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
+        '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -39,8 +45,9 @@ MIN_SCANOUT_SDC = (
 # picks: the plain IOPLL, or the HVIO one of divider modulation and
 # reconfiguration (u_hvio).
 CORE = E + r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_hvio\|fes_mister_core_pll2?_hvio)_outclk\d+'
-# A port names its hps_io instance; it is one level below emu.
-CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
+# A port instantiates the shell's hps_io directly in emu or at JTFRAME's
+# u_frame|u_hps_io. The SDC requires exactly one video_calc in either case.
+CALC = E + r'emu\|(?:[A-Za-z_][A-Za-z0-9_]*|u_frame\|u_hps_io)\|video_calc\|'
 
 
 # A fitter copy of a register keeps its name with a suffix, spelled as the
@@ -87,7 +94,7 @@ PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v ho
                 'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
                 'of flight and skew.')
 CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_bank, desc_y, desc_w, '
-                'desc_h, desc_beats). fes_mister_capture.v loads desc_* after any M20K write settles and '
+                'desc_h, desc_beats, desc_interlaced, desc_field). fes_mister_capture.v loads desc_* after any M20K write settles and '
                 'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
                 'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
                 'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
@@ -203,6 +210,21 @@ MENU_REPLY_PIPELINE = advisory(
 MENU_REPLY_PIPELINE['match'][1] = '-1'
 MENU_REPLY_PIPELINE['match'][3] = '16'
 
+
+def shell_storage(name, array, bits, percent, blocks, qualifier):
+    """Only the named fragments of the window and DDRAM queues when fitted as M20Ks."""
+    ram = array + '_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
+    return {'rule': 'FLP-10000', 'name': name, 'count': blocks, 'minimum': 0, 'sdc': (),
+            'match': {0: r'M20K_X\d+_Y\d+_N\d+', 1: str(bits), 2: re.escape(percent), 3: E + re.escape(ram)},
+            'qualifier': qualifier}
+
+
+# The fitter can use logic or block RAM. Linked GBA mapped both queues to M20Ks.
+WINDOW_DATA = ('The two-entry fes_hps_ddr_guard at window port 0 holds 128 bits per command. '
+               'Three 80-bit fragments and one 16-bit fragment hold those 256 bits. '
+               'FLP-10000 reports unused capacity in those blocks.')
+
+
 BASES = (
     crossing('CDC-50001', 'gp-reply', reg('gp_crossing|reply_payload[*]'), reg('gp_crossing|gpi[*]'),
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
@@ -210,12 +232,14 @@ BASES = (
     {**crossing('CDC-50003', 'gp-request', reg('gp_crossing|request_payload[*]'), reg('gp_crossing|core_gpo[*]'),
                 (SYS, CORE), 1, BUNDLE_SDC, GP_REQUEST), 'minimum': 0},
     crossing('CDC-50001', 'capture-desc',
-             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
+             '(?:%s|%s|%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
                                         reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),
-                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]')),
-             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
+                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]'),
+                                        reg('capture|desc_interlaced'), reg('capture|desc_field')),
+             '(?:%s|%s|%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
                                         reg('capture|rd_y[*]'), reg('capture|rd_w[*]'),
-                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]')),
+                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]'),
+                                        reg('capture|rd_interlaced'), reg('capture|rd_field')),
              (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
              reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
@@ -339,12 +363,71 @@ BASES = (
      'qualifier': FPGA_DDR_CONTROLLER,
      'match': {0: re.escape('-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]'),
                1: re.escape('Min delay for this path exists but no max delay was set.'),
-               2: re.escape('EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)')}},
+               2: re.escape('EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc:334 (from IP)')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
     advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
         r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
         'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
+    shell_storage('window-command-wide', 'window|port0|command_writedata', 80, '0.4', 3, WINDOW_DATA),
+    shell_storage('window-command-tail', 'window|port0|command_writedata', 16, '0.1', 1, WINDOW_DATA),
+    shell_storage('window-tag-beats', 'window|tag_beats', 128, '0.6', 1,
+                  'fes_mister_window stores an eight-bit beat count for each of the 16 outstanding reads. '
+                  'FLP-10000 reports unused capacity when the fitter puts the 128 bits in a block RAM.'),
+    shell_storage('window-tag-last-low', 'window|tag_last_low_rtl', 32, '0.2', 1,
+                  'The 16 read tags in fes_mister_window hold first-high and last-low flags for masking '
+                  'the half-words at both ends. This 32-bit block reports unused M20K capacity.'),
+    shell_storage('ddram-command', 'ddram|cmd_fifo|memory', 384, '1.9', 1,
+                  'The 16-entry command FIFO in fes_mister_ddram uses dual-clock M20K storage. '
+                  'This mapping uses 24 bits per entry in one block. The finding concerns unused capacity.'),
+    shell_storage('ddram-write-data', 'ddram|wdata_fifo|memory', 1536, '7.5', 1,
+                  'The 64-entry packed write FIFO in fes_mister_ddram uses dual-clock M20K storage. '
+                  'This block holds a 24-bit slice of each entry. The finding concerns unused capacity.'),
+    {'rule': 'TMC-20602', 'name': 'ddram-read-ready-tension', 'count': 1, 'minimum': 0, 'sdc': (),
+     'match': {0: E + re.escape('ddram|ddram_dout_ready')},
+     'qualifier': 'fes_mister_ddram registers the read-ready pulse on ddram_clk for a returned beat or '
+                  'a retained line hit. It enables the core to consume the word. TMC-20602 reports the '
+                  'spread of the endpoints downstream of this register. The routed setup and hold checks '
+                  'still apply, and the FIFO pointer crossings are reviewed separately.'},
     MENU_REPLY_PIPELINE,
 )
+
+
+# Ninja-Kun's 24 MHz clk_sys is the first flip-flop divider of its 48 MHz
+# core PLL. These exact compiled constraints bind its clock name and phase to
+# that divider; accepting the name does not add a timing exception.
+NINJA_CLOCK_SDC = (
+    '    0 ninja_clk24 1 2',
+    '    set divider_reg [get_registers "${base}|emu|GameCore|clkgen|CLKDIV\\[$index\\]"]',
+    '    set divider_source [get_pins -compatibility_mode -nocase "${base}|emu|GameCore|clkgen|CLKDIV\\[$index\\]|clk"]',
+    '    create_generated_clock -name $name -source $divider_source -edges [list $first [expr {$first + $half}] [expr {$first + 2 * $half}]] $divider_reg',
+)
+NINJA_CLOCK_BASES = frozenset(('gp-reply', 'file-count-a', 'file-count-b', 'video-calc-words'))
+
+
+def select_bases(record):
+    """Choose the exact port-specific mapping without changing crossing bounds."""
+    core_id = record['parameters']['core_id']
+    if core_id == 'mister.ninjakun':
+        chosen = []
+        for basis in BASES:
+            if basis['name'] not in NINJA_CLOCK_BASES:
+                chosen.append(basis)
+                continue
+            item = dict(basis)
+            item['match'] = dict(basis['match'])
+            for column in (2, 3):
+                if column in item['match']:
+                    item['match'][column] = item['match'][column].replace(CORE, '(?:' + CORE + '|ninja_clk24)')
+            item['sdc'] = (*basis['sdc'], *NINJA_CLOCK_SDC)
+            chosen.append(item)
+        return tuple(chosen)
+    fit = {'mister.megacd': 'Mega-CD framebuffer', 'mister.saturn': 'Saturn video burst'}.get(core_id)
+    if fit is None:
+        return BASES
+    command = shell_storage(
+        f'ddram-{core_id.removeprefix("mister.")}-command', 'ddram|cmd_fifo|memory', 416, '2', 1,
+        f'The {fit} fit retains 26 of the 38 bits per command in fes_mister_ddram. '
+        'The 16 entries occupy one dual-clock M20K. FLP-10000 reports unused capacity in that block.')
+    return tuple(command if basis['name'] == 'ddram-command' else basis for basis in BASES)

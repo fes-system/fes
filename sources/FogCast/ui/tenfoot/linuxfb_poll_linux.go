@@ -81,32 +81,83 @@ func (in *nativeInput) restoreYieldedDirections(app *App, directions []yieldedDi
 	}
 }
 
-// yieldingPad is the pad that gives up its controller port to arriving, or
-// nil. A pad that yields gives way to one that does not, when it holds a
-// lower port than arriving would take or arriving would take none. The
-// lowest such port goes first.
-func (ins *nativeInputs) yieldingPad(arriving *nativeInput) *nativeInput {
-	if arriving.kind != InputGamepad || arriving.yields {
-		return nil
+// mouseMotion gathers one mouse's reports while its buttons stay the same.
+type mouseMotion struct {
+	x, y    int32
+	buttons uint8
+	pending bool
+}
+
+func (m *mouseMotion) add(app *App, fd int, event remoteinput.Event) {
+	dx, dy, buttons, _ := remoteinput.MouseVector(event)
+	x, y := m.x+int32(dx), m.y+int32(dy)
+	if m.pending && (buttons != m.buttons || x != int32(int16(x)) || y != int32(int16(y))) {
+		m.flush(app, fd)
+		x, y = int32(dx), int32(dy)
 	}
-	var yielder *nativeInput
-	for _, in := range ins.devices {
-		if !in.yields || in.player == noLocalPlayer {
-			continue
-		}
-		if arriving.player != noLocalPlayer && in.player > arriving.player {
-			continue
-		}
-		if yielder == nil || in.player < yielder.player {
-			yielder = in
+	*m = mouseMotion{x: x, y: y, buttons: buttons, pending: true}
+}
+
+func (m *mouseMotion) flush(app *App, fd int) {
+	if m.pending {
+		app.HandlePlayMouseReport(fd, int16(m.x), int16(m.y), m.buttons)
+	}
+	*m = mouseMotion{}
+}
+
+func (ins *nativeInputs) heldKeysIOCTL() func(int, uintptr, []byte) (int, error) {
+	if ins.heldKeys != nil {
+		return ins.heldKeys
+	}
+	return nativeKeyboardBitmapIOCTL
+}
+
+// resyncPad carries on after the kernel dropped a pad's reports. It reads off
+// what is still queued, asks where the pad's keys and axes are now, and
+// queues, as the pad would have reported them, the keys that changed and
+// every axis. What was queued is older than the answer: played after it, a
+// stick push would come behind the button pressed after it.
+func (ins *nativeInputs) resyncPad(in *nativeInput) bool {
+	var old [nativeEventSize * 64]byte
+	for reads := 0; reads < 64; reads++ {
+		if n, err := unix.Read(in.fd, old[:]); n <= 0 || err != nil {
+			break
 		}
 	}
-	return yielder
+	keys, err := nativeKeyboardBitmap(in.fd, true, ins.heldKeysIOCTL())
+	if err != nil {
+		return false
+	}
+	var axes map[uint16]int32
+	if ins.padAxes != nil {
+		axes = ins.padAxes(in.fd)
+	} else {
+		axes = nativeAxisRest(in.fd, in.device)
+	}
+	in.pending = in.pending[:0]
+	// Releases go first, so that a button let go never reads as held with
+	// one pressed since.
+	for code := range in.padDown {
+		if !nativeHasKey(keys, int(code)) {
+			in.pending = appendNativeEvent(in.pending, 1, code, 0)
+		}
+	}
+	for code, value := range axes {
+		in.pending = appendNativeEvent(in.pending, 3, code, value)
+	}
+	for code := uint16(256); int(code) < 8*len(keys); code++ {
+		if nativeHasKey(keys, int(code)) && !in.padDown[code] {
+			in.pending = appendNativeEvent(in.pending, 1, code, 1)
+		}
+	}
+	in.pending = appendNativeEvent(in.pending, 0, 0, 0)
+	return true
 }
 
 func (ins *nativeInputs) poll(app *App, now time.Time) (bool, error) {
 	ins.maybeRescan(app, now)
 	ins.syncProfiles(app)
+	ins.applyPlayerPorts(app)
 	if ins.localKeyboardGate != nil {
 		// Snapshot queries touch only fds already owned by this poll loop.
 		// The App permit is false until a future reviewed activation grants it.
@@ -132,6 +183,9 @@ devices:
 		if in.info.GUID != "" {
 			ins.syncLearner(app, in)
 		}
+		// A machine needs where the mouse got to, not each step on the way, so
+		// one read's reports with the same buttons go out as one.
+		var motion mouseMotion
 		// Bound draining so a noisy device cannot starve rendering or cancellation.
 		for batch := 0; batch < 8; batch++ {
 			var b [nativeEventSize * 32]byte
@@ -170,6 +224,20 @@ devices:
 					ins.localKeyboardGate.fault(nativeFaultCapability)
 					continue
 				}
+				if typ == 0 && code == 3 && in.kind == InputMouse && in.mapper != nil {
+					// The kernel dropped reports. What was lost is only motion;
+					// the buttons are read again. That also takes the button
+					// events still queued, so the ones already read are older
+					// than the answer and go too.
+					if keys, err := nativeKeyboardBitmap(in.fd, true, ins.heldKeysIOCTL()); err == nil {
+						in.pending = in.pending[:0]
+						motion.add(app, in.fd, in.mapper.ResyncMouse(nativeHasKey(keys, 272), nativeHasKey(keys, 273)))
+						continue
+					}
+				}
+				if typ == 0 && code == 3 && in.kind == InputGamepad && in.mapper != nil && ins.resyncPad(in) {
+					continue
+				}
 				if typ == 0 && code == 3 {
 					if ins.automatic {
 						ins.drop(app, in)
@@ -180,6 +248,16 @@ devices:
 				if in.info.GUID != "" {
 					ins.syncLearner(app, in)
 				}
+				if in.kind == InputGamepad && typ == 1 {
+					if in.padDown == nil {
+						in.padDown = map[uint16]bool{}
+					}
+					if value != 0 {
+						in.padDown[code] = true
+					} else {
+						delete(in.padDown, code)
+					}
+				}
 				if in.learner != nil {
 					if source, ok := in.learner.Feed(typ, code, value); ok {
 						app.NoteInput(InputGamepad, in.fd)
@@ -189,8 +267,7 @@ devices:
 				}
 				if in.kind == InputMouse && in.mapper != nil {
 					if event, ok := in.mapper.Map(typ, code, value); ok {
-						x, y, buttons, _ := remoteinput.MouseVector(event)
-						app.HandlePlayMouseReport(in.fd, x, y, buttons)
+						motion.add(app, in.fd, event)
 					}
 					if in.mapper.MouseFault() {
 						if ins.automatic {
@@ -240,6 +317,7 @@ devices:
 					}
 				} else if typ == 3 {
 					if in.mapper != nil {
+						in.sticksMoved = true
 						if ins.padEvents(app, in, in.mapper.Events(typ, code, value), now) {
 							return true, nil
 						}
@@ -255,19 +333,112 @@ devices:
 				}
 			}
 		}
+		motion.flush(app, in.fd)
 	}
 	if app.coreOwnsPadInput() {
 		if !ins.menuSuppressed {
 			ins.dropMenuEdges(app)
 			ins.menuSuppressed = true
+			// A stick already pushed when play begins is the machine's now.
+			for _, in := range ins.devices {
+				if in != nil {
+					in.sticksMoved = true
+				}
+			}
 		}
+		ins.sendSticks(app, now)
 		return false, nil
 	}
 	if ins.menuSuppressed {
 		ins.dropMenuEdges(app)
 		ins.menuSuppressed = false
 	}
+	ins.restSticks(app, now)
 	return ins.applyButtons(app, now), nil
+}
+
+// sendSticks tells a machine that takes sticks where each pad's sticks are
+// now, once for all the pad reported since the last call. The pad's own dead
+// zone handling is for menus and D-pad cores; the machine gets the whole
+// travel outside a small rest zone.
+func (ins *nativeInputs) sendSticks(app *App, now time.Time) {
+	asked, takes := false, false
+	for _, in := range ins.devices {
+		if in == nil || !in.sticksMoved {
+			continue
+		}
+		in.sticksMoved = false
+		if !asked {
+			asked, takes = true, app.sessionTakesSticks()
+		}
+		if !takes || in.mapper == nil || in.player == noLocalPlayer {
+			continue
+		}
+		stick, _ := in.mapper.Sticks()
+		var at [4]int32
+		at[0], at[1] = StickTravel(stick[0], stick[1])
+		at[2], at[3] = StickTravel(stick[2], stick[3])
+		for i, code := range stickAxes {
+			if at[i] == in.stickSent[i] {
+				continue
+			}
+			in.stickSent[i] = at[i]
+			e := remoteinput.Event{Player: uint8(in.player), Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis,
+				Code: code, Action: remoteinput.ActionAbsolute, Value: at[i]}
+			if in.padHeld == nil {
+				in.padHeld = make(map[padKey]remoteinput.Event)
+			}
+			if at[i] != 0 {
+				in.padHeld[padKey{e.Player, code}] = e
+			} else {
+				delete(in.padHeld, padKey{e.Player, code})
+			}
+			if app.HandleLocalPad(e, now) && at[i] != 0 {
+				app.NoteInput(InputGamepad, in.fd)
+			}
+		}
+	}
+}
+
+// restSticks brings every stick the machine heard pushed back to rest once
+// the launcher has the pad, as a hand leaving the stick would. A stick still
+// pushed when play returns is sent again then.
+func (ins *nativeInputs) restSticks(app *App, now time.Time) {
+	var rest []remoteinput.Event
+	for _, in := range ins.devices {
+		if in == nil || in.stickSent == [4]int32{} {
+			continue
+		}
+		for i, code := range stickAxes {
+			if in.stickSent[i] == 0 {
+				continue
+			}
+			key := padKey{uint8(in.player), code}
+			delete(in.padHeld, key)
+			if in.player != noLocalPlayer {
+				rest = append(rest, remoteinput.Event{Player: key.player, Device: remoteinput.DeviceGamepad,
+					Kind: remoteinput.KindAxis, Code: code, Action: remoteinput.ActionAbsolute})
+			}
+		}
+		in.stickSent = [4]int32{}
+	}
+	if len(rest) == 0 {
+		return
+	}
+	app.mu.Lock()
+	for _, e := range rest {
+		key := padKey{e.Player, e.Code}
+		delete(app.playPadHeld, key)
+		delete(app.playPadSuppressed, key)
+	}
+	feed := app.localFeed
+	forward := localPadForwardLocked(app)
+	app.mu.Unlock()
+	if forward && feed != nil {
+		for _, e := range rest {
+			_ = feed.Send(e, now)
+		}
+	}
 }
 
 // syncLearner starts reading a pad's raw controls once Settings ›
@@ -297,11 +468,8 @@ func (ins *nativeInputs) syncLearner(app *App, in *nativeInput) {
 }
 
 func sessionGuideCommand(session SessionSnapshot) Command {
-	if !session.HardwareRoom {
+	if !session.PlayMenu {
 		return CmdNone
-	}
-	if session.Coleco && !session.ControlsOpen {
-		return CmdSearch
 	}
 	return CmdHome
 }
@@ -514,6 +682,9 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		e = in.remap.Apply(e)
 	}
 	if in.player == noLocalPlayer {
+		if remoteinput.SticksOnly(e) {
+			return
+		}
 		// Both controller ports belong to other pads. This pad never reaches
 		// a machine. It presses menu controls only where a pad with a port
 		// would, and its releases always clear them. Keypad Select follows the
@@ -530,6 +701,11 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		return
 	}
 	e.Player = uint8(in.player)
+	if remoteinput.SticksOnly(e) && !app.sessionTakesSticks() {
+		// A trigger or a stick click: no menu reads it, and a machine that
+		// takes no sticks would refuse it.
+		return
+	}
 	key := padKey{e.Player, e.Code}
 	if value != 0 {
 		shared := in.holding(key)
@@ -561,6 +737,10 @@ func (in *nativeInput) button(app *App, button Button, value int32, now time.Tim
 		if value != 0 {
 			app.NoteInput(InputGamepad, in.fd)
 		}
+		return
+	}
+	if remoteinput.SticksOnly(e) {
+		// The launcher has the pad over a machine that takes these.
 		return
 	}
 	if in.handleMenuSettingsChord(app, e, value != 0) {
@@ -632,8 +812,23 @@ func (in *nativeInput) hat(app *App, code uint16, value int32, now time.Time) {
 }
 
 func (in *nativeInput) axis(app *App, code remoteinput.Code, value int32, now time.Time) {
+	right := code == remoteinput.AxisRightX || code == remoteinput.AxisRightY
 	if app.coreOwnsPadInput() {
-		in.localAxis(app, code, value, now)
+		if in.mapper != nil && in.player != noLocalPlayer && app.sessionTakesSticks() {
+			// The machine takes the stick as a stick (sendSticks), so only
+			// the pad's D-pad hat presses its D-pad.
+			_, hat := in.mapper.Sticks()
+			in.localHat(app, 16, hat[0], now)
+			in.localHat(app, 17, hat[1], now)
+			return
+		}
+		if !right {
+			in.localAxis(app, code, value, now)
+		}
+		return
+	}
+	if right {
+		// No menu reads the second stick.
 		return
 	}
 	if in.axes == nil {

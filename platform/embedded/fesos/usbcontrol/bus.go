@@ -72,7 +72,15 @@ func (b *BusHost) checkActiveLocked() error {
 	return nil
 }
 
-func (b *BusHost) runWithActiveHost(inFlightOnly bool) error {
+type busServiceMode uint8
+
+const (
+	busServiceFull busServiceMode = iota
+	busServiceFast
+	busServiceInFlightSplits
+)
+
+func (b *BusHost) runWithActiveHost(mode busServiceMode) error {
 	if b == nil || b.lease == nil {
 		return ErrRetired
 	}
@@ -100,11 +108,18 @@ func (b *BusHost) runWithActiveHost(inFlightOnly bool) error {
 		return nil
 	}
 	var err error
-	if inFlightOnly {
+	switch mode {
+	case busServiceInFlightSplits:
 		if sp, ok := b.host.(interface{ ServiceInFlightSplits() error }); ok {
 			err = sp.ServiceInFlightSplits()
 		}
-	} else {
+	case busServiceFast:
+		if fast, ok := b.host.(interface{ ServiceFast() error }); ok {
+			err = fast.ServiceFast()
+		} else {
+			err = b.host.Service()
+		}
+	default:
 		err = b.host.Service()
 	}
 	if err != nil {
@@ -117,13 +132,20 @@ func (b *BusHost) runWithActiveHost(inFlightOnly bool) error {
 // Service advances the underlying bus host while the lease is active, confirmed
 // and unpaused. If the lease is busy or paused, Service is a non-blocking no-op.
 func (b *BusHost) Service() error {
-	return b.runWithActiveHost(false)
+	return b.runWithActiveHost(busServiceFull)
+}
+
+// ServiceFast advances active hardware channels and due transfers without
+// running blocking root or hub hotplug enumeration when supported by the
+// underlying host, while the lease is active, confirmed, and unpaused.
+func (b *BusHost) ServiceFast() error {
+	return b.runWithActiveHost(busServiceFast)
 }
 
 // ServiceInFlightSplits advances already-armed split transfers without arming
 // new SSPLITs while the lease is active, confirmed, and unpaused.
 func (b *BusHost) ServiceInFlightSplits() error {
-	return b.runWithActiveHost(true)
+	return b.runWithActiveHost(busServiceInFlightSplits)
 }
 
 func (b *BusHost) splitState(activeOnly bool) bool {

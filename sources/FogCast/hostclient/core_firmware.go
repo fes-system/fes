@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,9 @@ import (
 type CoreMedia struct {
 	MediaID string `json:"media_id"`
 	Size    int64  `json:"size"`
+	// GeometryError is why a hard-disk image can't start before its entry
+	// gets a disk geometry.
+	GeometryError string `json:"geometry_error,omitempty"`
 }
 
 // ImportCoreMedia posts a bounded application/octet-stream body to
@@ -26,8 +30,8 @@ func (c *Client) ImportCoreMedia(ctx context.Context, size int64, content io.Rea
 	if size < 1 {
 		return CoreMedia{}, fmt.Errorf("core media is empty")
 	}
-	if size > protocol.MaxContentBytes {
-		return CoreMedia{}, fmt.Errorf("core media exceeds %d bytes", protocol.MaxContentBytes)
+	if size > protocol.MaxStreamContentBytes {
+		return CoreMedia{}, fmt.Errorf("core media exceeds %d bytes", protocol.MaxStreamContentBytes)
 	}
 	if content == nil {
 		return CoreMedia{}, fmt.Errorf("core media input is invalid")
@@ -44,7 +48,7 @@ func HardDiskImportBudget(size int64) time.Duration {
 // ImportHardDiskMedia uses the raw ATA image route without widening ordinary imports.
 func (c *Client) ImportHardDiskMedia(ctx context.Context, size int64, content io.Reader) (CoreMedia, error) {
 	if !protocol.AdmitHardDiskImportSize(size) || content == nil {
-		return CoreMedia{}, fmt.Errorf("hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors")
+		return CoreMedia{}, errors.New(protocol.HardDiskImportSizeMessage)
 	}
 	client := *c.LaunchHTTPClient()
 	client.Timeout = HardDiskImportBudget(size)
@@ -85,7 +89,7 @@ func (c *Client) importCoreMedia(ctx context.Context, path string, size int64, c
 	if err := json.Unmarshal(body, &media); err != nil {
 		return CoreMedia{}, fmt.Errorf("core media: %w", err)
 	}
-	if protocol.ValidateDigest(media.MediaID) != nil || media.Size != size {
+	if protocol.ValidateDigest(media.MediaID) != nil || !protocol.ImportedAs(size, media.Size) {
 		return CoreMedia{}, fmt.Errorf("core media identity or size is invalid")
 	}
 	return media, nil
@@ -141,6 +145,27 @@ func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error)
 	for _, d := range list.Disks {
 		if d.Catalog {
 			out[d.ID] = d.Version
+		}
+	}
+	for _, sf := range list.SoundFonts {
+		if sf.Catalog {
+			out[sf.ID] = sf.Version
+		}
+	}
+	return out, nil
+}
+
+// FirmwareCores is the cores the host holds a ROM image for, bundled with
+// the kit software or installed from the catalog.
+func (c *Client) FirmwareCores(ctx context.Context) (map[string]bool, error) {
+	list, err := c.bundledObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, fw := range list.Firmware {
+		if fw.CoreID != "" {
+			out[fw.CoreID] = true
 		}
 	}
 	return out, nil

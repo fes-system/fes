@@ -4,7 +4,9 @@
 -- catalog brings with it (named, with its licence), or the owner's own ROM
 -- files. Ticked rows install together with their starter games; the
 -- catalog manager does the work, and its jobs carry on if the person moves
--- on before they finish.
+-- on before they finish. It comes after the games step: when the library
+-- scan found games, the systems those games need come first and only they
+-- are ticked.
 
 local F = require "families"
 local S = require "setup"
@@ -23,8 +25,19 @@ local jobs = {}
 -- failed_note is why the first failed install failed, once every job has
 -- ended; empty when everything installed.
 local failed_note = ""
+-- FOUND is the latest scan's game count by system; found_any once any
+-- system has games. SEEN has the systems whose folders FES found in the games
+-- places, before their games are counted. scan_running keeps reading both
+-- while FES lists the places or scans.
+-- touched is set once the person ticks or unticks a row, so a late scan
+-- result no longer moves the ticks.
+local FOUND, SEEN = {}, {}
+local found_any, scan_running, touched = false, false, false
+local scan_elapsed, scan_reading = 0, false
 
 local function changed() generation = generation + 1 end
+-- publish is defined below; scan results arrive before it in the file.
+local publish
 
 local function plural(n, one, many)
   if n == 1 then return "1 " .. one end
@@ -38,10 +51,26 @@ local function family_art(family_id, label, sys)
   return { id = family_id, label = label, variants = {}, art = { mark = string.upper(string.sub(sys, 1, 3)), ground = F.ground(nil, sys) } }
 end
 
--- A core needs the owner's files when the catalog serves none for it but
--- the core names a file to bring.
+-- Field Notes is a starter disk. Only a ROM can start the C64, regardless
+-- of the order of the catalog entries.
+local function system_file(c)
+  for _, fw in ipairs(c.firmware or {}) do
+    if c.core_id ~= "fes.c64" or fw.kind == "firmware" then return fw end
+  end
+end
+
 local function needs_rom(c)
-  return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
+  return (c.firmware_file or "") ~= "" and not c.firmware_on_kit and not system_file(c)
+end
+
+-- complete says whether an installed core also has the free files the catalog
+-- serves for it. A list that arrives after the core can add one.
+local function complete(c)
+  if not c.installed then return false end
+  for _, fw in ipairs(c.firmware or {}) do
+    if fw.state == "missing" then return false end
+  end
+  return true
 end
 
 local function megabytes(bytes)
@@ -51,7 +80,8 @@ local function megabytes(bytes)
 end
 
 -- build_rows makes one row per family from the snapshot's ready cores, an
--- official source's entry winning over a second source's same core.
+-- installed core's own source winning over another source's same core, then an
+-- official source.
 local function build_rows(snap)
   local official = {}
   for _, s in ipairs(snap.sources or {}) do official[s.id] = s.official end
@@ -59,7 +89,10 @@ local function build_rows(snap)
   for _, c in ipairs(snap.cores or {}) do
     if c.status == "ready" then
       local have = by_core[c.core_id]
-      if not have or (official[c.source_id] and not official[have.source_id]) then by_core[c.core_id] = c end
+      if not have or (c.installed and not have.installed)
+        or (c.installed == have.installed and official[c.source_id] and not official[have.source_id]) then
+        by_core[c.core_id] = c
+      end
     end
   end
   local by_family, list = {}, {}
@@ -72,7 +105,7 @@ local function build_rows(snap)
       list[#list + 1] = row
     end
     row.cores[#row.cores + 1] = c
-    row.systems[c.system] = true
+    for _, sys in ipairs(c.systems) do row.systems[sys] = true end
   end
   for _, row in ipairs(list) do
     -- A model that needs no ROM of the owner's names the row when the
@@ -84,10 +117,13 @@ local function build_rows(snap)
     local first = row.cores[1]
     row.fam = family_art(row.id, first.label, first.system)
     row.label = (row.fam.label and row.fam.label ~= "") and row.fam.label or first.label
-    local free, rom, installed = {}, {}, 0
+    local free, rom, installed, held = {}, {}, 0, {}
     for _, c in ipairs(row.cores) do
-      if c.installed then
+      if complete(c) then
         installed = installed + 1
+        for _, fw in ipairs(c.firmware or {}) do
+          if fw.state == "held" then held[#held + 1] = fw.name end
+        end
       elseif needs_rom(c) then
         rom[#rom + 1] = c
       else
@@ -109,12 +145,17 @@ local function build_rows(snap)
     end
     local fw
     for _, c in ipairs(row.install) do
-      if c.firmware and c.firmware[1] then fw = c.firmware[1]; break end
+      fw = system_file(c)
+      if fw then break end
     end
     if row.installed then
-      row.detail = "Already on this kit"
+      row.detail = "Already on this FES"
+      if #held > 0 then row.detail = row.detail .. "  ·  free " .. table.concat(held, ", ") .. " included" end
     elseif row.needs_rom then
-      row.detail = "Needs your ROM files"
+      -- FES reads them from a folder named BIOS beside the games, at the
+      -- top of the share or drive, or on the card, with nothing to pick. A
+      -- BIOS folder outside the share FES mounted is out of its reach.
+      row.detail = "Needs your ROM files, in a BIOS folder on your games share"
     elseif fw then
       -- A permission (LicenseRef-*) reads better by its name.
       local licence = fw.licence
@@ -131,6 +172,103 @@ local function build_rows(snap)
   end
   table.sort(list, function(a, b) return string.lower(a.label) < string.lower(b.label) end)
   return list
+end
+
+-- apply_found sets each row's game count from FOUND and, until the person
+-- changes a tick, ticks just the rows with games (when any were found),
+-- with those rows first.
+local function apply_found(fresh)
+  for _, row in ipairs(ROWS) do
+    local n = 0
+    for sys in pairs(row.systems) do n = n + (FOUND[sys] or 0) end
+    local seen = false
+    for sys in pairs(row.systems) do seen = seen or SEEN[sys] == true end
+    row.found, row.seen = n, n > 0 or seen
+    if not row.base_detail then row.base_detail = row.detail end
+    row.detail = n > 0 and (plural(n, "game") .. " found  ·  " .. row.base_detail)
+      or seen and ("Its games are being read  ·  " .. row.base_detail) or row.base_detail
+  end
+  if touched or phase ~= "pick" then return end
+  for _, row in ipairs(ROWS) do
+    local free = not row.installed and not row.needs_rom
+    -- A system whose games were found is ticked even when it needs the
+    -- owner's ROM: the games are there, and so is often the BIOS (FES reads
+    -- a BIOS folder beside the games). With no games found yet, only the
+    -- free systems are, and while FES still looks and has found nothing,
+    -- nothing is: the systems with games are not known yet.
+    row.ticked = not row.installed and (row.seen or free and not found_any and not scan_running)
+  end
+  -- Keep the focus on the same system when the order changes.
+  local focused = not fresh and ROWS[row_focus] or nil
+  local function rank(row)
+    if not row.seen then return 3 end
+    return row.ticked and 1 or 2
+  end
+  table.sort(ROWS, function(a, b)
+    if rank(a) ~= rank(b) then return rank(a) < rank(b) end
+    return string.lower(a.label) < string.lower(b.label)
+  end)
+  row_focus = 1
+  for i, row in ipairs(ROWS) do
+    if row == focused then row_focus = i end
+  end
+end
+
+-- read_places calls done with the systems in the games places, by name, and
+-- whether FES is still listing a place. A host without places has none.
+local function read_places(done)
+  if library.places == nil then done({}, false) return end
+  library.places(function(res, err)
+    local seen, listing = {}, false
+    if not err and res then
+      for _, place in ipairs(res.places or {}) do
+        if place.state == "waiting" or place.state == "listing" then listing = true end
+        for _, m in ipairs(place.systems or {}) do
+          if (m.root_id or "") ~= "" then seen[m.system] = true end
+        end
+      end
+    end
+    done(seen, listing)
+  end)
+end
+
+-- read_found reads which systems FES found games for: the systems in the
+-- games places, then the library scan's game counts. The places come first:
+-- once one is listed, the scan of its folders runs.
+local function read_found()
+  if library == nil or library.scan_status == nil or scan_reading then return end
+  scan_reading = true
+  read_places(function(seen, listing)
+    library.scan_status(function(sc, err)
+      scan_reading = false
+      if err or not sc then scan_running = false; return end
+      local counts, any = {}, false
+      for sys, row in pairs(sc.by_system or {}) do
+        local n = tonumber(row.games) or 0
+        if n > 0 then counts[sys], any = n, true
+        elseif sc.running ~= true and not listing then seen[sys] = nil end
+      end
+      any = any or next(seen) ~= nil
+      FOUND, SEEN, found_any, scan_running = counts, seen, any, listing or sc.running == true
+      apply_found()
+      changed()
+      -- The ticks can change which buttons there are.
+      publish()
+    end)
+  end)
+end
+
+-- found_names names up to three ticked systems with games, for the intro.
+-- A system whose games need the owner's ROMs shows its count on its row.
+local function found_names()
+  local names = {}
+  for _, row in ipairs(ROWS) do
+    if row.seen and row.ticked then names[#names + 1] = row.label end
+  end
+  if #names == 0 then return "" end
+  if #names > 3 then return names[1] .. ", " .. names[2] .. ", " .. names[3] .. " and others" end
+  if #names == 1 then return names[1] end
+  return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
 end
 
 local function ticked_totals()
@@ -169,7 +307,7 @@ local function buttons()
   return { { label = "Skip", action = "setup_continue" }, { label = "Back", action = "setup_back" } }
 end
 
-local function publish()
+publish = function()
   if section == "rows" and (phase ~= "pick" or #ROWS == 0) then section = "buttons" end
   if section == "rows" then
     row_focus = math.max(1, math.min(row_focus, #ROWS))
@@ -196,8 +334,9 @@ local function fetch(refresh)
     else
       ROWS = build_rows(snap)
       phase = "pick"
+      apply_found(true)
       if #ROWS == 0 then
-        local why = "The catalog lists no systems for this kit."
+        local why = "The catalog lists no systems for this FES."
         for _, s in ipairs(snap.sources or {}) do
           if s.error and s.error ~= "" then why = "Can't reach the catalog: " .. s.error end
         end
@@ -330,16 +469,26 @@ local function toggle(i)
   local row = ROWS[i]
   if not row or row.installed then return end
   row.ticked = not row.ticked
+  touched = true
   changed()
   publish()
 end
 
 function load()
   S.prepare(S.grid(), buttons())
-  fetch(false)
+  read_found()
+  -- A refresh also brings installed systems the free files listed since.
+  fetch(true)
 end
 
 function update(dt)
+  -- While the library scan still runs, its counts can still grow. A scan
+  -- can also start after a pause (a place listed, then its folders read),
+  -- so the page keeps looking, less often, until the person picks.
+  if phase == "pick" and not touched then
+    scan_elapsed = scan_elapsed + (dt or 0)
+    if scan_elapsed >= (scan_running and 2 or 5) then scan_elapsed = 0; read_found() end
+  end
   if phase ~= "installing" or polling then return end
   poll_elapsed = poll_elapsed + (dt or 0)
   if poll_elapsed < 1 then return end
@@ -419,13 +568,20 @@ local function legend()
 end
 
 local function intro()
-  if phase == "loading" then return "Asking the catalog what this kit can run…" end
+  if phase == "loading" then return "Asking the catalog what this FES can run…" end
   if phase == "error" then return load_err end
   if phase == "installing" then return "Installing. You can carry on; the downloads finish in the background." end
   if phase == "done" and failed_note ~= "" then return "Some downloads failed. " .. failed_note end
   if phase == "done" then return "Done. Add or remove any of it later in Settings > Updates > Get More." end
   local _, _, bytes = ticked_totals()
-  return "This kit starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
+  local names = found_names()
+  if names ~= "" then
+    return "You have " .. names .. " games, so those are ticked; they download now (" .. megabytes(bytes) .. "). Tick more if you like, or add them later in Settings > Updates > Get More."
+  end
+  if scan_running then
+    return "Still looking through your games; their systems get ticked as FES finds them. You can tick more, or skip this and add them later in Settings > Updates > Get More."
+  end
+  return "Your FES starts empty. Tick what you want; it downloads now (" .. megabytes(bytes) .. "). Add or remove any of it later in Settings > Updates > Get More."
 end
 
 local function draw_screen()

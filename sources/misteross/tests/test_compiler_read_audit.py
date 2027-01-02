@@ -12,6 +12,34 @@ from scripts import compiler_read_audit as audit, export_core_package as exporte
 from tests import test_export_core_package as fixtures
 
 
+def _read_proc_state(pid: int) -> tuple[str, int] | None:
+    """Return (state, ppid) from /proc/<pid>/stat, or None if the process is gone."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    fields = stat[stat.rfind(")") + 2:].split()
+    if len(fields) < 2:
+        return None
+    return fields[0], int(fields[1])
+
+
+def assert_process_terminated(testcase: unittest.TestCase, pid: int) -> None:
+    """Assert pid no longer exists or is already terminated (zombie 'Z'/'X')."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    info = _read_proc_state(pid)
+    if info is None:
+        return
+    state, ppid = info
+    if state in ("Z", "X"):
+        # Reparented child was killed; an ancestor subreaper has not reaped it yet.
+        return
+    testcase.fail(f"pid {pid} is still alive after timeout cancellation (state={state!r}, ppid={ppid})")
+
+
 class ClosurePolicyTests(unittest.TestCase):
     setUp = fixtures.ExportCorePackageTests.setUp
     tearDown = fixtures.ExportCorePackageTests.tearDown
@@ -198,7 +226,37 @@ class ReadAuditTests(unittest.TestCase):
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=0.5, check=False)
         self.assertEqual(raised.exception.timeout, 0.5)
         for pid in map(int, pidfile.read_text().split()):
-            with self.assertRaises(ProcessLookupError): os.kill(pid, 0)
+            assert_process_terminated(self, pid)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'PR_SET_CHILD_SUBREAPER is Linux-specific')
+    def test_timeout_cancellation_passes_under_subreaper_and_flags_live_child(self):
+        script = (
+            'import ctypes, subprocess, sys, unittest\n'
+            'libc = ctypes.CDLL("libc.so.6", use_errno=True)\n'
+            'assert libc.prctl(36, 1, 0, 0, 0) == 0\n'
+            'import test_compiler_read_audit as tca\n'
+            'suite = unittest.defaultTestLoader.loadTestsFromName(\n'
+            '    "test_compiler_read_audit.ReadAuditTests.test_timeout_cancels_multithreaded_child_group_without_masking_timeout")\n'
+            'res = unittest.TextTestRunner(verbosity=0).run(suite)\n'
+            'assert res.wasSuccessful(), res.failures + res.errors\n'
+            'live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\n'
+            'try:\n'
+            '    case = tca.ReadAuditTests("test_timeout_cancels_multithreaded_child_group_without_masking_timeout")\n'
+            '    try:\n'
+            '        tca.assert_process_terminated(case, live.pid)\n'
+            '    except AssertionError as exc:\n'
+            '        assert "state=" in str(exc) and "ppid=" in str(exc), str(exc)\n'
+            '    else:\n'
+            '        raise AssertionError("live process was treated as terminated")\n'
+            'finally:\n'
+            '    live.kill()\n'
+            '    live.wait(timeout=5)\n'
+        )
+        misteross = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, PYTHONPATH=str(misteross / 'tests'))
+        proc = subprocess.run([sys.executable, '-c', script], cwd=misteross, env=env,
+                              capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_python_guard_propagates_to_parallel_search_workers(self):
         from scripts.search_placer_qor import evaluate_pairs

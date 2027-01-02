@@ -83,7 +83,6 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.apple2") return "apple2";
 	if (persona.core_id == "fes.pc286") return "pc286";
 	if (persona.core_id == "fes.sg1000") return "sg1000";
-	if (persona.core_id == "fes.coleco") return "coleco";
 	if (persona.core_id == "fes.sms") return "sms";
 	return persona.id;
 }
@@ -425,6 +424,10 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 				FesComputerInterfaceMediaApple2FloppyMajor, FesComputerInterfaceMediaApple2FloppyMinor},
 			{FesComputerCapabilityMediaSpectrumTape, FesComputerInterfaceMediaSpectrumTapeID,
 				FesComputerInterfaceMediaSpectrumTapeMajor, FesComputerInterfaceMediaSpectrumTapeMinor},
+			{FesComputerCapabilityMediaC64DiskWrite, FesComputerInterfaceMediaC64DiskWriteID,
+				FesComputerInterfaceMediaC64DiskWriteMajor, FesComputerInterfaceMediaC64DiskWriteMinor},
+			{FesComputerCapabilityMediaC64Tape, FesComputerInterfaceMediaC64TapeID,
+				FesComputerInterfaceMediaC64TapeMajor, FesComputerInterfaceMediaC64TapeMinor},
 			{FesComputerCapabilityMediaC64Disk, FesComputerInterfaceMediaC64DiskID,
 				FesComputerInterfaceMediaC64DiskMajor, FesComputerInterfaceMediaC64DiskMinor},
 			{FesComputerCapabilityMediaAtariStFloppy, FesComputerInterfaceMediaAtariStFloppyID,

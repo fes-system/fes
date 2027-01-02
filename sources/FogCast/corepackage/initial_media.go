@@ -3,6 +3,8 @@ package corepackage
 import (
 	"errors"
 	"regexp"
+
+	"github.com/fes-system/fes/sources/software/corepackage/internal/generated"
 )
 
 // InitialMediaBytes is the legacy ST drive-A image size.
@@ -46,7 +48,14 @@ func inspectInitialMedia(d Descriptor, media *InitialMedia) (*initialMediaReceip
 	if len(media.GameID) > 256 || !initialMediaGameID.MatchString(media.GameID) || media.Unit != 0 || !hex64RE.MatchString(media.BaseMediaID) || romDigest(media.Bytes) != media.BaseMediaID {
 		return nil, errors.New("initial disk requires exact immutable base bytes and library identity")
 	}
-	if DeclaresWritablePcxtFloppy(d) {
+	if DeclaresWritableC64Disk(d) {
+		if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || len(d.ROMs) != 0 ||
+			(media.InterfaceID != "" && media.InterfaceID != generated.FesComputerInterfaceMediaC64DiskID) ||
+			len(media.Bytes) != int(generated.FesComputerC64DiskBytes) {
+			return nil, errors.New("initial C64 disk requires firmware and an exact 35-track D64")
+		}
+		media.InterfaceID = generated.FesComputerInterfaceMediaC64DiskID
+	} else if DeclaresWritablePcxtFloppy(d) {
 		// The DE25 PC/XT's start disk rides with its uploaded firmware. The
 		// receiver learns the interface from the package, not the sender.
 		if (media.InterfaceID != "" && media.InterfaceID != pcxtFloppyInterfaceID) || len(media.Bytes) != pcxtFloppyBytes {
@@ -57,7 +66,7 @@ func inspectInitialMedia(d Descriptor, media *InitialMedia) (*initialMediaReceip
 		}
 		media.InterfaceID = pcxtFloppyInterfaceID
 	} else {
-		if media.InterfaceID != "" || !ValidAtariStBase(media.Bytes, DeclaresAtariStGeometry(d)) {
+		if media.InterfaceID != "" || !AdmitsAtariStDisk(d, int64(len(media.Bytes))) {
 			return nil, errors.New("initial disk requires exact immutable ST base bytes and library identity")
 		}
 		if err := ValidateWritableAtariStLibraryDiskPackage(d); err != nil {
@@ -103,6 +112,21 @@ func DeclaresWritableAtariStFloppy(d Descriptor) bool {
 // floppy and its write extension, both 1.0.
 func DeclaresWritablePcxtFloppy(d Descriptor) bool {
 	return declaresRequired10(d, pcxtFloppyInterfaceID) && declaresRequired10(d, pcxtFloppyWriteInterfaceID)
+}
+
+func c64Extension(d Descriptor, id string) bool {
+	return SupportedComputerABI(d.ABI) && d.ABI.Minor >= int64(generated.FesComputerExtendedAbiMinor) &&
+		declaresRequired10(d, generated.FesComputerInterfaceMediaC64DiskID) && declaresRequired10(d, id)
+}
+
+// DeclaresWritableC64Disk requires a unit-0 D64 and its write companion.
+func DeclaresWritableC64Disk(d Descriptor) bool {
+	return c64Extension(d, generated.FesComputerInterfaceMediaC64DiskWriteID)
+}
+
+// DeclaresC64Tape places a Datassette beside the unit-0 disk.
+func DeclaresC64Tape(d Descriptor) bool {
+	return c64Extension(d, generated.FesComputerInterfaceMediaC64TapeID)
 }
 
 func declaresRequired10(d Descriptor, id string) bool {

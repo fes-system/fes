@@ -1057,3 +1057,112 @@ func TestTransportIdleIntervalOverridesAndCommandRestore(t *testing.T) {
 		t.Fatalf("evPipe interval after draining event = %v, want %v", got, evIdleInterval)
 	}
 }
+
+func TestServiceDrainsHighRateACLBacklog(t *testing.T) {
+	bus := newMockBTBus(0x0bda, 0xa728, 0x0b)
+	tr, err := Open(bus, bus.dev)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	const want = 20
+	push := func(n int) {
+		for i := range n {
+			// HCI ACL header: handle=0x0001, pb=2, len=2; payload: [0xaa, byte(i)]
+			pkt := []byte{0x01, 0x20, 0x02, 0x00, 0xaa, byte(i)}
+			bus.aclInPipe.pushIn(pkt)
+		}
+	}
+
+	push(want)
+	got := 0
+	if err := tr.ServiceACLOnly(func(handle uint16, pb uint8, payload []byte) {
+		got++
+	}); err != nil {
+		t.Fatalf("ServiceACLOnly: %v", err)
+	}
+	if got != want {
+		t.Fatalf("ServiceACLOnly drained %d ACL packets, want %d", got, want)
+	}
+
+	push(want)
+	got = 0
+	if err := tr.Service(nil, func(handle uint16, pb uint8, payload []byte) {
+		got++
+	}); err != nil {
+		t.Fatalf("Service: %v", err)
+	}
+	if got != want {
+		t.Fatalf("Service drained %d ACL packets, want %d", got, want)
+	}
+}
+
+func TestLECommandsAndDroppableAdvertisingReport(t *testing.T) {
+	bus := newMockBTBus(0x0bda, 0xa728, 1)
+	bus.rtlVersion = 0xd922 // already patched
+	tr, err := Open(bus, bus.dev)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tr.Close()
+
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	if !tr.LESupported() {
+		t.Fatal("expected LESupported() == true when LE host support and mask succeed")
+	}
+
+	bus.cmdLog = nil
+	if err := tr.LESetScanParameters(0x01, 0x0060, 0x0030, 0x00, 0x00); err != nil {
+		t.Fatalf("LESetScanParameters: %v", err)
+	}
+	if err := tr.LESetScanEnable(true, true); err != nil {
+		t.Fatalf("LESetScanEnable: %v", err)
+	}
+	peer := [6]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66}
+	if err := tr.LECreateConnection(0x01, peer); err != nil {
+		t.Fatalf("LECreateConnection: %v", err)
+	}
+	if err := tr.LECreateConnectionCancel(); err != nil {
+		t.Fatalf("LECreateConnectionCancel: %v", err)
+	}
+	randVal := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+	ltk := [16]byte{0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf}
+	if err := tr.LEStartEncryption(0x0040, randVal, 0x1234, ltk); err != nil {
+		t.Fatalf("LEStartEncryption: %v", err)
+	}
+
+	if len(bus.cmdLog) != 5 {
+		t.Fatalf("cmdLog len = %d, want 5", len(bus.cmdLog))
+	}
+	if op := binary.LittleEndian.Uint16(bus.cmdLog[0][0:2]); op != OpcodeLESetScanParameters || bus.cmdLog[0][2] != 7 || bus.cmdLog[0][3] != 0x01 {
+		t.Fatalf("bad LESetScanParameters frame: %x", bus.cmdLog[0])
+	}
+	if op := binary.LittleEndian.Uint16(bus.cmdLog[1][0:2]); op != OpcodeLESetScanEnable || bus.cmdLog[1][3] != 1 || bus.cmdLog[1][4] != 1 {
+		t.Fatalf("bad LESetScanEnable frame: %x", bus.cmdLog[1])
+	}
+	connCmd := bus.cmdLog[2]
+	if op := binary.LittleEndian.Uint16(connCmd[0:2]); op != OpcodeLECreateConnection || connCmd[2] != 25 || connCmd[8] != 0x01 || !bytes.Equal(connCmd[9:15], peer[:]) {
+		t.Fatalf("bad LECreateConnection frame: %x", connCmd)
+	}
+	if op := binary.LittleEndian.Uint16(bus.cmdLog[3][0:2]); op != OpcodeLECreateConnectionCancel || bus.cmdLog[3][2] != 0 {
+		t.Fatalf("bad LECreateConnectionCancel frame: %x", bus.cmdLog[3])
+	}
+	encCmd := bus.cmdLog[4]
+	if op := binary.LittleEndian.Uint16(encCmd[0:2]); op != OpcodeLEStartEncryption || encCmd[2] != 28 ||
+		binary.LittleEndian.Uint16(encCmd[3:5]) != 0x0040 ||
+		!bytes.Equal(encCmd[5:13], randVal[:]) ||
+		binary.LittleEndian.Uint16(encCmd[13:15]) != 0x1234 ||
+		!bytes.Equal(encCmd[15:31], ltk[:]) {
+		t.Fatalf("bad LEStartEncryption frame: %x", encCmd)
+	}
+
+	advEv := []byte{EventLEMeta, 0x02, LESubeventAdvertisingReport, 0x00}
+	if !isDroppableScanEvent(advEv) {
+		t.Fatal("expected LE advertising report to be droppable")
+	}
+	connEv := []byte{EventLEMeta, 0x02, LESubeventConnectionComplete, 0x00}
+	if isDroppableScanEvent(connEv) {
+		t.Fatal("expected LE connection complete NOT to be droppable")
+	}
+}

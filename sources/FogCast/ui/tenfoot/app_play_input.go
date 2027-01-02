@@ -16,18 +16,25 @@ func (a *App) ForwardsCoreKeyboard() bool {
 	return a.forwardsCoreKeyboardLocked()
 }
 
-func (a *App) forwardsCoreKeyboardLocked() bool {
-	if !a.session.CoreKeyboard && !a.session.CoreKeyboardHID {
-		return false
+// On a paired DS, map the keyboard to DS buttons before combining it
+// with the pad. Only the four extra buttons need HID on the wire.
+// Keep the advertised interfaces intact for session identity checks.
+func (a *App) playKeyboardLocked() (hid, keyboard bool) {
+	if a.pairedDSLocked() {
+		return false, false
 	}
-	return a.forwardsPlayHIDLocked()
+	return a.session.CoreKeyboardHID, a.session.CoreKeyboard || a.session.CoreKeyboardHID
 }
 
-// forwardsKeyboardHIDLocked reports an attached fes.keyboard.hid session.
-// Every physical key, including Esc and Backspace, goes to the core; Stop
-// stays on the session chrome and the controller Select+Start chord.
+func (a *App) forwardsCoreKeyboardLocked() bool {
+	_, keyboard := a.playKeyboardLocked()
+	return keyboard && a.forwardsPlayHIDLocked()
+}
+
+// On a raw HID route, Esc and Backspace also go to the core.
 func (a *App) forwardsKeyboardHIDLocked() bool {
-	return a.session.CoreKeyboardHID && a.forwardsPlayHIDLocked()
+	hid, _ := a.playKeyboardLocked()
+	return hid && a.forwardsPlayHIDLocked()
 }
 
 // HandlePlayHIDScancode consumes one USB key with its HID usage (an SDL
@@ -44,35 +51,27 @@ func mediaSelectorKey(name string, usage uint8) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "f12")
 }
 
-// openRunningMediaSelector opens the running machine's media selector. An
-// empty tape and a folder with no .p files still open: Eject and a typed path
-// stay available. F12 opens a ROM-linked Coleco session's title selector;
-// Guide opens its cartridge picker.
-func (a *App) openRunningMediaSelector(down bool, now time.Time) bool {
-	a.mu.Lock()
-	colecoSession := a.colecoSessionLocked()
-	available := a.playingHardwareRoomAvailableLocked()
-	mediaOffer := available && a.sessionLiveMediaOfferedLocked()
-	colecoOffer := available && colecoSession && !a.sessionLiveMediaOfferedLocked() && !a.roomDuringPlay
-	a.mu.Unlock()
-	if !mediaOffer && !colecoOffer {
-		if down && colecoSession {
-			a.mu.Lock()
-			if !a.roomDuringPlay {
-				a.status = colecoSelectorUnavailableStatus
-			}
-			a.mu.Unlock()
-		}
-		return false
-	}
-	if down {
-		a.Press(CmdHome, now)
-	}
-	return true
-}
-
 func (a *App) HandlePlayHIDScancode(name string, usage uint8, down bool, now time.Time) bool {
 	return a.handlePlayHIDScancode(-1, name, usage, down, now)
+}
+
+// Use the source's physical keys before guest remapping. Suppress repeats
+// until the matching F12 release, even if the modifiers come up first.
+func (a *App) playProgrammingShortcut(source int, name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	held := func(key string) bool {
+		k := physicalPlayKey{source: source, key: key}
+		return a.playKeyHeld[k] && !a.playKeySuppressed[k]
+	}
+	if !(held("hid:e0") || held("hid:e4") || held("ctrl")) || !(held("hid:e2") || held("hid:e6") || held("alt")) || !a.toggleRunningProgrammingLocked() {
+		return false
+	}
+	if a.playKeySuppressed == nil {
+		a.playKeySuppressed = make(map[physicalPlayKey]bool)
+	}
+	a.playKeySuppressed[physicalPlayKey{source: source, key: playHeldKey(name, hidKeyboardF12)}] = true
+	return true
 }
 
 // source identifies a physical keyboard: SDL instance ID or native evdev fd.
@@ -100,13 +99,20 @@ func (a *App) handlePlayHIDScancode(source int, name string, usage uint8, down b
 	if a.consumePlayEscape(name) {
 		return true
 	}
+	if usage == hidKeyboardF12 && down && a.playProgrammingShortcut(source, name) {
+		return true
+	}
 	if mediaSelectorKey(name, usage) {
-		// F12 is the running selector. The session consumes the key, including an empty tape and
-		// a folder that has no .p files, so it is never forwarded. With no
-		// media selector to open, F12 opens the running room as Home does,
-		// which the surround hint advertises (#1132). With no room either,
-		// F12 stops the session (#1561).
-		if !a.openRunningMediaSelector(down, now) {
+		// F12 is the play menu. The launcher consumes the key, so it is never
+		// forwarded. On a machine the menu can't be shown over, F12 stops the
+		// session (#1561). Shift+F12 puts in the next disk.
+		a.mu.Lock()
+		next := a.playShiftHeldLocked() && a.nextSessionDiskLocked(down)
+		a.mu.Unlock()
+		if next {
+			return true
+		}
+		if !a.togglePlayMenu(down, now) {
 			a.handlePlayingMenuKey(down, now)
 		}
 		return true
@@ -219,7 +225,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 	if !strings.EqualFold(strings.TrimSpace(name), "escape") {
 		return false
 	}
-	return a.session.State == "active" && !(a.session.CoreKeyboardHID && a.forwardsKeyboardHIDLocked()) &&
+	return a.session.State == "active" && !a.forwardsKeyboardHIDLocked() &&
 		!a.roomDuringPlay && !a.sessionDisplayBusy && !a.sessionDisplayUncertain &&
 		!a.launcherDisplayFocusedLocked() && !a.tapePickerOpen && !a.firmwarePickerOpen &&
 		!a.retryStopLock && a.stopPhase != "stopping"
@@ -231,8 +237,7 @@ func (a *App) consumePlayEscapeLocked(name string) bool {
 func (a *App) releaseStoppedPlayKey(source int, name string, usage uint8) {
 	a.mu.Lock()
 	blocked := a.playHIDInputBlockedLocked()
-	hid := a.session.CoreKeyboardHID
-	keyboard := a.session.CoreKeyboard || hid
+	hid, keyboard := a.playKeyboardLocked()
 	a.mu.Unlock()
 	if !blocked {
 		return
@@ -272,6 +277,10 @@ func (a *App) handlePlayHIDKey(source int, name string, usage uint8, down bool, 
 		if open {
 			a.Press(CmdSearch, now)
 		}
+		return true
+	}
+	if event, ok := a.ndsKey(name, down); ok {
+		a.sendPhysicalPlayKey(source, name, usage, event)
 		return true
 	}
 	if event, ok := playhid.Event(name, down, a.ForwardsCoreKeyboard()); ok {
@@ -400,6 +409,9 @@ func (a *App) flushPendingPlayKeyReleasesLocked() {
 func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event remoteinput.Event) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.pairedDSLocked() && !a.ndsKeyboardReadyLocked(event) {
+		return false
+	}
 	physical := physicalPlayKey{source: source, key: playHeldKey(name, usage)}
 	if event.Action == remoteinput.ActionRelease {
 		if admitted, ok := a.playKeyAdmitted[physical]; ok {
@@ -409,6 +421,10 @@ func (a *App) sendPhysicalPlayKey(source int, name string, usage uint8, event re
 				return true
 			}
 			event = remoteinput.Event{Player: admitted.player, Device: admitted.device, Kind: admitted.kind, Code: admitted.code, Action: remoteinput.ActionRelease}
+		} else if a.pairedDSLocked() {
+			// A held key from a previous stream cannot release a new
+			// contributor that happens to map to the same DS button.
+			return false
 		}
 	}
 	if event.Action == remoteinput.ActionPress {

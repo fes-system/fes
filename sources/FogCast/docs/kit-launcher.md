@@ -43,9 +43,10 @@ Other launchers and backends start Home directly.
 Settings (GUIDE or `o`) opens on its sections, in the v1 order (#1349). A
 section is listed only when it has rows; Controllers appears while at least one pad is attached.
 
-- **Games folders:** BIOS & media drives, per-family computer folders (`zx81`,
+- **Games folders:** Add games, the places FES looks through with **Rescan** and
+  **Remove**, the folders it could not sort, BIOS & media drives, per-family computer folders (`zx81`,
   `spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing,
-  `X` removal, and live `Rescan all folders` progress, plus manual library
+  `X` removal, **Scan** for one folder, and live `Rescan all folders` progress, plus manual library
   roots where the host launcher edits them (#1346).
 - **Firmware:** one row per v1 family, Built in (with the firmware's name) or
   Needs your files, from the host's bundled firmware list. A opens that
@@ -69,7 +70,8 @@ section is listed only when it has rows; Controllers appears while at least one 
   uses, such as a removed title's cartridge. A asks once, then A again
   removes them all. Anything imported in the last 15 minutes is kept, so a
   pick that is about to become a title is never removed. The catalog keeps
-  the freed space and new imports fill it first; the file does not shrink.
+  the freed space and new imports fill it first. The file shrinks
+  only after a large removal (32 MiB or more free, at most 64 MiB in use).
   Listed where the launcher edits the host's library, not on a paired kit.
 - **Deleting games:** Details on a game from a games folder (not a core
   title) offers Remove; confirming deletes its file from the card (with the
@@ -82,11 +84,12 @@ section is listed only when it has rows; Controllers appears while at least one 
   replace or delete a game's file, and remove unused media. Ten wrong PINs
   make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
-  `fes-kit-software` started tenfoot with), Kit name, Kit ID (`target_id`),
+  `fes-kit-software` started tenfoot with), FES name, Operating system
+  (Linux or FesOS, whichever is running), FES ID (`target_id`),
   Run setup again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit)
-  and Factory reset. Kit name (A to type one, empty to clear) is saved as
+  and Factory reset. FES name (A to type one, empty to clear) is saved as
   `tenfoot.json` `kit_name`, at most 24 characters; an unnamed kit is
-  `Kit ` and the last four hex digits of its wired MAC address. Home's and
+  `FES ` and the last four hex digits of its wired MAC address. Home's and
   setup's header show it small, after the screen name, so kits on one desk
   can be told apart. Factory reset asks for A twice, then deletes
   `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
@@ -153,7 +156,18 @@ back to the host.
 Tenfoot gives the first two gamepads it opens controller ports 1 and 2 and
 logs each assignment: pads present at startup in `/dev/input` order, then pads
 as they are plugged in, each taking the lowest free port. A pad keeps its port
-until it is unplugged. The exception is the kits' fixture pad, the generic
+until it is unplugged, unless the player moves it or one of the two rules below
+does.
+
+**Settings › Controllers › Player** makes a pad Player 1 or 2; a pad already
+there takes the other's place. The choice survives a restart and the pad
+dropping out: a pad chosen for a port takes it back from one that was not
+chosen for it. Port 1 fills first, so a pad chosen as Player 2 is Player 1
+while it is the only pad and moves over when another arrives. A pad is known by
+its serial number or Bluetooth address, the same over USB and Bluetooth. Two
+pads of one model that report neither can be swapped, but the swap is not kept.
+
+The kits' fixture pad also moves unless a player was chosen for it. It is the generic
 `081f:e401` USB pad: when another pad arrives and would otherwise take a
 higher port or no port, the fixture gives it the lower port and moves to the
 next free port, or goes menu only. Its old port is released first. Held hat
@@ -166,7 +180,7 @@ not take a port that frees up later. It drives the menu wherever a pad with a
 port would, including the room shown during play. Every pad event
 carries its port as `Player`, so a `fes.gamepad.ports` core sees two players
 and the kit's Select+Start stop needs both buttons on the same pad. Use two pads
-with the current `fes.coleco` package for an independent-player hardware check.
+with the ColecoVision port for an independent-player hardware check.
 A package that declares `fes.joystick.keyboard-matrix` (the Master System)
 takes its joystick through the keyboard matrix: mister-agent turns both pads'
 directions and A into that one joystick, so both pads steer the same player. A core with only the single-pad `fes.gamepad` interface (Pong)
@@ -177,6 +191,21 @@ held buttons and then a local departure event, freeing only that port's claim;
 the other pad keeps playing. The local listener serves one writer at a time.
 The host input stream remains the path for a pad that is not plugged into this
 kit.
+
+On an Amiga with a mouse interface, player 1 can click through an intro
+without reaching for a mouse. The left and right shoulders (LB and RB on
+Xbox) hold the left and right mouse buttons until released. A and B still
+fire. The surround shows the remapped buttons as LMB and RMB. Press Guide
+(hold Select on a pad without one) and choose Change disk for another disk.
+
+## Controller guide during play
+
+For arcade and console games, hold Select for one second or press F12.
+Choose **Controls** in the menu, or press the right shoulder (RB on Xbox) or `]`. Press a button
+to see it light up. The diagram follows the player using the pad and applies
+their saved remaps. Core actions shows names supplied by the running core
+or arcade game. FES inputs shows the buttons sent when names are unavailable.
+Use Back to return to the menu or Select to resume play.
 
 ## Physical controls
 
@@ -196,7 +225,10 @@ the DB does not list uses a fallback layout: Linux gamepad-API codes
 Tenfoot logs each pad's identity and the mapping it got. Axis ranges come
 from EVIOCGABS, including unsigned 0–255 axes. Left stick and D-pad share
 `left-x`/`left-y`; a D-pad on a hat or a full axis owns that axis until it
-returns to centre. `Device.Tested()` (`ui/controller/tested.go`) marks pads
+returns to centre. A core that takes a pad with its sticks (`fes.gamepad.analog`,
+today the N64) gets the left stick as a stick, with the D-pad apart from it,
+and the right stick, the triggers and the stick clicks as well. Menus and
+every other core ignore those: there the left stick presses the D-pad. `Device.Tested()` (`ui/controller/tested.go`) marks pads
 verified on FES hardware (#1348) by exact evdev identity (transport, VID:PID,
 version, name, and key/hat/axis capabilities). USB and Bluetooth transports are
 tracked separately; currently only the wired `"USB gamepad           "` (`081f:e401` `v0110`)

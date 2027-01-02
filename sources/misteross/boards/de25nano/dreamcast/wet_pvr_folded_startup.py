@@ -30,7 +30,7 @@ B0, B1 = (G + f'controller_sync[{i}]' for i in range(2))
 RUN = BOOT + 'running'
 IP_PATH = 'ip/qsys_top/user_rst_clkgate_0/'
 SOURCES = {
-    'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
+    'golden_top.v': '17dec9566c9380c076a8c4e54cac2588150323caf89b39906f9fbc36794a14ee',
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
     'dreamcast/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
@@ -281,7 +281,7 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False
                  params.get('bypassed','"false"')==('"true"' if n==CARRIER else '"false"') and
                  set(params)<= {'is_wysiwyg','power_up','bypassed'} and
                  ports=={**ordinary,'d':d,'q':q,'clrn':'vcc','sclr':'gnd'}, 'wrong routed ready '+n)
-    for n,d,q in ((F0,'vcc',F0),(F1,F0,F1),(C0,G+'calibration|r_cal_done_rst_n~q',C0),(C1,C0,C1),
+    for n,d,q in ((F0,'vcc',F0),(F1,F0,F1),(C0,G+'calibration|calibrated~q',C0),(C1,C0,C1),
                   (B0,G+'memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]',B0),
                   ((B1+"~DUPLICATE",B0,B1+"~DUPLICATE_q") if road or disc else (B1,B0,B1)),
                   (RUN,BOOT+('i459~2xsyn_combout' if disc else 'i459~1xsyn_combout' if city else 'i459~2_combout'),RUN+'~q')):

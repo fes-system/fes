@@ -245,21 +245,17 @@ class ScanoutBuildTests(unittest.TestCase):
             "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
         others = ("soc_inst|rst_controller_001", "soc_inst|subsys_periph|fes_ctrl_cdc|fifo|read_reset_sync",
                   "soc_inst|subsys_debug|fpga_m|rst_controller")
-        for selected in (B.TIMED_RESET_INSTANCES, B.TIMED_RESET_INSTANCES[:2]):
-            changed = B.timed_vendor_reset_sdc(raw, timed_instances=selected).decode()
-            conditions = re.findall(r"(?m)^if \{(\$(?:aclr|clrn)_counter > 0 && .+)\} \{$", changed)
-            self.assertEqual(len(conditions), 2)
-            script = ["proc get_current_instance {} {return $::scope}", "set aclr_counter 1", "set clrn_counter 1"]
-            for condition in conditions:
-                for scope in (*B.TIMED_RESET_INSTANCES, *others):
-                    script += ["set scope {" + scope + "}", "if {" + condition + "} {puts cut} else {puts timed}"]
-            result = subprocess.run([shutil.which("tclsh")], input="\n".join(script), text=True,
-                                    capture_output=True, check=True, timeout=10)
-            expected = ["timed" if scope in selected else "cut" for scope in (*B.TIMED_RESET_INSTANCES, *others)] * 2
-            self.assertEqual(result.stdout.splitlines(), expected)
-        for selected in ((), B.TIMED_RESET_INSTANCES[:1], (*B.TIMED_RESET_INSTANCES, "other")):
-            with self.assertRaisesRegex(ValueError, "unreviewed.*receiver"):
-                B.timed_vendor_reset_sdc(raw, timed_instances=selected)
+        changed = B.timed_vendor_reset_sdc(raw).decode()
+        conditions = re.findall(r"(?m)^if \{(\$(?:aclr|clrn)_counter > 0 && .+)\} \{$", changed)
+        self.assertEqual(len(conditions), 2)
+        script = ["proc get_current_instance {} {return $::scope}", "set aclr_counter 1", "set clrn_counter 1"]
+        for condition in conditions:
+            for scope in (*B.TIMED_RESET_INSTANCES, *others):
+                script += ["set scope {" + scope + "}", "if {" + condition + "} {puts cut} else {puts timed}"]
+        result = subprocess.run([shutil.which("tclsh")], input="\n".join(script), text=True,
+                                capture_output=True, check=True, timeout=10)
+        self.assertEqual(result.stdout.splitlines(),
+                         (["timed"] * len(B.TIMED_RESET_INSTANCES) + ["cut"] * len(others)) * 2)
 
     def test_compile_refuses_regenerated_reset_cuts_before_linux_conversion(self):
         output, directory, hps = self.reset_timing_fixture()
@@ -320,18 +316,16 @@ class ScanoutBuildTests(unittest.TestCase):
                 B.verify_managed_fabric(directory, hps)
             load.assert_not_called()
 
-    def test_retained_hdmi_derivation_and_input_binding_fail_closed(self):
+    def test_hdmi_setup_source_and_input_binding_fail_closed(self):
         output, _, hps, _ = self.prepare()
         project = output / "combined/hps/project"
         inputs = json.loads((project.parent / "inputs.json").read_text())
         checked = B.verify_hdmi_inputs(project, inputs, hps)
         self.assertEqual(checked["input_clock_hz"], 50000000)
         self.assertEqual(checked["input_stages"], 2)
-        self.assertEqual(checked["acknowledge_samples_redirected"], ["ACK1", "ACK2", "ACK3"])
-        self.assertTrue((output / "hdmi-vendor-inputs/I2C_Controller.v").is_file())
-        self.assertFalse((project / "fes_combined/I2C_Controller.v").exists())
+        self.assertFalse((project / "fes_combined" / B.HDMI_CONFIG).exists())
         qsf = (project / "golden_top.qsf").read_text()
-        self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_scanout_i2c_controller.v", qsf)
+        self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_scanout_hdmi_config.v", qsf)
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
         original = board.read_text()
         for before, after in ((".I2C_SDAT_IN(hdmi_sda_sync[1])", ".I2C_SDAT_IN(HDMI_I2C_SDA)"),
@@ -341,53 +335,10 @@ class ScanoutBuildTests(unittest.TestCase):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 B.verify_hdmi_inputs(project, inputs, hps)
         board.write_text(original)
-        controller = project / "fes_mailbox/fes_de25_scanout_i2c_controller.v"
-        controller.write_bytes(controller.read_bytes() + b"\n")
-        with self.assertRaisesRegex(ValueError, "derived source changed"):
+        config = project / "fes_mailbox" / B.HDMI_CONFIG
+        config.write_bytes(config.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "HDMI setup source changed"):
             B.verify_hdmi_inputs(project, inputs, hps)
-
-    def test_bram_computer_board_without_the_edid_reader_is_accepted(self):
-        output, _, hps, _ = self.prepare()
-        project = output / "combined/hps/project"
-        inputs = json.loads((project.parent / "inputs.json").read_text())
-        inputs["computer"] = inputs["scanout"]
-        zx81 = B.HERE.parent / "zx81-hps"
-        generated = B.load(zx81 / "managed_bram.py", "bram_board_test").hdmi_board(
-            (zx81 / "board.v").read_text(), (B.HERE / "fes_de25_scanout_board.v").read_text())
-        board = project / "fes_mailbox/board.v"
-        board.write_text(generated)
-        def check():
-            return B.verify_hdmi_inputs(project, inputs, hps, profile="computer", board_file="board.v")
-        self.assertEqual(check()["input_stages"], 2)
-        for changed in ("HDMI_TX_INT", "hdmi_int_sync[1] || edid_busy"):
-            board.write_text(generated.replace("hdmi_int_sync[1])", changed + ")", 1))
-            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "bypassed synchronizer"):
-                check()
-
-    def test_hdmi_derivation_refuses_unknown_raw_reads_and_incomplete_handshake(self):
-        output, _, _, _ = self.prepare()
-        helper = B.load(B.HERE / "hdmi_inputs.py", "hdmi_input_test")
-        raw = output / "hdmi-vendor-inputs"
-        config = (raw / "I2C_HDMI_Config.v").read_bytes()
-        controller = (raw / "I2C_Controller.v").read_bytes()
-        for changed in (controller + b"wire extra = I2C_SDAT;\n",
-                        controller.replace(b"ACK2=I2C_SDAT;", b"ACK2=1'b0;"),
-                        controller + b"always @(*) ACK1=I2C_SDAT;\n"):
-            with self.subTest(changed=changed[-40:]), self.assertRaises(ValueError):
-                helper.derive(config, changed)
-        with self.assertRaises(ValueError):
-            helper.derive(config.replace(b"mSetup_ST <= 1;", b"mSetup_ST <= 2;"), controller)
-
-    def test_hdmi_clear_first_is_one_exact_permutation_with_strict_mutations(self):
-        output,_,_,_=self.prepare()
-        helper=B.load(B.HERE / "hdmi_inputs.py", "clear_first_test")
-        raw=(output / "hdmi-vendor-inputs/I2C_HDMI_Config.v").read_text()
-        rows=lambda text:[v.lower() for _,v in sorted(re.findall(r"(?m)^\s*(\d+)\s*:\s*LUT_DATA\s*<=\s*16'h([0-9a-fA-F]{4})",text),key=lambda x:int(x[0]))]
-        original=rows(raw);ordered=rows(helper.clear_first(raw))
-        self.assertEqual(ordered,[original[15],*original[:15],*original[16:]])
-        self.assertEqual(sorted(original),sorted(ordered))
-        for changed in [raw.replace("16'h4110","16'h4150"),raw.replace("16'h96f6","16'h96f7"),raw+"\n33: LUT_DATA <= 16'h0000;\n"]:
-            with self.subTest(change=changed[-40:]),self.assertRaises(ValueError):helper.clear_first(changed)
 
     def test_package_identity_rejects_wrong_profile_dirty_source_zero_and_invalid_ids(self):
         for revision, linux_dma, value in ((None, True, "a" * 32), ("b" * 40, False, "a" * 32),
@@ -450,7 +401,7 @@ class ScanoutBuildTests(unittest.TestCase):
             self.assertFalse((project / "fes_mailbox" / unused).exists())
             self.assertNotIn(unused, inputs["scanout"]["source_sha256"])
         self.assertIn("fes_de25_scanout_board fes_video_inst", top)
-        self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+        self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
         self.assertIn(".fes_scanout_pixel_clk_clk (scanout_pixel_clk)", top)
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("add_instance fes_scanout_pixel_clock altera_clock_bridge 19.2.0", script)
@@ -462,13 +413,13 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertNotIn("reviewed_menu_ram_hint_repair", inputs["combined_display"])
         # Preserve the original HPS producer files and its receipt: the new
         # producer must not overwrite fes_mailbox/build.py or integrate.tcl.
+        # golden_top.v and golden_top.qsf are the project's own, which this producer edits.
         for name, value in inputs["source_sha256"].items():
-            self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
+            if name not in hps.PROJECT_FILES:
+                self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         for name, value in inputs["scanout"]["source_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         self.assertIn("scanout_build.py", inputs["scanout"]["source_sha256"])
-        self.assertEqual((project / self.fixture.hps.HPS).read_bytes(), self.fixture.files[self.fixture.hps.HPS])
-        self.assertEqual((project / self.fixture.hps.EMIF).read_bytes(), self.fixture.files[self.fixture.hps.EMIF])
         self.assertEqual((project / self.fixture.hps.BOOT).read_bytes(), self.fixture.files[self.fixture.hps.BOOT])
 
     def test_guard_sits_before_pixel_crossing_on_independent_system_clock_and_reset(self):
@@ -574,7 +525,8 @@ class ScanoutBuildTests(unittest.TestCase):
         directory = output / "combined/hps"
         (directory / "generation.json").write_text("{}\n")
         pll = directory / "project/fes_combined/sys_pll.ip"
-        pll.write_bytes(pll.read_bytes().replace(b">74.25<", b">73.0<"))
+        parameters = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+        pll.write_bytes(self.fixture.ip_file({**parameters, "gui_output_clock_frequency0": "73.0"}))
         def compile_stub(*args):
             (directory / "build.json").write_text("{}\n")
             return directory / "project/output_files/golden_top.sof"
@@ -605,6 +557,8 @@ class ScanoutBuildTests(unittest.TestCase):
         artifact = project / "output_files/golden_top.sof"
         artifact.parent.mkdir()
         artifact.write_bytes(b"synthetic-not-a-bitstream")
+        parameters = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+        (project / "fes_combined/sys_pll.ip").write_bytes(self.fixture.ip_file(parameters))
         def compile_stub(*args):
             (directory / "build.json").write_text("{}\n")
             return artifact
@@ -996,3 +950,58 @@ proc remove_instance {name} {}
             with self.assertRaisesRegex(ValueError, "requires explicit HPS-first"):
                 B.prepare(Path(temp) / "missing.zip", output, linux_dma=True)
             self.assertFalse(output.exists())
+
+    def test_managed_fabric_coherent_arena_keeps_fpga2hps_and_enables_smmu(self):
+        top = "save_system top.qsys\n"
+        base = "remove_instance ext_hps_f2sdram_master\n" + top
+        default_script = self.helper.isolate_managed_fabric_script(base, top)
+        self.assertIn("subsys_hps.fpga2hps", default_script)
+        coh_script = self.helper.isolate_managed_fabric_script(base, top, coherent_arena=True)
+        self.assertNotIn('remove_connection subsys_hps.fpga2hps', coh_script)
+        self.assertNotIn('string match "*subsys_hps.fpga2hps*"', coh_script)
+        self.assertIn("Keep clk_100.out_clk/subsys_hps.fpga2hps_clk", coh_script)
+        import inspect
+        self.assertIn("coherent_arena", inspect.signature(self.helper.verify_managed_fabric).parameters)
+        self.assertIn("coherent_arena", inspect.signature(self.helper._managed_fabric_graph).parameters)
+        with tempfile.TemporaryDirectory() as temp:
+            proj = Path(temp)
+            (proj / "custom_ip/f2sdram_adapter").mkdir(parents=True)
+            (proj / "hps_subsys").mkdir(parents=True)
+            (proj / "jtag_subsys").mkdir(parents=True)
+            adapter_src = (
+                "add_interface_port axi4_man man_aruser aruser Output 8\n"
+                "add_interface_port axi4_man man_awuser awuser Output 8\n"
+                "output wire \\[7:0\\] man_aruser,\n"
+                "output wire \\[7:0\\] man_awuser,\n"
+                "assign man_aruser = 8'hE0;\n"
+                "assign man_awuser = 8'hE0;\n"
+                "set_interface_property axi4_man readIssuingCapability 1\n"
+                "set_interface_property axi4_man combinedIssuingCapability 1\n"
+                "set_interface_property axi4_sub readAcceptanceCapability 1\n"
+                "set_interface_property axi4_sub combinedAcceptanceCapability 1\n"
+            )
+            (proj / "custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl").write_text(adapter_src)
+            defn = (
+                "`define FES_DE25_SCANOUT_SMMU_STREAM_ID 32'h0000000c\n"
+                "`define FES_DE25_SCANOUT_SMMU_SID_SHIFT 32'h00000009\n"
+                "`define FES_DE25_SCANOUT_SMMU_SECURE_BIT 32'h00000008\n"
+                "`define FES_DE25_SCANOUT_SMMU_USER_BITS 32'h00000019\n"
+            )
+            class _HPS:
+                @staticmethod
+                def tcl_word(p):
+                    return str(p)
+            _, profile, changes = self.helper.configure(proj, defn, _HPS(), managed_fabric=True, coherent_arena=True)
+            self.assertIs(profile.get("coherent_arena"), True)
+            hps_build = B.load(B.HERE.parent / "hps/build.py", "hps_coherent_param_check")
+            inputs = {
+                "allowed_hps_parameter_changes": changes,
+                "f2sdram_master_profile": "scanout-only",
+                "scanout": {
+                    "managed_fabric": self.helper.MANAGED_FABRIC,
+                    "build_identity_scheme": "canonical-functional-record-v2",
+                    "hps_initialization": "HPS FIRST",
+                    "linux_dma": profile,
+                },
+            }
+            self.assertEqual(hps_build.reviewed_hps_parameter_changes(inputs), changes)

@@ -17,8 +17,14 @@ provide the direct R0 and R15 taps, and initialize with the RAM at power-up.
 Warm reset retains their contents. The storage requests M20K inference.
 
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
-and tags use synchronous M20K RAM. The lookup reads a valid bit from each
-of 16 banks alongside the tag and selects the bank during the tag check.
+and tags use synchronous M20K RAM. The DE25 build stores validity and
+an eight-bit generation in a dual-port RAM. A global invalidation advances
+the generation and clears a row before that generation can recur. The
+ordinary simulation also supports the 16-bank valid-bit implementation.
+`make icache-validity-test` tests the DE25 memory directly using a model
+that changes the read data on write collisions. It checks same-index
+snoops, immediate replacements and all 256 lines across three wraps.
+
 A miss fills one line with eight ordered 32-bit words. Data accesses take
 priority between requests. Fetch redirects discard the prefetched instruction
 and drain any abandoned read through its terminal reply. External
@@ -53,12 +59,22 @@ parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
 single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
 a cacheable instruction or operand miss in physical work RAM requests the
-aligned 32-byte line once. The bridge can supply a pair of words per
-bus clock. The CPU consumes them on successive core edges in address
-order. An early terminal reply falls back to scalar requests for the
-remaining words. On a dirty capacity eviction the two data banks supply
-the victim in pairs. A read preview can hide some refill latency while
-the write completes. The write response still gates completion.
+aligned 32-byte line once.
+The bus and its arbiter retain their owner through the terminal reply,
+and the cache collects the returned words into its existing M20K line.
+On DE25 a wide operand reply delivers four consecutive words in two
+pairs, one pair on each CPU clock. Instruction fetch retains its ordered
+single-word interface. An early terminal reply falls back to scalar
+requests for the remaining words.
+
+The in-order CPU holds one address and write payload through the bus
+grant. An unlocked work RAM line can take the bridge's early path.
+Eligible dirty victims and gathered store queues carry all eight words
+on the same request. The first seven words share one instruction-cache
+index, so four clocks cover three pairs and one word. Fetch stays fenced
+through stalls. The final invalidation and retirement of the write
+require the bus acknowledgment. Uncached alias writebacks, maintenance
+operations and locked accesses keep their individual transfers.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,
@@ -918,8 +934,11 @@ Pinout, programming and on-board behavior require a board-level design.
 ### Combined SH-4 and Holly diagnostic
 
 `fit-holly` elaborates the external-memory SH-4 and the RTL Holly frame
-renderer in one project at 200 MHz. Its reports are in
-`out/sh4/fit-holly/output_files`. The store-queue, channel-2 and Sort-DMA TA aperture
+renderer in one project at 200 MHz, staging the City sampler and ROMs via
+`../holly/sim/stage_city.py` together with `caption_ip/dsp_add.ip` and
+`caption_ip/dsp_mul.ip` from `boards/de25nano/dreamcast/caption_ip`. Its
+reports are in `out/sh4/fit-holly/output_files` (override with `BUILD_DIR`).
+The store-queue, channel-2 and Sort-DMA TA aperture
 streams enter the Holly packet decoder over the existing ready/valid
 interface. Non-TA aperture writes still go to the external VRAM endpoint.
 List completion and frame completion assert the corresponding Holly normal
@@ -932,6 +951,50 @@ write to be accepted.
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios-model BIOS_HOLLY=1
+```
+
+### Experimental hybrid SH-4 AppCore bridge (non-shipping)
+
+`fit-holly-hybrid` and `hybrid-holly-cosim` form an experimental, non-shipping
+comparison and co-simulation lane for offloading the SH-4 CPU to a DE25
+Cortex-A76 AppCore (`fes.appcore.v1`) via `fes_sh4_bridge.sv`. These targets
+do **not** replace or modify the sealed `fes.dreamcast` build, and they leave
+the canonical `fes_sh7091.sv` and `fes_sh4_bram_system.sv` files untouched in
+the source tree so sealed SHA256 digests stay pinned. At build or simulation
+time, `stage_hybrid.py` writes bridge-enabled copies of those two files into
+the output directory and replaces `fes_sh4` with `fes_sh4_bridge`.
+
+- **`fit-holly-hybrid`**: Runs an apples-to-apples Agilex 5 (`A5EB013BB23BE4SCS`)
+  Quartus Pro 26.3 comparison fit through `scripts/quartus_jobs.py`, using the
+  same 200 MHz `clk` constraint, City sampler, `caption_ip` DSP IPs, and ROMs
+  as `fit-holly`, while omitting `SH4_CPU_RTL` in favor of `fes_sh4_bridge.sv`.
+  Outputs land in `out/sh4/fit-holly-hybrid/output_files` (override with
+  `BUILD_DIR`).
+- **`hybrid-holly-cosim`**: Stages the hybrid wrappers and City sampler,
+  compiles the freestanding C11 AppCore sources under `../../cpu/sh4_appcore/`
+  separately with `-std=c11 -Wall -Wextra -Werror`, and links them into a
+  Verilated `fes_sh4_bram_system` (`EXTERNAL_MEMORY=1`, `INTERNAL_HOLLY=1`)
+  driven by `hybrid_holly_cosim.cpp` using `hybrid_holly_cosim.vlt` (scoped
+  waivers for 5 pre-existing Holly City files whose line numbers drifted past
+  `sim/dreamcast-replay.vlt`; zero waivers apply to `fes_sh4_bridge.sv`).
+  Outputs land in `out/sh4/hybrid-holly-cosim`. On listed build hosts, run it
+  through `scripts/verilator_jobs.py` (or `tests/test_sh4_hybrid_holly.py`).
+- **`hybrid-coh-cosim`**: Combines `fes_de25_coherent_arena` (256-bit
+  ACE5-Lite manager + DMA guard), `fes_sh4_sq_dma` (autonomous coherent-L3 SQ
+  ring drain and IRQ doorbell engine), `fes_sh4_bridge`, and the real Holly
+  PVR/TA RTL in `hybrid_coh_cosim_top.sv` driven by `hybrid_coh_cosim.cpp`
+  (with `FES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait` waking SH-4
+  `SLEEP` directly from the ACE5-Lite doorbell write). Outputs land in
+  `out/sh4/hybrid-coh-cosim` (`tests/test_sh4_hybrid_coh.py`).
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly-hybrid
+python3 sources/misteross/scripts/verilator_jobs.py remote --host auto \
+  --label dc-hybrid-holly-cosim --cap-minutes 15 -- \
+  make -C cores/fes-common/rtl/sh4 VERILATOR=/data/fes-verilator/bin/verilator hybrid-holly-cosim
+python3 sources/misteross/scripts/verilator_jobs.py remote --host auto \
+  --label dc-hybrid-coh-cosim --cap-minutes 15 -- \
+  make -C cores/fes-common/rtl/sh4 VERILATOR=/data/fes-verilator/bin/verilator hybrid-coh-cosim
 ```
 
 The combined BIOS probe stops after the first full RTL frame by default.

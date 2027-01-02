@@ -45,7 +45,7 @@ func TestInventoryRetainsDirectStalePartsAndAccountsConservatively(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := oversizedFile.Truncate(protocol.MaxContentBytes + 1); err != nil {
+	if err := oversizedFile.Truncate(protocol.MaxStreamContentBytes + 1); err != nil {
 		_ = oversizedFile.Close()
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestInventoryExcludesInvalidEntryKindsWithoutOpeningThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(protocol.MaxContentBytes + 1); err != nil {
+	if err := f.Truncate(protocol.MaxStreamContentBytes + 1); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
 	}

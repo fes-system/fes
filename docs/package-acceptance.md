@@ -91,11 +91,11 @@ flow and receipt shape. Hardware execution always needs separate authorization.
 
 ### Media HIL timeout recipe
 
-For a separately authorized SMS media run, add these explicit options to the
+For a separately authorized stream-media run, add these explicit options to the
 single-run example below (using the approved ROM and its digest):
 
 ```text
---library-media /absolute/path/sms-32k.bin \
+--library-media /absolute/path/cartridge-32k.bin \
 --expected-media-sha256 ROM_SHA256 \
 --timeout 300
 ```
@@ -104,7 +104,7 @@ For the isolated two-cycle example, add the same media options and set both
 the HTTP request timeout and the per-cycle runner process lifetime:
 
 ```text
---library-media /absolute/path/sms-32k.bin \
+--library-media /absolute/path/cartridge-32k.bin \
 --expected-media-sha256 ROM_SHA256 \
 --timeout 300 \
 --runner-timeout 600
@@ -141,11 +141,11 @@ python3 scripts/package_acceptance.py \
   --archive /absolute/path/core.fcore \
   --expected-archive-sha256 ARCHIVE_SHA256 \
   --expected-package-id PACKAGE_ID \
-  --expected-core-id fes.sg1000 \
+  --expected-core-id fes.zx81 \
   --expected-target-id AUTHORIZED_TARGET_ID \
   --expected-bundle-id ACTIVE_BUNDLE_ID \
   --expected-base-image-sha256 BASE_IMAGE_SHA256 \
-  --new-entry-title 'FES SG-1000' \
+  --new-entry-title 'FES ZX81' \
   --receipt /absolute/path/new-run-receipt.json \
   --execute
 ```

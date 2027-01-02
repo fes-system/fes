@@ -23,6 +23,8 @@ type shotSlot struct {
 
 // DetailSnapshot is renderer-facing focused-pane state.
 type DetailSnapshot struct {
+	nds             *ndsSetupView
+	ndsAvailable    bool
 	Open            bool
 	Index           int
 	Count           int
@@ -105,14 +107,8 @@ func skipFailedCarousel(ids []string, failed func(string) bool, index int) int {
 	return stepCarousel(ids, failed, index, 1)
 }
 
-func detailHint(count int) string {
-	if count > 1 {
-		return "A launch  B back  LEFT/RIGHT screenshots  GUIDE settings"
-	}
-	return "A launch  B back  GUIDE settings"
-}
-
 func (a *App) closeDetailLocked() {
+	a.closeNDSSetupLocked()
 	a.detailRemoveID = ""
 	a.detailRemoveError = ""
 	a.detailRemoveGeneration++
@@ -287,11 +283,15 @@ func (a *App) evictShotsLocked() {
 func (a *App) detailSnapshotLocked() DetailSnapshot {
 	ids := a.focusDetailLocked().ScreenshotIDs
 	index := clampCarouselIndex(a.carouselIndex, len(ids))
-	hint := detailHintFor(a.affinity.current.Kind, len(ids))
-	if a.room == nil {
-		hint = libraryDetailHint(a.affinity.current.Kind, len(ids), a.detailPlayLocked())
+	hint := detailHint(a.affinity.current.Kind, len(ids), a.detailPlayLocked())
+	nds := a.canSetUpNDSLocked()
+	picker := a.ndsSetup.view(a.affinity.current.Kind, a.roomDetail.Title)
+	if nds {
+		hint = selectWord(a.affinity.current.Kind) + " set up DS  " + backWord(a.affinity.current.Kind) + " back"
 	}
-	if a.detailRemoveID != "" {
+	if picker != nil {
+		hint = picker.hint
+	} else if a.detailRemoveID != "" {
 		if a.detailRemoveBusy {
 			hint = "Removing..."
 		} else {
@@ -305,7 +305,8 @@ func (a *App) detailSnapshotLocked() DetailSnapshot {
 		}
 	}
 	return DetailSnapshot{
-		Open:              a.detailOpen,
+		Open:         a.detailOpen,
+		ndsAvailable: nds, nds: picker,
 		Index:             index,
 		Count:             len(ids),
 		Hint:              hint,

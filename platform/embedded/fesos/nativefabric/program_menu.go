@@ -11,11 +11,12 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
@@ -37,6 +38,7 @@ type ProgramMenuOptions struct {
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
 	WorkerPool          *smp.Pool
+	GIC                 *gic.Controller
 	BandConverter       scanout.RGBABandConverter
 	// SkipArenaReadback skips per-frame uncached DDR readback and shadow mirror
 	// writes for production Tenfoot scanout while retaining bridge, region,
@@ -96,6 +98,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 	}
 	p := s.state
 	p.workerPool = options.WorkerPool
+	p.gic = options.GIC
 	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, skipArenaReadback: options.SkipArenaReadback, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
@@ -325,6 +328,7 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	if view.State != ProgramReady {
 		return nil
 	}
+	p.recordLoadingMenuFrame(frame)
 	if p.prShellActive {
 		if err := p.presentPRShellMenuFrame(ctx, frame); err != nil {
 			return p.fail(err)

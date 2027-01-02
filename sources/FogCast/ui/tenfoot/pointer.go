@@ -1,6 +1,11 @@
 package tenfoot
 
-import "time"
+import (
+	"image"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+)
 
 // PointerKind is the sofa widget under a pointer coordinate.
 type PointerKind int
@@ -11,6 +16,7 @@ const (
 	PointerCarousel
 	PointerOSK
 	PointerSettings
+	PointerTopBar
 	PointerAttract
 	PointerBackdrop
 	PointerRoom
@@ -21,9 +27,15 @@ const (
 	PointerStorage
 	PointerCoreLibrary
 	PointerTapePicker
-	PointerHardwareRoom
+	PointerPlayMenuButton
+	PointerPlayMenu
 	PointerDetailRemove
 	PointerDetailRemoveCancel
+	PointerGuestKeyboard
+	PointerKeyboardShortcut
+	PointerNDSChoice
+	PointerFirmwareCard
+	PointerLaunchBIOS
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -35,6 +47,10 @@ type PointerHit struct {
 
 func (k PointerKind) String() string {
 	switch k {
+	case PointerFirmwareCard:
+		return "firmware-card"
+	case PointerNDSChoice:
+		return "nds-choice"
 	case PointerDetail:
 		return "detail"
 	case PointerDetailRemove:
@@ -47,6 +63,8 @@ func (k PointerKind) String() string {
 		return "osk"
 	case PointerSettings:
 		return "settings"
+	case PointerTopBar:
+		return "top-bar"
 	case PointerAttract:
 		return "attract"
 	case PointerBackdrop:
@@ -59,6 +77,8 @@ func (k PointerKind) String() string {
 		return "room-destination"
 	case PointerLaunchOverlay:
 		return "launch-overlay"
+	case PointerLaunchBIOS:
+		return "launch-bios"
 	case PointerCoreLibrary:
 		return "core-library"
 	case PointerStorage:
@@ -67,8 +87,14 @@ func (k PointerKind) String() string {
 		return "firmware-picker"
 	case PointerTapePicker:
 		return "tape-picker"
-	case PointerHardwareRoom:
-		return "hardware-room"
+	case PointerGuestKeyboard:
+		return "guest-keyboard"
+	case PointerKeyboardShortcut:
+		return "keyboard-shortcut"
+	case PointerPlayMenuButton:
+		return "play-menu-button"
+	case PointerPlayMenu:
+		return "play-menu"
 	default:
 		return "none"
 	}
@@ -76,16 +102,24 @@ func (k PointerKind) String() string {
 
 // HitTest reports the topmost sofa widget at logical pixel (x, y).
 func HitTest(snap Snapshot, x, y int) PointerHit {
+	if snap.GuestKeyboard.Machine != "" {
+		if snap.GuestKeyboard.point(snap.Screen, x, y) {
+			return PointerHit{Kind: PointerGuestKeyboard}
+		}
+		return PointerHit{}
+	}
 	// Settings › Controllers is driven from a pad or the keyboard.
-	if snap.Controllers.Open {
+	if snap.PadGuide.Pad.Open || snap.Controllers.Open {
 		return PointerHit{}
 	}
-	// A failed return may retain the plane after its selector has closed.
-	// Only explicit return/stop commands may act on that view.
-	if snap.Session.MediaSelector && snap.Session.ControlsOpen && !snap.TapePicker.Open {
-		return PointerHit{}
-	}
-	if snap.FirmwareCard.Open {
+	if snap.FirmwareCard.Open && !snap.CoreLibrary.Open {
+		if !snap.FirmwareCard.LicenceView {
+			for i, r := range firmwareCardButtonRects(snap) {
+				if r.contains(x, y) {
+					return PointerHit{Kind: PointerFirmwareCard, Index: i}
+				}
+			}
+		}
 		if firmwareCardRect(snap).contains(x, y) {
 			return PointerHit{}
 		}
@@ -130,8 +164,8 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if snap.GPUParked && !snap.TapePicker.Open {
-		if button, ok := hardwareRoomButton(snap); ok && button.contains(x, y) {
-			return PointerHit{Kind: PointerHardwareRoom}
+		if button, ok := playMenuButton(snap); ok && button.contains(x, y) {
+			return PointerHit{Kind: PointerPlayMenuButton}
 		}
 		return PointerHit{}
 	}
@@ -140,6 +174,11 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			for _, tile := range lay.Tiles {
 				if tile.Rect.contains(x, y) && tile.Index >= 0 && tile.Index < len(snap.Settings.Rows) {
 					return PointerHit{Kind: PointerSettings, Index: tile.Index}
+				}
+			}
+			for _, item := range lay.TopBar {
+				if item.Rect.contains(x, y) {
+					return PointerHit{Kind: PointerTopBar, KeyID: item.Place}
 				}
 			}
 			if lay.Frame.contains(x, y) {
@@ -165,6 +204,9 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if panel, ok := tapePickerPanel(snap); ok {
+		if machineMediaPanel(snap) && snap.TapePicker.KeyboardHint != "" && snap.keyboardShortcutRect(panel).contains(x, y) {
+			return PointerHit{Kind: PointerKeyboardShortcut}
+		}
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.TapePicker.Rows) {
 			return PointerHit{Kind: PointerTapePicker, Index: idx}
 		}
@@ -173,8 +215,20 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		}
 		return PointerHit{Kind: PointerBackdrop}
 	}
+	if panel, ok := playMenuPanel(snap); ok {
+		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.PlayMenu.Rows) {
+			return PointerHit{Kind: PointerPlayMenu, Index: idx}
+		}
+		if panel.contains(x, y) {
+			return PointerHit{}
+		}
+		return PointerHit{Kind: PointerBackdrop}
+	}
 	if snap.Room.Open {
 		if panel, ok := launchOverlayPanel(snap); ok {
+			if snap.LaunchBIOS != "" && launchBIOSButton(panel).contains(x, y) {
+				return PointerHit{Kind: PointerLaunchBIOS}
+			}
 			if panel.contains(x, y) {
 				return PointerHit{Kind: PointerLaunchOverlay}
 			}
@@ -190,6 +244,16 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerBackdrop}
 		}
 		if snap.Detail.Open {
+			if view := snap.Detail.nds; view != nil {
+				panel := view.panel(snap)
+				if i, ok := panel.rowAt(x, y); ok && i >= 0 && i < len(view.rows) {
+					return PointerHit{Kind: PointerNDSChoice, Index: i}
+				}
+				if panel.contains(x, y) {
+					return PointerHit{}
+				}
+				return PointerHit{Kind: PointerBackdrop}
+			}
 			if hit, ok := detailRemoveHit(snap, x, y); ok {
 				return hit
 			}
@@ -231,6 +295,11 @@ func (a *App) PointerMoveFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.guestKeyboard.Machine != "" {
+		a.noteInputLocked(InputMouse, id)
+		a.guestKeyboard.point(a.screen, x, y)
+		return
+	}
 	if a.console.open {
 		a.noteInputLocked(InputMouse, id)
 		a.desktopPointerMoveLocked(x, y)
@@ -270,6 +339,15 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteActivityLocked(now)
+	if a.guestKeyboard.Machine != "" {
+		a.noteInputLocked(InputMouse, id)
+		if a.guestKeyboard.point(a.screen, x, y) {
+			a.handleGuestKeyboardLocked(CmdSelect)
+		} else if !image.Pt(x, y).In(guestKeyboardPanel(a.screen)) {
+			a.handleGuestKeyboardLocked(CmdBack)
+		}
+		return
+	}
 	if a.console.open {
 		a.noteInputLocked(InputMouse, id)
 		a.desktopLeftDownLocked(x, y, now)
@@ -282,9 +360,13 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		a.activatePointerHitLocked(hit, now)
 		return
 	}
+	if a.kitHostPreparing {
+		// Buttons wait while a game is prepared, and so do clicks.
+		return
+	}
 	if a.gpuParked {
 		hit := a.hitTestLocked(x, y)
-		if hit.Kind == PointerHardwareRoom {
+		if hit.Kind == PointerPlayMenuButton {
 			a.noteInputLocked(InputMouse, id)
 			a.activatePointerHitLocked(hit, now)
 		}
@@ -307,6 +389,7 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		}
 		return
 	}
+	a.clearRoomPressLocked()
 	a.applyPointerFocusLocked(hit)
 	a.activatePointerHitLocked(hit, now)
 }
@@ -316,12 +399,17 @@ func (a *App) hitTestLocked(x, y int) PointerHit {
 }
 
 func (a *App) pointerSnapshotLocked() Snapshot {
+	session := a.sessionSnapshotLocked()
 	snap := Snapshot{
 		Screen:         a.screen,
+		Theme:          a.theme.Complete(),
 		Controllers:    ControllersSnapshot{Open: a.controllers.open},
+		PadGuide:       PadGuideSnapshot{Pad: ControllersSnapshot{Open: a.padGuideOpen}},
 		GPUParked:      a.gpuParked,
-		Session:        a.sessionSnapshotLocked(),
+		Session:        session,
 		Launch:         a.launch,
+		LaunchBIOS:     a.launchBIOSLocked(),
+		Prepare:        a.kitHostPrepare,
 		Attract:        AttractSnapshot{Active: a.attractActive},
 		Settings:       a.settingsSnapshotLocked(),
 		OSK:            a.oskSnapshotLocked(),
@@ -334,6 +422,7 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		CoreLibrary:    a.coreLibrarySnapshotLocked(),
 		FirmwarePicker: a.firmwarePickerSnapshotLocked(),
 		TapePicker:     a.tapePickerSnapshotLocked(),
+		PlayMenu:       a.playMenuSnapshotLocked(session),
 		FirmwareCard:   a.firmwareCardSnapshotLocked(),
 	}
 	return snap
@@ -355,6 +444,7 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 				a.settingsConfirm = ""
 			}
 			a.settingsIndex = hit.Index
+			a.settingsScopeFocus = false
 		}
 	case PointerStorage:
 		if !a.driveSettings.Busy {
@@ -364,6 +454,8 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 		if !a.coreLibrary.Busy && hit.Index >= 0 && hit.Index < len(a.coreLibraryRowsLocked()) {
 			a.coreLibrary.Index = hit.Index
 		}
+	case PointerFirmwareCard:
+		a.firmwareCard.Focus = hit.Index
 	case PointerFirmwarePicker:
 		if hit.Index >= 0 && hit.Index < len(a.firmwarePickerRows) {
 			a.firmwarePickerIndex = hit.Index
@@ -371,6 +463,14 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 	case PointerTapePicker:
 		if hit.Index >= 0 && hit.Index < len(a.tapePickerRows) {
 			a.tapePickerIndex = hit.Index
+		}
+	case PointerPlayMenu:
+		if rows := a.playMenuRowsLocked(); hit.Index >= 0 && hit.Index < len(rows) {
+			a.focusPlayMenuLocked(rows[hit.Index].ID)
+		}
+	case PointerNDSChoice:
+		if p := a.ndsSetup; p != nil && hit.Index >= 0 && hit.Index < p.count() {
+			p.index = hit.Index
 		}
 	case PointerRoomChoice:
 		if hit.Index >= 0 && hit.Index < len(a.roomChoice) {
@@ -398,7 +498,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		return
 	case PointerDetail:
 		if a.room != nil && a.detailOpen {
-			a.applyRoomDestinationConfirmLocked()
+			a.pressRoomLocked(func() { a.applyRoomDestinationConfirmLocked() })
 		}
 	case PointerCarousel:
 		a.stepCarouselLocked(1)
@@ -408,34 +508,50 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		}
 	case PointerSettings:
 		a.handleSettingsLocked(CmdSelect)
+	case PointerTopBar:
+		if hit.KeyID != rooms.PlaceSettings {
+			a.goToPlaceLocked(hit.KeyID)
+		}
 	case PointerStorage:
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
 		a.handleCoreLibraryLocked(CmdSelect)
+	case PointerFirmwareCard:
+		a.handleFirmwareCardLocked(CmdSelect)
 	case PointerFirmwarePicker:
 		a.handleFirmwarePickerLocked(CmdSelect)
 	case PointerTapePicker:
 		a.handleTapePickerLocked(CmdSelect)
-	case PointerHardwareRoom:
-		a.openPlayingHardwareRoomLocked()
+	case PointerKeyboardShortcut:
+		a.handleTapePickerLocked(CmdSortCycle)
+	case PointerPlayMenu:
+		a.handlePlayMenuLocked(CmdSelect)
+	case PointerPlayMenuButton:
+		a.openPlayMenuLocked()
+	case PointerNDSChoice:
+		a.handleNDSSetupLocked(CmdSelect)
 	case PointerRoomChoice:
 		a.handleRoomChoiceLocked(CmdSelect)
 	case PointerLaunchOverlay:
 		a.handleLaunchOverlayLocked(CmdSelect)
+	case PointerLaunchBIOS:
+		a.handleLaunchOverlayLocked(CmdDetails)
 	case PointerRoom:
 		if a.launchOverlayActiveLocked() {
 			return
 		}
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
 			a.roomStartup = roomStartup{}
-			a.room.Activate(hit.KeyID)
-			a.applyRoomActionsLocked()
-			if a.room != nil {
-				a.applyRoomDestinationConfirmLocked()
-			}
+			a.pressRoomLocked(func() {
+				a.room.Activate(hit.KeyID)
+				a.applyRoomActionsLocked()
+				if a.room != nil {
+					a.applyRoomDestinationConfirmLocked()
+				}
+			})
 		}
 	case PointerRoomDestination:
-		a.openRoomDetailsLocked()
+		a.pressRoomLocked(a.openRoomDetailsLocked)
 	case PointerBackdrop:
 		a.pointerBackdropLocked(now)
 	}
@@ -443,7 +559,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 
 func (a *App) pointerBackdropLocked(now time.Time) {
 	switch {
-	case a.firmwareCard.Open:
+	case a.firmwareCard.Open && !a.coreLibrary.Open:
 		a.handleFirmwareCardLocked(CmdBack)
 	case a.settingsOSKOpenLocked():
 		a.handleSettingsOSKLocked(CmdBack)
@@ -457,8 +573,12 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleTapePickerLocked(CmdBack)
 	case a.settingsOpen:
 		a.handleSettingsLocked(CmdBack)
+	case a.roomDuringPlay:
+		a.handlePlayMenuLocked(CmdBack)
 	case a.launchOverlayActiveLocked():
 		a.handleLaunchOverlayLocked(CmdBack)
+	case a.ndsSetup != nil:
+		a.handleNDSSetupLocked(CmdBack)
 	case a.roomChoiceOpen, a.detailOpen && a.room != nil:
 		a.closeRoomOverlaysLocked()
 	}

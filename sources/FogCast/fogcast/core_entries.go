@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -246,11 +247,28 @@ func (s *Service) writeCoreEntry(parent context.Context, gameID, title, expected
 		return catalog.CoreEntry{}, err
 	}
 	defer release()
-	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, media, cartridgeMediaID, firmwareRequired, kit)
+	inputs := coreEntryInputs{slots: media, cartridgeID: cartridgeMediaID}
+	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, inputs, firmwareRequired, kit)
+}
+
+type coreEntryInputs struct {
+	slots       []catalog.SlotMedia
+	cartridgeID string
+	newDisk     []byte // fresh shelf image, imported only after the kit accepts the package
+}
+
+// DS launches bind a raw library game, its digest and backup size at launch.
+// A saved core entry cannot represent that selection.
+func validateSavedCore(d corepackage.Descriptor) error {
+	if protocol.DeclaresNDS(d) {
+		return directCDPackageError("select a DS card and its backup capacity")
+	}
+	return nil
 }
 
 // Caller holds lifecycle admission.
-func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, media []catalog.SlotMedia, cartridgeMediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, inputs coreEntryInputs, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+	media, cartridgeMediaID := inputs.slots, inputs.cartridgeID
 	store, ok := s.catalog.(coreEntryCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -279,6 +297,9 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 	}
 	if !check.Compatible {
 		return catalog.CoreEntry{}, check.CompatibilityError
+	}
+	if err := validateSavedCore(check.Descriptor); err != nil {
+		return catalog.CoreEntry{}, err
 	}
 	// Format-4 requires all named sources even when the caller omits the flag.
 	if check.Descriptor.Format == 4 {
@@ -340,6 +361,16 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 				return catalog.CoreEntry{}, mapCoreEntryError(err)
 			}
 			if err := s.cleanupRetainedEntry(ctx, newID); err != nil {
+				return catalog.CoreEntry{}, err
+			}
+		}
+		if image := inputs.newDisk; image != nil {
+			stored, _, err := s.ImportCoreMedia(ctx, int64(len(image)), bytes.NewReader(image))
+			if err != nil {
+				return catalog.CoreEntry{}, err
+			}
+			media = shelfSlots(stored.MediaID)
+			if err := s.validateCoreEntrySlots(ctx, check.Descriptor, media); err != nil {
 				return catalog.CoreEntry{}, err
 			}
 		}

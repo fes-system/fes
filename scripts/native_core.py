@@ -130,7 +130,7 @@ def _family_tree(repo, commit, work):
     return tree
 
 
-def _blob(work, commit, path):
+def blob(work, commit, path):
     return _git("cat-file", "blob", f"{commit}:{path}", cwd=work, data=True)
 
 
@@ -150,19 +150,30 @@ def _list_family(registry_path, listed):
     if listed in families:
         raise AssemblyError(f"{REGISTRY} already lists {listed}")
     entry = json.dumps(listed)
-    line = re.compile(r"^families = \[(.*)\]$", re.M)
-    match = line.search(text)
+    match = re.search(r"^families = \[([^\n#\]]*)\]", text, re.M)
     if match:
-        inner = match.group(1).strip()
+        inner = match.group(1).strip().removesuffix(",").rstrip()
         text = text[:match.start()] + f"families = [{inner + ', ' if inner else ''}{entry}]" + text[match.end():]
+    elif block := re.search(r"^families = \[[ \t]*(?:#.*)?\n((?:.*\n)*?)^[ \t]*\]", text, re.M):
+        # Keep comments and spacing in the registry. Family paths cannot
+        # contain '#', so the final value ends before any inline comment.
+        rows = block.group(1).splitlines(keepends=True)
+        for i in reversed(range(len(rows))):
+            value = rows[i].partition("#")[0].rstrip()
+            if value:
+                if not value.endswith(","):
+                    rows[i] = value + "," + rows[i][len(value):]
+                break
+        rows.append(f"    {entry},\n")
+        text = text[:block.start(1)] + "".join(rows) + text[block.end(1):]
     elif "families" not in document:
         version = re.compile(r"^version = 1$", re.M).search(text)
         if version is None:
             raise AssemblyError(f"{REGISTRY} has no top-level version line")
         text = text[:version.end()] + f"\nfamilies = [{entry}]" + text[version.end():]
     else:
-        raise AssemblyError(f"{REGISTRY}: families must be a one-line list")
-    if tomllib.loads(text).get("families") != [*families, listed]:
+        raise AssemblyError(f"{REGISTRY}: unsupported families array layout")
+    if tomllib.loads(text) != {**document, "families": [*families, listed]}:
         raise AssemblyError(f"{REGISTRY}: could not add {listed} to families")
     registry_path.write_text(text, encoding="utf-8")
 
@@ -177,7 +188,7 @@ def read_family(repo, commit, work):
     tree = _family_tree(_repository(repo), commit, work)
     if CONTRACT not in tree:
         raise AssemblyError(f"family repository has no {CONTRACT}")
-    contract = _blob(work, commit, CONTRACT)
+    contract = blob(work, commit, CONTRACT)
     family_name = tomllib.loads(contract.decode("utf-8")).get("family")
     if not isinstance(family_name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", family_name):
         raise AssemblyError(f"{CONTRACT}: family must be a lower-case name")
@@ -223,7 +234,7 @@ def assemble(fes, repo, commit, output):
         for source, dest in files.items():
             path = root / dest
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(_blob(work, commit, source))
+            path.write_bytes(blob(work, commit, source))
             if tree[source] == "100755":
                 path.chmod(0o755)
         _list_family(output / REGISTRY, f"{MISTEROSS}/{target}")
@@ -256,7 +267,7 @@ def smoke_rom(package, scratch):
         raise AssemblyError(f"{source['repository']} at {source['revision']} does not list {core}")
     if path not in tree:
         return None
-    image = _blob(work, source["revision"], path)
+    image = blob(work, source["revision"], path)
     if not image or rom["source_size"] % len(image):
         raise AssemblyError(f"{path}: {len(image)} bytes do not fill the {rom['source_size']} byte ROM of {core}")
     return image * (rom["source_size"] // len(image))

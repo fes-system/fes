@@ -12,21 +12,13 @@ import (
 	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
-func retainedPartsFixture(t *testing.T) (ROMInputV2, []PartInput) {
+func retainedPartsFixture(t *testing.T) (ROMInput, []PartInput) {
 	t.Helper()
-	base := colecoBlankShell(t)
-	in := colecoVideoROMInput(t, base, colecoVideoROMShellDestinations(t, base), expansion.ColecoVideoLayout)
-	manifest := in.Parts[0].Manifest
-	manifest.Slot, manifest.Map, manifest.SlotMajor = expansion.ColecoSlot, expansion.ColecoMapV2, 2
-	cpu, err := expansion.NewAsset(manifest, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Parts = append(in.Parts, cpu)
+	in := stVideoROMFixture(t)
 	inputs := []PartInput{}
 	for _, asset := range in.Parts {
 		var raw bytes.Buffer
-		if err = asset.Write(&raw); err != nil {
+		if err := asset.Write(&raw); err != nil {
 			t.Fatal(err)
 		}
 		inputs = append(inputs, PartInput{ID: asset.ID, Archive: raw.Bytes()})
@@ -37,16 +29,17 @@ func TestRetainedPartsMatchIndependentStagingAndOwnInputs(t *testing.T) {
 	in, parts := retainedPartsFixture(t)
 	ctx := context.Background()
 	archive := retained(t, in.Package)
-	sources := []ROMSource{{ID: "coleco-bios", Role: "firmware", Data: in.BIOS}, {ID: "coleco-cart", Role: "cartridge", Data: in.Cartridge}}
+	rom := archive.Inspection().Descriptor.ROM
+	sources := []ROMSource{{ID: rom.ID, Role: rom.Role, Data: in.ROM}}
 	linked, err := archive.LinkROMs(ctx, sources, parts...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := PrepareROMInputV2(ctx, in)
+	transport, err := PrepareROMInput(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged, err := StageROMInputV2(ctx, t.TempDir(), transport.Size(), transport.Reader())
+	staged, err := StageROMInput(ctx, t.TempDir(), transport.Size(), transport.Reader())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +61,7 @@ func TestRetainedPartsMatchIndependentStagingAndOwnInputs(t *testing.T) {
 		t.Fatal("retained overlay differs from normal staging", err)
 	}
 	receipt := linked.Receipt()
-	if receipt.PartsComposition == nil || !reflect.DeepEqual(receipt.PartsComposition, staged.PartsComposition) || !reflect.DeepEqual(receipt.ROMLinks, staged.ROMLinks) {
+	if receipt.PartsComposition == nil || !reflect.DeepEqual(receipt.PartsComposition, staged.PartsComposition) || !reflect.DeepEqual(receipt.ROMLink, staged.ROMLink) {
 		t.Fatal("retained receipt differs from normal staging")
 	}
 	originalID := linked.ReceiptSHA256()
@@ -125,7 +118,8 @@ func TestRetainedPartsRejectBeforePublishing(t *testing.T) {
 	in, parts := retainedPartsFixture(t)
 	ctx := context.Background()
 	archive := retained(t, in.Package)
-	sources := []ROMSource{{ID: "coleco-bios", Role: "firmware", Data: in.BIOS}, {ID: "coleco-cart", Role: "cartridge", Data: in.Cartridge}}
+	rom := archive.Inspection().Descriptor.ROM
+	sources := []ROMSource{{ID: rom.ID, Role: rom.Role, Data: in.ROM}}
 	for _, invalid := range [][]PartInput{nil, parts[1:], {parts[0], parts[0]}, {{ID: strings.Repeat("f", 64), Archive: parts[0].Archive}}, {{ID: parts[0].ID, Archive: []byte("broken")}}, {parts[0], parts[1], parts[0]}} {
 		if linked, err := archive.LinkROMs(ctx, sources, invalid...); err == nil || linked != nil {
 			t.Fatal("invalid selection published")

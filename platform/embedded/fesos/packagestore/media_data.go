@@ -12,19 +12,31 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
 	LayoutAtariStFloppy = "fes.atari-st-floppy.image"
+	LayoutC64Disk       = "fes.c64-disk.image"
 	LayoutPcxtFloppy    = "fes.pcxt-floppy.image"
 	LayoutPc386Floppy   = "fes.pc386-floppy.image"
 	LayoutZx81Tape      = "fes.zx81-tape.image"
+	LayoutSaveMemory    = "fes.save-memory.image"
+	LayoutPsxMemcard    = "mister.psx.memcard"
+	LayoutMegaCdBram    = "mister.megacd.bram"
 
 	magicAtariSt = "FESDISK1"
+	magicC64     = "FESD6410"
 	magicPcxt    = "FESPCXT1"
 	magicPc386   = "FES386F1"
 	magicZx81    = "FESTAPE1"
+	magicSaveMem = "FESSAVM1"
+	magicPsxCard = "FESPSMC1"
+	magicMegaCd  = "FESMCBR1"
+
+	psxMemcardBytes  = 128 << 10
+	megaCdBramBytes  = 8 << 10
 
 	maxMediaDataRecordBytes = 4 << 20
 )
@@ -45,6 +57,20 @@ type DecodedMediaRecord struct {
 	Revision string
 }
 
+func checkLayoutCoreID(layoutID, coreID string) error {
+	switch layoutID {
+	case LayoutPsxMemcard:
+		if coreID != protocol.MisterPsxCore {
+			return fmt.Errorf("%w: PSX memory card identity mismatch", ErrIncompatibleData)
+		}
+	case LayoutMegaCdBram:
+		if coreID != protocol.MisterMegaCDCore {
+			return fmt.Errorf("%w: Sega CD backup identity mismatch", ErrIncompatibleData)
+		}
+	}
+	return nil
+}
+
 func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uint16, err error) {
 	switch layoutID {
 	case LayoutZx81Tape:
@@ -52,6 +78,16 @@ func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uin
 			return "", 0, fmt.Errorf("%w: invalid ZX81 tape payload", ErrCorruptData)
 		}
 		return magicZx81, 0, nil
+	case LayoutSaveMemory:
+		if payloadLen < 1 || payloadLen > int(generated.FesDe25SaveMemoryMaxBytes) {
+			return "", 0, fmt.Errorf("%w: invalid save memory payload", ErrCorruptData)
+		}
+		return magicSaveMem, 0, nil
+	case LayoutC64Disk:
+		if int64(payloadLen) != protocol.C64DiskBytes {
+			return "", 0, fmt.Errorf("%w: invalid C64 disk size", ErrCorruptData)
+		}
+		return magicC64, 0, nil
 	case LayoutPcxtFloppy:
 		if int64(payloadLen) != protocol.PcxtFloppyBytes {
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
@@ -62,6 +98,16 @@ func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uin
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
 		}
 		return magicPc386, 0, nil
+	case LayoutPsxMemcard:
+		if payloadLen != psxMemcardBytes {
+			return "", 0, fmt.Errorf("%w: invalid PSX memory card size", ErrCorruptData)
+		}
+		return magicPsxCard, 0, nil
+	case LayoutMegaCdBram:
+		if payloadLen != megaCdBramBytes {
+			return "", 0, fmt.Errorf("%w: invalid Mega-CD backup size", ErrCorruptData)
+		}
+		return magicMegaCd, 0, nil
 	case LayoutAtariStFloppy:
 		if !protocol.AdmitAtariStFloppySize(int64(payloadLen)) {
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
@@ -86,6 +132,9 @@ func EncodeMediaDataRecord(id protocol.MediaRecordIdentity, layoutID string, pay
 	}
 	magic, minor, err := mediaEnvelopeSpec(layoutID, len(payload))
 	if err != nil {
+		return nil, err
+	}
+	if err := checkLayoutCoreID(layoutID, id.CoreID); err != nil {
 		return nil, err
 	}
 	out := make([]byte, 0, 148+len(layoutID)+len(payload))
@@ -120,14 +169,25 @@ func DecodeMediaDataRecord(raw []byte, id protocol.MediaRecordIdentity) (Decoded
 	switch magic {
 	case magicZx81:
 		layoutID = LayoutZx81Tape
+	case magicSaveMem:
+		layoutID = LayoutSaveMemory
+	case magicC64:
+		layoutID = LayoutC64Disk
 	case magicPcxt:
 		layoutID = LayoutPcxtFloppy
 	case magicPc386:
 		layoutID = LayoutPc386Floppy
 	case magicAtariSt:
 		layoutID = LayoutAtariStFloppy
+	case magicPsxCard:
+		layoutID = LayoutPsxMemcard
+	case magicMegaCd:
+		layoutID = LayoutMegaCdBram
 	default:
 		return DecodedMediaRecord{}, fmt.Errorf("%w: invalid media-data envelope or size", ErrCorruptData)
+	}
+	if err := checkLayoutCoreID(layoutID, id.CoreID); err != nil {
+		return DecodedMediaRecord{}, err
 	}
 	checksum := sha256.Sum256(raw[:len(raw)-32])
 	if !bytes.Equal(checksum[:], raw[len(raw)-32:]) {

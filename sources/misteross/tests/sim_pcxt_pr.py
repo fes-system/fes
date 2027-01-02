@@ -60,7 +60,7 @@ def load_derive(path, name):
 
 def main():
     derive = load_derive(BOARD / "pcxt/derive.py", "pcxt_derive")
-    pc386_derive = load_derive(BOARD / "pc386/derive.py", "pc386_derive")
+    window = load_derive(BOARD / "machine/window_guard.py", "window_guard")
     rom_files = derive.control_rom((CORE / "vendor/mcl86/mcl86_ucode.mem").read_bytes())
 
     parent = ROOT / "build/sim/de25-hdmi-pr-pcxt"
@@ -69,7 +69,7 @@ def main():
     try:
         for name, data in rom_files.items():
             (work / name).write_bytes(data)
-        guard_derived, _ = pc386_derive.retarget_window_guard(
+        guard_derived, _ = window.retarget_window_guard(
             (COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes()
         )
         (work / "fes_hps_ddr_guard.v").write_bytes(guard_derived)

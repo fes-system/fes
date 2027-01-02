@@ -20,13 +20,13 @@ func TestPcFloppyDrivesAndSizes(t *testing.T) {
 			t.Fatal("admitted", size)
 		}
 	}
-	if m := PcFloppySizeError(PcFloppyUnitA, 1228800, false).Message; !strings.Contains(m, "put it in B:") {
+	if m := PcFloppySizeError(PcFloppyUnitA, 1228800, PcDisks).Message; !strings.Contains(m, "put it in B:") {
 		t.Fatal(m)
 	}
-	if m := PcFloppySizeError(PcFloppyUnitB, 1474560, false).Message; !strings.Contains(m, "put it in A:") {
+	if m := PcFloppySizeError(PcFloppyUnitB, 1474560, PcDisks).Message; !strings.Contains(m, "put it in A:") {
 		t.Fatal(m)
 	}
-	if m := PcFloppySizeError(PcFloppyUnitA, 2949120, false).Message; !strings.Contains(m, "2.88M") {
+	if m := PcFloppySizeError(PcFloppyUnitA, 2949120, PcDisks).Message; !strings.Contains(m, "2.88M") {
 		t.Fatal(m)
 	}
 }
@@ -38,28 +38,33 @@ func TestPcFloppyAdf(t *testing.T) {
 		{ID: PcFloppyInterface().ID, Major: 1, Required: true}, {ID: AtaDiskInterface().ID, Major: 1, Required: true}}}
 	amiga := pc
 	amiga.Interfaces = append(slices.Clone(pc.Interfaces), corepackage.Interface{ID: PcFloppyAdfInterfaceID, Major: 1, Required: true})
-	if DeclaresPcFloppyAdf(pc) || !DeclaresPcFloppyAdf(amiga) {
+	if DeclaredFloppyDisks(pc) != PcDisks || DeclaredFloppyDisks(amiga) != AdfDisks {
 		t.Fatal("declaration")
 	}
 	for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
-		if !PcFloppyDriveReads(unit, AdfBytes, true) || PcFloppyDriveReads(unit, AdfBytes, false) ||
-			PcFloppyDriveReads(unit, 737280, true) || PcFloppyDriveReads(unit, AdfBytes-512, true) {
+		if !PcFloppyDriveReads(unit, AdfBytes, AdfDisks) || PcFloppyDriveReads(unit, AdfBytes, PcDisks) ||
+			PcFloppyDriveReads(unit, 737280, AdfDisks) || PcFloppyDriveReads(unit, AdfBytes-512, AdfDisks) {
 			t.Fatal("unit", unit)
 		}
 		if !(StagedFloppy{Unit: unit, SHA256: strings.Repeat("a", 64), Size: AdfBytes}).Valid() {
 			t.Fatal("staged", unit)
 		}
 	}
-	if PcFloppyDriveReads(0, AdfBytes, true) || PcFloppyDriveReads(3, AdfBytes, true) || !AdmitPcFloppySize(AdfBytes) {
+	if PcFloppyDriveReads(0, AdfBytes, AdfDisks) || PcFloppyDriveReads(3, AdfBytes, AdfDisks) || !AdmitPcFloppySize(AdfBytes) {
 		t.Fatal("units and sizes")
 	}
-	if !AdmitPcFloppyName("Workbench.ADF", true) || AdmitPcFloppyName("boot.img", true) || AdmitPcFloppyName("Workbench.adf", false) {
+	if !AdmitPcFloppyName("Workbench.ADF", AdfDisks) || AdmitPcFloppyName("boot.img", AdfDisks) || AdmitPcFloppyName("Workbench.adf", PcDisks) {
 		t.Fatal("names")
 	}
-	if PcFloppyDriveName(PcFloppyUnitA, true) != "DF0:" || PcFloppyDriveName(PcFloppyUnitB, true) != "DF1:" {
+	for name, want := range map[string]bool{"Workbench.ADF": true, "setup.vfd": true, "a/Workbench.adf": false} {
+		if AdmitLiveMediaName(name) != want {
+			t.Fatal("live name", name)
+		}
+	}
+	if PcFloppyDriveName(PcFloppyUnitA, AdfDisks) != "DF0:" || PcFloppyDriveName(PcFloppyUnitB, AdfDisks) != "DF1:" {
 		t.Fatal("drive names")
 	}
-	if m := PcFloppySizeError(PcFloppyUnitA, 737280, true).Message; !strings.Contains(m, "901120") {
+	if m := PcFloppySizeError(PcFloppyUnitA, 737280, AdfDisks).Message; !strings.Contains(m, "901120") {
 		t.Fatal(m)
 	}
 	drives := 0
@@ -78,12 +83,107 @@ func TestPcFloppyAdf(t *testing.T) {
 	no := false
 	unit := MediaUnitStatus{Unit: PcFloppyUnitB, Interface: PcFloppyInterface(), MinBytes: uint32(AdfBytes),
 		MaxBytes: uint32(AdfBytes), ChunkBytes: 512, State: MediaUnitEmpty, Saveable: &no}
-	if !unit.Valid() || !PcFloppyUnitAdf(unit) {
+	if !unit.Valid() || LiveFloppyDisks(nil, unit) != AdfDisks {
 		t.Fatal(unit)
 	}
 	unit.MinBytes = uint32(PcFloppyMinBytes)
-	if unit.Valid() || PcFloppyUnitAdf(unit) {
+	if unit.Valid() || LiveFloppyDisks(nil, unit) != PcDisks {
 		t.Fatal("half an ADF range accepted")
+	}
+}
+
+// An Amiga's hard disk image may be named .hdf; a PC's is an .img file.
+func TestAmigaHardDiskTakesHDF(t *testing.T) {
+	disk := []corepackage.Interface{{ID: AtaDiskInterface().ID, Major: 1, Required: true}}
+	amiga := append(slices.Clone(disk), corepackage.Interface{ID: PcFloppyInterface().ID, Major: 1, Required: true},
+		corepackage.Interface{ID: PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	for _, c := range []struct {
+		interfaces []corepackage.Interface
+		want       []string
+	}{{disk, []string{".img"}}, {amiga, []string{".img", ".hdf"}}} {
+		found := false
+		for _, capability := range DeclaredCoreMediaCapabilities(corepackage.Descriptor{
+			ABI: corepackage.Contract{ID: ComputerABIID, Major: 1, Minor: 1}, Interfaces: c.interfaces}) {
+			if capability.Role == HardDiskRole {
+				found = true
+				if !slices.Equal(capability.Extensions, c.want) {
+					t.Fatal(capability)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("no hard disk")
+		}
+	}
+}
+
+// With fes.media.pc-floppy-tracks the drives also take an IPF file and the raw
+// tracks made from it. The running drive still reports an ADF's limits.
+func TestPcFloppyTracks(t *testing.T) {
+	amiga := corepackage.Descriptor{ABI: corepackage.Contract{ID: ComputerABIID, Major: 1, Minor: 1}, Interfaces: []corepackage.Interface{
+		{ID: PcFloppyInterface().ID, Major: 1, Required: true}, {ID: PcFloppyTracksInterfaceID, Major: 1}}}
+	if DeclaredFloppyDisks(amiga) != PcDisks {
+		t.Fatal("raw tracks need fes.media.pc-floppy-adf")
+	}
+	amiga.Interfaces = append(amiga.Interfaces, corepackage.Interface{ID: PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	if DeclaredFloppyDisks(amiga) != AmigaDisks {
+		t.Fatal("declaration")
+	}
+	for _, capability := range DeclaredCoreMediaCapabilities(amiga) {
+		if capability.FloppyDisks() != AmigaDisks || capability.MinBytes != AdfBytes || !slices.Equal(capability.Extensions, []string{".adf", ".ipf"}) {
+			t.Fatal(capability)
+		}
+	}
+	for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
+		for _, c := range []struct {
+			name              string
+			size              int64
+			pc, adf, tracks   bool // the file fits
+			spc, sadf, stored bool // an image of this size fits
+		}{
+			{"Game.adf", AdfBytes, false, true, true, false, true, true},
+			{"Game.ipf", 500000, false, false, true, false, false, false},
+			{"Game.IPF", TrackImageBytes, false, false, true, false, false, true},
+			{"Game.adf", TrackImageBytes, false, false, false, false, false, true},
+			{"Game.ipf", IpfMaxBytes + 1, false, false, false, false, false, false},
+			{"Game.ipf", 0, false, false, false, false, false, false},
+		} {
+			for _, k := range []struct {
+				disks        FloppyDisks
+				file, stored bool
+			}{{PcDisks, c.pc, c.spc}, {AdfDisks, c.adf, c.sadf}, {AmigaDisks, c.tracks, c.stored}} {
+				if AdmitPcFloppyFile(unit, c.name, c.size, k.disks) != k.file || PcFloppyDriveReads(unit, c.size, k.disks) != k.stored {
+					t.Fatalf("%s of %d bytes on unit %d with disks %d", c.name, c.size, unit, k.disks)
+				}
+			}
+		}
+	}
+	if !AdmitLiveMediaName("Game (Disk 1 of 2).ipf") || !AdmitStagedDiskImageSize(TrackImageBytes) ||
+		!(StagedFloppy{Unit: 2, SHA256: strings.Repeat("a", 64), Size: TrackImageBytes}).Valid() {
+		t.Fatal("name or staging")
+	}
+	for disks, want := range map[FloppyDisks]string{PcDisks: "update the core", AdfDisks: "update the core", AmigaDisks: "IPF file or an ADF"} {
+		if m := PcFloppySizeError(PcFloppyUnitA, TrackImageBytes, disks).Message; !strings.Contains(m, want) {
+			t.Fatal(m)
+		}
+	}
+	no := false
+	unit := MediaUnitStatus{Unit: PcFloppyUnitA, Interface: PcFloppyInterface(), MinBytes: uint32(AdfBytes),
+		MaxBytes: uint32(AdfBytes), ChunkBytes: 512, State: MediaUnitEmpty, Saveable: &no}
+	live := &CorePackageStatus{PackageID: strings.Repeat("b", 64), Generation: 3, ABI: RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 1},
+		ActiveInterfaces: []RuntimeInterface{{ID: PcFloppyInterface().ID, Major: 1}}, MediaUnits: []MediaUnitStatus{unit}}
+	status := Status{State: StateActive, Development: true, CorePackage: live}
+	binding := MediaUnitBinding{PackageID: live.PackageID, Generation: 3, Unit: PcFloppyUnitA}
+	if LiveFloppyDisks(live, unit) != AdfDisks || !binding.AcceptsSize(status, AdfBytes) || binding.AcceptsSize(status, TrackImageBytes) {
+		t.Fatal("a drive for ADF images")
+	}
+	live.ActiveInterfaces = append(live.ActiveInterfaces, RuntimeInterface{ID: PcFloppyTracksInterfaceID, Major: 1})
+	if LiveFloppyDisks(live, unit) != AmigaDisks || !binding.AcceptsSize(status, AdfBytes) || !binding.AcceptsSize(status, TrackImageBytes) ||
+		binding.AcceptsSize(status, TrackImageBytes-512) {
+		t.Fatal("a drive for raw tracks")
+	}
+	if !ImportedAs(5, 5) || ImportedAs(5, 6) || !ImportedAs(1000000, TrackImageBytes) || ImportedAs(IpfMaxBytes+1, TrackImageBytes) {
+		t.Fatal("imported sizes")
 	}
 }
 

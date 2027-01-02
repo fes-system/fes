@@ -23,7 +23,7 @@ RUNTIME := $(abspath ../../../../libmister-runtime)
 
 .PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-arm-spsr test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
-	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
+	$(PYTHON) build.py project --output "$(BUILD)/project"
 
 fit:
 	mkdir -p "$(BUILD)"
@@ -31,7 +31,7 @@ fit:
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro --stay \
 		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
 		$(PYTHON) build.py build --output "$(BUILD)/fit" \
-		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
+		--quartus-root "$(QUARTUS_ROOTDIR)"
 
 # Seed and module options come from managed.py's checked wet profile.
 # Keep these flags together for offline staging and the licensed producer.
@@ -92,7 +92,14 @@ test-wram-clear:
 		--Mdir "$(BUILD)/wram-clear" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_loader.sv fes_dreamcast_wram_clear_tb.sv
 	"$(BUILD)/wram-clear/Vfes_dreamcast_wram_clear_tb"
 
-test-gdrom-mailbox:
+.PHONY: test-gdrom-hps-registers
+test-gdrom-hps-registers:
+	mkdir -p "$(BUILD)"
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -I"$(RUNTIME)/src" -I"$(RUNTIME)/include" \
+		gdrom_hps_registers_test.cpp -o "$(BUILD)/gdrom-hps-registers-test"
+	"$(BUILD)/gdrom-hps-registers-test"
+
+test-gdrom-mailbox: test-gdrom-hps-registers
 	mkdir -p "$(BUILD)/gdrom-mailbox"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
@@ -238,12 +245,12 @@ test-aica-i2s:
 	mkdir -p "$(BUILD)/aica-i2s"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" "-GI2S_AUDIO=1'b1" --Mdir "$(BUILD)/aica-i2s" \
 		$(WAVE_SDRAM_SRC) $(AICA_SRC) fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv \
-		"$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
+		"$(abspath $(SH4)/../fes_audio_i2s.v)" sim/av_pll.sv
 	"$(BUILD)/aica-i2s/Vfes_dreamcast_wave_sdram_tb"
 	mkdir -p "$(BUILD)/aica-audio-cdc"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \
+	$(VERILATOR) $(VERILATOR_WAIVERS) $(WAVE_FIXTURE) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \
 		--top-module aica_audio_cdc_tb --Mdir "$(BUILD)/aica-audio-cdc" \
-		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
+		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(abspath $(SH4)/../fes_audio_i2s.v)" sim/av_pll.sv
 	"$(BUILD)/aica-audio-cdc/Vaica_audio_cdc_tb"
 
 # Asset-free GAPC aperture, related-domain packet, and host-reader checks.

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -29,6 +30,10 @@ func enrichGameResult(ctx context.Context, service Service, result gameResult) (
 		if state, err := users.LibraryState(ctx, result.ID); err == nil {
 			applyUserState(&result, state)
 		}
+	}
+	if copies, ok := service.(favoriteCopyService); ok && result.Favorite {
+		copied := copies.FavoriteCopy(ctx, result.ID)
+		result.FavoriteCopy, result.FavoriteCopyPercent = copied.State, copied.Percent
 	}
 	if collections, ok := service.(collectionService); ok {
 		if ids, err := collections.GameCollectionIDs(ctx, result.ID); err == nil && len(ids) > 0 {
@@ -70,22 +75,17 @@ func stampOf(e catalog.CoreEntry) stampedCore {
 	}
 }
 
-// attachFilteredCoreIdentities resolves exactly the returned rows in a batch.
-// A missing or conflicting identity fails the filtered page closed.
+// attachFilteredCoreIdentities resolves exactly the returned core entries in a
+// batch. A missing or conflicting identity fails the filtered page closed. A
+// folder game listed beside them has no core identity and passes unchanged.
 func attachFilteredCoreIdentities(ctx context.Context, service Service, games []gameResult) error {
-	if len(games) == 0 {
-		return nil
-	}
-	reader, ok := service.(interface {
-		CoreEntriesByIDs(context.Context, []string) ([]catalog.CoreEntry, error)
-	})
-	if !ok {
-		return errors.New("filtered core identities are unavailable")
-	}
 	requested := make(map[string]bool)
 	ids := make([]string, 0, len(games))
 	collect := func(g gameResult) error {
-		if !gameWantsCoreID(g) || strings.TrimSpace(g.ID) == "" {
+		if !gameWantsCoreID(g) {
+			return nil
+		}
+		if strings.TrimSpace(g.ID) == "" {
 			return errors.New("filtered row lacks a core identity")
 		}
 		if !requested[g.ID] {
@@ -103,6 +103,15 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 				return err
 			}
 		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	reader, ok := service.(interface {
+		CoreEntriesByIDs(context.Context, []string) ([]catalog.CoreEntry, error)
+	})
+	if !ok {
+		return errors.New("filtered core identities are unavailable")
 	}
 	if len(ids) > catalog.MaxQueryLimit*(catalog.MaxVariantLimit+1) {
 		return errors.New("filtered identity page exceeds its bound")
@@ -124,10 +133,11 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 	if len(byGame) != len(requested) {
 		return errors.New("filtered core identity is missing")
 	}
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
 	return nil
@@ -181,12 +191,37 @@ func attachCoreIdentities(ctx context.Context, service Service, games []gameResu
 			}
 		}
 	}
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
+}
+
+func ndsPackagesByID(ctx context.Context, service Service, byGame map[string]stampedCore) map[string]bool {
+	reader, ok := service.(interface {
+		CorePackage(context.Context, string) (corepackage.Inspection, error)
+	})
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make(map[string]bool)
+	for _, entry := range byGame {
+		pkgID := strings.TrimSpace(entry.packageID)
+		if pkgID == "" || seen[pkgID] {
+			continue
+		}
+		seen[pkgID] = true
+		insp, err := reader.CorePackage(ctx, pkgID)
+		if err != nil {
+			continue
+		}
+		out[pkgID] = protocol.DeclaresNDS(insp.Descriptor)
+	}
+	return out
 }
 
 func gamesNeedCoreIdentity(games []gameResult) bool {
@@ -207,7 +242,7 @@ func gameWantsCoreID(game gameResult) bool {
 	return game.Kind == catalog.SourceKindCorePackage || game.System == catalog.CorePlatform
 }
 
-func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
+func stampCoreID(game *gameResult, byGame map[string]stampedCore, ndsPackages map[string]bool) {
 	if game == nil || !gameWantsCoreID(*game) {
 		return
 	}
@@ -216,6 +251,12 @@ func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
 		return
 	}
 	game.CoreID = id.coreID
+	// Older DS entries remain visible for removal. Only a scanned raw
+	// card can supply the selection required by a DS launch.
+	isNDS, known := ndsPackages[id.packageID]
+	if (known && isNDS) || (!known && id.coreID == protocol.NDSCore) {
+		game.Launchable = false
+	}
 	if id.packageID != "" {
 		game.PackageID = id.packageID
 	}
@@ -245,9 +286,9 @@ func enrichLaunchable(ctx context.Context, service Service, result gameResult) g
 }
 
 // gameRowLaunchable reports the catalog platform/target gate for one row.
-// Installed FPGA packages stay launchable even when their browse system
-// (Coleco, for example) is not launchable as a raw cartridge. Raw rows
-// still follow PlatformLaunchable / catalog.Launchable.
+// Installed FPGA packages pass this gate even when their browse system
+// (Coleco, for example) is not launchable as a raw cartridge. stampCoreID
+// applies core-specific exclusions once the package identity is known.
 func gameRowLaunchable(service Service, result gameResult) bool {
 	if result.Kind == catalog.SourceKindCorePackage || result.System == catalog.CorePlatform {
 		return true

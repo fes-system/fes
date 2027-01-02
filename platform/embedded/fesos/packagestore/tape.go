@@ -4,7 +4,8 @@ package packagestore
 import (
 	"bytes"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -14,6 +15,7 @@ import (
 const MaxRetainedTapeBytes = 16 << 10
 
 const C64DiskFormat = "c64-d64"
+const C64TapeFormat = "c64-tap"
 
 // DreamcastGDIFormat retains only the table. The GD-ROM worker reads adjacent
 // tracks from the shared SD lease after reconfiguration.
@@ -32,7 +34,7 @@ const SpectrumDiskFormat = "spectrum-dsk"
 const MaxRetainedSpectrumDiskBytes = 1 << 20
 
 const AtariStFloppyFormat = "atari-st-floppy"
-const MaxRetainedAtariStFloppyBytes = 2 << 20
+const MaxRetainedAtariStFloppyBytes = 3 << 20
 
 const PcxtFloppyFormat = "pcxt-floppy"
 const MaxRetainedPcxtFloppyBytes = 3 << 20
@@ -42,11 +44,17 @@ const MaxRetainedPcFloppyBytes = int(cg.FesComputerPcFloppyMaxBytes)
 
 const AtaDiskFormat = "ata-disk"
 const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
-const MaxAtaDiskBytes = int64(cg.FesDe25AtaPagedMaxBytes)
+
+// MaxAtaDiskBytes bounds any staged hard disk. Each package's own limit is
+// protocol.AtaDiskMaxBytesFor.
+const MaxAtaDiskBytes = protocol.AtaDiskLargeMaxBytes
 
 const AtapiCdFormat = "atapi-cd"
 const MinAtapiCdBytes = int64(cg.FesComputerAtapiCdMinBytes)
 const MaxAtapiCdBytes = int64(cg.FesComputerAtapiCdMaxBytes)
+
+const MisterCartridgeFormat = "mister-cartridge"
+const MisterN64Format = "mister-n64"
 
 type TapeRequest struct {
 	Path   string `json:"path"`
@@ -59,6 +67,8 @@ func (r TapeRequest) InputLimit() int {
 	switch r.Format {
 	case "":
 		return MaxRetainedTapeBytes
+	case C64TapeFormat:
+		return int(cg.FesComputerC64TapeMaxBytes)
 	case C64DiskFormat:
 		return int(cg.FesComputerC64DiskBytes)
 	case DreamcastGDIFormat:
@@ -77,6 +87,10 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedPcxtFloppyBytes
 	case PcFloppyFormat:
 		return MaxRetainedPcFloppyBytes
+	case MisterCartridgeFormat:
+		return int(protocol.MaxMediaStreamBytes)
+	case MisterN64Format:
+		return mistershell.N64MaximumBytes
 	default:
 		return 0
 	}
@@ -103,6 +117,7 @@ func (r TapeRequest) Validate() error {
 	}
 	limit := r.InputLimit()
 	if limit == 0 || r.Size < 1 || r.Size > int64(limit) ||
+		(r.Format == C64TapeFormat && !protocol.AdmitC64TapeSize(r.Size)) ||
 		(r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes)) ||
 		(r.Format == PcFloppyFormat && !protocol.AdmitPcFloppySize(r.Size)) {
 		return ErrState
@@ -122,6 +137,13 @@ func (p *Selection) TapeFormat() string {
 		return ""
 	}
 	return p.tapeFormat
+}
+
+func (p *Selection) TapeRequest() TapeRequest {
+	if p == nil {
+		return TapeRequest{}
+	}
+	return p.tapeMeta
 }
 
 func (p *Selection) Disk() []byte {

@@ -33,6 +33,21 @@ func (r *Instance) installHardware() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionHardwareSetup, CoreID: coreID})
 			return 0
 		},
+		// core_settings({core_id, game_id, title}) opens the core's settings and
+		// comes back to the room. has_settings(core_id) reports a core with any.
+		"core_settings": func(L *lua.LState) int {
+			opts := L.CheckTable(1)
+			action := Action{Kind: ActionCoreSettings, CoreID: optString(opts, "core_id"), GameID: optString(opts, "game_id"), Title: optString(opts, "title")}
+			if action.CoreID == "" {
+				L.ArgError(1, "core_id is required")
+			}
+			r.actions = append(r.actions, action)
+			return 0
+		},
+		"has_settings": func(L *lua.LState) int {
+			L.Push(lua.LBool(r.opts.CoreHasSettings != nil && r.opts.CoreHasSettings(L.CheckString(1))))
+			return 1
+		},
 		// firmware_info shows a family's firmware card. first_use asks for it
 		// only when the family's card has not been continued past yet.
 		"firmware_info": func(L *lua.LState) int {
@@ -217,6 +232,29 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 		}
 	}
 	out.RawSetString("built_in_firmware", builtIn)
+	// bios_sizes[system][size] is true when a file of that size is in one of
+	// the system's BIOS folders: the host takes a package's firmware of that
+	// size from there at launch. The size is a string: Lua keeps a whole number
+	// as an array index and fills the array up to it, millions of entries for
+	// one file.
+	bios := L.NewTable()
+	for system, sizes := range v.BIOSSizes {
+		set := L.NewTable()
+		for _, size := range sizes {
+			set.RawSetString(strconv.FormatInt(size, 10), lua.LTrue)
+		}
+		bios.RawSetString(system, set)
+	}
+	out.RawSetString("bios_sizes", bios)
+	// missing_bios[core_id] is true when that core's games can't start until
+	// the user adds the system's BIOS.
+	missing := L.NewTable()
+	for _, id := range v.MissingBIOS {
+		if id != "" {
+			missing.RawSetString(id, lua.LTrue)
+		}
+	}
+	out.RawSetString("missing_bios", missing)
 	out.RawSetString("session_error", lua.LString(v.SessionError))
 	// Save support is separate from a machine's content readiness. An omitted
 	// field stays absent so an older unpaired host keeps its existing save.
@@ -282,6 +320,10 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 				row.RawSetString("interface", lua.LString(u.Interface.ID))
 				row.RawSetString("state", lua.LString(u.State))
 				row.RawSetString("label", lua.LString(hostclient.LiveMediaUnitLabel(u)))
+				// The library disk in a drive that keeps its changes.
+				if u.Persistence != nil && u.Persistence.BaseMediaID != "" {
+					row.RawSetString("media_id", lua.LString(u.Persistence.BaseMediaID))
+				}
 				liveUnits.Append(row)
 			}
 			session.RawSetString("media_units", liveUnits)

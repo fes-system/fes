@@ -1,4 +1,4 @@
-# Games the DE25 kit tests play on MiSTer ports that show nothing without one.
+# Games the DE25 kit tests play on cores that show nothing without one.
 #
 # Neither the games nor the BIOS files can be shipped: they are the kit host's
 # own, under these folders (FES_DE25_GAMES and FES_DE25_BIOS name others).
@@ -10,11 +10,29 @@ bios = "/mnt/emuhd/BIOS"
 # [cores."<core id>"]
 # system    FogCast library system; left out when a step imports the file itself
 # files     from (under games), to (in the library); a zip with unzip = true
-#           holds exactly one file, which is copied as "to"
-# mra       an arcade game's description, from the port's own fork at one commit
-# firmware  FogCast [firmware] entries, each a file or folder under bios
+#           holds exactly one file, which is copied as "to"; unzip = "<name>"
+#           copies that file of a zip with several
+# mra       an arcade game's description, pinned in its FES fork or Jotego's jtbin
+# firmware  FogCast [firmware] entries under bios. A zip holds one image of the specified byte size.
 # mister    FogCast [firmware.mister] entries, likewise
 # needs     BIOS files that must be there when a folder is named above
+
+# One cartridge for each of the core's two modes. Both start a moving intro with
+# sound by themselves.
+[cores."mister.gameboy"]
+files = [
+  { from = "Game Boy/Legend of Zelda, The - Link's Awakening (U) (V1.2) [!].gb", to = "zelda.gb" },
+  { from = "Game Boy Color/Legend of Zelda, The - Link's Awakening DX (U) (V1.2) [C][!].gbc", to = "zelda-dx.gbc" },
+]
+
+# The three kinds of dump that once gave a black screen: a copier header, a US
+# card that checks its console, and one with a header and reversed data bits.
+[cores."mister.fes-pce"]
+files = [
+  { from = "PC Engine/Be Ball (J).pce", to = "header.pce" },
+  { from = "PC Engine/Bloody Wolf (U).pce", to = "us.pce" },
+  { from = "PC Engine/Cadash (U).pce", to = "reversed.pce" },
+]
 
 [cores."mister.neogeo"]
 system = "neogeo"
@@ -22,10 +40,27 @@ files = [{ from = "Neo Geo/neo-geo-mvs-romset/mslug.zip", to = "mslug.zip" }]
 firmware = { neogeo_bios = "Neo Geo" }
 needs = ["Neo Geo/sp-s2.sp1", "Neo Geo/000-lo.lo", "Neo Geo/sfix.sfix"]
 
+# Only the CUE and its one BIN belong in the library. Leave the user's save alone.
+[cores."mister.megacd"]
+system = "segacd"
+files = [
+  { from = "Sega CD/megacd/Lunar - The Silver Star (Sega CD) (U).cue", to = "Lunar - The Silver Star (Sega CD) (U).cue" },
+  { from = "Sega CD/megacd/Lunar - The Silver Star (Sega CD) (U).bin", to = "Lunar - The Silver Star (Sega CD) (U).bin" },
+]
+firmware = { mega_cd_bios = { zip = "Genesis/[BIOS] Sega CD 2 (USA) (v2.00).zip", bytes = 131072 } }
+
 [cores."mister.psx"]
 system = "psx"
 files = [{ from = "PSX/Point Blank (USA).chd", to = "Point Blank (USA).chd" }]
 firmware = { psx_bios = "PSX/PSX - SCPH7001.BIN" }
+
+# The cartridge starts its title with sound by itself. The boot ROMs are a
+# folder as MiSTer names them: boot.rom for NTSC, boot1.rom for PAL.
+[cores."mister.n64"]
+system = "n64"
+files = [{ from = "Nintendo 64/Super Mario 64 (U) [!].z64", to = "Super Mario 64 (U) [!].z64" }]
+firmware = { n64_boot = "N64" }
+needs = ["N64/boot.rom"]
 
 [cores."mister.megadrive"]
 files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md", unzip = true }]
@@ -34,22 +69,105 @@ files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md
 files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo).zip", to = "super-cross-force.bin", unzip = true }]
 mister = { svi328_basic = "Spectravideo/svi110.rom" }
 
+# The BIOS shows its title for some seconds, then the game asks for a skill
+# level: the pad's X is 1 on the controller's keypad.
+[cores."mister.colecovision"]
+files = [{ from = "ColecoVision/Donkey Kong (1982).col", to = "donkey-kong.col" }]
+mister = { coleco_bios = "ColecoVision/colecovision.rom" }
+
+# Jotego publishes the game descriptions in jtbin separately from jtcores.
+# The sets and QSound data come only from the host's private library.
+[cores."mister.jts16"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/fantzone.zip", to = "mame/fantzone.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Fantasy Zone (Rev A, World, S16A) [No Protection].mra", sha256 = "b074ea7e81a839811e827bccb240b8404ea28e42565e508f8a25ff0fea1ec279" }
+
+[cores."mister.jts18"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/shdancer.zip", to = "mame/shdancer.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Shadow Dancer (World).mra", sha256 = "95e15fffe6f337661955e3b197d3d2be714ccb76457c6e8ea7bf5a8ed2cf61cc" }
+
+[cores."mister.jtoutrun"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/outrun.zip", to = "mame/outrun.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Out Run (sitdown-upright, Rev B).mra", sha256 = "8f95ec9aaa197c0e81579789909b544762caf1c6492a7cdb7f55420cfbd97331" }
+
+[cores."mister.jtshanon"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/shangon.zip", to = "mame/shangon.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Super Hang-On (sitdown-upright) (unprotected).mra", sha256 = "e70a142c83ae026eb3944eb04da6ed133d40d1ec9566d13dbeaa345fa7df5d7c" }
+
+[cores."mister.jtharier"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/hangon.zip", to = "mame/hangon.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Hang-On (Rev A).mra", sha256 = "1eb9a09c467370bcdf554b1b4b827be4742bbca88d54c3644e8aeaa180c24182" }
+
+[cores."mister.jts16b"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/goldnaxe.zip", to = "mame/goldnaxe.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Golden Axe (set 6, US) (8751 317-123A).mra", sha256 = "b4700605bb3146ef7e2589e066c834d7c17e5527cd42a48bf771f46b5ddf31b1" }
+
+[cores."mister.jtcps1"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/ffight.zip", to = "mame/ffight.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Final Fight (World, set 1).mra", sha256 = "96ed7888a78ab4a9e862f56ead610a68564528cdd6f4cfe1ac0b714884fb85bf" }
+
+[cores."mister.jtcps15"]
+system = "arcade"
+files = [
+  { from = "Arcade/MAME/0.256/roms/dino.zip", to = "mame/dino.zip" },
+  { from = "Arcade/MAME/0.202/bios-devices/qsound.zip", to = "mame/qsound.zip" },
+]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Cadillacs and Dinosaurs (World 930201).mra", sha256 = "a29e4513fd8e1c335d41cd2bc8b4df695d624bbfb0ef7a26048089e432fe81f6" }
+
+[cores."mister.jtcps2"]
+system = "arcade"
+files = [
+  { from = "Arcade/MAME/0.256/roms/progear.zip", to = "mame/progear.zip" },
+  { from = "Arcade/MAME/0.202/bios-devices/qsound.zip", to = "mame/qsound.zip" },
+]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Progear (USA 010117).mra", sha256 = "78a80360c929e7bb729dcc2e6bb37b3550f8cd28aafdbbed6b2ab57d7221e666" }
+
 [cores."mister.pacman"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/puckman.zip", to = "mame/puckman.zip" }]
-mra = { repo = "Arcade-Pacman_MiSTer", commit = "9319fed97a8d793819cfe245c4da41e6a45a0350", path = "releases/Pac-Man - Puck Man (JP, Set 1).mra", sha256 = "48a6b1181758fb8ce936e779e660b7cae573a68d68e0582bf019d378f682a566" }
+mra = { repo = "Arcade-Pacman_MiSTer", commit = "74cfbff5c5e91d090ee32bd9a94e98aa0574b384", path = "releases/Pac-Man - Puck Man (JP, Set 1).mra", sha256 = "48a6b1181758fb8ce936e779e660b7cae573a68d68e0582bf019d378f682a566" }
 
 [cores."mister.pengo"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/pengo.zip", to = "mame/pengo.zip" }]
-mra = { repo = "Arcade-Pengo_MiSTer", commit = "6c204c20a075afe221c45cd89c66d909a5a3be39", path = "releases/Pengo (Set 1, Rev C).mra", sha256 = "0704b626b99b2fa06c412091eb586ef4ef8cfd0f2a078e779f771698a895cbd4" }
+mra = { repo = "Arcade-Pengo_MiSTer", commit = "6b3c996a85af51e2387ab979b9b89b1e12c01006", path = "releases/Pengo (Set 1, Rev C).mra", sha256 = "0704b626b99b2fa06c412091eb586ef4ef8cfd0f2a078e779f771698a895cbd4" }
 
 [cores."mister.timepilot"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/timeplt.zip", to = "mame/timeplt.zip" }]
-mra = { repo = "Arcade-TimePilot_MiSTer", commit = "f72a3665bbdfe9fb31b77353c8fcceb6aec4a3ee", path = "releases/Time Pilot.mra", sha256 = "4765c1208e1d2edb4edd5b9222e8a59866f5dc9588201a04578e94ac4e2abfb1" }
+mra = { repo = "Arcade-TimePilot_MiSTer", commit = "ad3f2915cb96c1c6524a623f41dfd525827e287c", path = "releases/Time Pilot.mra", sha256 = "4765c1208e1d2edb4edd5b9222e8a59866f5dc9588201a04578e94ac4e2abfb1" }
 
 [cores."mister.arkanoid"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/arkanoid.zip", to = "mame/arkanoid.zip" }]
 mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7", path = "releases/Arkanoid (W).mra", sha256 = "47a13f2a00a53bbc512e711bb28aee0db08479c0f2a4cb4ae0dfc40316b8c78d" }
+
+[cores."mister.ladybug"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/ladybug.zip", to = "mame/ladybug.zip" }]
+mra = { repo = "Arcade-LadyBug_MiSTer", commit = "e59ccc75e5b13df86b0c7890cab559050d4a6878", path = "releases/Lady Bug.mra", sha256 = "bdb2c75382ebdaf555e7fea83e7d82d097abd1d1103a0f1174ab9ea85c0e9d74" }
+
+[cores."mister.taitosj"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/elevator.zip", to = "mame/elevator.zip" }]
+mra = { repo = "Arcade-TaitoSystemSJ_MiSTer", commit = "291ab995e2642a94aef3fb94d9b706b9bc2083ca", path = "releases/Elevator Action.mra", sha256 = "019efef7363dfdda3fe0b1e50e78335de0223b47d0cdd66ffb6379be274a8cb3" }
+
+# Native Step 1.0 arcade family; FogCast refuses bare core-entry launches
+# without a verified Step 1.0 ROM set.
+[cores."fes.model3"]
+system = "model3"
+files = [{ from = "Arcade/MAME/0.256/roms/vf3.zip", to = "vf3.zip" }]
+
+# The CUE names its BIN, so both keep the archive's names. The smallest of the
+# discs that start by themselves with sound.
+[cores."fes.cdi"]
+files = [
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).cue", unzip = "Ultra CD-i Soccer (Europe).cue" },
+  { from = "Philips CD-i/Ultra CD-i Soccer (Europe).zip", to = "Ultra CD-i Soccer (Europe).bin", unzip = "Ultra CD-i Soccer (Europe).bin" },
+]

@@ -142,6 +142,17 @@ class SoftwareWorkflowTests(unittest.TestCase):
             self.assertEqual(kw['env']['CGO_ENABLED'], '0')
             self.assertIn('Revision=' + 'b' * 40, args[args.index('-ldflags') + 1])
         self.assertEqual((self.root / 'sources/FogCast/bin/kit-software.revision').read_text(), 'b'*40+'\n')
+        self.assertFalse((self.root / 'sources/FogCast/bin/kit-software.committed').exists())
+
+    def test_records_when_the_source_was_committed(self):
+        revision = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], check=True,
+                                  text=True, capture_output=True).stdout.strip()
+        kit.record_revision(self.root, revision)
+        self.assertEqual((self.root / 'kit-software.revision').read_text(), revision + '\n')
+        self.assertRegex((self.root / 'kit-software.committed').read_text(),
+                         r'\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n\Z')
+        kit.record_revision(self.root, 'b' * 40)
+        self.assertFalse((self.root / 'kit-software.committed').exists())
 
     def test_de25_builds_arm64_targets_and_amd64_helper_without_ambient_cpu_flags(self):
         (self.root / 'sources/FogCast').mkdir(parents=True)
@@ -455,6 +466,16 @@ class SoftwareWorkflowTests(unittest.TestCase):
         for driver, digest in [(self.DRIVER, 'c' * 64), (None, None), (None, '$(bad)')]:
             with self.assertRaises(ValueError):
                 kit.runtime_script('b' * 40, driver, 'de25-nano', digest)
+        coh_script = kit.runtime_script(
+            'b' * 40, None, 'de25-nano', 'c' * 64,
+            coherent_driver={'kernel_release': '6.12.11-fes-de25-owner'})
+        subprocess.run(['sh', '-n'], input=coh_script, text=True, check=True)
+        self.assertIn('/work/scripts/build-fes-de25-coherent.sh', coh_script)
+        self.assertLess(coh_script.index('build-fes-de25-coherent.sh'), coh_script.index('relocate-sdk.sh'))
+        self.assertNotIn('fes-window', coh_script)
+        with self.assertRaises(ValueError):
+            kit.runtime_script('b' * 40, None, 'de25-nano', 'c' * 64,
+                               coherent_driver={'kernel_release': '$(bad)'})
 
     DRIVER = {'kernel_release': '5.15.1-MiSTer'}
 

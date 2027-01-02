@@ -1,10 +1,12 @@
 package tenfoot
 
 import (
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,12 @@ import (
 // developer mode in store.
 func devModeApp(t *testing.T, store *kitdev.Store) *App {
 	t.Helper()
+	return devModeAppSized(t, store, 1280, 720)
+}
+
+// devModeAppSized is devModeApp on a screen of the given size.
+func devModeAppSized(t *testing.T, store *kitdev.Store, width, height int) *App {
+	t.Helper()
 	host := newRoomHost(t)
 	host.games = newHomeGames()
 	mux := http.NewServeMux()
@@ -28,7 +36,7 @@ func devModeApp(t *testing.T, store *kitdev.Store) *App {
 	}
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app := newTestApp(NewClient(server.URL, server.Client()), width, height)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom("example.home")
@@ -119,6 +127,62 @@ func TestDeveloperModeIsAbsentOnAnOlderKitHost(t *testing.T) {
 	for _, row := range app.Snapshot().Settings.Rows {
 		if row.ID == devModeRow {
 			t.Fatal("an older kit host shows developer mode")
+		}
+	}
+}
+
+// A kit shows the rows only some cores need while an installed core needs
+// them, and its developer tools only in developer mode.
+func TestSettingsHidesWhatNoInstalledCoreUses(t *testing.T) {
+	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "sha256:0123456789abcdef0123")
+	store := kitdev.New(filepath.Join(t.TempDir(), "dev-mode.json"), filepath.Join(t.TempDir(), "dev-user"))
+	app := devModeApp(t, store)
+	waitFor(t, app, "developer mode and cores read", func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.dev.supported && app.localInstallKnown
+	})
+	app.HandleCommand(CmdSettings, time.Now())
+	for _, id := range []string{"pc-midi-synth", "video-profile", settingsSectionRowPrefix + settingsSectionEffects, "target", "add-target", settingsSectionRowPrefix + settingsSectionDiagnostics, "resolution", "versions"} {
+		if section, ok := settingsSectionOfRow(app, id); ok {
+			t.Errorf("%s shows in %s", id, section)
+		}
+	}
+	if _, ok := settingsSectionOfRow(app, "update-versions"); !ok {
+		t.Error("versions missing from Updates")
+	}
+
+	// A core installed since the last inventory read shows its settings
+	// once Settings opens again.
+	app.mu.Lock()
+	fake := app.localCores.(*fakeLocalCores)
+	app.dev.state.Enabled = true
+	app.mu.Unlock()
+	fake.mu.Lock()
+	fake.cores = append(fake.cores, localcores.Core{CoreID: "fes.pc386", PackageID: "pc386-pkg", CPUPicture: true, MIDI: true})
+	fake.mu.Unlock()
+	app.mu.Lock()
+	app.openSettingsLocked()
+	app.mu.Unlock()
+	waitFor(t, app, "settings reread what the cores use", func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.localUses.midi
+	})
+	for _, id := range []string{"pc-midi-synth", settingsSectionRowPrefix + settingsSectionEffects, settingsSectionRowPrefix + settingsSectionDiagnostics} {
+		if _, ok := settingsSectionOfRow(app, id); !ok {
+			t.Errorf("%s missing with a core that uses it, in developer mode", id)
+		}
+	}
+}
+
+func TestDeveloperModeNamesSSHOnlyWhereItSwitchesIt(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		if s := devModeStatus("linux", on); !strings.Contains(s, "SSH") {
+			t.Errorf("Linux, on=%t: %q", on, s)
+		}
+		if s := devModeStatus("tamago", on); strings.Contains(s, "SSH") {
+			t.Errorf("FesOS, on=%t: %q", on, s)
 		}
 	}
 }

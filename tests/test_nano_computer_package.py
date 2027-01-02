@@ -14,7 +14,14 @@ PREAMBLE = '''
 import copy,hashlib,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path('sources/misteross/prototypes/de25_board_control').resolve()))
-import seal,rom_transport,reader_memory
+import seal,rom_transport,reader_memory,verify_rom
+# The ZX81 lives in its own repository. Its machine comes from the fixed commit
+# that verify_rom.py checks; everything else is this checkout.
+def closure(root, roots, enumerate=seal.source_input_closure):
+ machine=[p for p in roots if p.startswith('sources/misteross/cores/fes-zx81/')]
+ found=enumerate(root,[p for p in roots if p not in machine])
+ return dict(sorted({**found,**{p:hashlib.sha256(verify_rom.machine_source(p)).hexdigest() for p in machine}}.items()))
+seal.source_input_closure=closure
 def inputs(model='zx81'):
  return dict(device=seal.DEVICE,diagnostic_only=True,
   functional_snapshot_sha256={'synthetic-source': '1'*64},
@@ -77,7 +84,7 @@ print(json.dumps(out))
             env = dict(os.environ, GOWORK='off', FES_NANO_COMPUTER_FIXTURES=str(destination))
             for key in ('GOOS', 'GOARCH', 'GOARM', 'GOFLAGS', 'GOOSPKG'):
                 env.pop(key, None)
-            consumer = subprocess.run(['go', '-C', str(ROOT / 'platform/embedded/fesos'), 'test', '-count=1',
+            consumer = subprocess.run(['go', '-C', str(ROOT / 'platform/de25runtime'), 'test', '-count=1',
                                        '-run', '^TestNanoComputerProducerMetadataAndROMConsumption$', './runtimeadmission'],
                                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
             self.assertEqual(consumer.returncode, 0, consumer.stdout + consumer.stderr)

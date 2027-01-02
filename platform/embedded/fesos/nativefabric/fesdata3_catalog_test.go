@@ -19,14 +19,15 @@ import (
 	"testing/fstest"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type testIdentityDevice struct {
@@ -359,6 +360,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		zxTapeB := []byte{0x05, 0x06, 0x07, 0x08}
 		c64Disk := make([]byte, cg.FesComputerC64DiskBytes)
 		c64Disk[0] = 0x42
+		c64Tape := []byte("C64-TAPE-RAW\001\000\000\000\001\000\000\000\056")
 		pc386Disk := make([]byte, packagestore.MinAtaDiskBytes)
 		pc386Disk[511] = 0x55
 		wantDosSum = sha256.Sum256(pc386Disk)
@@ -368,6 +370,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/.hidden.p"] = &fstest.MapFile{Data: zxTapeA}
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/too_big.p"] = &fstest.MapFile{Data: make([]byte, packagestore.MaxRetainedTapeBytes+1)}
 		f.r.f.files.files[FESData3GamesRoot+"/c64/Boulder_Dash.d64"] = &fstest.MapFile{Data: c64Disk}
+		f.r.f.files.files[FESData3GamesRoot+"/c64/Hello.tap"] = &fstest.MapFile{Data: c64Tape}
 		f.r.f.files.files[FESData3GamesRoot+"/c64/bad_size.d64"] = &fstest.MapFile{Data: []byte("short")}
 		f.r.f.files.files[FESData3DiskImagesRoot+"/FreeDOS_13.vhd"] = &fstest.MapFile{Data: pc386Disk}
 
@@ -381,9 +384,9 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 			t.Fatalf("ReadFESData3GamesLibrary: %v", err)
 		}
 	})
-	// Expect 3 initial + 2 zx81 + 1 c64 + 1 pc386 = 7 entries.
-	if len(entries) != 7 {
-		t.Fatalf("entries len = %d, want 7: %+v", len(entries), entries)
+	// Expect 3 initial + 2 zx81 + 2 c64 + 1 pc386 = 8 entries.
+	if len(entries) != 8 {
+		t.Fatalf("entries len = %d, want 8: %+v", len(entries), entries)
 	}
 	byID := map[string]ProgramEntry{}
 	for _, e := range entries {
@@ -395,6 +398,9 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 	}
 	if _, hasC64 := byID["c64-boulder-dash"]; !hasC64 || byID["c64-boulder-dash"].Request.Tape.Format != packagestore.C64DiskFormat {
 		t.Fatalf("unexpected c64 entry: %+v", byID["c64-boulder-dash"])
+	}
+	if tap, ok := byID["c64-hello"]; !ok || tap.Request.Disk.Format != packagestore.C64TapeFormat || tap.Request.Tape != (packagestore.TapeRequest{}) {
+		t.Fatalf("C64 tape should use unit 1: %+v", tap)
 	}
 	dosEntry, ok := byID["pc386-freedos-13"]
 	if !ok || dosEntry.Request.Disk.Format != packagestore.AtaDiskFormat ||
@@ -437,7 +443,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 	_ = json.NewDecoder(presp.Body).Decode(&platsDoc)
 	_ = presp.Body.Close()
 	if len(platsDoc.Platforms) != 3 ||
-		platsDoc.Platforms[0].ID != "c64" || platsDoc.Platforms[0].GameCount != 1 ||
+		platsDoc.Platforms[0].ID != "c64" || platsDoc.Platforms[0].GameCount != 2 ||
 		platsDoc.Platforms[1].ID != "pc386" || platsDoc.Platforms[1].GameCount != 2 ||
 		platsDoc.Platforms[2].ID != "zx81" || platsDoc.Platforms[2].GameCount != 3 {
 		t.Fatalf("unexpected platforms response: %+v", platsDoc.Platforms)
@@ -714,6 +720,189 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 	if err != nil || dir != "fesdata3/games/zx81" || rel != "games/zx81/Mazogs.P" {
 		t.Fatalf("ValidateFESData3Upload valid = (%q, %q, %v)", dir, rel, err)
 	}
+	dir, rel, err = ValidateFESData3Upload("neogeo", "mslug.neo", 1024)
+	if err != nil || dir != "fesdata3/games/neogeo" || rel != "games/neogeo/mslug.neo" {
+		t.Fatalf("ValidateFESData3Upload neogeo .neo = (%q, %q, %v)", dir, rel, err)
+	}
+	dir, rel, err = ValidateFESData3Upload("neogeo", "mslug.zip", 1024)
+	if err != nil || dir != "fesdata3/games/neogeo" || rel != "games/neogeo/mslug.zip" {
+		t.Fatalf("ValidateFESData3Upload neogeo .zip = (%q, %q, %v)", dir, rel, err)
+	}
+	foundNeo := false
+	for _, sys := range systems {
+		if sys.ID == "neogeo" && sys.Label == "Neo Geo" {
+			foundNeo = true
+			break
+		}
+	}
+	if !foundNeo {
+		t.Fatalf("FESData3Systems missing neogeo / Neo Geo: %+v", systems)
+	}
+	wantConsoles := map[string]struct {
+		label string
+		dir   string
+		file  string
+	}{
+		"megadrive": {"Mega Drive", "fesdata3/games/megadrive", "sonic.md"},
+		"snes":      {"SNES", "fesdata3/games/snes", "smw.sfc"},
+		"nes":       {"NES", "fesdata3/games/nes", "mario.nes"},
+		"gb":        {"Game Boy", "fesdata3/games/gb", "tetris.gb"},
+		"gbc":       {"Game Boy Color", "fesdata3/games/gbc", "zelda.gbc"},
+		"gba":       {"Game Boy Advance", "fesdata3/games/gba", "metroid.gba"},
+		"sms":       {"Sega Master System", "fesdata3/games/sms", "alex.sms"},
+		"gg":        {"Game Gear", "fesdata3/games/gg", "ggshinobi.gg"},
+		"pce":       {"PC Engine", "fesdata3/games/pce", "bonk.pce"},
+		"a2600":     {"Atari 2600", "fesdata3/games/a2600", "pitfall.a26"},
+		"a7800":     {"Atari 7800", "fesdata3/games/a7800", "asteroids.a78"},
+		"coleco":    {"ColecoVision", "fesdata3/games/coleco", "donkey.col"},
+		"sg1000":    {"SG-1000", "fesdata3/games/sg1000", "flicky.sg"},
+		"lynx":      {"Atari Lynx", "fesdata3/games/lynx", "klax.lnx"},
+		"ws":        {"WonderSwan", "fesdata3/games/ws", "gunpey.ws"},
+		"wsc":       {"WonderSwan Color", "fesdata3/games/wsc", "ff.wsc"},
+		"intv":      {"Intellivision", "fesdata3/games/intv", "tron.int"},
+	}
+	byID := make(map[string]FESData3SystemSpec, len(systems))
+	for _, sys := range systems {
+		byID[sys.ID] = sys
+	}
+	for id, want := range wantConsoles {
+		got, ok := byID[id]
+		if !ok || got.Label != want.label || got.Dir != want.dir {
+			t.Fatalf("FESData3Systems[%q] = %+v (ok=%v), want label=%q dir=%q", id, got, ok, want.label, want.dir)
+		}
+		if d, r, err := ValidateFESData3Upload(id, want.file, 4096); err != nil || d != want.dir || r != "games/"+id+"/"+want.file {
+			t.Fatalf("ValidateFESData3Upload(%q, %q) = (%q, %q, %v)", id, want.file, d, r, err)
+		}
+		if _, _, err := ValidateFESData3Upload(id, want.file, (32<<20)+1); err == nil {
+			t.Fatalf("expected >32 MiB rejection for %s/%s", id, want.file)
+		}
+	}
+	// Verify N64 (up to 64 MiB + 8 KiB) and Amiga ADF (exact 901120 bytes).
+	if got, ok := byID["n64"]; !ok || got.Dir != "fesdata3/games/n64" {
+		t.Fatalf("FESData3Systems[n64] = %+v (ok=%v)", got, ok)
+	}
+	for _, ext := range []string{"mario.z64", "mario.n64", "mario.v64"} {
+		if d, r, err := ValidateFESData3Upload("n64", ext, (32<<20)+4096); err != nil || d != "fesdata3/games/n64" || r != "games/n64/"+ext {
+			t.Fatalf("ValidateFESData3Upload(n64, %s) = (%q, %q, %v)", ext, d, r, err)
+		}
+	}
+	if _, _, err := ValidateFESData3Upload("n64", "huge.z64", (64<<20)+(8<<10)+1); err == nil {
+		t.Fatalf("expected >64 MiB + 8 KiB rejection for n64/huge.z64")
+	}
+	if got, ok := byID["amiga"]; !ok || got.Dir != "fesdata3/games/amiga" || got.Label != "Amiga" {
+		t.Fatalf("FESData3Systems[amiga] = %+v (ok=%v)", got, ok)
+	}
+	if d, r, err := ValidateFESData3Upload("amiga", "turrican.adf", protocol.AdfBytes); err != nil || d != "fesdata3/games/amiga" || r != "games/amiga/turrican.adf" {
+		t.Fatalf("ValidateFESData3Upload(amiga, turrican.adf) = (%q, %q, %v)", d, r, err)
+	}
+	if _, _, err := ValidateFESData3Upload("amiga", "short.adf", protocol.AdfBytes-1); err == nil {
+		t.Fatalf("expected wrong-size rejection for amiga/short.adf")
+	}
+	if idx, ok := smbSystemFolderAliases["genesis"]; !ok || fesData3SystemScans[idx].system != "megadrive" {
+		t.Fatalf("expected SMB alias genesis -> megadrive, got idx=%d ok=%v", idx, ok)
+	}
+	t.Run("mister selection maps shared systems end-to-end", func(t *testing.T) {
+		ctx := context.Background()
+		newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+			mdPkg := "1111111111111111111111111111111111111111111111111111111111111111"
+			gbPkg := "2222222222222222222222222222222222222222222222222222222222222222"
+			n64Pkg := "3333333333333333333333333333333333333333333333333333333333333333"
+			amigaPkg := "4444444444444444444444444444444444444444444444444444444444444444"
+			bigROM := bytes.Repeat([]byte{0x11}, 24<<10) // > 16 KiB legacy tape limit
+			adfBytes := bytes.Repeat([]byte{0x22}, int(protocol.AdfBytes))
+			adfHash := fmt.Sprintf("%x", sha256.Sum256(adfBytes))
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+mdPkg+".fcore"] = &fstest.MapFile{Data: []byte("md-core")}
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+gbPkg+".fcore"] = &fstest.MapFile{Data: []byte("gb-core")}
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+n64Pkg+".fcore"] = &fstest.MapFile{Data: []byte("n64-core")}
+			f.r.f.files.files[FESData3CoreLibraryArchives+"/"+amigaPkg+".fcore"] = &fstest.MapFile{Data: []byte("amiga-core")}
+			manifest, _ := json.Marshal(map[string]any{
+				"version": 1,
+				"selections": []map[string]string{
+					{"core_id": "mister.megadrive", "package_id": mdPkg},
+					{"core_id": "mister.gameboy", "package_id": gbPkg},
+					{"core_id": protocol.MisterN64Core, "package_id": n64Pkg},
+					{"core_id": "fes.amiga", "package_id": amigaPkg},
+				},
+			})
+			f.r.f.files.files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: manifest}
+			f.r.f.files.files[FESData3GamesRoot+"/megadrive/sonic.md"] = &fstest.MapFile{Data: bigROM}
+			f.r.f.files.files[FESData3GamesRoot+"/megadrive/README.md"] = &fstest.MapFile{Data: []byte("# readme")}
+			f.r.f.files.files[FESData3GamesRoot+"/gb/tetris.gb"] = &fstest.MapFile{Data: []byte("tetris-rom")}
+			f.r.f.files.files[FESData3GamesRoot+"/gbc/zelda.gbc"] = &fstest.MapFile{Data: []byte("zelda-rom")}
+			f.r.f.files.files[FESData3GamesRoot+"/n64/mario.z64"] = &fstest.MapFile{Data: bigROM}
+			f.r.f.files.files[FESData3GamesRoot+"/amiga/turrican.adf"] = &fstest.MapFile{Data: adfBytes}
+			f.r.f.files.files[SMBMountPrefix+"/Games/Genesis/sonic.md"] = &fstest.MapFile{Data: []byte("sonic-smb")}
+			f.r.f.files.files[SMBMountPrefix+"/Games/Genesis/README.md"] = &fstest.MapFile{Data: []byte("# readme")}
+			f.r.f.files.files[SMBMountPrefix+"/Games/amiga/turrican.adf"] = &fstest.MapFile{Data: adfBytes}
+
+			cores, err := ReadFESData3CoreLibrary(ctx, f.r.f.store, nil)
+			if err != nil {
+				t.Fatalf("ReadFESData3CoreLibrary: %v", err)
+			}
+			if len(cores) != 4 {
+				t.Fatalf("expected 4 admitted cores, got %d: %+v", len(cores), cores)
+			}
+			games, err := ReadFESData3GamesLibrary(ctx, f.r.f.store, cores)
+			if err != nil {
+				t.Fatalf("ReadFESData3GamesLibrary: %v", err)
+			}
+			gotPkg := map[string]string{}
+			for _, e := range games {
+				if e.Request.Tape.Path != "" {
+					if e.Request.Tape.Validate() != nil {
+						t.Fatalf("invalid TapeRequest for %s: %+v", e.ID, e.Request.Tape)
+					}
+					gotPkg[e.System+":"+e.Request.Tape.Path] = e.Request.PackageID
+				}
+				if e.Request.Disk.Path != "" {
+					if e.Request.Disk.Format != packagestore.PcFloppyFormat || e.Request.Disk.SHA256 != adfHash || e.Request.Disk.Validate() != nil {
+						t.Fatalf("unexpected DiskRequest for %s: %+v", e.ID, e.Request.Disk)
+					}
+					gotPkg[e.System+":"+e.Request.Disk.Path] = e.Request.PackageID
+				}
+			}
+			want := map[string]string{
+				"megadrive:" + FESData3GamesRoot + "/megadrive/sonic.md": mdPkg,
+				"gb:" + FESData3GamesRoot + "/gb/tetris.gb":              gbPkg,
+				"gbc:" + FESData3GamesRoot + "/gbc/zelda.gbc":            gbPkg,
+				"n64:" + FESData3GamesRoot + "/n64/mario.z64":            n64Pkg,
+				"amiga:" + FESData3GamesRoot + "/amiga/turrican.adf":     amigaPkg,
+			}
+			for k, wantPkg := range want {
+				if gotPkg[k] != wantPkg {
+					t.Fatalf("game %q bound to %q, want %q (all=%+v)", k, gotPkg[k], wantPkg, gotPkg)
+				}
+			}
+			if _, leaked := gotPkg["megadrive:"+FESData3GamesRoot+"/megadrive/README.md"]; leaked {
+				t.Fatalf("ReadFESData3GamesLibrary admitted README.md: %+v", gotPkg)
+			}
+			smbGames, _, err := ReadSMBGamesLibrary(ctx, f.r.f.store, cores, []string{"/smb0/Games"})
+			if err != nil {
+				t.Fatalf("ReadSMBGamesLibrary: %v", err)
+			}
+			gotSMB := map[string]string{}
+			for _, e := range smbGames {
+				if e.Request.Tape.Path != "" {
+					gotSMB[e.System+":"+e.Request.Tape.Path] = e.Request.PackageID
+				}
+				if e.Request.Disk.Path != "" {
+					if e.Request.Disk.Format != packagestore.PcFloppyFormat || e.Request.Disk.SHA256 != adfHash {
+						t.Fatalf("SMB Amiga ADF must use full-file SHA256, got %+v", e.Request.Disk)
+					}
+					gotSMB[e.System+":"+e.Request.Disk.Path] = e.Request.PackageID
+				}
+			}
+			if gotSMB["megadrive:"+SMBMountPrefix+"/Games/Genesis/sonic.md"] != mdPkg {
+				t.Fatalf("ReadSMBGamesLibrary missing sonic.md: %+v", gotSMB)
+			}
+			if gotSMB["amiga:"+SMBMountPrefix+"/Games/amiga/turrican.adf"] != amigaPkg {
+				t.Fatalf("ReadSMBGamesLibrary missing turrican.adf: %+v", gotSMB)
+			}
+			if _, leaked := gotSMB["megadrive:"+SMBMountPrefix+"/Games/Genesis/README.md"]; leaked {
+				t.Fatalf("ReadSMBGamesLibrary admitted README.md: %+v", gotSMB)
+			}
+		})
+	})
 	for _, bad := range []struct {
 		sys, name string
 		size      int64

@@ -88,7 +88,7 @@ class ConsistencyTest(unittest.TestCase):
 
     def test_selected_sources_and_validation_coverage(self):
         self.assertEqual(self.module.check(self.root, self.sources), {
-            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 50})
+            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 49})
         self.assertIn(
             ('testdata/core-bundle-v5', 'misteross', 'tests/fixtures/core-bundle-v5'),
             self.module.COPIED_TREES)
@@ -106,17 +106,22 @@ class ConsistencyTest(unittest.TestCase):
             'packages/fabric/fes_fabric_embedded_usb.yaml',
             'packages/fabric/fes_fabric_embedded_control.yaml',
             'packages/fabric/fes_fabric_embedded_computer.yaml',
+            'packages/fabric/fes_fabric_de25_coherent_arena.yaml',
             'packages/fabric/fes_fabric_de25_hps_mailbox.yaml',
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ddr_probe.yaml',
             'packages/fabric/fes_fabric_de25_scanout.yaml', 'packages/fabric/fes_fabric_de25_hps_window.yaml',
             'packages/fabric/fes_fabric_de25_ata_paged.yaml',
+            'packages/fabric/fes_fabric_de25_model3_loader.yaml',
+            'packages/fabric/fes_fabric_de25_nds_loader.yaml',
             'packages/fabric/fes_fabric_pc386_atapi_cd.yaml',
+            'packages/fabric/fes_fabric_de25_save_memory.yaml',
             'packages/fabric/fes_fabric_pc386_mpu401.yaml',
+            'packages/fabric/fes_fabric_pc386_net.yaml',
+            'packages/fabric/fes_fabric_pc386_serial.yaml',
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ramtest.yaml',
             'packages/fabric/fes_fabric_de25_pr_control.yaml',
-            'packages/fabric/fes_fabric_video_native_pixels.yaml',
             'packages/fabric/fes_fabric_video_raster_rgb888.yaml',
             'packages/fabric/fes_fabric_atari_st_bus.yaml',
             'packages/fabric/fes_fabric_pcxt_isa.yaml',
@@ -134,16 +139,17 @@ class ConsistencyTest(unittest.TestCase):
         (runtime / 'src/native/hardware.cpp').write_text(
             'const Pc386FloppyFormat kPc386FloppyFormats[] = {\n'
             '\t{368640, 40, 2, 9, kDriveB}, {901120, 80, 2, 11, kDrivesAdf}, {1474560, 80, 2, 18, kDriveA},\n'
-            '\t{2949120, 80, 2, 36, 0}};\n')
+            '\t{2752512, 84, 2, 32, kDrivesTracks}, {2949120, 80, 2, 36, 0}};\n')
         (runtime / 'src/native/media_data.hpp').write_text(
             'inline bool PcFloppySizeAdmitted(std::size_t bytes) {\n'
-            '    for (std::size_t size : {368640u, 901120u, 1474560u, 2949120u})\n')
-        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true, false},\n'
-              '\t{901120, 80, 2, 11, false, false, true},\n'
-              '\t{1474560, 80, 2, 18, true, false, false},\n\t{2949120, 80, 2, 36, false, false, false},\n}\n')
+            '    for (std::size_t size : {368640u, 901120u, 1474560u, 2752512u, 2949120u})\n')
+        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true, false, false},\n'
+              '\t{901120, 80, 2, 11, false, false, true, false},\n'
+              '\t{1474560, 80, 2, 18, true, false, false, false},\n\t{2752512, 84, 2, 32, false, false, false, true},\n'
+              '\t{2949120, 80, 2, 36, false, false, false, false},\n}\n')
         (fogcast / 'protocol/pc_floppy.go').write_text(go)
-        self.assertEqual(self.module._pc_floppy_formats(self.sources), 4)
-        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('18, true, false, false}', '18, true, true, false}'))
+        self.assertEqual(self.module._pc_floppy_formats(self.sources), 5)
+        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('18, true, false, false, false}', '18, true, true, false, false}'))
         with self.assertRaisesRegex(ValueError, 'floppy formats differ'):
             self.module._pc_floppy_formats(self.sources)
         (fogcast / 'protocol/pc_floppy.go').write_text(go)
@@ -247,7 +253,7 @@ class ConsistencyTest(unittest.TestCase):
             'rootfs.sha256', 'kernel.sha256', 'splash.sha256', 'idle.sha256',
             '/media/fat/fogcast/agent.toml',
             'installed rootfs, agent, runtime, kernel, splash, idle artifact',
-            'core-packages', 'fes.pong', 'fes.zx81', 'fes.coleco',
+            'core-packages', 'fes.pong', 'fes.zx81',
         )
         for needle in required:
             self.assertIn(needle, guide, needle)

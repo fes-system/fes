@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FES kit games</title>
+<title>Games on your FES</title>
 <style>
 :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2a7de1; --bad: #c0392b; }
 * { box-sizing: border-box; }
@@ -27,11 +27,18 @@ td.actions { text-align: right; white-space: nowrap; }
 #status { min-height: 1.4em; margin: 8px 0; }
 #status.bad { color: var(--bad); }
 #login input { font-size: 24px; letter-spacing: 6px; width: 7.5em; text-align: center; }
+pre.log { margin: 8px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; max-height: 360px; overflow: auto; font: 12px/1.35 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+#shot-preview { display: block; max-width: 100%; height: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; }
+#tabs { margin-bottom: 12px; }
+.field { display: block; margin: 0 0 12px; }
+.field > span { display: block; color: var(--muted); margin-bottom: 4px; }
+.field > input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+#share-servers button, #share-names button { margin: 0 6px 6px 0; }
 .hidden { display: none; }
 </style>
 </head>
 <body>
-<h1>FES kit games</h1>
+<h1>Games on your FES</h1>
 <div id="status" role="status"></div>
 
 <section id="login" class="hidden">
@@ -43,6 +50,14 @@ td.actions { text-align: right; white-space: nowrap; }
 </section>
 
 <div id="app" class="hidden">
+  <nav id="tabs" class="row hidden" role="tablist">
+    <button id="tab-btn-games" class="primary" role="tab">Games</button>
+    <button id="tab-btn-shares" role="tab" class="hidden">Network share</button>
+    <button id="tab-btn-maint" role="tab">Maintenance</button>
+    <button id="logout-tabs" style="margin-left: auto">Sign out</button>
+  </nav>
+
+  <div id="tab-games">
   <section>
     <div class="row" style="justify-content: space-between">
       <b>Card space</b>
@@ -73,6 +88,93 @@ td.actions { text-align: right; white-space: nowrap; }
     <tbody id="games"></tbody>
   </table>
   <input id="replace-file" type="file" class="hidden">
+
+  <div id="bios-part" class="hidden">
+    <h2>BIOS files</h2>
+    <p class="muted">Some systems need a BIOS or system ROM from the real machine. Upload yours here; a ZIP holding it works too. Where a row says FES uses it by itself, that's all. Otherwise choose it on the TV in the system's Set up.</p>
+    <table>
+      <thead><tr><th>System</th><th>Takes</th><th>On this FES</th><th></th></tr></thead>
+      <tbody id="bios"></tbody>
+    </table>
+    <input id="bios-file" type="file" class="hidden">
+  </div>
+  </div>
+
+  <div id="tab-shares" class="hidden">
+    <section id="shares-unsupported" class="hidden">
+      <b>Network shares need a newer card</b>
+      <p class="muted">This FES's card was made before it could open network shares, and updates can't add that. A card made from a newer FES image can. Until then, copy games here on the Games tab or use a USB drive.</p>
+    </section>
+    <section id="shares-form-box">
+      <b>Add a network share</b>
+      <p class="muted">A shared folder on a computer or NAS on your network. Your FES reads the games from it and keeps the password.</p>
+      <div id="share-servers-box" class="hidden">
+        <div class="muted" style="margin-bottom: 6px">Found on your network:</div>
+        <div id="share-servers"></div>
+      </div>
+      <form id="share-form" autocomplete="off">
+        <label class="field"><span>Address</span>
+          <input id="share-address" placeholder="\\nas\Games  or  smb://nas/Games" autocapitalize="off" spellcheck="false" required></label>
+        <label class="field"><span>Name (leave empty if the share needs none)</span>
+          <input id="share-user" autocapitalize="off" spellcheck="false" autocomplete="username"></label>
+        <label class="field"><span>Password</span>
+          <input id="share-password" type="password" autocomplete="current-password"></label>
+        <button id="share-add" class="primary">Add to FES</button>
+      </form>
+      <div id="share-names-box" class="hidden" style="margin-top: 12px">
+        <div class="muted" style="margin-bottom: 6px">Shares on this server. Choose one:</div>
+        <div id="share-names"></div>
+      </div>
+      <p class="muted">Once it is added, choose the games folder inside it on the TV.</p>
+    </section>
+    <h2>Network shares on this FES</h2>
+    <table>
+      <thead><tr><th>Share</th><th>State</th><th></th></tr></thead>
+      <tbody id="shares"></tbody>
+    </table>
+  </div>
+
+  <div id="tab-maint" class="hidden">
+    <section id="maint-shot" class="hidden">
+      <b>Screenshot</b>
+      <div class="row" style="margin-top: 8px">
+        <button id="shot-capture" class="primary">Capture preview</button>
+        <button id="shot-download">Download PNG</button>
+      </div>
+      <img id="shot-preview" class="hidden" alt="FES screenshot">
+    </section>
+
+    <section id="maint-dmesg" class="hidden">
+      <div class="row" style="justify-content: space-between">
+        <b>Console log (dmesg)</b>
+        <div class="row">
+          <select id="dmesg-lines">
+            <option value="100">Last 100 lines</option>
+            <option value="200" selected>Last 200 lines</option>
+            <option value="500">Last 500 lines</option>
+          </select>
+          <button id="dmesg-refresh">Refresh</button>
+          <button id="dmesg-download">Download log</button>
+        </div>
+      </div>
+      <pre id="dmesg-out" class="log"></pre>
+    </section>
+
+    <section id="maint-backup" class="hidden">
+      <b>User data backup &amp; restore</b>
+      <div class="row" style="margin-top: 8px">
+        <button id="backup-dl" class="primary">Download backup (.zip)</button>
+      </div>
+      <div id="restore-controls" class="hidden" style="margin-top: 12px">
+        <div class="row">
+          <input id="restore-file" type="file" accept=".zip">
+          <button id="restore-inspect">Inspect backup</button>
+          <button id="restore-apply" class="danger">Restore backup</button>
+        </div>
+        <pre id="restore-out" class="log hidden"></pre>
+      </div>
+    </section>
+  </div>
 </div>
 
 <script>
@@ -81,7 +183,12 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
 let replacing = null;
+let biosFor = null;
 let refreshTimer = 0;
+let activeTab = "games";
+let shotURL = "";
+let lastDmesg = "";
+let serversLoaded = false;
 
 function size(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -110,7 +217,31 @@ async function call(method, url, body, headers) {
   return data;
 }
 
+function clearMaintState() {
+  if (shotURL) { URL.revokeObjectURL(shotURL); shotURL = ""; }
+  $("shot-preview").removeAttribute("src");
+  $("shot-preview").classList.add("hidden");
+  lastDmesg = "";
+  $("dmesg-out").textContent = "";
+  $("restore-out").textContent = "";
+  $("restore-out").classList.add("hidden");
+  $("restore-file").value = "";
+}
+
+function setTab(name) {
+  const m = state && state.maintenance;
+  const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
+  const hasShares = !!(state && state.network_shares);
+  activeTab = (name === "maint" && hasMaint) || (name === "shares" && hasShares) ? name : "games";
+  for (const tab of ["games", "shares", "maint"]) {
+    $("tab-" + tab).classList.toggle("hidden", activeTab !== tab);
+    $("tab-btn-" + tab).classList.toggle("primary", activeTab === tab);
+  }
+}
+
 function showLogin() {
+  clearMaintState();
+  activeTab = "games";
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("pin").focus();
@@ -128,7 +259,10 @@ async function refresh() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   render();
+  // While scanning, follow it closely. With no systems yet, keep checking
+  // so a system installed from Get More on the TV turns uploads on here.
   if (state.scanning) refreshTimer = setTimeout(refresh, 2000);
+  else if (!state.systems.length) refreshTimer = setTimeout(refresh, 5000);
 }
 
 function render() {
@@ -163,7 +297,7 @@ function render() {
     const cell = row.insertCell();
     cell.colSpan = 5;
     cell.className = "muted";
-    cell.textContent = "No games in the kit's games folders yet.";
+    cell.textContent = "No games in your FES's games folders yet.";
   }
   for (const game of state.games) {
     const row = body.insertRow();
@@ -188,12 +322,193 @@ function render() {
     remove.onclick = () => deleteGame(game);
     actions.append(replace, " ", remove);
   }
+  const bios = state.bios || [];
+  $("bios-part").classList.toggle("hidden", !bios.length);
+  const biosBody = $("bios");
+  biosBody.replaceChildren();
+  for (const need of bios) {
+    const row = biosBody.insertRow();
+    row.insertCell().textContent = need.core + (need.label ? " · " + need.label : "") + (need.optional ? " (optional)" : "");
+    const takes = row.insertCell();
+    takes.className = "muted";
+    const sizes = need.sizes.map(size).join(" or ");
+    takes.textContent = need.names && need.names.length ? need.names.join(" or ") + " · " + sizes : sizes;
+    if (need.hint) {
+      const hint = document.createElement("div");
+      hint.textContent = "Tip: " + need.hint + ".";
+      takes.append(hint);
+    }
+    const here = row.insertCell();
+    if (need.files.length) {
+      here.textContent = need.files.join(", ") + (need.auto ? " · FES uses it by itself" : "");
+    } else {
+      here.className = "muted";
+      here.textContent = need.built_in ? "None yet · FES uses " + need.built_in : "None yet";
+    }
+    const actions = row.insertCell();
+    actions.className = "actions";
+    const add = document.createElement("button");
+    add.textContent = "Upload";
+    add.disabled = busy;
+    add.onclick = () => { biosFor = need; $("bios-file").value = ""; $("bios-file").click(); };
+    actions.append(add);
+  }
   $("scanning").textContent = state.scanning ? "· scanning…" : "";
-  $("upload").disabled = busy;
+  $("upload").disabled = busy || !state.systems.length;
+
+  const m = state.maintenance;
+  const hasMaint = !!(m && (m.screenshot || m.dmesg || m.backup || m.restore));
+  const shares = state.network_shares;
+  const hasTabs = hasMaint || !!shares;
+  $("tabs").classList.toggle("hidden", !hasTabs);
+  $("tab-btn-maint").classList.toggle("hidden", !hasMaint);
+  $("tab-btn-shares").classList.toggle("hidden", !shares);
+  if (shares) renderShares(shares);
+  // With the PIN turned off on the TV there is nothing to sign out of.
+  const noPin = !!state.pin_off;
+  $("logout").classList.toggle("hidden", hasTabs || noPin);
+  $("logout-tabs").classList.toggle("hidden", noPin);
+  $("maint-shot").classList.toggle("hidden", !(m && m.screenshot));
+  $("maint-dmesg").classList.toggle("hidden", !(m && m.dmesg));
+  $("maint-backup").classList.toggle("hidden", !(m && (m.backup || m.restore)));
+  $("backup-dl").classList.toggle("hidden", !(m && m.backup));
+  $("restore-controls").classList.toggle("hidden", !(m && m.restore));
+  setTab(activeTab);
+}
+
+function renderShares(shares) {
+  $("shares-unsupported").classList.toggle("hidden", shares.supported);
+  $("shares-form-box").classList.toggle("hidden", !shares.supported);
+  $("share-add").disabled = busy;
+  const body = $("shares");
+  body.replaceChildren();
+  if (!shares.shares.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 3;
+    cell.className = "muted";
+    cell.textContent = "No network shares yet.";
+  }
+  for (const share of shares.shares) {
+    const row = body.insertRow();
+    row.insertCell().textContent = "\\\\" + share.server + "\\" + share.share + (share.username ? "  (" + share.username + ")" : "");
+    const status = row.insertCell();
+    status.textContent = share.mounted ? "Connected" : "Not connected" + (share.error ? ": " + share.error : "");
+    status.className = share.mounted ? "" : "muted";
+    const actions = row.insertCell();
+    actions.className = "actions";
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.className = "danger";
+    remove.disabled = busy;
+    remove.onclick = () => removeShare(share);
+    actions.append(remove);
+  }
+}
+
+// parseShareAddress reads \\server\share, //server/share, smb://server/share
+// or a bare server name. A folder below the share is chosen on the TV.
+function parseShareAddress(text) {
+  let rest = text.trim().replace(/^smb:/i, "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = rest.split("/").filter((part) => part !== "");
+  if (!parts.length) return null;
+  return { server: parts[0], share: parts[1] || "", below: parts.slice(2).join("\\") };
+}
+
+// shareLogin splits DOMAIN\name, as Windows writes it.
+function shareLogin() {
+  const user = $("share-user").value.trim();
+  const slash = user.indexOf("\\");
+  return slash < 0
+    ? { username: user, domain: "", password: $("share-password").value }
+    : { username: user.slice(slash + 1), domain: user.slice(0, slash), password: $("share-password").value };
+}
+
+async function findServers() {
+  serversLoaded = true;
+  try {
+    const result = await call("GET", "/api/shares/servers");
+    const box = $("share-servers");
+    box.replaceChildren();
+    for (const server of result.servers) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = server.name || server.address;
+      button.title = server.address;
+      // The name is what the server calls itself (an mDNS name can hold
+      // spaces and needn't resolve); the address is what FES connects to.
+      button.onclick = () => { $("share-address").value = "\\\\" + server.address; $("share-names-box").classList.add("hidden"); $("share-user").focus(); };
+      box.append(button);
+    }
+    $("share-servers-box").classList.toggle("hidden", !result.servers.length);
+  } catch (_) {
+    serversLoaded = false;
+  }
+}
+
+async function addShare(server, share, below) {
+  setBusy(true);
+  say("Connecting to \\\\" + server + "\\" + share + "…");
+  try {
+    await call("POST", "/api/shares", JSON.stringify(Object.assign({ server, share }, shareLogin())), { "Content-Type": "application/json" });
+    $("share-address").value = "";
+    $("share-password").value = "";
+    $("share-names-box").classList.add("hidden");
+    say("Added \\\\" + server + "\\" + share + ". Choose the games folder inside it on the TV" + (below ? " (" + below + ")." : "."));
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function submitShare(event) {
+  event.preventDefault();
+  const address = parseShareAddress($("share-address").value);
+  if (!address) { say("Type the share's address, such as \\\\nas\\Games.", true); return; }
+  if (address.share) { await addShare(address.server, address.share, address.below); return; }
+  setBusy(true);
+  say("Asking " + address.server + " for its shares…");
+  try {
+    const result = await call("POST", "/api/shares/list", JSON.stringify(Object.assign({ address: address.server }, shareLogin())), { "Content-Type": "application/json" });
+    const box = $("share-names");
+    box.replaceChildren();
+    for (const name of result.shares) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.onclick = () => addShare(address.server, name);
+      box.append(button);
+    }
+    $("share-names-box").classList.toggle("hidden", !result.shares.length);
+    say(result.shares.length ? "" : address.server + " shares no folders with this name and password.", !result.shares.length);
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function removeShare(share) {
+  if (!confirm("Remove \\\\" + share.server + "\\" + share.share + " from your FES? Nothing on the share is deleted.")) return;
+  setBusy(true);
+  try {
+    await call("DELETE", "/api/shares/" + encodeURIComponent(share.id));
+    say("Removed \\\\" + share.server + "\\" + share.share + ".");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
 }
 
 function showTypes() {
   const system = state && state.systems.find((s) => s.id === $("system").value);
+  if (state && !state.systems.length) {
+    $("types").textContent = "No systems on your FES yet. Add systems from Get More on the TV, then their games can go here.";
+    return;
+  }
   $("types").textContent = system
     ? "Files: " + system.extensions.join(" ") + (system.folder ? "  ·  into " + system.folder : "  ·  makes a new folder for this system")
     : "";
@@ -201,10 +516,10 @@ function showTypes() {
 
 function setBusy(value) { busy = value; if (state) render(); }
 
-function upload(file, query) {
+function upload(file, query, route) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("PUT", "/api/upload?" + query);
+    request.open("PUT", (route || "/api/upload") + "?" + query);
     request.setRequestHeader("X-FES-Content", "1");
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) say("Uploading " + file.name + ": " + Math.round(100 * event.loaded / event.total) + "%");
@@ -226,17 +541,19 @@ async function uploadChosen() {
   if (!files.length) { say("Choose one or more files first.", true); return; }
   setBusy(true);
   let done = 0;
+  const notes = [];
   try {
     for (const file of files) {
       const query = new URLSearchParams({ system: $("system").value, name: file.name });
       if ($("replace").checked) query.set("replace", "1");
-      await upload(file, query.toString());
+      const result = await upload(file, query.toString());
+      if (result && result.note) notes.push(result.note);
       done++;
     }
-    say(done + (done === 1 ? " file" : " files") + " added. The kit is scanning them in.");
+    say(done + (done === 1 ? " file" : " files") + " added. Your FES is scanning them in." + (notes.length ? " " + notes.join(" ") : ""));
     $("files").value = "";
   } catch (err) {
-    say((done ? done + " added, then: " : "") + err.message, true);
+    say((done ? done + " added, then: " : "") + err.message + (notes.length ? " " + notes.join(" ") : ""), true);
   } finally {
     setBusy(false);
     refresh();
@@ -253,6 +570,32 @@ async function replaceChosen() {
   try {
     await upload(file, new URLSearchParams({ game: game.id, name: file.name }).toString());
     say(game.title + " replaced.");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function biosChosen() {
+  const file = $("bios-file").files[0];
+  const need = biosFor;
+  biosFor = null;
+  if (!file || !need) return;
+  setBusy(true);
+  try {
+    const query = new URLSearchParams({ core: need.core_id, rom: need.rom_id, name: file.name });
+    if (!need.auto && need.files.includes(file.name)) {
+      if (!confirm("Replace " + file.name + " in the BIOS folder?")) return;
+      query.set("replace", "1");
+    }
+    const result = await upload(file, query.toString(), "/api/bios");
+    if (need.auto) {
+      say(((result && result.name) || file.name) + " added for " + need.core + ". FES uses it by itself.");
+    } else {
+      say(file.name + " added for " + need.core + ". Choose it on the TV in the system's Set up.");
+    }
   } catch (err) {
     say(err.message, true);
   } finally {
@@ -289,6 +632,105 @@ async function cleanup() {
   }
 }
 
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function fetchAuthBlob(url) {
+  const response = await fetch(url, {
+    method: "GET", credentials: "same-origin",
+    headers: { "X-FES-Content": "1" },
+  });
+  if (response.status === 401) showLogin();
+  if (!response.ok) {
+    let data = null;
+    try { data = await response.json(); } catch (_) {}
+    throw new Error(data && data.error && data.error.message ? data.error.message : "Request failed (" + response.status + ")");
+  }
+  const cd = response.headers.get("Content-Disposition") || "";
+  const match = cd.match(/filename="([^"]+)"/);
+  return { blob: await response.blob(), filename: match ? match[1] : "" };
+}
+
+async function captureScreenshot(download) {
+  say("Capturing screenshot…");
+  try {
+    const { blob, filename } = await fetchAuthBlob("/api/maintenance/screenshot");
+    if (shotURL) URL.revokeObjectURL(shotURL);
+    shotURL = URL.createObjectURL(blob);
+    $("shot-preview").src = shotURL;
+    $("shot-preview").classList.remove("hidden");
+    if (download) saveBlob(blob, filename || "fes-screenshot.png");
+    say(download ? "Screenshot downloaded." : "Screenshot captured.");
+  } catch (err) {
+    say(err.message, true);
+  }
+}
+
+async function loadDmesg() {
+  const lines = $("dmesg-lines").value || "200";
+  try {
+    const response = await fetch("/api/maintenance/dmesg?lines=" + encodeURIComponent(lines), {
+      method: "GET", credentials: "same-origin",
+      headers: { "X-FES-Content": "1" },
+    });
+    if (response.status === 401) showLogin();
+    if (!response.ok) {
+      let data = null;
+      try { data = await response.json(); } catch (_) {}
+      throw new Error(data && data.error && data.error.message ? data.error.message : "Request failed (" + response.status + ")");
+    }
+    lastDmesg = await response.text();
+    $("dmesg-out").textContent = lastDmesg || "(console log is empty)";
+    say("Console log refreshed.");
+  } catch (err) {
+    say(err.message, true);
+  }
+}
+
+async function downloadDmesg() {
+  if (!lastDmesg) await loadDmesg();
+  if (!lastDmesg) return;
+  saveBlob(new Blob([lastDmesg], { type: "text/plain;charset=utf-8" }), "fes-dmesg.log");
+}
+
+async function downloadBackup() {
+  say("Building backup archive…");
+  try {
+    const { blob, filename } = await fetchAuthBlob("/api/maintenance/backup");
+    saveBlob(blob, filename || "fes-backup.zip");
+    say("Backup downloaded (" + size(blob.size) + ").");
+  } catch (err) {
+    say(err.message, true);
+  }
+}
+
+async function submitRestore(dryRun) {
+  const file = $("restore-file").files[0];
+  if (!file) { say("Choose a backup .zip file first.", true); return; }
+  if (!dryRun && !confirm("Restore user settings and saves from " + file.name + "? Matching files will be overwritten.")) return;
+  say(dryRun ? "Inspecting backup…" : "Restoring backup…");
+  try {
+    const data = await call("POST", "/api/maintenance/restore" + (dryRun ? "?dry_run=1" : ""), file, { "Content-Type": "application/zip" });
+    const lines = [];
+    if (data.created) lines.push("Created: " + data.created);
+    lines.push((data.dry_run ? "Verified (dry run): " : "Restored: ") + data.files.length + " file(s), " + size(data.total_bytes));
+    for (const f of data.files) lines.push("  " + size(f.size) + "  /" + f.path + "  (" + f.sha256.slice(0, 12) + ")");
+    $("restore-out").textContent = lines.join("\n");
+    $("restore-out").classList.remove("hidden");
+    say(data.dry_run ? "Backup verified." : "Backup restored.");
+  } catch (err) {
+    say(err.message, true);
+  }
+}
+
 $("login-form").onsubmit = async (event) => {
   event.preventDefault();
   try {
@@ -300,11 +742,27 @@ $("login-form").onsubmit = async (event) => {
     say(err.message, true);
   }
 };
-$("logout").onclick = async () => { try { await call("POST", "/api/logout"); } catch (_) {} showLogin(); };
+const doLogout = async () => { try { await call("POST", "/api/logout"); } catch (_) {} showLogin(); };
+$("logout").onclick = doLogout;
+$("logout-tabs").onclick = doLogout;
+$("tab-btn-games").onclick = () => setTab("games");
+$("tab-btn-shares").onclick = () => { setTab("shares"); if (!serversLoaded) findServers(); };
+$("share-form").onsubmit = submitShare;
+$("tab-btn-maint").onclick = () => { setTab("maint"); if (state && state.maintenance && state.maintenance.dmesg && !lastDmesg) loadDmesg(); };
+$("shot-capture").onclick = () => captureScreenshot(false);
+$("shot-download").onclick = () => captureScreenshot(true);
+$("dmesg-refresh").onclick = loadDmesg;
+$("dmesg-lines").onchange = loadDmesg;
+$("dmesg-download").onclick = downloadDmesg;
+$("backup-dl").onclick = downloadBackup;
+$("restore-inspect").onclick = () => submitRestore(true);
+$("restore-apply").onclick = () => submitRestore(false);
 $("system").onchange = showTypes;
 $("upload").onclick = uploadChosen;
 $("replace-file").onchange = replaceChosen;
+$("bios-file").onchange = biosChosen;
 $("cleanup").onclick = cleanup;
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state) refresh(); });
 refresh();
 </script>
 </body>

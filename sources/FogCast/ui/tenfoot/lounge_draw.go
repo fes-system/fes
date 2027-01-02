@@ -39,12 +39,10 @@ const (
 const playsOnThisTV = "Plays on this TV"
 
 // pendingCoreCopy is a remembered core shown before the kit lists its cores.
-const pendingCoreCopy = "Play now and it starts once this kit has checked it."
+const pendingCoreCopy = "Play now and it starts once your FES has checked it."
 
-// waitAckCopy answers a Confirm received while Checking.
-func waitAckCopy(snap Snapshot) string {
-	return "Still checking. Press " + snap.padHint(selectWord(snap.Affinity)) + " again once it has finished."
-}
+// waitAckCopy answers a Confirm held while its item is Checking.
+const waitAckCopy = "Still checking. It opens as soon as that is done."
 
 func readinessName(a rooms.Availability) string {
 	switch a {
@@ -69,7 +67,7 @@ func coreBlockedCopy(d rooms.Destination) (headline, explain string) {
 	case d.LeaseHeld || d.Status == rooms.InUseStatus:
 		return rooms.InUseStatus, rooms.InUseDetail
 	case d.CoreBlock == machineStatusUnknown:
-		return machineStatusUnknown, "Wait for the kit to answer before starting anything."
+		return machineStatusUnknown, "Wait for your FES to answer before starting anything."
 	}
 	switch d.CoreNeeds {
 	case "parts":
@@ -166,30 +164,17 @@ func statePill(dev gfx.Device, labels map[string]gpuTexture, used map[string]str
 // roomFooterStatus is the footer's left line: only conditions a player can
 // act on. Lease generations and routine health stay in Settings/Details.
 func roomFooterStatus(snap Snapshot) string {
-	if snap.Room.ID == systemRoomID || snap.Room.ID == hardwareRoomID {
+	if snap.Room.ID == hardwareRoomID || snap.Room.ID == coreRoomID {
 		// The machine workbenches report the session, health and lease
 		// conditions that bear on their Start and Stop. Their own title is
 		// already the room's heading.
 		if status := hardwareRoomStatus(snap); status != snap.Room.Title {
-			if snap.Room.CoreSettings && (status == playingHardwareRoomStatus || status == "") {
-				return snap.padHint(westWord(snap.Affinity) + " Core settings  ·  Machine keeps running")
-			}
 			return status
 		}
 		return ""
 	}
 	if snap.Session.KeyboardUnavailable {
 		return kitLocalKeyboardUnavailableStatus
-	}
-	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.Coleco {
-		// The running cartridge is fixed: say so where the room's legend
-		// offers Play, before and after a refused Confirm.
-		if strings.TrimSpace(snap.Room.Notice) == colecoCartridgeSessionStatus || strings.TrimSpace(snap.Status) == colecoCartridgeSessionStatus {
-			return colecoCartridgeSessionStatus
-		}
-		if snap.Session.State == "active" {
-			return colecoRunningDestinationStatus
-		}
 	}
 	if snap.Room.NoPanel && strings.TrimSpace(snap.Status) == setupBlockedStatus {
 		return setupBlockedStatus

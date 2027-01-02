@@ -18,8 +18,6 @@ physical GPU; a leased GPU must be the device that ran. Don't pin a vendor or
 host, and don't set `GPU_LEASE_IDS` per job. The full rule, including design
 identity, is [docs/ops/shared-gpus.md](../../docs/ops/shared-gpus.md).
 
-Apple II evidence note: the producer's statement that a CUDA seal is not HIP closure refers to backend-specific toolchain and artifact identity (or historical combined `BUILD_ID`), not route outcomes. The CUDA result was exploratory as seal evidence only and is not a recorded seal; HIP and CUDA route outcomes remain interchangeable. See the Apple II row in `docs/core-status.md` for the current seal boundary.
-
 Then read `docs/architecture.md` for the build contract you are about to
 change. It is not a task list. Per-experiment results are
 `docs/oss-experiments.md`. Files under `docs/validation/` are dated records.
@@ -61,7 +59,11 @@ PRs against standalone `https://github.com/DeanoC/misteross`. That URL in
 
 - This repository ends at the RBF artifact boundary. FogCast owns host
   selection, network transfer, target lifecycle, and UI-driven launch.
-- `sim` uses Verilator.
+- `sim` uses Verilator. On a listed build host every Verilator build and
+  simulation goes through `scripts/verilator_jobs.py`: `remote --host auto`
+  for a pushed commit, `run` for uncommitted bytes or a job that must stay
+  local. Do not run raw unleased `verilator` or `V*` simulation binaries on
+  Powerboat. See [Verilator hosts](../../docs/design/verilator-hosts.md).
 - `oss` uses the pinned Yosys/nextpnr-mistral/Mistral flow and must not depend
   on Quartus.
 - `oracle` uses only an explicitly configured Quartus 17.0.2 installation.
@@ -72,8 +74,10 @@ PRs against standalone `https://github.com/DeanoC/misteross`. That URL in
 ## Disposable hardware
 
 The designated MiSTer Pi is disposable local hobby-development hardware.
-SSH, `root`/`1`, changing host keys, rebooting, reflashing, and rebuilding are
-normal. Keep private target addresses and credentials out of tracked files.
+SSH, `root`/`1`, changing host keys and rebooting are normal. Running a core
+needs no reflash and no image build: load its package over the network
+([Run a core on a kit](../../docs/run-a-core.md)). Keep private target addresses
+and credentials out of tracked files.
 
 ## Working practices
 
@@ -81,7 +85,8 @@ normal. Keep private target addresses and credentials out of tracked files.
 - Use a branch or worktree for substantial changes.
 - Prefer `rg` for source discovery.
 - Run the affected unit tests, build or simulate the affected experiment, and
-  run `git diff --check`.
+  run `git diff --check`. On Powerboat and the other listed build hosts,
+  those simulations go through the Verilator queue.
 - Commit, push, and open PRs as needed for the requested work without additional
   approval. Only merging a PR requires review by Deano or by another agent or
   model reviewer (for example a Codex review or a domain-reviewer agent). Agents

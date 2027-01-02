@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,5 +107,18 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 	}
 	if zPage.Offset != zOff || len(zPage.Games) == 0 || !strings.HasPrefix(zPage.Games[0].Title, "Z ") {
 		t.Fatalf("jump to Z = offset %d len %d first %+v", zPage.Offset, len(zPage.Games), zPage.Games)
+	}
+
+	want := zPage.Games[len(zPage.Games)-1].ID
+	around, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+		Query:   hostclient.GameListQuery{Platforms: []string{string(protocol.SystemMegaDrive)}, Availability: "all", Limit: 24},
+		Around:  want,
+		Grouped: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if around.Offset == 0 || around.Offset%24 != 0 || !slices.ContainsFunc(around.Games, func(g hostclient.Game) bool { return g.ID == want }) {
+		t.Fatalf("page around %s = offset %d, %d games", want, around.Offset, len(around.Games))
 	}
 }

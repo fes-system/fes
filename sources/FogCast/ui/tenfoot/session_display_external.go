@@ -60,7 +60,6 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.roomSessionNotice = ""
 		}
 		if openTape && target == protocol.SessionDisplayFocused && a.roomDuringPlay && !a.tapePickerOpen {
-			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
 		a.syncCpuHdmiLocked()
@@ -102,38 +101,8 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 		a.mu.Unlock()
 		return nil, errors.New("launcher display binding is unavailable")
 	}
-	// Resolve an adopted machine's exact package before the target changes
-	// focus. The host's display request holds its session coordinator, but
-	// package inspection is an independent read-only route.
-	needsSetup := request.Display == protocol.SessionDisplayFocused && !a.colecoSessionLocked() &&
-		!(a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()) && a.playingSetupCoreLocked() == ""
-	if needsSetup {
-		if coreID := strings.TrimSpace(prior.CorePackage.CoreID); coreID != "" {
-			a.rememberPlayingSetupLocked(coreID)
-			a.playingSetupRoom = nil
-		} else {
-			client := a.client
-			a.mu.Unlock()
-			if client == nil {
-				return nil, errors.New("launcher package metadata is unavailable")
-			}
-			pkg, err := client.CorePackage(ctx, request.PackageID)
-			if err != nil {
-				return nil, err
-			}
-			a.mu.Lock()
-			if !a.externalDisplayAdmittedLocked(ctx, request) || !samePlayHIDSession(a.session, prior) {
-				a.mu.Unlock()
-				return nil, errors.New("running machine changed while resolving launcher controls")
-			}
-			if a.playingSetupCoreLocked() == "" {
-				a.rememberPlayingSetupLocked(pkg.Descriptor.Core.ID)
-				a.playingSetupRoom = nil
-			}
-		}
-	}
 	from := a.sessionDisplayLocked()
-	if request.Display == protocol.SessionDisplayFocused && from != request.Display && !a.playingHardwareRoomAvailableLocked() {
+	if request.Display == protocol.SessionDisplayFocused && from != request.Display && !a.playMenuAvailableLocked() {
 		a.mu.Unlock()
 		return nil, errors.New("launcher controls are unavailable")
 	}
@@ -215,6 +184,9 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 			}
 			return nil
 		}
+		media := sessiondisplayipc.DirectMedia{PackageID: request.PackageID, Generation: request.Generation, System: request.MediaSystem}
+		mediaChanged := media.System != a.directMedia.For(request.PackageID, request.Generation)
+		a.directMedia = media
 		a.sessionDisplay = request.Display
 		if request.Display.Focus == protocol.SessionFocusMachine {
 			visible := request.Display.Visible
@@ -231,7 +203,7 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 		}
 		roomAlreadyOpen := a.roomDuringPlay
 		if request.Display == protocol.SessionDisplayFocused && !a.roomDuringPlay {
-			a.openPlayingHardwareRoomLocked()
+			a.openPlayMenuLocked()
 			if !a.roomDuringPlay {
 				a.sessionDisplayUncertain = true
 				a.mu.Unlock()
@@ -245,7 +217,7 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 		a.displayFrameRequest++
 		frameRequest := a.displayFrameRequest
 		a.displayFrameSeq = 0
-		alreadyRendered := from == request.Display && (request.Display != protocol.SessionDisplayFocused || roomAlreadyOpen) && display.ReadinessDiagnostic().Ready
+		alreadyRendered := !mediaChanged && from == request.Display && (request.Display != protocol.SessionDisplayFocused || roomAlreadyOpen) && display.ReadinessDiagnostic().Ready
 		// Keep Stop and competing transitions fenced until the required frame
 		// actually presents. Room opening above requires the busy bit clear.
 		a.nativePadFenceMappingLocked()

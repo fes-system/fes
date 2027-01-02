@@ -276,3 +276,81 @@ func TestSessionDisplayAdmitsMisterShell(t *testing.T) {
 		t.Fatal("incomplete fes.mister-shell display admitted without DDR/scanout")
 	}
 }
+
+func TestModel3SessionDisplayWithoutRemovableMedia(t *testing.T) {
+	b := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 3}
+	p := CorePackageStatus{
+		PackageID: b.PackageID, Generation: b.Generation,
+		CoreID: "test.arcade", ProgrammingProfile: Model3Profile,
+		ABI: RuntimeContract{ID: "fes.computer", Major: 1},
+		ActiveInterfaces: []RuntimeInterface{
+			{ID: Model3LoaderInterface, Major: 1},
+			{ID: "fes.memory.hps-ddr", Major: 1},
+			{ID: "fes.fabric.de25-hps-window", Major: 1},
+			{ID: "fes.video.session-display", Major: 1},
+			{ID: "fes.fabric.video.display-plane", Major: 1},
+			{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		},
+	}
+	s := Status{State: StateActive, Development: true, CorePackage: &p}
+	if !b.MatchesSessionDisplay(s) {
+		t.Fatal("Model 3 display rejected without a removable medium")
+	}
+	p.CoreID = Model3Core
+	for i, iface := range p.ActiveInterfaces {
+		if iface.ID == "fes.fabric.de25-scanout" {
+			continue // DDR already satisfies the generic session display check.
+		}
+		p.ActiveInterfaces[i].Major++
+		if b.MatchesSessionDisplay(s) {
+			t.Errorf("admitted incompatible %s", iface.ID)
+		}
+		p.ActiveInterfaces[i] = iface
+	}
+	p.ActiveInterfaces[0].ID = "unrelated.loader"
+	if b.MatchesSessionDisplay(s) {
+		t.Error("core name and display plane alone admitted an unrelated loader")
+	}
+	p.ActiveInterfaces[0].ID = Model3LoaderInterface
+	p.ProgrammingProfile = "de10-linux-computer-v1"
+	if b.MatchesSessionDisplay(s) {
+		t.Error("admitted a different programming profile")
+	}
+	p.ProgrammingProfile = Model3Profile
+	b.Generation++
+	if b.MatchesSessionDisplay(s) {
+		t.Error("stale generation admitted")
+	}
+}
+
+func TestSessionDisplayCDOnlyComputer(t *testing.T) {
+	b := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 5}
+	cd := AtapiCdInterface()
+	p := &CorePackageStatus{CoreID: "fes.cdi", PackageID: b.PackageID, Generation: b.Generation,
+		ABI:              RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1},
+		ActiveInterfaces: []RuntimeInterface{{ID: "fes.video.session-display", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: cd.ID, Major: cd.Major}},
+		MediaUnits:       []MediaUnitStatus{{Unit: AtapiCdUnit, Interface: cd, MinBytes: uint32(AtapiCdMinBytes), MaxBytes: uint32(AtapiCdMaxBytes), ChunkBytes: AtapiCdSectorBytes}},
+	}
+	s := Status{State: StateActive, Development: true, CorePackage: p}
+	for _, state := range []string{MediaUnitEmpty, MediaUnitLoading, MediaUnitReady} {
+		p.MediaUnits[0].State = state
+		if !b.MatchesSessionDisplay(s) {
+			t.Fatalf("CD-only display rejected with drive %s", state)
+		}
+	}
+	for name, change := range map[string]func(*CorePackageStatus){
+		"stale generation":        func(q *CorePackageStatus) { q.Generation++ },
+		"wrong limits":            func(q *CorePackageStatus) { q.MediaUnits[0].MaxBytes-- },
+		"inactive drive":          func(q *CorePackageStatus) { q.ActiveInterfaces = q.ActiveInterfaces[:2] },
+		"wrong ABI":               func(q *CorePackageStatus) { q.ABI.Minor = 0 },
+		"invalid companion drive": func(q *CorePackageStatus) { q.MediaUnits = append(q.MediaUnits, MediaUnitStatus{}) },
+	} {
+		q := *p
+		q.MediaUnits = append([]MediaUnitStatus(nil), p.MediaUnits...)
+		change(&q)
+		s.CorePackage = &q
+		if b.MatchesSessionDisplay(s) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/pelletier/go-toml/v2"
@@ -40,8 +41,24 @@ type Core struct {
 	Block      string   `json:"block,omitempty"`
 	Inputs     []string `json:"inputs,omitempty"`
 	// Cartridge is true when the package boots one cartridge image a kit
-	// host can prepare from a scanned folder game (corepackage.TakesCartridge).
-	Cartridge   bool `json:"cartridge,omitempty"`
+	// host can prepare from a scanned folder game (corepackage.TakesCartridge),
+	// or loads a tape or disk found there (protocol.FolderMedia), or starts from a
+	// disc there. A Dreamcast package declares no media: the host sends the whole
+	// disc with the launch. A Model 3 package plays a scanned ROM set.
+	Cartridge bool `json:"cartridge,omitempty"`
+	// FirmwareSize is the size of the firmware file the package takes, when
+	// it takes one: the host can take it from the system's BIOS folder.
+	FirmwareSize int64 `json:"firmware_size,omitempty"`
+	// HardDisk is true when the machine has a hard disk the player chooses an
+	// image for. It starts without one, with nothing on it to boot.
+	HardDisk bool `json:"hard_disk,omitempty"`
+	// Settings shows a setting only while an installed core uses it:
+	// VideoParts is a linked video part socket (Video preference),
+	// CPUPicture a picture the CPU draws through HDMI (Picture effects), and
+	// MIDI the PC's General MIDI synth (PC MIDI synth).
+	VideoParts  bool `json:"video_parts,omitempty"`
+	CPUPicture  bool `json:"cpu_picture,omitempty"`
+	MIDI        bool `json:"midi,omitempty"`
 	installPath string
 }
 
@@ -327,9 +344,29 @@ func statInode(info os.FileInfo) uint64 {
 func FromInspection(inspection corepackage.Inspection, path string) Core {
 	d := inspection.Descriptor
 	needs, block, launchable := descriptorNeeds(d)
-	return Core{CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
+	var firmwareSize int64
+	if d.ROM != nil && d.ROM.Role == protocol.FirmwareRole {
+		firmwareSize = d.ROM.SourceSize
+	}
+	return Core{FirmwareSize: firmwareSize, CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d), installPath: path}
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0 || protocol.StartsFromCD(d) || protocol.DeclaresDreamcast(d) ||
+			protocol.DeclaresModel3(d),
+		VideoParts: descriptorHas(d, expansion.VideoSlot),
+		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
+		MIDI:       protocol.DeclaresPc386Machine(d), HardDisk: protocol.DeclaresAtaDisk(d), installPath: path}
+}
+
+// descriptorHas reports that the package declares any of the interfaces.
+func descriptorHas(d corepackage.Descriptor, ids ...string) bool {
+	for _, iface := range d.Interfaces {
+		for _, id := range ids {
+			if iface.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // descriptorInputs names the input devices a package requires: "keyboard"
@@ -390,12 +427,10 @@ func plainKeyboardTypes(d corepackage.Descriptor) bool {
 }
 
 func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable bool) {
-	// Native pixel shells have no built-in output even though the fabric socket
-	// itself is an optional interface. Local launches do not compose video parts.
-	for _, iface := range d.Interfaces {
-		if iface.ID == "fes.fabric.video.native-pixels" {
-			return "parts", "Needs a video part", false
-		}
+	// The package alone cannot start a DS session. The paired launcher
+	// supplies both a scanned card and its backup capacity.
+	if protocol.DeclaresNDS(d) {
+		return "unsupported", "Choose a DS game in the paired launcher", false
 	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
 	// library path splices the machine ROM after package identity is fixed, but
@@ -440,6 +475,12 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 func computerEmptyStartup(d corepackage.Descriptor, iface corepackage.Interface) bool {
 	if !protocol.ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) {
 		return false
+	}
+	switch iface.ID {
+	case protocol.C64DiskWriteInterface().ID:
+		return corepackage.DeclaresWritableC64Disk(d)
+	case protocol.C64TapeInterface().ID:
+		return corepackage.DeclaresC64Tape(d)
 	}
 	pcxt := protocol.PcxtFloppyInterface()
 	if iface.ID == pcxt.ID && iface.Major == int64(pcxt.Major) && iface.Minor == int64(pcxt.Minor) {

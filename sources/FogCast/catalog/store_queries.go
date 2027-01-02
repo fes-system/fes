@@ -3,18 +3,22 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+	"modernc.org/sqlite"
 )
 
 const selectGames = `
 	SELECT g.game_id, g.title, g.library_id, g.relative_path, g.reason, g.system,
-	       g.source_kind, g.source_state, l.online,
+	       g.source_kind, g.source_state, ` + onlineSQL + `,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
 	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
@@ -24,12 +28,14 @@ const selectGames = `
 
 // A core-package parent without a core entry is retained solely for saved
 // media. It is not a library title until the entry is explicitly recreated.
+// A ZIP with no file its system reads (a manual, a game for a hard disk) is no
+// title either: the scan keeps its row so as not to open it again.
 func visibleGameSQL(alias string) string {
-	return "(" + alias + ".source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + alias + ".game_id))"
+	return alias + ".reason <> '" + reasonZIPNoROM + "' AND (" + alias + ".source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + alias + ".game_id))"
 }
 
 const selectGameColumns = `g.game_id, g.title, g.library_id, g.relative_path, g.reason, g.system,
-	       g.source_kind, g.source_state, l.online,
+	       g.source_kind, g.source_state, ` + onlineSQL + `,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
 	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
@@ -39,12 +45,89 @@ func (s *Store) Games(ctx context.Context) ([]Game, error) {
 	return s.queryGames(ctx, selectGames+" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) ORDER BY lower(g.title), g.game_id")
 }
 
+// ShelfCounts says how many games are listed, how many of them come from the
+// player's folders, and how many of those are in a folder that is there.
+type ShelfCounts struct{ Total, User, Online int }
+
+// ShelfCounts counts the library's titles without reading them.
+func (s *Store) ShelfCounts(ctx context.Context) (ShelfCounts, error) {
+	var c ShelfCounts
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(user), 0), COALESCE(SUM(user AND online = 1), 0) FROM (
+			SELECT g.library_id <> ? AND g.source_kind <> ? AS user, `+onlineSQL+` AS online
+			FROM games AS g JOIN libraries AS l ON l.id = g.library_id
+			WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND `+visibleGameSQL("g")+`)`,
+		BuiltinLibraryID, SourceKindBuiltin).Scan(&c.Total, &c.User, &c.Online)
+	if err != nil {
+		return ShelfCounts{}, fmt.Errorf("count catalog games: %w", err)
+	}
+	return c, nil
+}
+
 func (s *Store) Search(ctx context.Context, query string) ([]Game, error) {
 	foldedQuery := foldSearchText(query)
 	if foldedQuery == "" {
 		return s.Games(ctx)
 	}
 	return s.queryGames(ctx, selectGames+` WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND g.search_text LIKE '%' || ? || '%' ESCAPE '\' ORDER BY lower(g.title), g.game_id`, escapeLIKE(foldedQuery))
+}
+
+// searchIdentitySQL is the part of a row's search_text that names its ID and
+// system (dumpSearchDocument).
+func searchIdentitySQL(gameAlias string) string {
+	return "(' ' || lower(" + gameAlias + ".game_id) || ' ' || lower(" + gameAlias + ".system))"
+}
+
+// searchTitlesSQL is the rest of search_text: the titles and aliases a player
+// searches. An ID ends in hex digits, so a search for "1943" or "ace" would
+// find unrelated games by it.
+func searchTitlesSQL(gameAlias string) string {
+	return "replace(" + gameAlias + ".search_text, " + searchIdentitySQL(gameAlias) + ", ' ')"
+}
+
+// hasWordsSQL names the SQL function hasWords. It is registered with the
+// driver, so every connection has it.
+const hasWordsSQL = "fes_has_words"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(hasWordsSQL, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		query, _ := args[1].(string)
+		return hasWords(text, query), nil
+	})
+}
+
+// hasWords reports whether text holds every word of query. Both are folded;
+// accents are ignored, as they are in games_fts.
+func hasWords(text, query string) bool {
+	text = stripAccents(text)
+	for _, token := range searchTokens(query) {
+		if !strings.Contains(text, stripAccents(token)) {
+			return false
+		}
+	}
+	return true
+}
+
+func stripAccents(value string) string {
+	if isASCII(value) {
+		return value
+	}
+	return strings.Map(func(character rune) rune {
+		if unicode.Is(unicode.Mn, character) {
+			return -1
+		}
+		return character
+	}, norm.NFD.String(value))
+}
+
+func isASCII(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func foldSearchText(value string) string {
@@ -59,16 +142,20 @@ func (s *Store) Game(ctx context.Context, id string) (Game, error) {
 	return game, nil
 }
 
+// Platforms counts the games of each system. Arcade folders can hold Model 3
+// games too, so the count goes by the game, not by its folder.
 func (s *Store) Platforms(ctx context.Context) ([]PlatformInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT l.system,
-		       COUNT(g.game_id),
-		       MAX(l.online)
-		FROM libraries AS l
-		LEFT JOIN games AS g ON g.library_id = l.id AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
-		  AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
-		GROUP BY l.system
-		ORDER BY lower(l.system)`)
+		SELECT system, SUM(games), MAX(online) FROM (
+		  SELECT system, 0 AS games, online FROM libraries
+		  UNION ALL
+		  SELECT g.system, 1, `+onlineSQL+`
+		  FROM libraries AS l JOIN games AS g ON g.library_id = l.id
+		  WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
+		    AND `+visibleGameSQL("g")+`
+		)
+		GROUP BY system
+		ORDER BY lower(system)`)
 	if err != nil {
 		return nil, fmt.Errorf("query catalog platforms: %w", err)
 	}
@@ -101,24 +188,11 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 		return Page{}, nil
 	}
 	args := make([]any, 0, 24)
-	filters, filterArgs := gameFilterSQL(normalized, "g", "l")
-	args = append(args, filterArgs...)
-	rankSQL, rankArgs := regionCaseSQL(normalized.PreferredRegions, "g.region")
-	from := ` FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters
 	var builder strings.Builder
 	if normalized.Grouped {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ranked.variant_count FROM (SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ROW_NUMBER() OVER (PARTITION BY ` + groupColumn(normalized) + ` ORDER BY `)
-		builder.WriteString(rankSQL)
-		builder.WriteString(`, `)
-		builder.WriteString(dumpPenaltySQL("g.dump_flags"))
-		builder.WriteString(`, g.revision DESC, g.game_id) AS rn, COUNT(*) OVER (PARTITION BY ` + groupColumn(normalized) + `) AS variant_count`)
-		builder.WriteString(from)
-		builder.WriteString(`) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`)
-		args = append(append([]any{}, rankArgs...), args...)
+		ranked, rankedArgs := rankedGamesSQL(normalized)
+		builder.WriteString(`SELECT ` + selectGameColumns + `, ranked.variant_count` + ranked)
+		args = append(args, rankedArgs...)
 		if normalized.Cursor != "" {
 			cursorSQL, cursorArgs, err := groupedCursorSQL(normalized)
 			if err != nil {
@@ -129,10 +203,9 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 		}
 		builder.WriteString(groupedOrderSQL(normalized))
 	} else {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, 1`)
-		builder.WriteString(from)
+		filters, filterArgs := gameFilterSQL(normalized, "g")
+		builder.WriteString(`SELECT ` + selectGameColumns + `, 1 FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters)
+		args = append(args, filterArgs...)
 		if normalized.Cursor != "" {
 			cursorSQL, cursorArgs, err := fileCursorSQL(normalized)
 			if err != nil {
@@ -157,7 +230,29 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 	return page, nil
 }
 
-func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) {
+// rankedGamesSQL is the FROM part of a grouped query: the best release of
+// each group as g, its library as l, and ranked.variant_count. The ranking
+// sorts every game that matches, so it carries only their ids.
+func rankedGamesSQL(query Query) (string, []any) {
+	filters, filterArgs := gameFilterSQL(query, "g")
+	rankSQL, args := regionCaseSQL(query.PreferredRegions, "g.region")
+	column := groupColumn(query)
+	return ` FROM (SELECT g.game_id, ROW_NUMBER() OVER (PARTITION BY ` + column + ` ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
+		COUNT(*) OVER (PARTITION BY ` + column + `) AS variant_count
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters + `) AS ranked
+		JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`, append(append([]any{}, args...), filterArgs...)
+}
+
+// coreSystemsSQL keeps the games of the query's CoreSystems.
+func coreSystemsSQL(query Query, gameAlias string) (string, []any) {
+	systems := make([]string, len(query.CoreSystems))
+	for i, system := range query.CoreSystems {
+		systems[i] = string(system)
+	}
+	return idListSQL(gameAlias+".system", systems, false)
+}
+
+func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 	var builder strings.Builder
 	builder.WriteString(" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = " + gameAlias + ".game_id)")
 	builder.WriteString(" AND " + visibleGameSQL(gameAlias))
@@ -173,10 +268,21 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 	}
 	if len(query.CoreIDs) > 0 {
 		clause, coreArgs := idListSQL("core_id", query.CoreIDs, false)
-		builder.WriteString(" AND " + gameAlias + ".game_id IN (SELECT game_id FROM core_entries WHERE 1 = 1")
+		builder.WriteString(" AND (" + gameAlias + ".game_id IN (SELECT game_id FROM core_entries WHERE 1 = 1")
 		builder.WriteString(clause)
 		builder.WriteString(")")
 		args = append(args, coreArgs...)
+		if len(query.CoreGameIDs) > 0 {
+			clause, gameArgs := idListSQL(gameAlias+".game_id", query.CoreGameIDs, false)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, gameArgs...)
+		}
+		if len(query.CoreSystems) > 0 {
+			clause, systemArgs := coreSystemsSQL(query, gameAlias)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, systemArgs...)
+		}
+		builder.WriteString(")")
 	}
 	if query.CoreEntryKind != "" {
 		// Imported remote titles may not have cached media yet; their origin
@@ -187,7 +293,14 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 			// is listed on its shelf only.
 			machine = "NOT (" + machine + ") AND NOT EXISTS (SELECT 1 FROM shelf_disks d WHERE d.game_id = e.game_id)"
 		}
-		builder.WriteString(" AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + gameAlias + ".game_id AND " + machine + ")")
+		builder.WriteString(" AND (EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + gameAlias + ".game_id AND " + machine + ")")
+		if query.CoreEntryKind == "title" && len(query.CoreIDs) > 0 && len(query.CoreSystems) > 0 {
+			// A folder game has no core entry and is always a title.
+			clause, systemArgs := coreSystemsSQL(query, gameAlias)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, systemArgs...)
+		}
+		builder.WriteString(")")
 	}
 	if query.Region == "other" {
 		builder.WriteString(" AND (" + gameAlias + ".region = '' OR " + gameAlias + ".region = 'other')")
@@ -213,12 +326,17 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,hack,%'")
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,unl,%'")
 	}
+	if query.Hidden != nil {
+		clause, hiddenArgs := hiddenGameSQL(*query.Hidden, gameAlias)
+		builder.WriteString(" AND NOT " + clause)
+		args = append(args, hiddenArgs...)
+	}
 	switch query.Availability {
 	case AvailabilityReady:
-		builder.WriteString(" AND " + gameAlias + ".source_state = ? AND " + libraryAlias + ".online = 1")
+		builder.WriteString(" AND " + gameAlias + ".source_state = ? AND " + onlineSQL)
 		args = append(args, SourceStateAvailable)
 	case AvailabilityOffline:
-		builder.WriteString(" AND ((" + gameAlias + ".source_state = ?) OR (" + libraryAlias + ".online = 0 AND " + gameAlias + ".source_state = ?))")
+		builder.WriteString(" AND ((" + gameAlias + ".source_state = ?) OR (NOT " + onlineSQL + " AND " + gameAlias + ".source_state = ?))")
 		args = append(args, SourceStateMissing, SourceStateAvailable)
 	}
 	if query.Restrict {
@@ -237,13 +355,17 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 		if folded == foldSearchText(SeededActRaiserAlias) {
 			seedClause = " OR lower(" + gameAlias + ".canonical_title) = 'actraiser'"
 		}
-		if match := ftsMatchQuery(folded); match != "" {
-			builder.WriteString(" AND (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) OR " + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, match, like)
-		} else {
-			builder.WriteString(" AND (" + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, like)
+		titles := searchTitlesSQL(gameAlias)
+		builder.WriteString(" AND (" + titles + " LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause)
+		args = append(args, like)
+		if tokens := searchTokens(folded); len(tokens) > 0 {
+			// The index finds words in any order and without their accents. It
+			// also holds the ID and system, so the titles must have each word.
+			builder.WriteString(" OR (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) AND " + hasWordsSQL + "(" + titles + ", ?)")
+			args = append(args, ftsMatchQuery(tokens), folded)
+			builder.WriteString(")")
 		}
+		builder.WriteString(")")
 	}
 	return builder.String(), args
 }
@@ -393,7 +515,7 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.group_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
-		ORDER BY g.region, g.revision DESC, g.game_id`
+		ORDER BY g.region, g.revision DESC, ` + nearFirstSQL + `, g.game_id`
 	if limit == UnboundedVariantLimit {
 		return s.queryGames(ctx, query, groupKey)
 	}
@@ -403,8 +525,16 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 	return s.queryGames(ctx, query+` LIMIT ?`, groupKey, limit)
 }
 
+// releaseSQL is what GameReleases lists one release of: a system's games
+// folders. Their files with one game_key are copies of one game, also when
+// their names give them different group keys ("3D_Pool.adf" and
+// "3D Pool (Europe).zip"). A core entry is one machine's, an arcade set names
+// its own core and a DS card is set up by file, so those keep their group_key.
+const releaseSQL = `CASE WHEN g.source_kind IN ('raw', 'zip') AND g.system NOT IN ('arcade', 'nds') THEN g.system ELSE g.group_key END`
+
 // GameReleases lists one game's releases across systems: the preferred
-// variant of each group_key sharing gameKey, with the group's variant count.
+// variant of each release (releaseSQL) sharing gameKey, with its group's
+// variant count.
 // Bare-machine core entries are omitted when title releases exist for gameKey,
 // and returned only when gameKey matches no non-machine releases (matching
 // ProgramBackend).
@@ -426,9 +556,9 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, preferredRegions []string, entryFilter string) ([]Game, error) {
 	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
 	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
-		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
+		ROW_NUMBER() OVER (PARTITION BY ` + releaseSQL + ` ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
 		COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count
-		FROM games AS g
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND ` + visibleGameSQL("g") + `
 		AND ` + entryFilter + `
@@ -437,6 +567,20 @@ func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, pre
 	ORDER BY g.system, lower(g.canonical_title), g.group_key
 	LIMIT ?`
 	args := append(append([]any{}, rankArgs...), gameKey, MaxVariantLimit)
+	return s.queryGames(ctx, query, args...)
+}
+
+// GameCopies lists the files of one system's games folders that hold the game
+// gameKey and can start now, in the order GameReleases prefers them.
+func (s *Store) GameCopies(ctx context.Context, system protocol.System, gameKey string, preferredRegions []string) ([]Game, error) {
+	rankSQL, args := regionCaseSQL(preferredRegions, "g.region")
+	query := `SELECT ` + selectGameColumns + `, 1
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
+		WHERE g.game_key = ? AND g.system = ? AND g.source_kind IN ('raw', 'zip')
+		AND g.source_state = ? AND ` + onlineSQL + `
+		ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id
+		LIMIT ?`
+	args = append(append([]any{gameKey, system, SourceStateAvailable}, args...), MaxVariantLimit)
 	return s.queryGames(ctx, query, args...)
 }
 

@@ -67,6 +67,15 @@ int main(void)
                 assert(fes_nano_bridges_close(&b, 17, s.generation, fabric == 2, 0, &c) == 0);
                 assert(c.hardware_drained == (paths[i] & 12U) && !c.data_remained_contained);
                 assert(c.after.reset == 15 && c.after.masters_contained);
+                if (fabric == 1 && paths[i] == 8) {
+                    uint64_t g = 0;
+                    assert(fes_nano_bridges_window_return(&b, &g) == 1 && g == c.after.generation);
+                    assert(!fes_nano_bridges_coherent_window_return(&b, &g));
+                } else if (fabric == 1 && paths[i] == 12) {
+                    uint64_t g = 0;
+                    assert(fes_nano_bridges_coherent_window_return(&b, &g) == 1 && g == c.after.generation);
+                    assert(!fes_nano_bridges_window_return(&b, &g));
+                }
                 cases++;
             }
         }

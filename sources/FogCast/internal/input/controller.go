@@ -15,14 +15,16 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/bridge"
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const streamDialTimeout = 2 * time.Second
 
 type Spec struct {
-	Session uint64
-	Token   []byte
-	Core    string
+	NDSTouch *protocol.RuntimeInputIdentity
+	Session  uint64
+	Token    []byte
+	Core     string
 	// ExecutionGeneration is internal target authority, never supplied in the
 	// attach body. The guarded request context selects it.
 	ExecutionGeneration string
@@ -180,6 +182,7 @@ func (c *TargetController) SetLocalLeaseManager(leases *kitlease.Manager) {
 }
 
 type lease struct {
+	ndsTouch            protocol.RuntimeInputIdentity
 	session             uint64
 	token               []byte
 	core                string
@@ -242,6 +245,17 @@ func (c *TargetController) ObserveCore(observe func(context.Context) (CoreObserv
 	c.mu.Lock()
 	c.observe = observe
 	c.mu.Unlock()
+}
+
+// SetAnalogControllerPoster wires set_controller with sticks for a core that
+// declares fes.gamepad.analog. Without it such a core gets plain snapshots.
+func (c *TargetController) SetAnalogControllerPoster(poster AnalogControllerPoster) {
+	if c == nil || c.ports == nil {
+		return
+	}
+	c.ports.mu.Lock()
+	defer c.ports.mu.Unlock()
+	c.ports.analog = poster
 }
 
 // SetKeyboardHIDPoster wires set_keyboard_hid for fes.keyboard.hid sessions.

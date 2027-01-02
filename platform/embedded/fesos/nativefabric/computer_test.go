@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 )
 
@@ -98,6 +98,15 @@ func (c *computerCPU) Invoke(r [7]uint64) ([4]uint64, error) {
 		c.state.MastersContained = false
 		flags = c.state.ResetMask | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift
 		return reply(), nil
+	case uint64(g.FesEmbeddedBridgeRelease | 12<<g.FesEmbeddedBridgeReleaseShift):
+		if c.state.ResetMask != 13 {
+			return [4]uint64{}, errors.New("DDR+F2S release before control-only")
+		}
+		c.state.Generation++
+		c.state.ResetMask = 1
+		c.state.MastersContained = false
+		flags = c.state.ResetMask | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift
+		return reply(), nil
 	case uint64(g.FesEmbeddedBridgeClose | g.FesEmbeddedBridgeRequestHeld):
 		c.closes++
 		if c.loseClose {
@@ -118,15 +127,16 @@ func (c *computerCPU) Invoke(r [7]uint64) ([4]uint64, error) {
 		if c.loseClose {
 			return [4]uint64{}, errors.New("lost close")
 		}
-		if c.state.ResetMask != 5 {
+		if c.state.ResetMask != 5 && c.state.ResetMask != 1 {
 			return [4]uint64{}, errors.New("close was not active data window")
 		}
+		drain := c.state.Capabilities.HardwareDrainMask &^ c.state.ResetMask
 		c.state.Generation++
 		c.state.ResetMask = 15
 		c.state.MastersContained = true
-		flags = 15 | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift | g.FesEmbeddedBridgeMastersContained | g.FesEmbeddedBridgeProducersQuiescent | 8<<g.FesEmbeddedBridgeDrainShift
+		flags = 15 | uint32(c.state.Capabilities.FabricHandshake)<<g.FesEmbeddedBridgeFabricShift | g.FesEmbeddedBridgeMastersContained | g.FesEmbeddedBridgeProducersQuiescent | drain<<g.FesEmbeddedBridgeDrainShift
 		if c.badClosure {
-			flags &^= 8 << g.FesEmbeddedBridgeDrainShift
+			flags &^= drain << g.FesEmbeddedBridgeDrainShift
 		}
 		return reply(), nil
 	default:
@@ -135,7 +145,7 @@ func (c *computerCPU) Invoke(r [7]uint64) ([4]uint64, error) {
 }
 func (c *computerCPU) ReadPhysical32(address uint64) (uint32, error) {
 	c.reads++
-	if (c.state.ResetMask != 13 && c.state.ResetMask != 5) || address < 0x20010300 || address >= 0x20010320 {
+	if (c.state.ResetMask != 13 && c.state.ResetMask != 5 && c.state.ResetMask != 1) || address < 0x20010300 || address >= 0x20010320 {
 		return 0, errors.New("invalid computer physical aperture")
 	}
 	if c.changeAfterRead {
@@ -518,5 +528,16 @@ func TestSelectedComputerRTLUsesOwnedNativeScope(t *testing.T) {
 	out, err := s.Close(context.Background())
 	if err != nil || !out.HoldAcknowledged || out.After.ResetMask != 15 {
 		t.Fatal(out, err)
+	}
+}
+
+func TestScanoutModeReplyByCore(t *testing.T) {
+	for id, want := range map[string]bool{
+		"fes.pcxt-dos": true, "fes.zx81": true,
+		"fes.pc386": false, "fes.pcp5": false, "fes.atari-st": false, "fes.amiga": false,
+	} {
+		if got := echoesScanoutMode(id); got != want {
+			t.Errorf("%s echo mode = %t, want %t", id, got, want)
+		}
 	}
 }

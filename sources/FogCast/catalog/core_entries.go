@@ -144,7 +144,7 @@ func ValidateCoreEntry(entry CoreEntry) error {
 	}
 	if entry.DiskGeometry != nil {
 		slot, ok := entry.Slot(protocol.AtaDiskUnit)
-		if !ok || slot.Role != protocol.HardDiskRole || !entry.DiskGeometry.ValidFor(protocol.AtaDiskPagedMaxBytes, protocol.AtaDiskPagedMaxBytes) {
+		if !ok || slot.Role != protocol.HardDiskRole || !validDiskGeometryOverride(*entry.DiskGeometry, protocol.AtaDiskLargeMaxBytes) {
 			return fmt.Errorf("%w: invalid disk geometry", ErrInvalidCoreEntry)
 		}
 	}
@@ -279,6 +279,9 @@ type KitHostEntryIdentity struct {
 	ROMID         string
 	ROMMediaID    string
 	ROMSourceSize int64
+	// FolderDisc says that SourceGameID is a disc which the entry starts from
+	// its games folder.
+	FolderDisc bool
 }
 
 // CreateKitHostEntry atomically creates its provenance and optional ROM binding.
@@ -341,6 +344,19 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 		if retained != "" {
 			gameID = retained
+		} else {
+			// Starting a computer makes a hidden generated entry, often under
+			// the name the player now picks. It keeps its ID.
+			var generated bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kit_host_entries WHERE game_id = ?)`, gameID).Scan(&generated); err != nil {
+				return CoreEntry{}, fmt.Errorf("check generated core entry: %w", err)
+			}
+			if generated {
+				gameID = GameID(CorePlatform, corePackageLibraryID, coreID+"\x00"+title+"\x00player", title)
+			}
+		}
+		if err := renameGeneratedEntry(ctx, tx, title, coreID); err != nil {
+			return CoreEntry{}, err
 		}
 	}
 	entry := CoreEntry{GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, Media: sortedMedia, FirmwareRequired: firmwareRequired}
@@ -354,11 +370,11 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 	}
 	for _, slot := range sortedMedia {
-		if _, err := verifyCoreMedia(ctx, tx, slot.MediaID, io.Discard); err != nil {
+		if _, err := s.verifyCoreMedia(ctx, tx, slot.MediaID, io.Discard); err != nil {
 			return CoreEntry{}, err
 		}
 		for _, m := range slot.More {
-			if _, err := verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
+			if _, err := s.verifyCoreMedia(ctx, tx, m.MediaID, io.Discard); err != nil {
 				return CoreEntry{}, err
 			}
 		}
@@ -442,7 +458,7 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 	}
 	if initialROM != nil {
-		media, err := verifyCoreMedia(ctx, tx, initialROM.MediaID, io.Discard)
+		media, err := s.verifyCoreMedia(ctx, tx, initialROM.MediaID, io.Discard)
 		if err != nil {
 			return CoreEntry{}, err
 		}
@@ -455,7 +471,7 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 	}
 	if kit != nil {
 		if kit.ROMID != "" {
-			media, err := verifyCoreMedia(ctx, tx, kit.ROMMediaID, io.Discard)
+			media, err := s.verifyCoreMedia(ctx, tx, kit.ROMMediaID, io.Discard)
 			if err != nil {
 				return CoreEntry{}, err
 			}
@@ -469,11 +485,50 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kit_host_entries(identity,game_id,source_game_id) VALUES (?,?,?)`, kit.Identity, gameID, kit.SourceGameID); err != nil {
 			return CoreEntry{}, err
 		}
+		if kit.FolderDisc {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_folder_discs(game_id,source_game_id) VALUES (?,?)`, gameID, kit.SourceGameID); err != nil {
+				return CoreEntry{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return CoreEntry{}, fmt.Errorf("commit core entry creation: %w", err)
 	}
 	return entry, nil
+}
+
+// renameGeneratedEntry moves a hidden generated entry off a title that the
+// player wants, to the first free number. An edit can make it visible later,
+// so it may not keep the player's title.
+func renameGeneratedEntry(ctx context.Context, tx *sql.Tx, title, coreID string) error {
+	var gameID string
+	err := tx.QueryRowContext(ctx, `SELECT g.game_id FROM kit_host_entries k
+		JOIN core_entries e ON e.game_id = k.game_id JOIN games g ON g.game_id = k.game_id
+		WHERE e.core_id = ? AND g.title = ?`, coreID, title).Scan(&gameID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find generated core title: %w", err)
+	}
+	for number := 2; number <= 10000; number++ {
+		free := fmt.Sprintf("%s (%d)", title, number)
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM games g LEFT JOIN core_entries e ON e.game_id = g.game_id
+			WHERE g.library_id = ? AND g.title = ? AND (e.core_id = ? OR g.reason = ?))`,
+			corePackageLibraryID, free, coreID, retainedCoreReason+coreID).Scan(&taken); err != nil {
+			return fmt.Errorf("check generated core title: %w", err)
+		}
+		if taken {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE games SET title = ?, canonical_title = ?, search_text = ?, game_key = ? WHERE game_id = ?`,
+			free, free, searchDocument(gameID, free, CorePlatform), storedGameKey(gameID, free), gameID); err != nil {
+			return fmt.Errorf("rename generated core entry: %w", err)
+		}
+		return nil
+	}
+	return ErrCoreEntryConflict
 }
 
 // RetainedCoreEntry reports an invisible parent left to preserve saved media.
@@ -619,13 +674,18 @@ func moveCoreEntryChoices(ctx context.Context, tx *sql.Tx, gameID, packageID str
 	if fitted != 0 {
 		return ErrCoreEntryConflict
 	}
+	// The row keeps its place: moving a title is no new choice (CoreFirmware).
+	var row sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT max(rowid) FROM core_entry_roms WHERE game_id = ?`, gameID).Scan(&row); err != nil {
+		return fmt.Errorf("read moved entry ROM: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id = ?`, gameID); err != nil {
 		return fmt.Errorf("clear moved entry ROM: %w", err)
 	}
 	if rom == nil {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?)`, gameID, packageID, rom.ROMID, rom.MediaID, rom.SourceSize); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_roms(rowid,game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?,?)`, row, gameID, packageID, rom.ROMID, rom.MediaID, rom.SourceSize); err != nil {
 		return fmt.Errorf("carry moved entry ROM: %w", err)
 	}
 	return nil

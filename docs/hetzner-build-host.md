@@ -3,7 +3,11 @@
 `fes-hetzner` is a rented 128 GB Hetzner server, ordered by Deano on 24 December
 2026, for Quartus compiles and simulations. It is always on and has no hourly
 charge. These are the steps from an empty server to a build host. Sections 1
-to 4 were followed for it that day.
+to 4 were followed for it that day. Verilator 5.032 is installed at
+`/usr/local/bin/verilator` on the default non-interactive SSH `PATH`, so this
+host can take Verilator jobs. `verilator_jobs.py pick` and
+`scripts/sim_jobs.py pick` skip a host until `verilator` is present, then
+prefer `fes-hetzner` when it has capacity.
 
 | Choice | Value | Why |
 | --- | --- | --- |
@@ -103,8 +107,10 @@ changes and the licence has to be issued again.
 
 ## 5. Test builds
 
-From a clone on Powerboat whose `quartus_jobs.py` lists `fes-hetzner`, send each
-build with `python3 scripts/quartus_jobs.py remote --host fes-hetzner ...`:
+`quartus_jobs.py pick` and `remote --host auto` choose `fes-hetzner` first
+whenever it can admit the job, because it has much more RAM than Powerboat.
+From a clone on Powerboat whose `quartus_jobs.py` lists `fes-hetzner`, send a
+named-host build with `python3 scripts/quartus_jobs.py remote --host fes-hetzner ...`:
 
 1. A Lite build, the DE10 ZX81: `make build-fes-zx81-quartus 'CACHE_ROOT={cache}'`.
 2. A Pro build of a DE25 core that Powerboat has already built at the same
@@ -129,6 +135,6 @@ Four slots stay the limit because each is booked at the 26 GiB Dreamcast peak.
 
 ## 6. The build tool
 
-`quartus_jobs.py`, `quartus_tools.py` and `scripts/sim_jobs.py` list the host.
-Take it out of all three before the server is given up: a listed host that does
-not answer slows down every pick.
+`quartus_jobs.py`, `quartus_tools.py`, `verilator_jobs.py`, `verilator_tools.py`
+and `scripts/sim_jobs.py` list the host. Take it out of all of them before the
+server is given up: a listed host that does not answer slows down every pick.

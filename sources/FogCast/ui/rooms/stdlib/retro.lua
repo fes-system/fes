@@ -20,7 +20,7 @@
 -- retro.cover_art() -> art               -- per-core class and mark (build on load)
 -- retro.cover(g, game, x, y, w, h, art)  -- cover image, else boxart
 -- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
--- retro.footer(g, legend [, right])      -- the bottom legend bar
+-- retro.footer(g, legend [, right])      -- the bottom legend bar, room.hint applied
 --
 -- Text sizes are logical: 8 is the pixel face's design size and the
 -- terminal face's half size, so both land on whole pixels at any scale.
@@ -252,7 +252,9 @@ function M.cover(g, game, x, y, w, h, art)
     gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
     return
   end
-  local class, mark = "consoles", string.upper(game.system or "")
+  -- A scanned game with no core's art is marked with its system's name.
+  local known = (game.system or "") ~= "" and room.system_label(game.system) or ""
+  local class, mark = "consoles", string.upper(known ~= "" and known or (game.system or ""))
   local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
   if game.core_id and game.core_id ~= "" then class = "computers" end
   if a then
@@ -266,32 +268,112 @@ function M.hit(g, id, x, y, w, h)
   gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
 end
 
+-- The launcher's places in top bar order: Home's two tabs, Get More with a
+-- catalog, and Settings. LB/RB step through them.
+function M.places()
+  local out = { { id = "games", label = "GAMES" }, { id = "systems", label = "SYSTEMS" } }
+  if room.has_catalog then out[#out + 1] = { id = "catalog", label = "Get More" } end
+  out[#out + 1] = { id = "settings", label = "Settings" }
+  return out
+end
+
+-- The place delta along the bar from the place named here.
+function M.step_place(here, delta)
+  local places = M.places()
+  for i, p in ipairs(places) do
+    if p.id == here then return places[(i - 1 + delta) % #places + 1].id end
+  end
+end
+
+-- The top bar: FES, the tabs GAMES and SYSTEMS, and routes (id, label) from
+-- the right end. The place named here is lit, and so is route opts.focus.
+-- opts.tab and opts.route name the pointer regions ("<tab>:N", "<route>:N").
+-- It returns where each route was drawn.
+function M.top_bar(g, here, routes, opts)
+  local th = theme()
+  M.rect(g, 0, 0, g.w, 20, th.header_bar)
+  M.rect(g, 0, 20, g.w, 1, th.secondary)
+  M.text(g, "FES", 8, 6, { title = true, color = th.highlight, on = "header_bar" })
+  local x = 52
+  for i, tab in ipairs(M.places()) do
+    if i > 2 then break end
+    local w = M.measure(g, tab.label, 8, th.title_face) + 12
+    if tab.id == here then
+      M.select_bar(g, x - 6, 3, w, 14)
+      M.text(g, tab.label, x, 6, { title = true, color = th.on_accent, on = "highlight" })
+    else
+      M.text(g, tab.label, x, 6, { title = true, color = th.bevel_light, on = "header_bar", dim = true })
+    end
+    M.hit(g, opts.tab .. ":" .. i, x - 6, 3, w, 14)
+    x = x + w + 12
+  end
+  local spans = {}
+  local rx = g.w - 8
+  for i = #routes, 1, -1 do
+    local w = M.measure(g, routes[i].label, 8, th.body_face)
+    local x0 = rx - w
+    local lit = routes[i].id == here or i == opts.focus
+    if lit then M.select_bar(g, x0 - 4, 3, w + 8, 14) end
+    M.text(g, routes[i].label, x0, 3, { color = lit and th.on_accent or th.bevel_light, on = lit and "highlight" or "header_bar", dim = not lit })
+    M.hit(g, opts.route .. ":" .. i, x0 - 4, 3, w + 8, 14)
+    spans[i] = { x = x0 - 4, w = w + 8 }
+    rx = x0 - 16
+  end
+  return spans
+end
+
 -- The bottom bar: a secondary rule over footer_bar with the button legend,
--- and optional right-aligned text (Home puts the kit name there).
+-- and optional right-aligned text (Home puts the kit name there). The right
+-- text gives way to the legend: it is cut to the room the legend leaves, and
+-- left out when too little is left to read.
 function M.footer(g, legend, right)
   local th = theme()
   M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
   M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
-  M.text(g, legend, 8, g.h - 15, { color = th.text, on = "footer_bar" })
+  local hint = room.hint(legend)
+  M.text(g, hint, 8, g.h - 15, { color = th.text, on = "footer_bar" })
   if right and right ~= "" then
-    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
+    local face = th.title_face or "bold"
+    local room_w = g.w - 8 - (8 + M.measure(g, hint, 8, th.body_face) + 16)
+    if room_w >= 40 then
+      right = M.fit(g, right, room_w, face)
+      if right ~= "" then
+        M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
+      end
+    end
   end
 end
 
 -- fit cuts str with "..." until it is at most width logical pixels wide in
--- face at size 8. It cuts whole UTF-8 characters.
+-- face at size 8. It cuts whole UTF-8 characters. It halves its way to the
+-- cut: trying one character less each time took a long error message far more
+-- than a draw's budget.
 function M.fit(g, str, width, face)
   if M.measure(g, str, 8, face) <= width then
     return str
   end
-  local cut = str
-  while cut ~= "" do
-    cut = cut:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
-    if M.measure(g, cut .. "...", 8, face) <= width then
-      return cut .. "..."
+  local best, lo, hi = "", 1, #str - 1
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local cut = mid
+    -- Back to a character's end: the next byte must not continue one.
+    while cut > 0 do
+      local b = string.byte(str, cut + 1)
+      if b < 128 or b > 191 then break end
+      cut = cut - 1
+    end
+    local try = string.sub(str, 1, cut) .. "..."
+    if cut < lo then
+      -- No character ends between lo and mid.
+      lo = mid + 1
+    elseif M.measure(g, try, 8, face) <= width then
+      best = try
+      lo = mid + 1
+    else
+      hi = cut - 1
     end
   end
-  return ""
+  return best
 end
 
 -- wrap splits str into lines at most width logical pixels wide in face at
@@ -312,6 +394,8 @@ function M.wrap(g, str, width, face, max_lines)
         lines[#lines + 1] = M.fit(g, cur, width, face)
         cur = ""
       end
+      -- One line too many already shows that the text is cut.
+      if max_lines and #lines > max_lines then break end
     end
   end
   if cur ~= "" then

@@ -38,10 +38,9 @@ type BundledLocation struct {
 	SHA256 string `json:"sha256"`
 }
 
-// BundledDisk is one disk image the host ships beside FES for CoreID: the
-// PC/XT's FreeDOS boot disk. The host starts that core from it while a title
-// has no disk, and copies it for each new disk that starts FreeDOS. MediaID
-// is the image's SHA-256 and its core-media identity.
+// BundledDisk is a disk the host offers for CoreID. The disk shelf makes
+// private copies of Field Notes 64 and FreeDOS. Only the PC/XT also starts
+// with its bundled disk when a title has none.
 type BundledDisk struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
@@ -59,10 +58,39 @@ type BundledDisk struct {
 	Catalog bool `json:"catalog,omitempty"`
 }
 
+// FieldNotes64 identifies the catalog disk and the matching choice when
+// creating a personal copy. Other bundled disks are never relabelled as it.
+const FieldNotes64 = "field-notes-64"
+
+func (d BundledDisk) IsFieldNotes64() bool {
+	return d.ID == FieldNotes64 && d.CoreID == "fes.c64" && d.Size == C64DiskBytes
+}
+
+// BundledSoundFont is one General MIDI SoundFont (.sf2) the host ships beside
+// FES for CoreID (such as TimGM6mb for fes.pc386). MediaID is the file's
+// SHA-256 and its core-media identity.
+type BundledSoundFont struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Version     string            `json:"version"`
+	CoreID      string            `json:"core_id"`
+	Size        int64             `json:"size"`
+	MediaID     string            `json:"media_id"`
+	Licence     string            `json:"licence"`
+	LicenceName string            `json:"licence_name"`
+	LicenceText string            `json:"licence_text,omitempty"`
+	Notice      string            `json:"notice"`
+	Origins     []BundledLocation `json:"origins"`
+	Sources     []BundledLocation `json:"sources,omitempty"`
+	// Catalog says the host installed this SoundFont from the catalog.
+	Catalog bool `json:"catalog,omitempty"`
+}
+
 // BundledFirmwareList is GET /api/v1/library/firmware/bundled. A host with
 // no bundled firmware returns an empty list; an older host has no route, and
-// a host older than bundled disks leaves Disks out.
+// a host older than bundled disks or SoundFonts leaves those fields out.
 type BundledFirmwareList struct {
-	Firmware []BundledFirmware `json:"firmware"`
-	Disks    []BundledDisk     `json:"disks,omitempty"`
+	Firmware   []BundledFirmware  `json:"firmware"`
+	Disks      []BundledDisk      `json:"disks,omitempty"`
+	SoundFonts []BundledSoundFont `json:"soundfonts,omitempty"`
 }

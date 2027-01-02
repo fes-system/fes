@@ -149,6 +149,12 @@ const (
 	FesComputerZx81TapeLayoutMinor                      uint32 = 0x0
 	FesComputerC64DiskUnit                              uint32 = 0x0
 	FesComputerC64DiskBytes                             uint32 = 0x2ab00
+	FesComputerC64DiskLayoutTag                         uint32 = 0x5
+	FesComputerC64DiskLayoutMajor                       uint32 = 0x1
+	FesComputerC64DiskLayoutMinor                       uint32 = 0x0
+	FesComputerC64TapeUnit                              uint32 = 0x1
+	FesComputerC64TapeMinBytes                          uint32 = 0x15
+	FesComputerC64TapeMaxBytes                          uint32 = 0x1000000
 	FesComputerPcxtFloppyUnit                           uint32 = 0x0
 	FesComputerPcxtFloppyBytes                          uint32 = 0x5a000
 	FesComputerPcxtFloppyLayoutTag                      uint32 = 0x4
@@ -248,7 +254,11 @@ const (
 	FesComputerPc386SbBaseIndex                         uint32 = 0x4
 	FesComputerPc386SbIrqIndex                          uint32 = 0x5
 	FesComputerPc386SbDmaIndex                          uint32 = 0x6
-	FesComputerPc386ReservedIndex                       uint32 = 0x7
+	FesComputerPc386GameportIndex                       uint32 = 0x7
+	FesComputerPc386GameportAuto                        uint32 = 0x0
+	FesComputerPc386GameportOn                          uint32 = 0x1
+	FesComputerPc386GameportOff                         uint32 = 0x2
+	FesComputerPc386GameportMax                         uint32 = 0x2
 	FesComputerPc386CmosStartIndex                      uint32 = 0x8
 	FesComputerPc386CmosWordCount                       uint32 = 0x40
 	FesComputerPc386PresetMaxPerformance                uint32 = 0x0
@@ -401,4 +411,12 @@ const (
 	FesComputerInterfaceMachineModelMajor               uint16 = 1
 	FesComputerInterfaceMachineModelMinor               uint16 = 0
 	FesComputerCapabilityMachineModel                   uint32 = 0x4000000
+	FesComputerInterfaceMediaC64DiskWriteID                    = "fes.media.c64-disk-write"
+	FesComputerInterfaceMediaC64DiskWriteMajor          uint16 = 1
+	FesComputerInterfaceMediaC64DiskWriteMinor          uint16 = 0
+	FesComputerCapabilityMediaC64DiskWrite              uint32 = 0x8000000
+	FesComputerInterfaceMediaC64TapeID                         = "fes.media.c64-tape"
+	FesComputerInterfaceMediaC64TapeMajor               uint16 = 1
+	FesComputerInterfaceMediaC64TapeMinor               uint16 = 0
+	FesComputerCapabilityMediaC64Tape                   uint32 = 0x10000000
 )

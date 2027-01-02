@@ -147,7 +147,7 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 	case protocol.CodeKitQuiet:
 		return "streams are paused for a performance test"
 	case protocol.CodeKitStarting:
-		return "streams wait until the kit's software has started"
+		return "streams wait until the FES software has started"
 	case protocol.CodeUnavailable:
 		return "configured software emulator core is unavailable"
 	case protocol.CodeUnsupportedSystem:
@@ -178,12 +178,14 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "persistent HDMI+PR shell bundle is currently active"
 	case protocol.CodeTransferFailed:
 		return "content transfer failed"
+	case protocol.CodeCacheFull:
+		return "FES has no room left on its SD card"
 	case protocol.CodeInvalidArchive:
 		return "archive is invalid"
 	case protocol.CodeKitLeaseDenied:
 		return "kit lease is foreign; HID is fail-closed"
 	case protocol.CodeKitLeaseBusy:
-		return "Another session owns the kit; release it from that session before retrying."
+		return "Another session is using this FES; release it from that session before retrying."
 	case protocol.CodeVersionMismatch:
 		return "target API version is missing or unsupported; expected v1"
 	case protocol.CodeMiSTerUnavailable:
@@ -402,6 +404,13 @@ func writeSessionError(w http.ResponseWriter, err error) {
 			Code:      string(apiErr.Code), Message: message, Phase: phase,
 			NoChange: apiErr.NoChange,
 			Expected: apiErr.Expected, Observed: apiErr.Observed,
+		}})
+		return
+	}
+	var rollbackErr *attachRollbackError
+	if errors.As(err, &rollbackErr) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": apiError{
+			Code: "TARGET_UNAVAILABLE", Message: rollbackErr.msg, Phase: "input", StopStage: fogcast.StopStage(err),
 		}})
 		return
 	}

@@ -75,6 +75,17 @@ type SetupStatus struct {
 	Next, NextLabel string
 	// Note is the last update action's outcome.
 	Note string
+	// GamesPage is the address of the kit's web page for adding games from
+	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
+	// off); GamesPage is "" without a page or a network address.
+	GamesPage, GamesPagePIN string
+	// ReplaceID, ReplaceSystem and ReplaceRoot name the games folder the
+	// games screen picks a new place for (Settings › Games folders ›
+	// Change folder); all "" otherwise.
+	ReplaceID, ReplaceSystem, ReplaceRoot string
+	// Pick is "bios" when the games screen opens as the BIOS folder picker
+	// alone (Settings › Firmware), else "".
+	Pick string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -180,15 +191,20 @@ type Options struct {
 	Setup Setup
 	// ReleaseOnly leaves out held-back cores: those Released does not report.
 	ReleaseOnly bool
-	// Released reports whether a core's catalog entry puts it in a planned
-	// release. Nil releases nothing.
+	// Released reports whether a core is in a planned release or was
+	// installed by the player. Nil releases nothing.
 	Released func(coreID string) bool
+	// ReleaseLabel supplies an optional setup hint on the releases worker.
+	// Its display text has no effect on a game's launch eligibility.
+	ReleaseLabel func(context.Context, hostclient.Game) string
 	// CoreName names a core from its catalog entry, falling back to the
 	// package's own name. Nil uses the package name.
 	CoreName func(coreID, fallback string) string
 	// CorePresentations lists installed cores whose catalog entry carries a
 	// presentation block, in catalog order. Nil lists none.
 	CorePresentations func() []corecatalog.CoreV2
+	// CoreHasSettings reports a core with settings to choose between games.
+	CoreHasSettings func(coreID string) bool
 	// CoreIcon returns the stored catalog icon of an installed core
 	// (image.core_icon). Nil has none.
 	CoreIcon func(coreID string) ([]byte, bool)
@@ -205,6 +221,9 @@ type Options struct {
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
 	InitialCoreID string
+	// InitialModel means the room was opened for InitialCoreID itself, not
+	// for its family, whose room may return to the model last browsed.
+	InitialModel bool
 	// SessionDisplayRequired means this physical display needs an observed
 	// session-display contract before it can show controls during play.
 	SessionDisplayRequired bool
@@ -252,6 +271,8 @@ type Instance struct {
 	// pads is room.pads(); padsGen changes with every SetPads.
 	pads    []Pad
 	padsGen uint64
+	// prompts are the glyphs room.hint draws, by button word.
+	prompts map[string]string
 
 	frame         Frame
 	building      *Frame
@@ -319,7 +340,9 @@ type asyncResult struct {
 	transient      bool
 	more           bool
 	games          []hostclient.Game
+	releaseLabels  []string
 	homeFamily     bool
+	titleCount     *int
 	cancelled      *atomic.Bool
 	gameTable      *lua.LTable
 	gameIndex      int
@@ -344,8 +367,12 @@ type asyncResult struct {
 	foldersState   *foldersStatePayload
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
-	hardwareRead   bool
-	hardwareSave   bool
+	// plain is a result already in JSON shape (maps, slices, strings,
+	// numbers, bools), turned into Lua tables as it is.
+	plain        any
+	hasPlain     bool
+	hardwareRead bool
+	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string

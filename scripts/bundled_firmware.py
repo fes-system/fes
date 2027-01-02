@@ -3,25 +3,26 @@
 
 Only images whose licence or permission allows redistribution are listed
 here; docs/bundled-firmware.md records why. No firmware byte enters Git or a
-sealed core package. Each firmware image is taken from a pinned archive; the
-PC/XT FreeDOS boot disk is the pinned image in this tree, checked against the
-FreeDOS packages it was assembled from. Every image is checked by SHA-256 and
+sealed core package. Images come from pinned archives or the open ROM
+sources in this tree. The PC/XT FreeDOS boot disk is the pinned image in
+this tree, checked against the packages it was assembled from.
+Every image is checked by SHA-256 and
 staged as its own directory (manifest.json, the image and any licence text)
 that the host imports and uses by default. Users can still choose their own
 image for any title.
 """
 import argparse
-import contextlib
 import hashlib
-import io
 from io import BytesIO
 import json
 import os
 from pathlib import Path
+import posixpath
 import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import urllib.request
 from zipfile import ZipFile
 
@@ -53,6 +54,11 @@ ARCHIVES = {
         'url': 'https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/freecom.zip',
         'sha256': '3a7cfa03cce242031926cd67b69e1fd030d1c27127885d927629945f3137b6f0',
     },
+    # Debian main's TimGM6mb General MIDI SoundFont (GPL-2.0-only, DFSG-free).
+    'timgm6mb': {
+        'url': 'https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz',
+        'sha256': 'af8f3a00e416dfb262bcaa904a1c84df04a51b72bbc1313aed012bc754bdf99b',
+    },
 }
 
 # The sentence Amstrad asked emulator authors to show (Cliff Lawson, 1999).
@@ -80,7 +86,7 @@ XT_SOURCE_FILES = tuple(f'{XT_ROOT}/{name}' for name in (
 XT_FIRMWARE = dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS',
     version='1.00', core_id='fes.pcxt-dos', rom_id='pcxt-firmware',
     file='fes-xt-bios.rom', size=73728, open_rom='pcxt',
-    source_files=XT_SOURCE_FILES, licence_path=f'{XT_ROOT}/fes_xt/COPYING',
+    source_files=XT_SOURCE_FILES, licence_paths=(f'{XT_ROOT}/fes_xt/COPYING',),
     licence='GPL-3.0-only', licence_name='GNU General Public License v3',
     notice='Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. '
            'The corresponding firmware source, build scripts and font provenance are listed with this image.')
@@ -97,10 +103,13 @@ FIRMWARE = (
          members=tuple('spectrum-roms/%s.rom' % name for name in
                        ('48', '128-0', '128-1', 'plus3-0', 'plus3-1', 'plus3-2', 'plus3-3')),
          size=163840, sha256='bb74294adb4d399adb35b17501b1dc00258604bff50c223b23ebb3a3a57bf6b1'),
-    dict(kind='firmware', id='emutos-192us', name='EmuTOS', version='1.4, 192 KiB US image (etos192us.img)',
-         core_id='fes.atari-st', rom_id='atari-st-firmware', file='etos192us.img',
-         archive='emutos-192k', members=('emutos-192k-1.4/etos192us.img',), size=196608,
-         sha256='8fbbf8b44fc3e34281eaf8cda5265510e9af9ccda0e3e409111648060d244cfc',
+    # The UK image, because it starts the ST at 50 Hz. The US image starts it at 60 Hz,
+    # where protected European disks wait for ever: Rob Northen's Copylock loops until
+    # bit 1 of $ff820a says 50 Hz.
+    dict(kind='firmware', id='emutos-192uk', name='EmuTOS', version='1.4, 192 KiB UK image (etos192uk.img)',
+         core_id='fes.atari-st', rom_id='atari-st-firmware', file='etos192uk.img',
+         archive='emutos-192k', members=('emutos-192k-1.4/etos192uk.img',), size=196608,
+         sha256='2d6f3f6f304c9ba340aff8d47ba72b274ae29b8fbe6214138846dada97edf0f3',
          # The Caldera GEM files carry no "or later", so the binary is
          # GPL-2.0-only even though EmuTOS's own files allow later versions.
          licence='GPL-2.0-only', licence_name='GNU General Public License v2',
@@ -129,34 +138,91 @@ FIRMWARE = (
                  'complete source is in the FreeDOS 1.4 kernel and FreeCOM packages, '
                  'published beside this image.'),
          origin_archives=('freedos-kernel', 'freedos-freecom')),
+    # Free General MIDI SoundFont for pc386 MPU-401 (TinySoundFont).
+    # Compact (~5.7 MiB) GPL-2.0-only bank from Debian main; FogCast stages it
+    # automatically when [midi].soundfont is not explicitly configured.
+    dict(kind='soundfont', id='timgm6mb', name='TimGM6mb GM SoundFont',
+         version='1.3 (Tim Brechbill, Debian timgm6mb-soundfont 1.3-5)',
+         core_id='fes.pc386', file='TimGM6mb.sf2',
+         archive='timgm6mb', members=('timgm6mb-soundfont_1.3/TimGM6mb.sf2',),
+         size=5969788,
+         sha256='c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854',
+         licence='GPL-2.0-only', licence_name='GNU General Public License v2',
+         licence_path='sources/FogCast/licenses/spdx/GPL-2.0.txt',
+         notice=('TimGM6mb General MIDI SoundFont (Copyright 2004 Tim Brechbill, '
+                 '2010 David Bolton). Free software under GPL-2.0-only; the SoundFont '
+                 'archive is its corresponding source.')),
 )
 
 
-# FES's own clean-room ROMs (GPL-2.0-or-later), built from this tree. They
-# reach kits only through the catalog (ADR 0014), never kit software: stage
-# them with --catalog. The image is assembled at staging time, so its digest
-# is whatever the tree at --commit builds; the manifest's origin and sources
-# are that commit's files on GitHub, each with its SHA-256.
-OPEN_ROM_SOURCES = (
-    'sources/misteross/cores/fes-zx81/openrom/font.txt',
-    'sources/misteross/scripts/build_zx81_openrom.py',
-    'sources/misteross/scripts/z80asm.py',
-)
-OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'s. It is free '
-                   'software under GPL-2.0-or-later; its source is listed with it.')
+# Stage open ROMs for the catalog with --catalog (ADR 0014). The XT BIOS
+# also ships in kit software. A core family's own ROMs are not listed here:
+# see family_firmware.
+# Each manifest binds the assembled bytes to source files at --commit.
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
-    # fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also
-    # run, then the 4 KiB ZX80 ROM.
-    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 and ZX80 ROMs',
-         version='open ROMs: no trig functions, string arrays or printer yet; ZX80 SAVE does nothing yet',
-         core_id='fes.zx81', rom_id='machine-rom', file='zx81-family-openrom.bin', size=12288,
-         open_rom='zx81-family', source_dirs=('sources/misteross/cores/fes-zx81/openrom',
-                                              'sources/misteross/cores/fes-zx81/openrom-zx80'),
-         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
 )
+GITHUB = 'https://github.com/'
 GITHUB_RAW = 'https://raw.githubusercontent.com/fes-system/fes'
+MISTEROSS = 'sources/misteross'
+FAMILY_FIRMWARE = 'fes/firmware.toml'  # beside a family's fes/core.toml
+FAMILY_TEXT = ('id', 'name', 'version', 'core_id', 'rom_id', 'file', 'builder', 'licence', 'licence_name', 'notice')
+FAMILY_LISTS = ('sources', 'licence_files')
+
+
+def tree_path(name):
+    """A declaration's path, which is from sources/misteross, as a path from the tree's root."""
+    path = posixpath.normpath(posixpath.join(MISTEROSS, name))
+    if posixpath.isabs(path) or path.split('/')[0] == '..':
+        raise ValueError(f'{name} is outside the tree')
+    return path
+
+
+def read_family_firmware(text, name, core_ids):
+    """The catalog ROMs and disks a family declares for its cores."""
+    document = tomllib.loads(text)
+    if not document or set(document) - {'firmware', 'disk'}:
+        raise ValueError(f'{name}: want [[firmware]] and [[disk]] tables only')
+    entries = []
+    for kind in ('firmware', 'disk'):
+        rows = document.get(kind, [])
+        if not isinstance(rows, list) or (kind in document and not rows):
+            raise ValueError(f'{name}: {kind} must be a nonempty array of tables')
+        text_fields = FAMILY_TEXT if kind == 'firmware' else tuple(k for k in FAMILY_TEXT if k != 'rom_id')
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {*text_fields, *FAMILY_LISTS, 'size'}:
+                raise ValueError(f"{name}: a {kind} table has exactly {', '.join((*text_fields, 'size', *FAMILY_LISTS))}")
+            if any(not isinstance(row[key], str) or not row[key] for key in text_fields) or type(row['size']) is not int:
+                raise ValueError(f'{name}: size is a number and the other single values are text')
+            if any(not isinstance(row[key], list) or not row[key] or not all(isinstance(v, str) for v in row[key])
+                   for key in FAMILY_LISTS):
+                raise ValueError(f"{name}: {' and '.join(FAMILY_LISTS)} are lists of paths")
+            if any(Path(row[key]).name != row[key] or row[key] in ('.', '..') for key in ('id', 'file')):
+                raise ValueError(f'{name}: id and file are plain names')
+            if row['core_id'] not in core_ids:
+                raise ValueError(f"{name}: {row['core_id']} is not one of the family's cores")
+            entry = dict(row, kind=kind, builder=tree_path(row['builder']),
+                         family_sources=tuple(map(tree_path, row['sources'])),
+                         licence_paths=tuple(map(tree_path, row['licence_files'])))
+            del entry['sources'], entry['licence_files']
+            entries.append(entry)
+    return entries
+
+
+def family_firmware(root):
+    """The open ROMs of the families listed in the tree's recipe registry."""
+    root, entries = Path(root), []
+    for listed in tomllib.loads((root / 'config/core-recipes.toml').read_text()).get('families', []):
+        contract = root / listed
+        path = contract.parents[1] / FAMILY_FIRMWARE
+        if path.is_file():
+            entries += read_family_firmware(path.read_text(), str(path.relative_to(root)),
+                                            tomllib.loads(contract.read_text())['cores'])
+    return entries
+
+
+def catalog_firmware(root):
+    return (*CATALOG_FIRMWARE, *family_firmware(root))
 
 
 def sha256(data):
@@ -221,6 +287,8 @@ def build(entry, fetched, archives=ARCHIVES, root=ROOT):
     licence = None
     if entry.get('licence_member'):
         licence = member(entry.get('licence_archive', entry.get('archive')), entry['licence_member'])
+    elif entry.get('licence_path'):
+        licence = (Path(root) / entry['licence_path']).read_bytes()
     return image, licence
 
 
@@ -234,61 +302,100 @@ def git_file(root, commit, path):
 
 
 def open_rom_files(entry, root):
-    """The tree files an open ROM is built from: its source folder's
-    assembler files, the shared font and the build scripts."""
+    """Return all assembler sources and model-specific build inputs."""
     if 'source_files' in entry:
         return entry['source_files']
+    if 'family_sources' in entry:
+        # A folder stands for its assembler files.
+        paths = []
+        for name in entry['family_sources']:
+            path = Path(root) / name
+            paths += [name] if path.is_file() else sorted(
+                f'{name}/{p.name}' for p in path.iterdir() if p.suffix in ('.asm', '.inc'))
+        return paths
     paths = []
     for folder in entry['source_dirs']:
         paths += sorted(str(p.relative_to(root)) for p in (Path(root) / folder).iterdir()
                         if p.suffix in ('.asm', '.inc'))
-    return paths + list(OPEN_ROM_SOURCES)
+    return paths + list(entry['dependencies'])
 
 
 def assemble_open_rom(model, root):
     """Run the tree's assembler for one open ROM model (slow: minutes)."""
+    if model != 'pcxt':
+        raise ValueError(f'unknown open ROM model {model}')
     sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
-    if model == 'pcxt':
-        import pcxt_bios
-        return pcxt_bios.upload_image(Path(root) / 'sources/misteross')
-    import build_zx81_openrom
+    import pcxt_bios
+    return pcxt_bios.upload_image(Path(root) / 'sources/misteross')
+
+
+def assemble_family_rom(builder, root):
+    """Run a family's own builder, which writes the whole image to --image."""
     with tempfile.TemporaryDirectory() as out:
-        with contextlib.redirect_stdout(io.StringIO()):
-            return b''.join(build_zx81_openrom.build(Path(out), part) for part in ('zx81', 'zx80'))
+        image = Path(out) / 'image.bin'
+        subprocess.run([sys.executable, str((Path(root) / builder).resolve()), '--image', str(image)],
+                       cwd=Path(root) / MISTEROSS, stdout=subprocess.DEVNULL, check=True)
+        return image.read_bytes()
 
 
-def build_open_rom(entry, root, commit, images):
-    """Assemble an open ROM from the tree (once per model, kept in images)
-    and return its image and the manifest's origins and sources (the
-    commit's files on GitHub)."""
-    model = entry['open_rom']
-    if model not in images:
-        images[model] = assemble_open_rom(model, root)
-    image = images[model]
+def source_urls(root, commit):
+    """Return path -> URL for a tree's files at commit.
+
+    An assembled tree's own commit is on no server. Its files come from the
+    family's repository and, for the rest, from fes at fes_ref.
+    """
+    import native_core
+    record_path = Path(root) / native_core.RECORD
+    if not record_path.is_file():
+        return lambda path: f'{GITHUB_RAW}/{commit}/{path}'
+    record = json.loads(record_path.read_text())
+    if not record['repository'].startswith(GITHUB):
+        raise ValueError(f"{record['repository']} is not on GitHub, so its sources have no public URL")
+    family = record['repository'].removesuffix('.git').replace(GITHUB, 'https://raw.githubusercontent.com/', 1)
+    owned = {f'{MISTEROSS}/{path}': path for path in record['files']}
+    return lambda path: (f"{family}/{record['commit']}/{owned[path]}" if path in owned
+                         else f"{GITHUB_RAW}/{record['fes_ref']}/{path}")
+
+
+def build_open_rom(entry, root, commit):
+    """Assemble an open ROM from the tree and return its image and the
+    manifest's origins and sources (the commit's files on GitHub)."""
+    url = source_urls(root, commit)
+    sources = [{'url': url(path), 'sha256': sha256(git_file(root, commit, path))}
+               for path in open_rom_files(entry, root)]
+    if 'builder' in entry:
+        git_file(root, commit, entry['builder'])
+        image = assemble_family_rom(entry['builder'], root)
+    else:
+        image = assemble_open_rom(entry['open_rom'], root)
     if len(image) != entry['size']:
         raise ValueError(f"{entry['id']} built {len(image)} bytes, want {entry['size']}")
-    sources = [{'url': f'{GITHUB_RAW}/{commit}/{path}', 'sha256': sha256(git_file(root, commit, path))}
-               for path in open_rom_files(entry, root)]
     return image, sources[:1], sources
 
 
-def stage_catalog(output, root=ROOT, commit=None, firmware=CATALOG_FIRMWARE):
+def stage_catalog(output, root=ROOT, commit=None, firmware=None):
     """Write each catalog-only object under output and return their manifests."""
+    firmware = catalog_firmware(root) if firmware is None else firmware
     output = Path(output)
     if output.exists() and any(output.iterdir()):
         raise ValueError(f'{output} is not empty')
     output.mkdir(parents=True, exist_ok=True)
     commit = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', f'{commit or "HEAD"}^{{commit}}'],
                             check=True, capture_output=True, text=True).stdout.strip()
-    staged, images = [], {}
+    staged = []
     for entry in firmware:
-        image, origins, sources = build_open_rom(entry, root, commit, images)
-        keys = ['kind', 'id', 'name', 'version', 'core_id', 'rom_id', 'file', 'licence', 'licence_name', 'notice']
+        if entry['kind'] not in ('firmware', 'disk') or (entry['kind'] == 'disk' and 'rom_id' in entry):
+            raise ValueError('catalog object must be a firmware ROM or a disk without rom_id')
+        image, origins, sources = build_open_rom(entry, root, commit)
+        keys = ['kind', 'id', 'name', 'version', 'core_id', 'file', 'licence', 'licence_name', 'notice']
+        if entry['kind'] == 'firmware':
+            keys.insert(5, 'rom_id')
         data = {key: entry[key] for key in keys}
         data.update(format=2, size=len(image), sha256=sha256(image), origins=origins, sources=sources)
         data['licence_file'] = 'LICENSE.txt'
-        licence = entry.get('licence_path', 'sources/FogCast/licenses/spdx/GPL-2.0.txt')
-        files = {entry['file']: image, 'LICENSE.txt': git_file(root, commit, licence),
+        licences = entry.get('licence_paths', ('sources/FogCast/licenses/spdx/GPL-2.0.txt',))
+        text = b'\n'.join(git_file(root, commit, path) for path in licences)
+        files = {entry['file']: image, 'LICENSE.txt': text,
                  'manifest.json': (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode()}
         directory = output / entry['id']
         directory.mkdir()
@@ -306,7 +413,7 @@ def manifest(entry, archives):
         keys.insert(5, 'rom_id')
     out = {key: entry[key] for key in keys}
     out['format'] = 2
-    if entry.get('licence_member'):
+    if entry.get('licence_member') or entry.get('licence_path'):
         out['licence_file'] = 'LICENSE.txt'
     out['origins'] = [{'url': archives[n]['url'], 'sha256': archives[n]['sha256']} for n in origin_names(entry)]
     sources = entry_sources(entry, archives)
@@ -321,7 +428,7 @@ def entry_sources(entry, archives):
         return []  # exact source is supplied by the stage_catalog manifest
     if entry.get('sources'):
         return [dict(s) for s in entry['sources']]
-    if entry['kind'] == 'disk':
+    if entry['kind'] in ('disk', 'soundfont'):
         return [{'url': archives[n]['url'], 'sha256': archives[n]['sha256']} for n in origin_names(entry)]
     return []
 

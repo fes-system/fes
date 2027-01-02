@@ -44,6 +44,26 @@ type DiskImageStageController interface {
 	StageDiskImage(ctx context.Context, sha string, size int64, r io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
 }
 
+// DiscImageProbeController probes staged game discs by host source key.
+type DiscImageProbeController interface {
+	DiscImage(ctx context.Context, source string) (protocol.DiskImageStatus, *protocol.APIError)
+}
+
+// DiscImageStageController stages game discs by host source key.
+type DiscImageStageController interface {
+	StageDiscImage(ctx context.Context, source string, size int64, r io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
+}
+
+// SoundFontProbeController probes staged General MIDI SoundFont (.sf2) files by digest.
+type SoundFontProbeController interface {
+	SoundFont(ctx context.Context, sha string) (protocol.SoundFontStatus, *protocol.APIError)
+}
+
+// SoundFontStageController stages General MIDI SoundFont (.sf2) files by digest.
+type SoundFontStageController interface {
+	StageSoundFont(ctx context.Context, sha string, size int64, r io.Reader) (protocol.SoundFontStatus, *protocol.APIError)
+}
+
 // LibraryMediaController inserts durable library media and flushes live saves.
 type LibraryMediaController interface {
 	InsertLibraryMedia(ctx context.Context, size int64, r io.Reader, binding protocol.LibraryMediaBinding) (protocol.Status, *protocol.APIError)
@@ -224,8 +244,12 @@ func (h *devHandler) handleDiskImageStage(w http.ResponseWriter, r *http.Request
 		writeProtocolBadRequest(w, "disk image request requires one image digest")
 		return
 	}
-	if !exactDevContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-		writeProtocolBadRequest(w, "disk image upload requires a raw image of 1 to 2048 MiB in whole sectors")
+	validSize := protocol.AdmitStagedDiskImageSize(r.ContentLength)
+	if roles := r.Header.Values(protocol.ImageRoleHeader); len(roles) != 0 {
+		validSize = len(roles) == 1 && roles[0] == string(protocol.NDSPlatform) && protocol.AdmitNDSCardSize(r.ContentLength)
+	}
+	if !exactDevContentType(r, "application/octet-stream") || !validSize {
+		writeProtocolBadRequest(w, "disk image upload requires a valid image size and role")
 		return
 	}
 	ctrl, ok := h.dev.(DiskImageStageController)
@@ -236,6 +260,102 @@ func (h *devHandler) handleDiskImageStage(w http.ResponseWriter, r *http.Request
 	extendDevDeadlines(w, diskImageUploadBudget(r.ContentLength))
 	r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
 	res, apiErr := ctrl.StageDiskImage(r.Context(), images[0], r.ContentLength, r.Body)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *devHandler) handleDiscImageProbe(w http.ResponseWriter, r *http.Request) {
+	sources := r.Header.Values(protocol.DiscSourceHeader)
+	if r.URL.RawQuery != "" || len(sources) != 1 || protocol.ValidateDigest(sources[0]) != nil || len(r.TransferEncoding) != 0 {
+		writeProtocolBadRequest(w, "disc image request requires one source digest")
+		return
+	}
+	if r.ContentLength > 0 || !requireProtocolEmptyBody(r) {
+		writeProtocolBadRequest(w, "disc image probe takes no body")
+		return
+	}
+	ctrl, ok := h.dev.(DiscImageProbeController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	res, apiErr := ctrl.DiscImage(r.Context(), sources[0])
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *devHandler) handleDiscImageStage(w http.ResponseWriter, r *http.Request) {
+	sources := r.Header.Values(protocol.DiscSourceHeader)
+	if r.URL.RawQuery != "" || len(sources) != 1 || protocol.ValidateDigest(sources[0]) != nil || len(r.TransferEncoding) != 0 {
+		writeProtocolBadRequest(w, "disc image request requires one source digest")
+		return
+	}
+	if !exactDevContentType(r, "application/octet-stream") || !protocol.AdmitDiscImageSize(r.ContentLength) {
+		writeProtocolBadRequest(w, "disc image upload requires a valid image size")
+		return
+	}
+	ctrl, ok := h.dev.(DiscImageStageController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	extendDevDeadlines(w, diskImageUploadBudget(r.ContentLength))
+	r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
+	res, apiErr := ctrl.StageDiscImage(r.Context(), sources[0], r.ContentLength, r.Body)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *devHandler) handleSoundFontProbe(w http.ResponseWriter, r *http.Request) {
+	digests := r.Header.Values(protocol.SoundFontHeader)
+	if r.URL.RawQuery != "" || len(digests) != 1 || protocol.ValidateDigest(digests[0]) != nil || len(r.TransferEncoding) != 0 {
+		writeProtocolBadRequest(w, "SoundFont request requires one digest")
+		return
+	}
+	if r.ContentLength > 0 || !requireProtocolEmptyBody(r) {
+		writeProtocolBadRequest(w, "SoundFont probe takes no body")
+		return
+	}
+	ctrl, ok := h.dev.(SoundFontProbeController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	res, apiErr := ctrl.SoundFont(r.Context(), digests[0])
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *devHandler) handleSoundFontStage(w http.ResponseWriter, r *http.Request) {
+	digests := r.Header.Values(protocol.SoundFontHeader)
+	if r.URL.RawQuery != "" || len(digests) != 1 || protocol.ValidateDigest(digests[0]) != nil || len(r.TransferEncoding) != 0 {
+		writeProtocolBadRequest(w, "SoundFont request requires one digest")
+		return
+	}
+	if !exactDevContentType(r, "application/octet-stream") || !protocol.AdmitSoundFontSize(r.ContentLength) {
+		writeProtocolBadRequest(w, "SoundFont upload requires a valid .sf2 file up to 192 MiB")
+		return
+	}
+	ctrl, ok := h.dev.(SoundFontStageController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	extendDevDeadlines(w, diskImageUploadBudget(r.ContentLength))
+	r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
+	res, apiErr := ctrl.StageSoundFont(r.Context(), digests[0], r.ContentLength, r.Body)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

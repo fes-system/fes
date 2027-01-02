@@ -35,8 +35,13 @@ class MenuDisplay;
 class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
+class De25NdsLoader;
+class De25Model3Loader;
+struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
+class Pc386NetService;
+class Pc386SerialService;
 
 class Clock {
 public:
@@ -139,6 +144,8 @@ public:
 	// offers none, the interface stays refused as on a DE10 without the boot
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
+	void SetNdsLoader(De25NdsLoader* loader) { nds_loader_ = loader; }
+	void SetModel3Loader(De25Model3Loader* loader) { model3_loader_ = loader; }
 	void SetPrShellDriver(CoreDriver* driver) { pr_shell_driver_ = driver; }
 	Error AttachPersistentShellDriver(CoreDriver* driver,
 		const CoreDescriptor& descriptor, std::uint64_t generation,
@@ -162,6 +169,14 @@ public:
  Error ShareMenuWindow(int*) override;
  Error CaptureMenuFrame(CapturedFrame*) override;
  Error DuplicateNativeCaptureWindow(int*) override;
+ Error DuplicateCoherentArenaFd(int*) override;
+ using CoherentArenaAllocHook = std::function<Error(std::uint64_t bytes, std::uint64_t generation, int* out_fd)>;
+ using CoherentArenaRevokeHook = std::function<Error(int grant_fd)>;
+ void SetCoherentArenaHooksForTest(CoherentArenaAllocHook alloc, CoherentArenaRevokeHook revoke)
+ {
+  coherent_alloc_hook_ = std::move(alloc);
+  coherent_revoke_hook_ = std::move(revoke);
+ }
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
  Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;
@@ -169,6 +184,8 @@ public:
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
  Error CpuHdmiPictureShape(std::uint16_t*,std::uint16_t*,std::uint8_t*) override;
+ std::string PausedButton() const override;
+ PadActions GamepadActions() const override;
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
@@ -186,8 +203,10 @@ public:
 	Error RefreshCoreData(AdmittedCorePackage*, CoreData*) override;
 	Error PrepareAtaDisk(AdmittedCorePackage*, const std::string&, const AtaDiskImage&) override;
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
-	Error PreparePc386Cd(AdmittedCorePackage*, const Pc386CdImage&) override;
+	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
+	Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&) override;
+	Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
 	Error InspectCoreData(const std::string&, const std::string&, const std::string&,
@@ -203,6 +222,8 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
 	Error QueueDreamcastFrame(std::future<DreamcastFrame>*) override;
 	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
+	Error PrepareNds(AdmittedCorePackage*, const NdsLaunchFiles&) override;
+	Error PrepareModel3(AdmittedCorePackage*, const Model3LaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
 	HardwareResult LoadCore(std::unique_ptr<AdmittedCorePackage>,
@@ -212,10 +233,12 @@ public:
 	Error SetComputerKeyboard(std::uint64_t matrix) override;
 	Error SetController(std::uint8_t port, std::uint16_t buttons,
 		std::uint16_t keypad) override;
+	Error SetAnalogController(std::uint8_t port, std::uint16_t buttons, const ControllerAxes& axes) override;
 	Error LoadComputerMedia(const std::string& path) override;
 	Error LoadComputerMediaLive(const std::string& path) override;
 	Error ClearComputerMedia() override;
 	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge = {}) override;
+	Error SetNdsTouch(unsigned x, unsigned y, bool down) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override;
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
 	bool KeyboardPending() override { return keyboard_pending_; }
@@ -249,9 +272,21 @@ private:
  MenuMemory* menu_window_;
  DiskWindow* disk_window_;
  De25HpsWindow* hps_window_ = nullptr;
+ De25NdsLoader* nds_loader_ = nullptr;
+ De25Model3Loader* model3_loader_ = nullptr;
+ std::string model3_save_dir_;
+ std::unique_ptr<Model3Persistence> model3_pending_save_;
+ std::string model3_pending_save_dir_;
  bool HpsDdrAvailable() const;
+ Error OpenCoherentArena(std::uint64_t bytes, std::uint64_t generation);
+ Error ReleaseCoherentArena(const char* operation, const std::string& system, const std::string& core);
  Error ReleaseHpsWindow(const char* operation, const std::string& system, const std::string& core,
   bool machine_quiesced = false, std::uint64_t deadline = 0);
+ int coherent_arena_fd_ = -1;
+ std::uint64_t coherent_arena_bytes_ = 0;
+ bool coherent_arena_poisoned_ = false;
+ CoherentArenaAllocHook coherent_alloc_hook_;
+ CoherentArenaRevokeHook coherent_revoke_hook_;
  MenuDisplayStatus menu_status_;
  Error menu_revoke_error_;
  std::string menu_directory_,menu_package_id_;
@@ -348,6 +383,7 @@ private:
 	std::vector<std::uint16_t> core_snapshot_;
 	bool core_data_flushed_ = false;
     Error FlushMediaSave();
+    bool RawTracksInserted() const;
     void ForgetMediaData();
 	void ReportAtaDisk(std::vector<MediaUnitCapability>*) const;
 	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;
@@ -355,6 +391,12 @@ private:
     std::unique_ptr<MediaDataFile> cartridge_backup_;
     MediaDiskRecord cartridge_record_;
     bool cartridge_sync_pending_ = false;
+	// A FES machine's save memory (fes.fabric.de25-save-memory) is kept as a
+	// cartridge's: cartridge_backup_ binds it, read over the DDR window.
+	Error RestoreSaveMemory(MediaDiskRecord* record);
+	Error FlushBackup();
+	Error ReadSaveMemory(std::vector<unsigned char>* bytes, std::uint64_t deadline);
+	bool save_memory_ = false;
     MediaDiskRecord durable_media_;
     std::vector<unsigned char> media_snapshot_;
     std::uint32_t media_base_size_ = 0;
@@ -362,7 +404,7 @@ private:
     bool media_image_uncertain_ = false;
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
-		const AtaDiskImage&, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
+		const AtaDiskImage&, std::uint64_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
 	Error StopPagedAtaServer();
@@ -371,7 +413,7 @@ private:
 	std::unique_ptr<AtaDeltaFile> ata_delta_file_;
 	AtaDiskDelta ata_delta_;
 	MediaDataIdentity ata_identity_;
-	std::uint32_t ata_size_ = 0;
+	std::uint64_t ata_size_ = 0;
 	bool ata_ready_ = false;
 	bool ata_flushed_ = false;
 	// fes.media.pc-floppy's drives A: and B: (units 1 and 2). Each holds a
@@ -418,6 +460,16 @@ private:
 	std::unique_ptr<Mpu401Service> mpu401_service_;
 	Error StartPc386Mpu401(const Pc386MidiConfig& midi);
 	void StopMpu401Service();
+	// Optional DE25 pc386 paravirt Ethernet frame ring (fes.fabric.pc386-net,
+	// [0x025A0000, 0x025C0000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386NetService> net_service_;
+	void StopNetService();
+	// Optional DE25 pc386 COM1 serial bridge (fes.fabric.pc386-serial,
+	// [0x02580000, 0x02590000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386SerialService> serial_service_;
+	void StopSerialService();
 };
 
 } // namespace native

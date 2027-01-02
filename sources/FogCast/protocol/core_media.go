@@ -1,6 +1,9 @@
 package protocol
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
@@ -79,7 +82,7 @@ func MediaSlotForUnit(u MediaUnitStatus) (MediaSlot, bool) {
 		role = CDRole
 	case Apple2FloppyInterface(), C64DiskInterface(), AtariStFloppyInterface(), PcxtFloppyInterface(), SpectrumDiskInterface():
 		role = DiskRole
-	case SpectrumTapeInterface(), Zx81TapeInterface():
+	case C64TapeInterface(), SpectrumTapeInterface(), Zx81TapeInterface():
 		role = CassetteRole
 	case StorageRomLoadInterface():
 		role = CartridgeRole
@@ -226,7 +229,7 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 		} else if slot.Transport == "mister-ioctl" || slot.Transport == "mister-sd" {
 			iface = MediaStreamInterface()
 		}
-		result = append(result, CoreMediaCapability{
+		capability := CoreMediaCapability{
 			Role:       role,
 			Format:     format,
 			MinBytes:   slot.MinBytes,
@@ -235,7 +238,19 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 			Transport:  slot.Transport,
 			Unit:       unit,
 			Extensions: exts,
-		})
+		}
+		// A MiSTer core's menu has an entry for each type of file, but the
+		// player has one place to put a file. Slots that differ only in the
+		// types they take are one selection.
+		if same := slices.IndexFunc(result, func(c CoreMediaCapability) bool {
+			return unit == nil && c.Unit == nil && iface == MediaStreamInterface() && c.Interface == iface &&
+				c.Role == role && c.Format == format && c.Transport == slot.Transport &&
+				c.MinBytes == slot.MinBytes && c.MaxBytes == slot.MaxBytes && len(c.Extensions) > 0 && len(exts) > 0
+		}); same >= 0 {
+			result[same].Extensions = append(result[same].Extensions, exts...)
+			continue
+		}
+		result = append(result, capability)
 	}
 	return result
 }
@@ -261,3 +276,55 @@ func RequiresCoreMedia(descriptor corepackage.Descriptor) bool {
 	}
 	return false
 }
+
+// FolderMedia is the media a computer package loads that a kit host can
+// start from a games folder by inserting a file found there: every cassette
+// unit, and the first removable disk drive (a floppy or disk unit that boots
+// or LOADs, such as the Atari ST's A:, the C64's drive 8 or the Amiga's DF0:).
+// Hard disks, CDs and the PC 386's floppy drives are set up on the machine.
+func FolderMedia(descriptor corepackage.Descriptor) []CoreMediaCapability {
+	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+		return nil
+	}
+	var out []CoreMediaCapability
+	var disk *CoreMediaCapability
+	for _, c := range declaredComputerMedia(descriptor) {
+		if c.Unit == nil || len(c.Extensions) == 0 {
+			continue
+		}
+		switch {
+		case c.Role == CassetteRole:
+			out = append(out, c)
+		case c.Role == DiskRole, c.Role == FloppyRole && c.Format == "adf":
+			if disk == nil || *c.Unit < *disk.Unit {
+				d := c
+				disk = &d
+			}
+		}
+	}
+	if disk != nil {
+		if disk.Interface == AtariStFloppyInterface() {
+			// The host makes the sectors, or the raw tracks, from an IPF file
+			// as it imports it.
+			disk.Extensions = append(slices.Clone(disk.Extensions), ipfExtension)
+		}
+		out = append(out, *disk)
+	}
+	return out
+}
+
+// FolderMediaFor is the folder medium of descriptor that takes a file with
+// extension (without the dot), if there is one.
+func FolderMediaFor(descriptor corepackage.Descriptor, extension string) (CoreMediaCapability, bool) {
+	ext := "." + strings.ToLower(strings.TrimPrefix(extension, "."))
+	for _, c := range FolderMedia(descriptor) {
+		if slices.Contains(c.Extensions, ext) {
+			return c, true
+		}
+	}
+	return CoreMediaCapability{}, false
+}
+
+// MaxLocalCoreEntryPackages bounds the installed packages that one request for
+// a kit host entry can offer for a game.
+const MaxLocalCoreEntryPackages = 64

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Generic DE25 dynamic-geometry raw-frame FVI1 (INDEX8 + palette) DDR capture
-// writer. Latches per-frame geometry and mode/palette metadata on SOF so cores
+// DE25 dynamic-geometry FVI1 (INDEX8 + palette) and FV56 (RGB565) capture.
+// Latches per-frame geometry and mode/palette metadata on SOF so cores
 // with runtime resolution switching (e.g. PC/XT CGA 640x200 vs MDA 720x350 vs
 // Hercules 720x348) emit exact-dimension FVI1 frames and matching palettes across
 // 3 x 2 MiB capture slots matching sources/libmister-runtime/src/linux/cpu_hdmi.cpp.
+// Trailer word 1 is {6'd0, height, 4'd0, field, interlaced, width}. Older
+// software that ignored bits 10 and 11 still reads progressive frames, whose
+// writers leave those bits zero.
 module fes_de25_raw_capture_dyn #(
     parameter [27:0] CAPTURE_BASE = 28'h000A0000,
     parameter [27:0] SLOT_WORDS = 28'h00020000,
@@ -24,6 +27,8 @@ module fes_de25_raw_capture_dyn #(
     input  wire [9:0]            frame_height,
     input  wire [LINE_BEAT_BITS-1:0] frame_beats,
     input  wire [META_BITS-1:0]  frame_meta,
+    input  wire                  frame_interlaced,
+    input  wire                  frame_field,
     output reg  [META_BITS-1:0]  active_meta = {META_BITS{1'b0}},
     output reg  [5:0]            pal_beat = 6'd0,
     input  wire [127:0]          pal_data,
@@ -68,6 +73,8 @@ module fes_de25_raw_capture_dyn #(
 
     reg [9:0]  active_width = 10'd0;
     reg [9:0]  active_height = 10'd0;
+    reg        active_interlaced = 1'b0;
+    reg        active_field = 1'b0;
     reg [LINE_BEAT_BITS-1:0] active_beats = BEAT_ZERO;
 
     localparam [3:0]
@@ -122,11 +129,17 @@ module fes_de25_raw_capture_dyn #(
                               ((state == ST_LINE_PREP || state == ST_LINE_READ || state == ST_LINE_BURST) &&
                                (active_buf == line_y[0]));
 
+    // Keep ownership through the EOF signature write. The commit word
+    // still needs this frame's geometry and timestamp until then.
+    wire        accept_start = !bank_in_use && !eof_pending && valid_geom &&
+                               !(frame_done && frame_open);
+
     // Separate pure synchronous dual-port M20K access (no reset on line_buf_q;
     // ping-pong bank_in_use keeps writes strictly disjoint from reads).
     wire        line_wr_en = !reset && line_we && (frame_start
-        ? (!bank_in_use && !eof_pending && valid_geom)
+        ? accept_start
         : (line_y < active_height && line_beat < active_beats && !bank_in_use && frame_valid));
+    wire        queue_line = last_line_beat && line_wr_en && !line_q_valid[q_wr];
     wire [LINE_BEAT_BITS:0] line_wr_addr = {line_y[0], line_beat};
     wire [LINE_BEAT_BITS-1:0] line_rd_beat =
         (state == ST_LINE_PREP) ? cur_beat :
@@ -163,6 +176,8 @@ module fes_de25_raw_capture_dyn #(
             frame_stamp <= 64'd0;
             active_width <= 10'd0;
             active_height <= 10'd0;
+            active_interlaced <= 1'b0;
+            active_field <= 1'b0;
             active_beats <= BEAT_ZERO;
             active_meta <= {META_BITS{1'b0}};
             state <= ST_INIT_SETUP;
@@ -194,12 +209,14 @@ module fes_de25_raw_capture_dyn #(
             // still pending.
             if (line_we) begin
                 if (frame_start) begin
-                    frame_open <= 1'b1;
-                    if (!bank_in_use && !eof_pending && valid_geom) begin
+                    frame_open <= !eof_pending;
+                    if (accept_start) begin
                         active_width <= frame_width;
                         active_height <= frame_height;
                         active_beats <= frame_beats;
                         active_meta <= frame_meta;
+                        active_interlaced <= frame_interlaced;
+                        active_field <= frame_interlaced && frame_field;
                         frame_valid <= 1'b1;
                         sof_pending <= 1'b1;
                         frame_stamp <= clocks;
@@ -216,8 +233,7 @@ module fes_de25_raw_capture_dyn #(
             end
 
             if (last_line_beat) begin
-                if (!bank_in_use && ((frame_start && !eof_pending && valid_geom) || (!frame_start && frame_valid)) &&
-                    !line_q_valid[q_wr]) begin
+                if (queue_line) begin
                     line_q_valid[q_wr] <= 1'b1;
                     line_q_y[q_wr] <= line_y;
                     line_q_buf[q_wr] <= line_y[0];
@@ -228,10 +244,13 @@ module fes_de25_raw_capture_dyn #(
                 end
             end
 
-            if (frame_done && frame_open) begin
+            // EOF can coincide with the final beat. Reject an overrun
+            // on this edge too. If SOF coincides with the previous EOF,
+            // finish the open frame and discard the incoming frame.
+            if (frame_done && (frame_open || (frame_start && accept_start))) begin
                 frame_open <= 1'b0;
                 eof_pending <= 1'b1;
-                eof_valid <= frame_valid;
+                eof_valid <= line_we && !(frame_start && frame_open) ? queue_line : frame_valid;
             end
 
             case (state)
@@ -266,8 +285,7 @@ module fes_de25_raw_capture_dyn #(
                 ST_IDLE: begin
                     avm_write <= 1'b0;
                     if (eof_pending && !line_q_valid[q_rd]) begin
-                        eof_pending <= 1'b0;
-                        if (eof_valid) begin
+                        if (eof_valid && slot_dirty) begin
                             write_kind <= 2'd1;
                             avm_write <= 1'b1;
                             avm_burstcount <= 8'd1;
@@ -286,6 +304,7 @@ module fes_de25_raw_capture_dyn #(
                             avm_writedata <= 128'd0;
                             state <= ST_WRITE_ONE;
                         end else begin
+                            eof_pending <= 1'b0;
                             seq <= (seq == 32'hFFFFFFFF) ? 32'd1 : (seq + 32'd1);
                         end
                     end else if (sof_pending) begin
@@ -309,6 +328,12 @@ module fes_de25_raw_capture_dyn #(
                         avm_byteenable <= 16'h00FF;
                         avm_writedata <= {64'd0, RAST_MAGIC, beacon_latched};
                         state <= ST_WRITE_ONE;
+                    end else if (line_q_valid[q_rd] && !slot_dirty) begin
+                        // A stalled beacon can delay SOF past a bank
+                        // overrun. Discard its rows without overwriting
+                        // pixels still covered by the old slot commit.
+                        line_q_valid[q_rd] <= 1'b0;
+                        q_rd <= ~q_rd;
                     end else if (line_q_valid[q_rd]) begin
                         active_y <= line_q_y[q_rd];
                         active_buf <= line_q_buf[q_rd];
@@ -434,13 +459,14 @@ module fes_de25_raw_capture_dyn #(
                 ST_WRITE_ONE: begin
                     if (!avm_waitrequest) begin
                         if (write_kind == 2'd1) begin
+                            eof_pending <= 1'b0;
                             write_kind <= 2'd2;
                             avm_write <= 1'b1;
                             avm_burstcount <= 8'd1;
                             if (eof_valid) begin
                                 avm_address <= active_base + 28'h0001FFFC;
                                 avm_byteenable <= 16'hFFFF;
-                                avm_writedata <= {frame_stamp, 6'd0, active_height, 6'd0, active_width, seq};
+                                avm_writedata <= {frame_stamp, 6'd0, active_height, 4'd0, active_field, active_interlaced, active_width, seq};
                             end else begin
                                 avm_address <= active_base + 28'h0001FFFE;
                                 avm_byteenable <= 16'hFF00;

@@ -12,18 +12,21 @@ ROOT = Path(__file__).resolve().parent
 WAIT_SECONDS = 1800
 
 
-def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_seconds=WAIT_SECONDS):
+def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_seconds=WAIT_SECONDS, *,
+        needs_serial=False):
     run_dir = Path(run_dir)
     logs = run_dir / 'logs'
     logs.mkdir(parents=True, exist_ok=True)
     marker = run_dir / 'pool-watch-started'
-    # POOL: no kit was free, so take the first suitable one, a kit that joined by itself too.
+    # POOL: no kit was free, so take the first suitable one (including joined kits with verified USB-serial when needed).
     which = ['--joined-kits'] if kit == 'POOL' else ['--kit', kit]
     command = [sys.executable, str(pool), *which, '--wait',
                '--wait-timeout', str(wait_seconds), '--owner', f'hilq-pr{pr}-{head[:8]}']
     if needs_video != 'default':
         # hilq.py's word for a job without video is 'none', the pool's is 'no'.
         command += ['--needs-video', 'no' if needs_video == 'none' else needs_video]
+    if needs_serial:
+        command.append('--needs-serial')
     command += ['--run', sys.executable, str(Path(__file__).resolve()), '--claimed',
                 str(watch), label, pr, head, build, str(run_dir)]
     env = os.environ.copy()
@@ -57,6 +60,7 @@ def main():
     parser.add_argument('--kit', required=True)
     parser.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS)
     parser.add_argument('--needs-video', required=True, choices=('default', 'yes', 'no', 'none', 'network', 'hdmi'))
+    parser.add_argument('--needs-serial', action='store_true')
     parser.add_argument('label')
     parser.add_argument('pr')
     parser.add_argument('head')
@@ -69,7 +73,8 @@ def main():
     if not re.fullmatch(r'[A-Z0-9]{3}|POOL', args.kit) or args.label != ('D25' if args.kit == 'J8G' else args.kit):
         parser.error('kit and runner label do not match')
     return run(ROOT / 'de25_pool.py', ROOT / 'hil-de25-watch.sh', args.kit,
-               args.needs_video, args.label, args.pr, args.head, args.build, args.run_dir, args.wait_seconds)
+               args.needs_video, args.label, args.pr, args.head, args.build, args.run_dir, args.wait_seconds,
+               needs_serial=args.needs_serial)
 
 
 if __name__ == '__main__':

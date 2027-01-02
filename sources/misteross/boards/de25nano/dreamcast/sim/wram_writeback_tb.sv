@@ -12,15 +12,21 @@ module wram_writeback_tb;
     logic running, memory_reset, cpu_owner, cpu_bundle;
     logic [223:0] cpu_victim;
     logic [6:0] wram_events;
+    logic cpu_store_ready, cpu_dcache_ready;
+    always @(posedge clk)
+        assert (cpu_ready == cpu_dcache_ready);
+    always @(posedge clk) if (!reset && cpu_valid && |cpu_mask)
+        assert (cpu_ready == cpu_store_ready);
+
     fes_sh7091_bus #(.POST_TA_SQ(1'b1)) arbiter (
-        .abort(1'b0), .sq_posted(), .sq_tap_index(), .sq_tap_data('0),
+        .mem_allow_read(1'b0), .cpu_line_intent(cpu_valid && cpu_line), .mem_held_line(), .mem_early(), .abort(1'b0), .sq_posted(), .sq_tap_index(), .sq_tap_data('0),
         .dma_line(1'b0), .mem_dma_line(),
-        .clk, .reset(reset || memory_reset || !running), .cpu_valid, .cpu_lock(1'b0), .cpu_sq(1'b0), .cpu_read_line(cpu_line),
-        .cpu_addr, .cpu_wdata(cpu_data), .cpu_rmask(4'hf), .cpu_wstrb(cpu_mask), .cpu_ready, .cpu_rvalid,
+        .clk, .reset(reset || memory_reset || !running), .cpu_valid, .cpu_nonlocal_valid(cpu_valid), .cpu_lock(1'b0), .cpu_sq(1'b0), .cpu_read_line(cpu_line), .cpu_line_store(&cpu_mask),
+        .cpu_addr, .cpu_wdata(cpu_data), .cpu_rmask(4'hf), .cpu_wstrb(cpu_mask), .cpu_ready, .cpu_dcache_ready, .cpu_store_ready, .cpu_rvalid,
         .dma_valid, .dma_burst(1'b0), .dma_addr, .dma_wdata(dma_data), .dma_rmask(4'hf),
         .dma_wstrb(dma_mask), .dma_ready, .dma_rvalid, .mem_valid(sys_valid), .mem_lock(), .mem_sq(),
         .mem_read_line(sys_line), .mem_addr(sys_addr), .mem_rmask(), .mem_wstrb(sys_mask),
-        .mem_wdata(sys_data), .mem_ready(sys_ready), .mem_post_ready(sys_ready), .mem_rvalid(sys_rvalid), .mem_r_last(sys_last),
+        .mem_wdata(sys_data), .mem_ready(sys_ready), .mem_post_ready(sys_ready), .mem_send_ready(sys_ready), .mem_rvalid(sys_rvalid), .mem_r_last(sys_last),
         .trace_cpu_owner(cpu_owner)
     );
     logic loader_valid, loader_write, loader_started, loader_ready, idle, fault;
@@ -56,13 +62,20 @@ module wram_writeback_tb;
     wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
     wire [7:0] unused_arlen;
     wire [3:0] unused_mvc_bus;
+    wire [255:0] unused_wram_prefix;
+    wire [127:0] unused_wram_pixels;
+    wire [1:0] unused_wram_source;
+    wire [1:0] unused_pack_next, unused_pack_prefetch;
     fes_dreamcast_vram_axi adapter (
+        .wram_prefix(unused_wram_prefix), .wram_pixels(unused_wram_pixels),
+        .wram_source(unused_wram_source),
+        .wram_line(unused_wram_prefix), .wram_overlay(9'd0), .wram_row_ready(wready),
         .mvc_bus(unused_mvc_bus), .row_inflight(), .row_retire(),
         .texture_offer(), .region_offer(), .region_line_tag(),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
-        .clk, .reset(reset || memory_reset), .memory_ready(1'b1), .valid(row_request), .write(row_request), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(row_request),
+        .clk, .reset(reset || memory_reset), .memory_ready(1'b1), .valid(row_request), .write(row_request), .pvr_mem_pack_next(unused_pack_next), .pvr_mem_pack_prefetch(unused_pack_prefetch), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(row_request),
         .framebuffer_read(row_read), .framebuffer_read_beat(), .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
         .ready(), .fault, .rdata(shared_rdata), .read_line(), .region_snoop(), .region_snoop_line(),
@@ -70,10 +83,12 @@ module wram_writeback_tb;
         .trace_gather_b(commits),
 `endif
         .sys_valid, .sys_ram(sys_addr[28:26]==3'b011), .sys_flash(1'b0), .sys_read_line(sys_line),
-        .sys_narrow(1'b0), .sys_pair(), .sys_first(), .sys_preview('0),
+        .sys_held(1'b1), .sys_held_addr(sys_addr[23:0]),
+        .sys_read_aligned(sys_mask == 0 && sys_addr[1:0] == 0 && (!sys_line || sys_addr[4:2] == 0)),
+        .sys_narrow(1'b0), .sys_full(), .sys_payload(), .sys_pair(), .sys_first(), .sys_partner(), .sys_preview('0),
         .sys_bundle(cpu_owner && cpu_bundle), .sys_victim(cpu_victim),
         .sys_cpu_owner(cpu_owner), .trace_vram_read(), .trace_wram_events(wram_events), .trace_wram_phase(), .trace_wram_write(),
-        .sys_address(sys_addr[23:0]), .sys_mask, .sys_wdata(sys_data), .sys_ready, .sys_rvalid,
+        .sys_address(sys_addr[23:0]), .sys_mask, .sys_wdata(sys_data), .sys_ready, .sys_line_done(), .sys_rvalid,
         .sys_r_last(sys_last), .sys_rdata, .wave_valid(1'b0), .wave_write(1'b0),
         .wave_word('0), .wave_mask('0), .wave_wdata('0), .wave_ready(), .wave_rdata(),
         .loader_valid(loader_valid || probe_write), .loader_write(loader_write || probe_write),

@@ -11,7 +11,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/localfeed"
@@ -19,15 +19,17 @@ import (
 )
 
 const (
-	localCoreCheckingCopy   = "Checking which systems this kit can play."
+	localCoreCheckingCopy   = "Checking which systems this FES can play."
 	localCoreCheckingAction = "Wait — still checking."
 	// localInventoryRecheck spaces inventory reads asked for by a cartridge
 	// whose system has no installed core.
 	localInventoryRecheck = 30 * time.Second
-	localInUseCopy        = rooms.InUseStatus + ". " + rooms.InUseDetail
-	machineStatusUnknown  = "Can't tell if this machine is free."
-	sessionStopChordHold  = time.Second
-	sessionSetupHold      = time.Second
+	// cartridgeInventoryWait bounds the inventory read Start waits for.
+	cartridgeInventoryWait = 5 * time.Second
+	localInUseCopy         = rooms.InUseStatus + ". " + rooms.InUseDetail
+	machineStatusUnknown   = "Can't tell if this machine is free."
+	sessionStopChordHold   = time.Second
+	sessionSetupHold       = time.Second
 )
 
 // localPadSender is the kit-local input socket. *localfeed.Feed implements it.
@@ -102,7 +104,6 @@ func (a *App) setLocalCores(cores rooms.LocalCores, feed localPadSender, nativeO
 	a.localFeed = feed
 	a.localInstallKnown = false
 	a.localInstalled = nil
-	a.localNeeds = nil
 	a.localCartridges = nil
 	a.mu.Unlock()
 	if previous != nil {
@@ -152,16 +153,11 @@ func (a *App) retryLocalInstall(ctx context.Context, cores rooms.LocalCores, gen
 // refresh through their normal on_resume callback when they become visible.
 func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	if cores := a.localCores; cores != nil {
-		if a.localInstallCancel != nil {
-			a.localInstallCancel()
-		}
+		gen := a.supersedeKitInventoryLocked()
 		ctx, cancel := context.WithCancel(parent)
 		a.localInstallCancel = cancel
-		a.localInstallGen++
-		gen := a.localInstallGen
 		a.localInstallKnown = false
 		a.localInstalled = nil
-		a.localNeeds = nil
 		a.localCartridges = nil
 		go func() {
 			listed, err := cores.List(ctx)
@@ -180,15 +176,64 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 	}
 }
 
+// supersedeKitInventoryLocked cancels a running inventory read and returns the
+// generation the next read publishes under.
+func (a *App) supersedeKitInventoryLocked() uint64 {
+	if a.localInstallCancel != nil {
+		a.localInstallCancel()
+		a.localInstallCancel = nil
+	}
+	a.localInstallGen++
+	return a.localInstallGen
+}
+
+func coreUsesOf(listed []localcores.Core) localCoreUses {
+	var uses localCoreUses
+	for _, core := range listed {
+		uses.videoParts = uses.videoParts || core.VideoParts
+		uses.cpuPicture = uses.cpuPicture || core.CPUPicture
+		uses.midi = uses.midi || core.MIDI
+	}
+	return uses
+}
+
+// refreshCoreUsesLocked rereads what the installed cores use when Settings
+// opens, so a core installed since the last inventory read (from Get More,
+// say) shows its settings. Only the uses change; the installed list keeps
+// its own refresh rules.
+func (a *App) refreshCoreUsesLocked() {
+	cores := a.localCores
+	if cores == nil || !a.localInstallKnown {
+		return
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		listed, err := cores.List(readCtx)
+		if err != nil {
+			return
+		}
+		uses := coreUsesOf(listed)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.localCores == cores {
+			a.localUses = uses
+		}
+	}()
+}
+
 func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []localcores.Core) {
 	ids := make(map[string]string, len(listed))
 	carts := map[string]string{}
-	needs := make(map[string]string, len(listed))
+	uses := coreUsesOf(listed)
 	for _, core := range listed {
 		id := strings.TrimSpace(core.CoreID)
 		if id != "" {
 			ids[id] = strings.TrimSpace(core.PackageID)
-			needs[id] = core.Needs
 			if core.Cartridge {
 				carts[id] = ids[id]
 			}
@@ -200,8 +245,8 @@ func (a *App) rememberInstalled(cores rooms.LocalCores, gen uint64, listed []loc
 		return
 	}
 	a.localInstalled = ids
-	a.localNeeds = needs
 	a.localCartridges = carts
+	a.localUses = uses
 	a.localInstalledAt = time.Now()
 	a.localInstallKnown = true
 }
@@ -234,12 +279,22 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 // cartridge's system: one that boots a single cartridge image (the
 // inventory's cartridge flag) and plays that system by its catalog entry, native
 // cores before MiSTer ports, then by core id. It returns that core's selected
-// package. The Master System core, which the catalog does not list yet, plays
-// "sms" without an entry.
+// package.
 func (a *App) cartridgeCoreLocked(system string) (string, bool) {
+	packages := a.cartridgeCoresLocked(system, "")
+	if len(packages) == 0 {
+		return "", false
+	}
+	return packages[0], true
+}
+
+// cartridgeCoresLocked is the packages of all such cores in that order, with
+// chosen, the core id the player chose, before the others. The host starts the
+// game on the first that takes its file.
+func (a *App) cartridgeCoresLocked(system, chosen string) []string {
 	system = strings.ToLower(strings.TrimSpace(system))
 	if system == "" || !a.localInstallKnown {
-		return "", false
+		return nil
 	}
 	type pick struct {
 		id, pkg string
@@ -255,16 +310,20 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 			picks = append(picks, pick{id, pkg, port})
 		}
 	}
-	if len(picks) == 0 {
-		return "", false
-	}
 	sort.Slice(picks, func(i, j int) bool {
+		if a, b := picks[i].id == chosen, picks[j].id == chosen; a != b {
+			return a
+		}
 		if picks[i].port != picks[j].port {
 			return !picks[i].port
 		}
 		return picks[i].id < picks[j].id
 	})
-	return picks[0].pkg, true
+	packages := make([]string, len(picks))
+	for i, p := range picks {
+		packages[i] = p.pkg
+	}
+	return packages
 }
 
 // cartridgePackageLocked is the selected package of one installed cartridge
@@ -294,16 +353,21 @@ func (a *App) cartridgeSystemsLocked(id string) (played []protocol.System, port 
 			played, port = systems.Played(system, e.Core.MediaProfile.Extensions), e.Core.Origin != corecatalog.OriginFESNative
 		}
 	}
-	if len(played) == 0 && id == "fes.sms" {
-		played = []protocol.System{"sms"}
-	}
 	return played, port
 }
 
 // systemLabel is a system's display name, such as "Master System" for sms.
 func systemLabel(system string) string {
-	if row, ok := systems.Lookup(protocol.System(strings.TrimSpace(system))); ok && row.Label != "" {
-		return row.Label
+	if label := systems.Label(protocol.System(strings.TrimSpace(system))); label != "" {
+		return label
 	}
 	return strings.ToUpper(strings.TrimSpace(system))
+}
+
+// localCoreUses is what any installed core uses that some Settings rows are
+// only for.
+type localCoreUses struct {
+	videoParts bool // a linked video part (Video preference)
+	cpuPicture bool // a picture the CPU draws (Picture effects)
+	midi       bool // the PC's General MIDI synth
 }

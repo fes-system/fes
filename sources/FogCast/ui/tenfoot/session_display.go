@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
@@ -168,7 +169,7 @@ func (a *App) launcherDisplayFocusedLocked() bool {
 // kit's HDMI while the machine keeps input. A surround that fails stays off
 // for the rest of that session.
 func (a *App) surroundOfferedLocked() bool {
-	return a.activeSessionEffectiveSettingsLocked().Surround && !a.surroundFailed && a.hasKitDisplayLocked() && a.session.State == "active" &&
+	return (a.activeSessionEffectiveSettingsLocked().Surround || a.programmingEnabledLocked()) && !a.surroundFailed && a.hasKitDisplayLocked() && a.session.State == "active" &&
 		hostclient.SessionDisplayCapable(a.session.CorePackage)
 }
 
@@ -355,9 +356,7 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 				a.kickSessionPollLocked()
 				return
 			}
-			if !(openTape && a.beginColecoCartridgeControlsLocked()) {
-				a.openPlayingHardwareRoomLocked()
-			}
+			a.openPlayMenuLocked()
 			if !a.roomDuringPlay {
 				a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 				return
@@ -377,23 +376,26 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 }
 
 func (a *App) invalidateSessionDisplayLocked() {
+	a.closeGuestKeyboardLocked()
 	a.sessionDisplayEpoch++
 	a.sessionDisplayBusy = false
 	a.sessionDisplayNonHandoff = false
 	a.sessionDisplay = protocol.SessionDisplayClosed
 	a.surroundFailed = false
+	a.programming.until = time.Time{}
 	a.cpuHdmiAppliedKey = ""
 	a.cpuHdmiFailed = false
 	a.cpuHdmiResync = false
 	a.displaySurroundOverride = nil
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}
+	a.directMedia = sessiondisplayipc.DirectMedia{}
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	// The notice describes this session's plane, which no longer exists.
 	if a.roomSessionNotice == sessionDisplayUnavailableNotice {
 		a.roomSessionNotice = ""
 	}
-	a.mediaControlsDirect = false
 	a.playPadChordSince = time.Time{}
 	a.playPadChordFired = false
 	// Releases outside a session are not tracked, so a pair held now
@@ -404,7 +406,7 @@ func (a *App) invalidateSessionDisplayLocked() {
 	// The epoch bump drops any pending open or return, including one ended
 	// by a host-side stop, so its copy must not outlive the session.
 	switch a.status {
-	case sessionDisplayOpeningStatus, sessionDisplayReturningStatus, playingHardwareRoomStatus:
+	case sessionDisplayOpeningStatus, sessionDisplayReturningStatus:
 		a.status = ""
 	}
 	if a.menuDisplay != nil {

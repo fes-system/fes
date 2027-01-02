@@ -25,12 +25,38 @@ const (
 	maxBackupTotalBytes  = 16 << 20
 	maxBackupFileBytes   = 4 << 20
 	maxBackupFiles       = 512
-	maxBackupArchiveSize = 20 << 20
+	MaxBackupArchiveSize = 20 << 20
 	maxBackupManifestCap = 256 << 10
 	backupWalkMaxDepth   = 16
 	defaultExt4BackupDir = "/fesdata3/fesos/backups"
 	defaultFATBackupDir  = "/FES/BACKUPS"
 )
+
+// ErrInvalidBackup reports archive, manifest, path, size, or SHA-256 validation errors.
+var ErrInvalidBackup = errors.New("invalid backup archive")
+
+// BackupFileInfo describes one verified file inside a backup archive.
+type BackupFileInfo struct {
+	Path   string
+	Size   int64
+	SHA256 string
+}
+
+// BackupBuildResult holds an encoded backup zip and its manifest summary.
+type BackupBuildResult struct {
+	ZipBytes   []byte
+	Files      []BackupFileInfo
+	TotalBytes int64
+	Created    string
+}
+
+// BackupRestoreResult summarizes an inspected or applied backup restore.
+type BackupRestoreResult struct {
+	Files      []BackupFileInfo
+	TotalBytes int64
+	Created    string
+	DryRun     bool
+}
 
 var backupAllowlistedFiles = []string{
 	"FES/PREFS.JSON",
@@ -181,6 +207,349 @@ func (s *Session) syncStorageAfterWrite(ctx context.Context) error {
 	return nil
 }
 
+// BuildBackupArchive collects allowlisted user settings and saves from fsys
+// into an in-memory SHA-256-manifested zip archive.
+func BuildBackupArchive(ctx context.Context, fsys FS, now time.Time) (BackupBuildResult, error) {
+	if fsys == nil {
+		return BackupBuildResult{}, errors.New("no filesystem mounted")
+	}
+	var collected []string
+	seen := make(map[string]struct{})
+	addCandidate := func(rel string) error {
+		if !isAllowedBackupRelPath(rel) {
+			return nil
+		}
+		key := backupPathKey(rel)
+		if _, dup := seen[key]; dup {
+			return nil
+		}
+		if len(collected) >= maxBackupFiles {
+			return fmt.Errorf("file limit reached (%d)", maxBackupFiles)
+		}
+		seen[key] = struct{}{}
+		collected = append(collected, rel)
+		return nil
+	}
+
+	for _, rel := range backupAllowlistedFiles {
+		info, statErr := fsys.Stat(rel)
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			return BackupBuildResult{}, fmt.Errorf("stat %s: %w", rel, statErr)
+		}
+		if info.IsDir() {
+			continue
+		}
+		if err := addCandidate(rel); err != nil {
+			return BackupBuildResult{}, err
+		}
+	}
+
+	var walkDir func(rel string, depth int) error
+	walkDir = func(rel string, depth int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if depth > backupWalkMaxDepth {
+			return nil
+		}
+		entries, err := fsys.ReadDir(rel)
+		if err != nil {
+			return fmt.Errorf("readdir %s: %w", rel, err)
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		for _, e := range entries {
+			name := e.Name()
+			if strings.EqualFold(name, "backups") {
+				continue
+			}
+			child := path.Join(rel, name)
+			if e.IsDir() {
+				if err := walkDir(child, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := addCandidate(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for _, dir := range backupAllowlistedDirs {
+		info, statErr := fsys.Stat(dir)
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			return BackupBuildResult{}, fmt.Errorf("stat %s: %w", dir, statErr)
+		}
+		if !info.IsDir() {
+			continue
+		}
+		if err := walkDir(dir, 0); err != nil {
+			return BackupBuildResult{}, err
+		}
+	}
+
+	sort.Strings(collected)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifest := backupManifest{
+		Version: backupFormatVersion,
+		Files:   make([]backupManifestEntry, 0, len(collected)),
+	}
+	if !now.IsZero() {
+		manifest.Created = now.UTC().Format(time.RFC3339)
+	}
+
+	files := make([]BackupFileInfo, 0, len(collected))
+	var totalBytes int64
+	for _, rel := range collected {
+		if err := ctx.Err(); err != nil {
+			return BackupBuildResult{}, err
+		}
+		info, err := fsys.Stat(rel)
+		if err != nil {
+			return BackupBuildResult{}, fmt.Errorf("stat %s: %w", rel, err)
+		}
+		if info.IsDir() {
+			continue
+		}
+		if info.Size() > maxBackupFileBytes {
+			return BackupBuildResult{}, fmt.Errorf("%s exceeds %d-byte per-file limit", rel, maxBackupFileBytes)
+		}
+		if totalBytes+info.Size() > maxBackupTotalBytes {
+			return BackupBuildResult{}, fmt.Errorf("exceeds %d-byte total backup limit", maxBackupTotalBytes)
+		}
+		data, err := fsys.ReadFile(rel)
+		if err != nil {
+			return BackupBuildResult{}, fmt.Errorf("read %s: %w", rel, err)
+		}
+		if int64(len(data)) > maxBackupFileBytes {
+			return BackupBuildResult{}, fmt.Errorf("%s exceeds %d-byte per-file limit", rel, maxBackupFileBytes)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxBackupTotalBytes {
+			return BackupBuildResult{}, fmt.Errorf("exceeds %d-byte total backup limit", maxBackupTotalBytes)
+		}
+		sum := sha256.Sum256(data)
+		sumHex := hex.EncodeToString(sum[:])
+		manifest.Files = append(manifest.Files, backupManifestEntry{
+			Path:   rel,
+			Size:   int64(len(data)),
+			SHA256: sumHex,
+		})
+		files = append(files, BackupFileInfo{
+			Path:   rel,
+			Size:   int64(len(data)),
+			SHA256: sumHex,
+		})
+		w, err := zw.Create(rel)
+		if err != nil {
+			return BackupBuildResult{}, fmt.Errorf("zip create %s: %w", rel, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			return BackupBuildResult{}, fmt.Errorf("zip write %s: %w", rel, err)
+		}
+	}
+
+	mRaw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return BackupBuildResult{}, fmt.Errorf("encode manifest: %w", err)
+	}
+	mRaw = append(mRaw, '\n')
+	mw, err := zw.Create(backupManifestName)
+	if err != nil {
+		return BackupBuildResult{}, fmt.Errorf("zip create %s: %w", backupManifestName, err)
+	}
+	if _, err := mw.Write(mRaw); err != nil {
+		return BackupBuildResult{}, fmt.Errorf("zip write %s: %w", backupManifestName, err)
+	}
+	if err := zw.Close(); err != nil {
+		return BackupBuildResult{}, fmt.Errorf("close zip: %w", err)
+	}
+	if int64(buf.Len()) > MaxBackupArchiveSize {
+		return BackupBuildResult{}, fmt.Errorf("archive exceeds %d-byte limit", MaxBackupArchiveSize)
+	}
+	return BackupBuildResult{
+		ZipBytes:   buf.Bytes(),
+		Files:      files,
+		TotalBytes: totalBytes,
+		Created:    manifest.Created,
+	}, nil
+}
+
+// RestoreBackupArchive verifies every entry in raw against BACKUP.JSON (allowlist,
+// size, and SHA-256) before optionally applying the files to fsys. Validation
+// failures wrap ErrInvalidBackup.
+func RestoreBackupArchive(ctx context.Context, fsys FS, raw []byte, dryRun bool, syncFn func(context.Context) error) (BackupRestoreResult, error) {
+	if !dryRun {
+		if fsys == nil {
+			return BackupRestoreResult{}, errors.New("no filesystem mounted")
+		}
+		if !fsys.Writable() {
+			return BackupRestoreResult{}, errors.New("read-only filesystem")
+		}
+	}
+	if len(raw) == 0 {
+		return BackupRestoreResult{}, fmt.Errorf("%w: empty archive", ErrInvalidBackup)
+	}
+	if int64(len(raw)) > MaxBackupArchiveSize {
+		return BackupRestoreResult{}, fmt.Errorf("%w: archive exceeds %d-byte limit", ErrInvalidBackup, MaxBackupArchiveSize)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return BackupRestoreResult{}, fmt.Errorf("%w: open zip: %v", ErrInvalidBackup, err)
+	}
+	if len(zr.File) > maxUnzipEntries {
+		return BackupRestoreResult{}, fmt.Errorf("%w: too many entries (%d > %d)", ErrInvalidBackup, len(zr.File), maxUnzipEntries)
+	}
+
+	var manifestZF *zip.File
+	fileEntries := make(map[string]*zip.File, min(len(zr.File), maxBackupFiles))
+	for _, zf := range zr.File {
+		if zf.Mode()&fs.ModeSymlink != 0 {
+			return BackupRestoreResult{}, fmt.Errorf("%w: refusing symlink entry %q", ErrInvalidBackup, zf.Name)
+		}
+		if zf.FileInfo().IsDir() {
+			continue
+		}
+		clean, err := sanitizeZipEntryName(zf.Name)
+		if err != nil || clean == "" {
+			return BackupRestoreResult{}, fmt.Errorf("%w: unsafe zip entry %q", ErrInvalidBackup, zf.Name)
+		}
+		if strings.EqualFold(clean, backupManifestName) {
+			if manifestZF != nil {
+				return BackupRestoreResult{}, fmt.Errorf("%w: duplicate %s in archive", ErrInvalidBackup, backupManifestName)
+			}
+			manifestZF = zf
+			continue
+		}
+		if !isAllowedBackupRelPath(clean) {
+			return BackupRestoreResult{}, fmt.Errorf("%w: disallowed path %q in archive", ErrInvalidBackup, zf.Name)
+		}
+		if len(fileEntries) >= maxBackupFiles {
+			return BackupRestoreResult{}, fmt.Errorf("%w: too many files (%d max)", ErrInvalidBackup, maxBackupFiles)
+		}
+		key := backupPathKey(clean)
+		if _, dup := fileEntries[key]; dup {
+			return BackupRestoreResult{}, fmt.Errorf("%w: duplicate entry %q in archive", ErrInvalidBackup, zf.Name)
+		}
+		fileEntries[key] = zf
+	}
+	if manifestZF == nil {
+		return BackupRestoreResult{}, fmt.Errorf("%w: missing %s manifest", ErrInvalidBackup, backupManifestName)
+	}
+
+	mRC, err := manifestZF.Open()
+	if err != nil {
+		return BackupRestoreResult{}, fmt.Errorf("%w: open %s: %v", ErrInvalidBackup, backupManifestName, err)
+	}
+	mRaw, err := io.ReadAll(io.LimitReader(mRC, maxBackupManifestCap+1))
+	_ = mRC.Close()
+	if err != nil || int64(len(mRaw)) > maxBackupManifestCap {
+		return BackupRestoreResult{}, fmt.Errorf("%w: invalid or oversized %s", ErrInvalidBackup, backupManifestName)
+	}
+	var manifest backupManifest
+	if err := json.Unmarshal(mRaw, &manifest); err != nil {
+		return BackupRestoreResult{}, fmt.Errorf("%w: parse %s: %v", ErrInvalidBackup, backupManifestName, err)
+	}
+	if manifest.Version != backupFormatVersion {
+		return BackupRestoreResult{}, fmt.Errorf("%w: unsupported backup manifest version %d", ErrInvalidBackup, manifest.Version)
+	}
+	if len(manifest.Files) > maxBackupFiles {
+		return BackupRestoreResult{}, fmt.Errorf("%w: manifest exceeds %d files", ErrInvalidBackup, maxBackupFiles)
+	}
+
+	verified := make([]verifiedBackupFile, 0, len(manifest.Files))
+	infos := make([]BackupFileInfo, 0, len(manifest.Files))
+	manifestSeen := make(map[string]struct{}, len(manifest.Files))
+	var totalBytes int64
+	for _, entry := range manifest.Files {
+		if err := ctx.Err(); err != nil {
+			return BackupRestoreResult{}, err
+		}
+		if !isAllowedBackupRelPath(entry.Path) {
+			return BackupRestoreResult{}, fmt.Errorf("%w: disallowed manifest path %q", ErrInvalidBackup, entry.Path)
+		}
+		if entry.Size < 0 || entry.Size > maxBackupFileBytes {
+			return BackupRestoreResult{}, fmt.Errorf("%w: invalid size %d for %q", ErrInvalidBackup, entry.Size, entry.Path)
+		}
+		key := backupPathKey(entry.Path)
+		if _, dup := manifestSeen[key]; dup {
+			return BackupRestoreResult{}, fmt.Errorf("%w: duplicate manifest entry %q", ErrInvalidBackup, entry.Path)
+		}
+		manifestSeen[key] = struct{}{}
+		zf, ok := fileEntries[key]
+		if !ok {
+			return BackupRestoreResult{}, fmt.Errorf("%w: manifest entry %q missing from zip", ErrInvalidBackup, entry.Path)
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return BackupRestoreResult{}, fmt.Errorf("%w: open %s: %v", ErrInvalidBackup, entry.Path, err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(rc, maxBackupFileBytes+1))
+		_ = rc.Close()
+		if readErr != nil {
+			return BackupRestoreResult{}, fmt.Errorf("%w: read %s: %v", ErrInvalidBackup, entry.Path, readErr)
+		}
+		if int64(len(data)) > maxBackupFileBytes || int64(len(data)) != entry.Size {
+			return BackupRestoreResult{}, fmt.Errorf("%w: size mismatch for %s (got %d, manifest %d)", ErrInvalidBackup, entry.Path, len(data), entry.Size)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxBackupTotalBytes {
+			return BackupRestoreResult{}, fmt.Errorf("%w: exceeds %d-byte total limit", ErrInvalidBackup, maxBackupTotalBytes)
+		}
+		sum := sha256.Sum256(data)
+		gotHex := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(gotHex, entry.SHA256) {
+			return BackupRestoreResult{}, fmt.Errorf("%w: sha256 mismatch for %s (got %s, manifest %s)", ErrInvalidBackup, entry.Path, gotHex, entry.SHA256)
+		}
+		verified = append(verified, verifiedBackupFile{rel: entry.Path, data: data, sum: gotHex})
+		infos = append(infos, BackupFileInfo{Path: entry.Path, Size: int64(len(data)), SHA256: gotHex})
+	}
+	if len(manifestSeen) != len(fileEntries) {
+		return BackupRestoreResult{}, fmt.Errorf("%w: archive contains unlisted file(s) missing from manifest", ErrInvalidBackup)
+	}
+
+	res := BackupRestoreResult{
+		Files:      infos,
+		TotalBytes: totalBytes,
+		Created:    manifest.Created,
+		DryRun:     dryRun,
+	}
+	if dryRun {
+		return res, nil
+	}
+
+	for _, f := range verified {
+		if err := ctx.Err(); err != nil {
+			return BackupRestoreResult{}, err
+		}
+		if dir := path.Dir(f.rel); dir != "." && dir != "" {
+			if err := fsys.MkdirAll(ctx, dir); err != nil {
+				return BackupRestoreResult{}, fmt.Errorf("mkdir %s: %w", dir, err)
+			}
+		}
+		if err := fsys.ReplaceFile(ctx, f.rel, f.data); err != nil {
+			return BackupRestoreResult{}, fmt.Errorf("write %s: %w", f.rel, err)
+		}
+	}
+	if syncFn != nil {
+		if err := syncFn(ctx); err != nil {
+			return BackupRestoreResult{}, fmt.Errorf("sync: %w", err)
+		}
+	} else if err := fsys.Flush(); err != nil {
+		return BackupRestoreResult{}, fmt.Errorf("sync: %w", err)
+	}
+	return res, nil
+}
+
 func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !s.requireFS(stderr) {
 		return 1
@@ -224,182 +593,15 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 		return 1
 	}
 
-	var collected []string
-	seen := make(map[string]struct{})
-	addCandidate := func(rel string) error {
-		if !isAllowedBackupRelPath(rel) {
-			return nil
-		}
-		key := backupPathKey(rel)
-		if _, dup := seen[key]; dup {
-			return nil
-		}
-		if len(collected) >= maxBackupFiles {
-			return fmt.Errorf("file limit reached (%d)", maxBackupFiles)
-		}
-		seen[key] = struct{}{}
-		collected = append(collected, rel)
-		return nil
-	}
-
-	for _, rel := range backupAllowlistedFiles {
-		info, statErr := s.cfg.FS.Stat(rel)
-		if statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				continue
-			}
-			fmt.Fprintf(stderr, "backup: stat %s: %v\n", rel, statErr)
-			return 1
-		}
-		if info.IsDir() {
-			continue
-		}
-		if err := addCandidate(rel); err != nil {
-			fmt.Fprintf(stderr, "backup: %v\n", err)
-			return 1
-		}
-	}
-
-	var walkDir func(rel string, depth int) error
-	walkDir = func(rel string, depth int) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if depth > backupWalkMaxDepth {
-			return nil
-		}
-		entries, err := s.cfg.FS.ReadDir(rel)
-		if err != nil {
-			return fmt.Errorf("readdir %s: %w", rel, err)
-		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-		for _, e := range entries {
-			name := e.Name()
-			if strings.EqualFold(name, "backups") {
-				continue
-			}
-			child := path.Join(rel, name)
-			if e.IsDir() {
-				if err := walkDir(child, depth+1); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := addCandidate(child); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	for _, dir := range backupAllowlistedDirs {
-		info, statErr := s.cfg.FS.Stat(dir)
-		if statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				continue
-			}
-			fmt.Fprintf(stderr, "backup: stat %s: %v\n", dir, statErr)
-			return 1
-		}
-		if !info.IsDir() {
-			continue
-		}
-		if err := walkDir(dir, 0); err != nil {
-			fmt.Fprintf(stderr, "backup: %v\n", err)
-			return 1
-		}
-	}
-
-	sort.Strings(collected)
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	manifest := backupManifest{
-		Version: backupFormatVersion,
-		Files:   make([]backupManifestEntry, 0, len(collected)),
-	}
+	var now time.Time
 	if s.cfg.Tools.Now != nil {
-		if t := s.cfg.Tools.Now(); !t.IsZero() {
-			manifest.Created = t.UTC().Format(time.RFC3339)
-		}
+		now = s.cfg.Tools.Now()
 	} else {
-		manifest.Created = time.Now().UTC().Format(time.RFC3339)
+		now = time.Now().UTC()
 	}
-
-	var totalBytes int64
-	for _, rel := range collected {
-		if err := ctx.Err(); err != nil {
-			fmt.Fprintf(stderr, "backup: %v\n", err)
-			return 1
-		}
-		info, err := s.cfg.FS.Stat(rel)
-		if err != nil {
-			fmt.Fprintf(stderr, "backup: stat %s: %v\n", rel, err)
-			return 1
-		}
-		if info.IsDir() {
-			continue
-		}
-		if info.Size() > maxBackupFileBytes {
-			fmt.Fprintf(stderr, "backup: %s exceeds %d-byte per-file limit\n", rel, maxBackupFileBytes)
-			return 1
-		}
-		if totalBytes+info.Size() > maxBackupTotalBytes {
-			fmt.Fprintf(stderr, "backup: exceeds %d-byte total backup limit\n", maxBackupTotalBytes)
-			return 1
-		}
-		data, err := s.cfg.FS.ReadFile(rel)
-		if err != nil {
-			fmt.Fprintf(stderr, "backup: read %s: %v\n", rel, err)
-			return 1
-		}
-		if int64(len(data)) > maxBackupFileBytes {
-			fmt.Fprintf(stderr, "backup: %s exceeds %d-byte per-file limit\n", rel, maxBackupFileBytes)
-			return 1
-		}
-		totalBytes += int64(len(data))
-		if totalBytes > maxBackupTotalBytes {
-			fmt.Fprintf(stderr, "backup: exceeds %d-byte total backup limit\n", maxBackupTotalBytes)
-			return 1
-		}
-		sum := sha256.Sum256(data)
-		manifest.Files = append(manifest.Files, backupManifestEntry{
-			Path:   rel,
-			Size:   int64(len(data)),
-			SHA256: hex.EncodeToString(sum[:]),
-		})
-		w, err := zw.Create(rel)
-		if err != nil {
-			fmt.Fprintf(stderr, "backup: zip create %s: %v\n", rel, err)
-			return 1
-		}
-		if _, err := w.Write(data); err != nil {
-			fmt.Fprintf(stderr, "backup: zip write %s: %v\n", rel, err)
-			return 1
-		}
-	}
-
-	mRaw, err := json.MarshalIndent(manifest, "", "  ")
+	res, err := BuildBackupArchive(ctx, s.cfg.FS, now)
 	if err != nil {
-		fmt.Fprintf(stderr, "backup: encode manifest: %v\n", err)
-		return 1
-	}
-	mRaw = append(mRaw, '\n')
-	mw, err := zw.Create(backupManifestName)
-	if err != nil {
-		fmt.Fprintf(stderr, "backup: zip create %s: %v\n", backupManifestName, err)
-		return 1
-	}
-	if _, err := mw.Write(mRaw); err != nil {
-		fmt.Fprintf(stderr, "backup: zip write %s: %v\n", backupManifestName, err)
-		return 1
-	}
-	if err := zw.Close(); err != nil {
-		fmt.Fprintf(stderr, "backup: close zip: %v\n", err)
-		return 1
-	}
-	if int64(buf.Len()) > maxBackupArchiveSize {
-		fmt.Fprintf(stderr, "backup: archive exceeds %d-byte limit\n", maxBackupArchiveSize)
+		fmt.Fprintf(stderr, "backup: %v\n", err)
 		return 1
 	}
 
@@ -409,7 +611,7 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 			return 1
 		}
 	}
-	if err := s.cfg.FS.ReplaceFile(ctx, destRel, buf.Bytes()); err != nil {
+	if err := s.cfg.FS.ReplaceFile(ctx, destRel, res.ZipBytes); err != nil {
 		fmt.Fprintf(stderr, "backup: write %s: %v\n", destDisp, err)
 		return 1
 	}
@@ -418,7 +620,7 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 		return 1
 	}
 	fmt.Fprintf(stdout, "saved %s (%d file(s), %s data, %s zip)\n",
-		destDisp, len(manifest.Files), formatBytes(uint64(totalBytes)), formatBytes(uint64(buf.Len())))
+		destDisp, len(res.Files), formatBytes(uint64(res.TotalBytes)), formatBytes(uint64(len(res.ZipBytes))))
 	return 0
 }
 
@@ -506,8 +708,8 @@ func (s *Session) cmdRestore(ctx context.Context, args []string, stdout, stderr 
 		fmt.Fprintf(stderr, "restore: %s: is a directory\n", archDisp)
 		return 1
 	}
-	if info.Size() > maxBackupArchiveSize {
-		fmt.Fprintf(stderr, "restore: %s: archive exceeds %d-byte limit\n", archDisp, maxBackupArchiveSize)
+	if info.Size() > MaxBackupArchiveSize {
+		fmt.Fprintf(stderr, "restore: %s: archive exceeds %d-byte limit\n", archDisp, MaxBackupArchiveSize)
 		return 1
 	}
 	raw, err := s.cfg.FS.ReadFile(archRel)
@@ -515,189 +717,26 @@ func (s *Session) cmdRestore(ctx context.Context, args []string, stdout, stderr 
 		fmt.Fprintf(stderr, "restore: read %s: %v\n", archDisp, err)
 		return 1
 	}
-	if int64(len(raw)) > maxBackupArchiveSize {
-		fmt.Fprintf(stderr, "restore: %s: archive exceeds %d-byte limit\n", archDisp, maxBackupArchiveSize)
-		return 1
-	}
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	res, err := RestoreBackupArchive(ctx, s.cfg.FS, raw, listOnly, s.syncStorageAfterWrite)
 	if err != nil {
-		fmt.Fprintf(stderr, "restore: open zip %s: %v\n", archDisp, err)
+		fmt.Fprintf(stderr, "restore: %v\n", err)
 		return 1
 	}
-	if len(zr.File) > maxUnzipEntries {
-		fmt.Fprintf(stderr, "restore: too many entries (%d > %d)\n", len(zr.File), maxUnzipEntries)
-		return 1
-	}
-
-	var manifestZF *zip.File
-	fileEntries := make(map[string]*zip.File, min(len(zr.File), maxBackupFiles))
-	for _, zf := range zr.File {
-		if zf.Mode()&fs.ModeSymlink != 0 {
-			fmt.Fprintf(stderr, "restore: refusing symlink entry %q\n", zf.Name)
-			return 1
-		}
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-		clean, err := sanitizeZipEntryName(zf.Name)
-		if err != nil || clean == "" {
-			fmt.Fprintf(stderr, "restore: unsafe zip entry %q\n", zf.Name)
-			return 1
-		}
-		if strings.EqualFold(clean, backupManifestName) {
-			if manifestZF != nil {
-				fmt.Fprintf(stderr, "restore: duplicate %s in archive\n", backupManifestName)
-				return 1
-			}
-			manifestZF = zf
-			continue
-		}
-		if !isAllowedBackupRelPath(clean) {
-			fmt.Fprintf(stderr, "restore: disallowed path %q in archive\n", zf.Name)
-			return 1
-		}
-		if len(fileEntries) >= maxBackupFiles {
-			fmt.Fprintf(stderr, "restore: too many files (%d max)\n", maxBackupFiles)
-			return 1
-		}
-		key := backupPathKey(clean)
-		if _, dup := fileEntries[key]; dup {
-			fmt.Fprintf(stderr, "restore: duplicate entry %q in archive\n", zf.Name)
-			return 1
-		}
-		fileEntries[key] = zf
-	}
-	if manifestZF == nil {
-		fmt.Fprintf(stderr, "restore: missing %s manifest\n", backupManifestName)
-		return 1
-	}
-
-	mRC, err := manifestZF.Open()
-	if err != nil {
-		fmt.Fprintf(stderr, "restore: open %s: %v\n", backupManifestName, err)
-		return 1
-	}
-	mRaw, err := io.ReadAll(io.LimitReader(mRC, maxBackupManifestCap+1))
-	_ = mRC.Close()
-	if err != nil || int64(len(mRaw)) > maxBackupManifestCap {
-		fmt.Fprintf(stderr, "restore: invalid or oversized %s\n", backupManifestName)
-		return 1
-	}
-	var manifest backupManifest
-	if err := json.Unmarshal(mRaw, &manifest); err != nil {
-		fmt.Fprintf(stderr, "restore: parse %s: %v\n", backupManifestName, err)
-		return 1
-	}
-	if manifest.Version != backupFormatVersion {
-		fmt.Fprintf(stderr, "restore: unsupported backup manifest version %d\n", manifest.Version)
-		return 1
-	}
-	if len(manifest.Files) > maxBackupFiles {
-		fmt.Fprintf(stderr, "restore: manifest exceeds %d files\n", maxBackupFiles)
-		return 1
-	}
-
-	// Verify every manifest entry, path, size, and SHA-256 BEFORE writing anything.
-	verified := make([]verifiedBackupFile, 0, len(manifest.Files))
-	manifestSeen := make(map[string]struct{}, len(manifest.Files))
-	var totalBytes int64
-	for _, entry := range manifest.Files {
-		if err := ctx.Err(); err != nil {
-			fmt.Fprintf(stderr, "restore: %v\n", err)
-			return 1
-		}
-		if !isAllowedBackupRelPath(entry.Path) {
-			fmt.Fprintf(stderr, "restore: disallowed manifest path %q\n", entry.Path)
-			return 1
-		}
-		if entry.Size < 0 || entry.Size > maxBackupFileBytes {
-			fmt.Fprintf(stderr, "restore: invalid size %d for %q\n", entry.Size, entry.Path)
-			return 1
-		}
-		key := backupPathKey(entry.Path)
-		if _, dup := manifestSeen[key]; dup {
-			fmt.Fprintf(stderr, "restore: duplicate manifest entry %q\n", entry.Path)
-			return 1
-		}
-		manifestSeen[key] = struct{}{}
-		zf, ok := fileEntries[key]
-		if !ok {
-			fmt.Fprintf(stderr, "restore: manifest entry %q missing from zip\n", entry.Path)
-			return 1
-		}
-		rc, err := zf.Open()
-		if err != nil {
-			fmt.Fprintf(stderr, "restore: open %s: %v\n", entry.Path, err)
-			return 1
-		}
-		data, readErr := io.ReadAll(io.LimitReader(rc, maxBackupFileBytes+1))
-		_ = rc.Close()
-		if readErr != nil {
-			fmt.Fprintf(stderr, "restore: read %s: %v\n", entry.Path, readErr)
-			return 1
-		}
-		if int64(len(data)) > maxBackupFileBytes || int64(len(data)) != entry.Size {
-			fmt.Fprintf(stderr, "restore: size mismatch for %s (got %d, manifest %d)\n", entry.Path, len(data), entry.Size)
-			return 1
-		}
-		totalBytes += int64(len(data))
-		if totalBytes > maxBackupTotalBytes {
-			fmt.Fprintf(stderr, "restore: exceeds %d-byte total limit\n", maxBackupTotalBytes)
-			return 1
-		}
-		sum := sha256.Sum256(data)
-		gotHex := hex.EncodeToString(sum[:])
-		if !strings.EqualFold(gotHex, entry.SHA256) {
-			fmt.Fprintf(stderr, "restore: sha256 mismatch for %s (got %s, manifest %s)\n", entry.Path, gotHex, entry.SHA256)
-			return 1
-		}
-		verified = append(verified, verifiedBackupFile{
-			rel:  entry.Path,
-			data: data,
-			sum:  gotHex,
-		})
-	}
-	if len(manifestSeen) != len(fileEntries) {
-		fmt.Fprintln(stderr, "restore: archive contains unlisted file(s) missing from manifest")
-		return 1
-	}
-
 	if listOnly {
-		if manifest.Created != "" {
-			fmt.Fprintf(stdout, "Backup created: %s\n", manifest.Created)
+		if res.Created != "" {
+			fmt.Fprintf(stdout, "Backup created: %s\n", res.Created)
 		}
 		fmt.Fprintf(stdout, "%10s  %-12s  %s\n", "Size", "SHA256", "Path")
-		for _, f := range verified {
-			short := f.sum
+		for _, f := range res.Files {
+			short := f.SHA256
 			if len(short) > 12 {
 				short = short[:12]
 			}
-			fmt.Fprintf(stdout, "%10d  %-12s  /%s\n", len(f.data), short, f.rel)
+			fmt.Fprintf(stdout, "%10d  %-12s  /%s\n", f.Size, short, f.Path)
 		}
-		fmt.Fprintf(stdout, "%d file(s), %s verified\n", len(verified), formatBytes(uint64(totalBytes)))
+		fmt.Fprintf(stdout, "%d file(s), %s verified\n", len(res.Files), formatBytes(uint64(res.TotalBytes)))
 		return 0
 	}
-
-	for _, f := range verified {
-		if err := ctx.Err(); err != nil {
-			fmt.Fprintf(stderr, "restore: %v\n", err)
-			return 1
-		}
-		if dir := path.Dir(f.rel); dir != "." && dir != "" {
-			if err := s.cfg.FS.MkdirAll(ctx, dir); err != nil {
-				fmt.Fprintf(stderr, "restore: mkdir %s: %v\n", dir, err)
-				return 1
-			}
-		}
-		if err := s.cfg.FS.ReplaceFile(ctx, f.rel, f.data); err != nil {
-			fmt.Fprintf(stderr, "restore: write %s: %v\n", f.rel, err)
-			return 1
-		}
-	}
-	if err := s.syncStorageAfterWrite(ctx); err != nil {
-		fmt.Fprintf(stderr, "restore: sync: %v\n", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "restored %d file(s) (%s) from %s\n", len(verified), formatBytes(uint64(totalBytes)), archDisp)
+	fmt.Fprintf(stdout, "restored %d file(s) (%s) from %s\n", len(res.Files), formatBytes(uint64(res.TotalBytes)), archDisp)
 	return 0
 }

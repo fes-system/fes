@@ -23,7 +23,7 @@ type ataDiskRequest struct {
 
 func (d ataDiskRequest) valid() bool {
 	geometry := protocol.DiskGeometry{Cylinders: d.Cylinders, Heads: d.Heads, SectorsPerTrack: d.SectorsPerTrack, Translation: d.Translation}
-	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskPagedMaxBytes)
+	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskLargeMaxBytes)
 }
 
 // floppyRequest is one of load_library_core's floppies: a staged disk for
@@ -58,10 +58,12 @@ type cdImageRequest struct {
 	Path        string `json:"path"`
 	Size        int64  `json:"size"`
 	BaseMediaID string `json:"base_media_id"`
+	// DataRoot holds the save memory's record, for a core that has one.
+	DataRoot string `json:"data_root,omitempty"`
 }
 
 func (c cdImageRequest) valid() bool {
-	return validRuntimePath(c.Path) && protocol.AdmitAtapiCdSize(c.Size) && protocol2Hex64.MatchString(c.BaseMediaID)
+	return validRuntimePath(c.Path) && (c.DataRoot == "" || c.DataRoot == MediaDataRoot) && protocol.AdmitAtapiCdSize(c.Size) && protocol2Hex64.MatchString(c.BaseMediaID)
 }
 
 type midiRequest struct {
@@ -73,8 +75,40 @@ func (m midiRequest) valid() bool {
 	return m.SoundFontPath == "" || validRuntimePath(m.SoundFontPath)
 }
 
+type serialRequest struct {
+	Mode       string `json:"mode"`
+	Remote     string `json:"remote,omitempty"`
+	ListenPort uint16 `json:"listen_port,omitempty"`
+	TurboBaud  bool   `json:"turbo_baud,omitempty"`
+}
+
+func (s serialRequest) valid() bool {
+	return (protocol.SerialSettings{
+		Mode:       s.Mode,
+		Remote:     s.Remote,
+		ListenPort: s.ListenPort,
+		TurboBaud:  s.TurboBaud,
+	}).Valid()
+}
+
+type netRequest struct {
+	Mode       string `json:"mode"`
+	Remote     string `json:"remote,omitempty"`
+	ListenPort uint16 `json:"listen_port,omitempty"`
+	Mac        string `json:"mac,omitempty"`
+}
+
+func (n netRequest) valid() bool {
+	return (protocol.NetSettings{
+		Mode:       n.Mode,
+		Remote:     n.Remote,
+		ListenPort: n.ListenPort,
+		Mac:        n.Mac,
+	}).Valid()
+}
+
 type protocol2MachineLibraryControl interface {
-	LoadLibraryMachineCore(context.Context, string, string, string, string, *ataDiskRequest, *InitialMediaRequest, []floppyRequest, *cdImageRequest, *midiRequest) (Protocol2Response, error)
+	LoadLibraryMachineCore(context.Context, string, string, string, string, *ataDiskRequest, *InitialMediaRequest, []floppyRequest, *cdImageRequest, *midiRequest, *serialRequest, *netRequest) (Protocol2Response, error)
 }
 
 type protocol2MachineDataControl interface {
@@ -85,12 +119,12 @@ type protocol2MachineDataControl interface {
 }
 
 // LoadLibraryMachineCore sends load_library_core with the library game that
-// keys the machine record and, when bound, the hard disk, initial floppy, launch floppies, ATAPI CD, or MIDI synth config.
-func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageID, root, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, floppies []floppyRequest, cd *cdImageRequest, midi *midiRequest) (Protocol2Response, error) {
+// keys the machine record and, when bound, the hard disk, initial floppy, launch floppies, ATAPI CD, MIDI synth, serial bridge, or paravirt net config.
+func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageID, root, gameID string, disk *ataDiskRequest, initial *InitialMediaRequest, floppies []floppyRequest, cd *cdImageRequest, midi *midiRequest, serial *serialRequest, netCfg *netRequest) (Protocol2Response, error) {
 	if !validRuntimePath(path) || !validRuntimePath(root) || !protocol2Hex64.MatchString(packageID) || !protocol.ValidMediaGameID(gameID) ||
 		(disk != nil && !disk.valid()) || !validInitialMediaRequest(initial) || (cd != nil && !cd.valid()) ||
-		(midi != nil && !midi.valid()) ||
-		(initial != nil && (disk != nil || len(floppies) != 0 || cd != nil || midi != nil || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
+		(midi != nil && !midi.valid()) || (serial != nil && !serial.valid()) || (netCfg != nil && !netCfg.valid()) ||
+		(initial != nil && (disk != nil || len(floppies) != 0 || cd != nil || midi != nil || serial != nil || netCfg != nil || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
 		!validFloppyRequests(floppies) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
@@ -110,7 +144,9 @@ func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageI
 		Floppies     []floppyRequest      `json:"floppies,omitempty"`
 		CDImage      *cdImageRequest      `json:"cd_image,omitempty"`
 		Midi         *midiRequest         `json:"midi,omitempty"`
-	}{2, "load_library_core", path, packageID, root, gameID, disk, initial, floppies, cd, midi})
+		Serial       *serialRequest       `json:"serial,omitempty"`
+		Net          *netRequest          `json:"net,omitempty"`
+	}{2, "load_library_core", path, packageID, root, gameID, disk, initial, floppies, cd, midi, serial, netCfg})
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}

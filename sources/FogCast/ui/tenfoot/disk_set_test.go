@@ -59,7 +59,7 @@ func TestSetDiskRowsMarkTheDriveAndFocusTheNext(t *testing.T) {
 		{"Game (Tape 3 of 3).tap", 0, 2},
 		{"something else.tap", -1, -1},
 	} {
-		rows, next := setDiskRows(entry, 0, tc.inDrive)
+		rows, next := setDiskRows(entry, 0, "", tc.inDrive)
 		if len(rows) != 3 || next != tc.next || rows[0].Name != "Tape 1 of 3 · Game (Tape 1 of 3).tap"+map[bool]string{true: " · In the drive", false: ""}[tc.marked == 0] {
 			t.Fatalf("in drive %q: next=%d rows=%+v", tc.inDrive, next, rows)
 		}
@@ -69,14 +69,33 @@ func TestSetDiskRowsMarkTheDriveAndFocusTheNext(t *testing.T) {
 			}
 		}
 	}
-	if rows, _ := setDiskRows(hostclient.CoreEntry{Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: "1"}}}, 0, ""); rows != nil {
+	if rows, _ := setDiskRows(hostclient.CoreEntry{Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: "1"}}}, 0, "", ""); rows != nil {
 		t.Fatalf("a single disk made rows: %+v", rows)
 	}
 	// A disk 1 with no file name cannot be put back by name.
 	noName := hostclient.CoreEntry{Media: []hostclient.SlotMedia{{
 		Unit: 0, Role: "cassette", MediaID: "1", More: entry.Media[0].More,
 	}}}
-	if rows, next := setDiskRows(noName, 0, ""); len(rows) != 2 || next != 0 || rows[0].SetMediaID != "2" {
+	if rows, next := setDiskRows(noName, 0, "", ""); len(rows) != 2 || next != 0 || rows[0].SetMediaID != "2" {
 		t.Fatalf("unnamed disk 1: next=%d rows=%+v", next, rows)
+	}
+}
+
+// A floppy drive reports the disk it holds by ID, with no file name.
+func TestSetDiskRowsKnowAFloppyByItsID(t *testing.T) {
+	entry := hostclient.CoreEntry{Media: []hostclient.SlotMedia{{
+		Unit: 1, Role: "floppy", MediaID: "1", Name: "Game (Disk 1 of 3).adf",
+		More: []hostclient.SetMedia{{MediaID: "2", MediaName: "Game (Disk 2 of 3).adf"}, {MediaID: "3", MediaName: "Game (Disk 3 of 3).adf"}},
+	}}}
+	for id, want := range map[string]int{"1": 1, "2": 2, "3": 0, "other": -1} {
+		rows, next := setDiskRows(entry, 1, id, "")
+		if len(rows) != 3 || next != want || rows[1].Unit != 1 {
+			t.Fatalf("disk %s in the drive: next=%d rows=%+v", id, next, rows)
+		}
+		for i, r := range rows {
+			if strings.HasSuffix(r.Name, "In the drive") != (r.SetMediaID == id) {
+				t.Fatalf("disk %s in the drive: row %d %+v", id, i, r)
+			}
+		}
 	}
 }

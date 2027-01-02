@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -128,6 +129,9 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
+	if err := validateSavedCore(setup.Descriptor); err != nil {
+		return catalog.CoreEntry{}, err
+	}
 	store, ok := s.catalog.(coreEntryCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -160,7 +164,8 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	for _, existing := range setup.Entries {
 		if existing.Title == strings.TrimSpace(req.Title) {
 			if existing.PackageID != req.PackageID || !sameSlotMediaSelection(existing.Media, req.Media) || existing.FirmwareRequired != firmwareRequired {
-				return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
+				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeStaleRevision, Phase: "request", ForUser: true,
+					Message: fmt.Sprintf("Your library already has %q with other settings. Choose another name.", existing.Title)}
 			}
 			entry = existing
 			break

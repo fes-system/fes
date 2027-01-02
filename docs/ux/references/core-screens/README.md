@@ -32,10 +32,9 @@ in them is fictional.
 
 ## What this replaces
 
-Today a family tile opens the shared system workbench
-(`widgets.system_workbench`). It is a row of cycling buttons: Next system,
-Variant, Next machine, Next edition, Set up system, Media for next start,
-Expansion sockets. The ZX81 tile opens the Sinclair workshop
+Before this, a family tile opened a shared system workbench. It was a row of
+cycling buttons: Next system, Variant, Next machine, Next edition, Set up system, Media for next start,
+Expansion sockets. The ZX81 tile opened the Sinclair workshop
 (`example.hardware`) instead. Both were shaped by the ZX81, whose interesting
 choice is an expansion card. The other tier 1 computers have no expansion to choose (their
 sockets hold a probe card only). What a person does with them is pick a game,
@@ -123,7 +122,7 @@ same everywhere; only the facts differ.
 | PC/XT | Disk writes are kept per library disk at Stop. One 360K drive. The host has a PC/XT shelf (`/api/v1/library/disk-shelves/fes.pcxt-dos`) that makes a blank disk or a copy of the bundled FreeDOS boot disk, and a title with no disk starts from that FreeDOS disk (slice 5, host). Tenfoot opens the PC/XT core screen with FreeDOS in drive A, its shelf, and New disk with Contents (slice 5, tenfoot). | Core: no session display (#1561), so no disk change during play on the kit's TV. Release: a workbench row. |
 | 386 PC | One hard disk of 1 to 128 MiB. Changes are kept as a per-game delta at Stop. The host imports an image, infers its geometry and takes an override. Speed and Sound Blaster settings are stored per game. All of it is host API and CLI only. | Tenfoot: everything. Host: a new hard disk builder, with or without FreeDOS; copy; discard changes. Core: floppy and CD drives (#1694, RTL slices F1 and F2 only). Release: registration and a workbench row. |
 | ZX Spectrum +3 and Pentagon | One read-only drive: `.dsk` on the +3, `.trd` and `.scl` on the Pentagon. One saved medium per entry: its tape or its disk, not both. Disk change during play works. | Core: disk writes. Until then New disk stays unavailable. |
-| Commodore 64 | One read-only 1541 drive, `.d64` only. Disk change during play works. | Core: 1541 disk writes. Until then New disk stays unavailable. |
+| Commodore 64 | One 1541 drive and one Datassette. Packages with disk writes offer new blank D64s and keep library disk changes on Save, swap, eject or Stop. Packages with tape playback can change TAPs without removing the disk. | Native tape recording remains unavailable. |
 | ZX Spectrum tapes | Tapes and snapshots load. Nothing is written back. | Core: tape saving. The screen says saving is not available yet. |
 | ZX81 | Cassettes load. `SAVE "NAME"` already stores the program as a new cassette in the library ([tape media](../../../zx81-tape-media.md)). | Nothing for this screen beyond the games list. |
 

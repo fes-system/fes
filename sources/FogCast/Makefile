@@ -1,5 +1,5 @@
 # Explicit native image selection applies consistently to fetch/build/verify/QEMU.
-export FES_PACKAGE_IDS FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION FES_COLECO_PACKAGE_DIR FES_COLECO_PACKAGE_SELECTION FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION
+export FES_PACKAGE_IDS FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION
 
 VERSION ?= 0.1.0
 REVISION ?= $(shell git rev-parse --verify HEAD 2>/dev/null || printf unknown)
@@ -139,6 +139,8 @@ build-fes-kit-bundle-container:
 	mkdir -p bin
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags '$(FOGCAST_LDFLAGS)' -o bin/fes-kit-bundle-linux-amd64 ./cmd/fes-kit-bundle
 	printf '%s\n' '$(REVISION)' > bin/kit-software.revision
+	rm -f bin/kit-software.committed
+	TZ=UTC0 git show --no-patch --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd '$(REVISION)' > bin/kit-software.committed 2>/dev/null || rm -f bin/kit-software.committed
 
 build-agent: build-fogcast-kit build-fogcast-tenfoot-kit build-fes-kit-data build-fes-kit-bundle-container
 	mkdir -p bin

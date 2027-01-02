@@ -31,7 +31,7 @@ func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 	g := testDrawGrid()
 	base := Snapshot{
 		Screen:   g,
-		Room:     RoomSnapshot{Open: true, ID: colecoArcadeRoomID, Width: g.Width, Height: g.Height},
+		Room:     RoomSnapshot{Open: true, ID: "community.favorite", Width: g.Width, Height: g.Height},
 		Health:   HealthSnapshot{Ready: true, TargetReachable: true, TargetReady: true, Line: "host ready · kit ready"},
 		KitLease: KitLeaseSnapshot{State: "free", Line: "lease free"},
 	}
@@ -43,11 +43,6 @@ func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 		{name: "routine health and lease are hidden"},
 		{name: "settings unavailable during play", setup: func(s *Snapshot) { s.Status = "Settings are unavailable during play." }, want: "Settings are unavailable during play."},
 		{name: "unsupported action", setup: func(s *Snapshot) { s.Status = "That action is not available." }, want: "That action is not available."},
-		{name: "Coleco session notice", setup: func(s *Snapshot) {
-			s.Room.DuringPlay = true
-			s.Room.Notice = colecoCartridgeSessionStatus
-			s.Session.Coleco = true
-		}, want: colecoCartridgeSessionStatus},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -374,7 +369,7 @@ func TestDrawLabelReusesClippedGlyphs(t *testing.T) {
 }
 
 func TestMediaSelectorLeavesMachinePixelsVisible(t *testing.T) {
-	snap := Snapshot{Screen: testDrawGrid(), Session: SessionSnapshot{State: "active", MediaSelector: true, ControlsOpen: true},
+	snap := Snapshot{Screen: testDrawGrid(), Session: SessionSnapshot{State: "active", OverPlay: true, ControlsOpen: true},
 		TapePicker: TapePickerSnapshot{Open: true, Title: "Change media", Rows: []TapePickerRow{{Name: "Eject media", Kind: tapePickerKindEject, Selectable: true}}}}
 	dev, err := gfx.NewSoftware(1280, 720)
 	if err != nil {

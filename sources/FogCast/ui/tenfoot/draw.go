@@ -28,6 +28,10 @@ type gpuTexture struct {
 }
 
 func presentFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, parked bool) bool {
+	if snap.PowerAction != "" {
+		drawPowerScreen(dev, snap, labels)
+		return parked
+	}
 	if snap.Attract.Active {
 		for id, item := range textures {
 			if id == "attract" {
@@ -207,10 +211,16 @@ func drawTheme(snap Snapshot) theme.Theme {
 func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture) {
 	dev.BeginFrame()
 	used := map[string]struct{}{}
-	if snap.Session.MediaSelector && snap.Session.ControlsOpen {
+	if snap.Session.OverPlay && snap.Session.ControlsOpen {
+		dev.SetBlend(gfx.BlendNone)
 		dev.Clear(gfx.Color{})
-		if !snap.TapePicker.Open {
-			drawLabel(dev, labels, used, "media-return", 48, 48, snap.Screen.Width-96, 20, snap.Status)
+		drawMachineSurround(dev, snap)
+		dev.SetBlend(gfx.BlendAlpha)
+		if snap.GuestKeyboard.Machine != "" {
+			drawGuestKeyboard(dev, snap, labels, used)
+			dropUnusedLabels(labels, used)
+			dev.Present()
+			return
 		}
 	} else if snap.Room.Open {
 		drawRoom(dev, snap, textures, labels, used)
@@ -228,10 +238,12 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		dev.Clear(background)
 		drawHeader(dev, snap, labels, used)
 	}
+	drawPlayMenu(dev, snap, labels, used)
 	drawFirmwarePicker(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
 	drawSettings(dev, snap, labels, used)
 	drawControllers(dev, snap, labels, used)
+	drawPlayingPadGuide(dev, snap, labels, used)
 	// Settings › Firmware opens a family's card over Settings.
 	drawFirmwareCard(dev, snap, labels, used)
 	if snap.CoreLibrary.Open {
@@ -280,7 +292,7 @@ func drawTintedLabel(dev gfx.Device, labels map[string]gpuTexture, used map[stri
 		face := labelFace(sizePx)
 		display := ""
 		if face != nil {
-			display = fitLabel(face, text, maxW)
+			display = gfx.FitFace(face, text, maxW)
 		}
 		if ok && tex.labelDisplay == display {
 			labelMu.Unlock()

@@ -218,11 +218,13 @@ static inline __attribute__((always_inline)) int shared_valid_mode(void *context
         b->device_lease!=s->sd->active ||
 #endif
         s->owner!=b->state.owner || s->epoch!=b->epoch ||
-        s->cold->control_expected>1 || s->cold->ddr_expected>1 ||
-        (s->cold->ddr_expected && !s->cold->control_expected)) return 0;
+        s->cold->control_expected>1 || s->cold->ddr_expected>1 || s->cold->coherent_expected>1 ||
+        (s->cold->ddr_expected && !s->cold->control_expected) ||
+        (s->cold->coherent_expected && !s->cold->ddr_expected)) return 0;
     uint32_t reset=FES_NANO_BRIDGES_ALL;
     if (s->cold->control_expected) reset&=~FES_NANO_BRIDGES_CONTROL;
     if (s->cold->ddr_expected) reset&=~8U;
+    if (s->cold->coherent_expected) reset&=~4U;
 #if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
     if (b->state.reset!=reset) return 0;
 #else

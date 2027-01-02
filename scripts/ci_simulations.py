@@ -3,36 +3,27 @@
 Two tiers: pull requests and the merge queue run the "smoke" tier (pushes to
 main plan no simulations; see affected.py --no-simulations), where the slow families run a short boot/frames target instead of their
 full suite. Manual runs and the nightly regression run the "full" tier, so
-full sims (including the coleco -oss board twins) run nightly only.
+full sims run nightly only.
 """
 from scripts.affected import CORES
 import tomllib
 from scripts.cores import core_family, ROOT
 
-COLECO_SCENARIOS = ('graphics', 'stream', 'interactive', 'controllers', 'vdp-io', 'sprites')
 TARGETS = {
-    'application': ('sim-fes-application',),
+    'application': ('sim-fes-application', 'sim-fes-computer-mailbox', 'sim-fes-machine-model',
+                    'sim-fes-display-plane', 'sim-fes-audio-output', 'sim-fes-video-parts'),
     'pong': ('sim-fes-pong',),
-    'zx81': ('sim-fes-zx81',),
-    'coleco': tuple(
-        'sim-fes-coleco-' + scenario + suffix
-        for suffix in ('', '-oss')
-        for scenario in ('unit', *('board-' + name for name in COLECO_SCENARIOS))
-    ) + ('sim-fes-coleco-expansion', 'sim-fes-coleco-diagnostic', 'sim-fes-video-parts') + tuple(
-        'sim-fes-coleco-sgm-' + name for name in
-        ('socket', 'shell-ram', 'ay', 'module', 'audio', 'integrated', 'probe')),
-    'sms': ('sim-fes-sms sim-fes-sms-oss',),
-    'sg1000': ('sim-fes-sg1000 sim-fes-sg1000-oss', 'sim-fes-sg1000-rom-link sim-fes-sg1000-gp-audio'),
-    'apple2': ('sim-fes-apple2',),
-    # Four independent groups that together are exactly sim-fes-c64.
-    'c64': ('sim-fes-c64-cpu-group', 'sim-fes-c64-video-a-group',
-            'sim-fes-c64-video-b-group', 'sim-fes-c64-system-group'),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
+    # The shared 6502's own tests (cores/fes-common/sim/cpu6502_*).
+    '6502': ('sim-fes-6502',),
     'm68000': ('sim-fes-m68000',),
-    'atari-st': ('sim-fes-atari-st',),
+    'm68020': ('sim-fes-m68020',),
+    'm68882': ('sim-fes-m68882',),
+    'fast68k': ('sim-fes-fast68k',),
+    'arm': ('sim-fes-arm',),
+    'floppy': ('sim-fes-floppy',),
     'ramtest': ('sim-fes-ramtest',),
-    'riscv': ('sim-fes-riscv',),
     'sh4': ('sim-fes-sh4',),
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
@@ -57,16 +48,9 @@ SMOKE_TARGETS = {
     # The native client; the full tier adds the AArch64 client.
     'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
-    'zx81': ('sim-fes-zx81-smoke',),
-    'c64': ('sim-fes-c64-smoke',),
-    'atari-st': ('sim-fes-atari-st-smoke',),
     'pcxt': ('sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-scroll', 'sim-fes-pc386-vbe'),
-    # Default and OSS unit benches, one board scenario, the diagnostic and the
-    # integrated SGM bench; the other board scenarios and -oss twins are full.
-    'coleco': ('sim-fes-coleco-unit', 'sim-fes-coleco-unit-oss', 'sim-fes-coleco-board-graphics',
-               'sim-fes-coleco-diagnostic', 'sim-fes-coleco-sgm-integrated'),
 }
 # In-tree native families declare their own simulations (ADR 0013).
 for _name, _tiers in core_family.simulations(

@@ -239,7 +239,7 @@ func composeAPI(service service, config fogcast.Config, makeStarter bridgeStarte
 		serverOptions = append(serverOptions, hostapi.WithMediaSession(mediaOwner), hostapi.WithMediaPreview(previewHandler))
 	}
 
-	if !config.RemoteInput.Enabled {
+	if !config.RemoteInput.Enabled && !config.RemoteInput.LoadOnly {
 		bindSessionTargetOrigin(service, nil)
 		return hostapi.New(service, serverOptions...), func() error { return closeComposition(cleanup) }, nil
 	}
@@ -291,7 +291,11 @@ func composeAPI(service service, config fogcast.Config, makeStarter bridgeStarte
 		})
 	}
 	bindSessionTargetOrigin(service, targetStarter)
-	serverOptions = append(serverOptions, hostapi.WithRemoteInput(remoteInput), hostapi.WithRemoteInputFactory(targetInputFactory))
+	if config.RemoteInput.Enabled {
+		serverOptions = append(serverOptions, hostapi.WithRemoteInput(remoteInput), hostapi.WithRemoteInputFactory(targetInputFactory))
+	} else {
+		serverOptions = append(serverOptions, hostapi.WithLoadInput(targetInputFactory))
+	}
 	return hostapi.New(service, serverOptions...), func() error {
 		return closeAPIComposition(func() error {
 			targetInputsMu.Lock()
@@ -615,6 +619,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		config.RemoteInput.Enabled = true
 	}
+	config.RemoteInput.LoadOnly = *kitMode
 	applyPreviewCaptureDevice(&config, *previewCaptureDevice)
 	if *headless {
 		config.Media = fogcast.MediaConfig{}
@@ -635,6 +640,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	closers = append(closers, runCloser{label: "service cleanup", close: fogcastService.Close})
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
+	if places, ok := fogcastService.(interface{ StartGamesPlaces(context.Context) }); ok {
+		places.StartGamesPlaces(watchCtx)
+	}
 	go func() {
 		defer close(watchDone)
 		if *kitMode {
@@ -697,7 +705,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 			fmt.Fprintln(stderr, "fogcast-api: the content page runs only on a kit host")
 			return 2
 		}
-		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot)
+		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot, kitContentPageSettings)
 		if err != nil {
 			fmt.Fprintln(stderr, "fogcast-api: content page setup failed")
 			return 1
@@ -717,8 +725,13 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 			serveCount++
 			fmt.Fprintf(stdout, "FogCast content page listening on http://%s\n", contentListener.Addr())
 		}
-		// The PIN is read only by the kit's own screen, over loopback.
+		// The PIN is read, and turned on or off, only by the kit's own
+		// screen, over loopback.
 		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+		mux.Handle("PUT /api/v1/content-page", page.LoopbackHandler())
+		// Settings › Firmware lists and adds BIOS files here.
+		mux.Handle("GET /api/v1/library/bios", page.BIOSHandler())
+		mux.Handle("PUT /api/v1/library/bios", page.BIOSHandler())
 		// Tenfoot's catalog manager installs starter games here, after it
 		// has checked them against the signed index.
 		mux.Handle("PUT /api/v1/library/starter-games/{id}", page.StarterGameHandler())
@@ -802,6 +815,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 
 	select {
 	case <-ctx.Done():
+		if reader, ok := fogcastService.(interface{ StopReading() }); ok {
+			reader.StopReading()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if monitorServer != nil {

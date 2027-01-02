@@ -17,11 +17,19 @@ import (
 )
 
 var (
-	ErrInvalidPackage   = errors.New("core package: invalid package")
-	ErrInvalidPackageID = errors.New("core package: invalid package ID")
-	ErrPackageNotFound  = errors.New("core package: package not found")
-	storeTemporaryRE    = regexp.MustCompile(`^\.corepackage-[0-9a-f]{32}\.tmp$`)
+	ErrInvalidPackage      = errors.New("core package: invalid package")
+	ErrInvalidPackageID    = errors.New("core package: invalid package ID")
+	ErrPackageNotFound     = errors.New("core package: package not found")
+	ErrUnsupportedManifest = errors.New("core package: unsupported manifest")
+	storeTemporaryRE       = regexp.MustCompile(`^\.corepackage-[0-9a-f]{32}\.tmp$`)
 )
+
+// UnsupportedPackage describes an installed archive whose bytes match its
+// content-addressed filename but whose manifest this software cannot decode.
+type UnsupportedPackage struct {
+	PackageID string
+	Reason    string
+}
 
 // Store owns a private, content-addressed collection of canonical .fcore
 // archives. Each installed filename is the package identity derived from the
@@ -213,52 +221,72 @@ func (s *Store) publishImported(ctx context.Context, root *os.Root, temporary st
 	return inspection, true, nil
 }
 
-// List validates and returns every installed archive sorted by package ID.
+// List validates and returns every usable installed archive sorted by package ID.
+// Archives whose bytes match their filename but whose manifest this software
+// cannot decode are omitted so the remaining cores stay usable.
 func (s *Store) List(ctx context.Context) ([]Inspection, error) {
+	usable, _, err := s.ListWithUnsupported(ctx)
+	return usable, err
+}
+
+// ListWithUnsupported validates every entry in the store sorted by package ID,
+// separating intact archives whose manifest this software cannot decode from
+// usable packages. Damaged archives, wrong identities, bad permissions, and
+// unexpected entries still return an error.
+func (s *Store) ListWithUnsupported(ctx context.Context) ([]Inspection, []UnsupportedPackage, error) {
 	if ctx == nil {
-		return nil, errors.New("core package: missing list context")
+		return nil, nil, errors.New("core package: missing list context")
 	}
 	root, err := s.open()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer root.Close()
 	directory, err := root.Open(".")
 	if err != nil {
-		return nil, fmt.Errorf("core package: read store root: %w", err)
+		return nil, nil, fmt.Errorf("core package: read store root: %w", err)
 	}
 	entries, readErr := directory.ReadDir(-1)
 	closeErr := directory.Close()
 	if readErr != nil {
-		return nil, fmt.Errorf("core package: read store root: %w", readErr)
+		return nil, nil, fmt.Errorf("core package: read store root: %w", readErr)
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("core package: close store root: %w", closeErr)
+		return nil, nil, fmt.Errorf("core package: close store root: %w", closeErr)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	result := make([]Inspection, 0, len(entries))
+	var unsupported []UnsupportedPackage
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name := entry.Name()
 		if storeTemporaryRE.MatchString(name) {
 			info, err := root.Lstat(name)
 			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 {
-				return nil, fmt.Errorf("core package: invalid import temporary %q", name)
+				return nil, nil, fmt.Errorf("core package: invalid import temporary %q", name)
 			}
 			continue
 		}
 		if len(name) != 70 || name[64:] != ".fcore" || !hex64RE.MatchString(name[:64]) {
-			return nil, fmt.Errorf("core package: unexpected store entry %q", name)
+			return nil, nil, fmt.Errorf("core package: unexpected store entry %q", name)
 		}
-		inspection, err := s.inspectOpened(ctx, root, name[:64])
+		pkgID := name[:64]
+		inspection, err := s.inspectOpened(ctx, root, pkgID)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, ErrUnsupportedManifest) {
+				unsupported = append(unsupported, UnsupportedPackage{
+					PackageID: pkgID,
+					Reason:    err.Error(),
+				})
+				continue
+			}
+			return nil, nil, err
 		}
 		result = append(result, inspection)
 	}
-	return result, nil
+	return result, unsupported, nil
 }
 
 // Inspect returns one validated inspection. It reads and hashes the archive
@@ -348,6 +376,7 @@ func (inspection Inspection) Clone() Inspection {
 	}
 	descriptor.Media = cloneMediaDeclaration(descriptor.Media)
 	descriptor.Firmware = cloneFirmwareDeclaration(descriptor.Firmware)
+	descriptor.CPU = cloneCPUDeclaration(descriptor.CPU)
 	inspection.Descriptor = descriptor
 	return inspection
 }
@@ -477,14 +506,14 @@ func (s *Store) readOpened(ctx context.Context, root *os.Root, packageID string)
 	if err != nil {
 		return Inspection{}, nil, err
 	}
-	descriptor, err := decode(manifest, payload, romMap)
-	if err != nil {
-		return Inspection{}, nil, err
-	}
-	inspection := Inspection{PackageID: packageIdentity(manifest, payload, romMap), Descriptor: descriptor}
-	if inspection.PackageID != packageID {
+	if id := packageIdentity(manifest, payload, romMap); id != packageID {
 		return Inspection{}, nil, errors.New("core package: installed archive identity does not match its filename")
 	}
+	descriptor, err := decode(manifest, payload, romMap)
+	if err != nil {
+		return Inspection{}, nil, fmt.Errorf("%w: %v", ErrUnsupportedManifest, err)
+	}
+	inspection := Inspection{PackageID: packageID, Descriptor: descriptor}
 	s.rememberVerified(packageID, after, inspection)
 	return inspection, data, nil
 }

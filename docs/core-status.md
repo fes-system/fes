@@ -1,12 +1,10 @@
 # Core status
 
 This is the current described-core matrix. It is taken from
-`config/core-recipes.toml`, the Spectrum family file
-`sources/misteross/cores/fes-spectrum/fes/core.toml`,
+`config/core-recipes.toml`,
 `profiles/native-integration-dev.toml`, and the misteross producers that emit
-format-2 manifests, except ZX81, SMS, SG-1000, Apple II, C64, Spectrum and
-Atari ST format-3 manifests, and Coleco format-4 manifests with sealed ROM
-maps. MiSTer port pins live in `config/cores.toml`; they are not native
+format-2 manifests, except C64
+format-3 manifests with sealed ROM maps. MiSTer port pins live in `config/cores.toml`; they are not native
 `fes.*` recipes.
 Boards, OSS versus Quartus toolchains and support tiers are the
 [core support matrix](support-matrix.md). This page stays ABI, interfaces
@@ -36,11 +34,9 @@ only `fes.menu` display firmware and the locked idle RBF. All playable cores
 are package-only installations. Image inclusion is not hardware acceptance;
 the dated evidence below applies only to the artifacts tested.
 
-The following optional-core behavior applies when an operator explicitly adds
-Atari ST to an image selection; the default no longer selects it.
-
-`fes.atari-st` is optional (`optional = true` in its recipe). Every other recipe
-stays required. When the Atari ST producer misses timing, the image build
+A recipe with `optional = true` is an optional core. No recipe in fes is optional
+now; the Atari ST's, in [fes-atari-st](https://github.com/fes-system/fes-atari-st), is. When an optional core that
+an image selects misses timing, the image build
 continues and writes `unavailable-cores.json` with reason `timing-not-met`, the
 seeds, and the per-seed clock figures. The kit lists that core as
 `Hardware unavailable` and does not launch it. A matching functional-key cache
@@ -48,24 +44,28 @@ hit is still the source-derived package and is installed before a producer
 runs. A failed producer is left out of the image. `FES_REQUIRE_ALL_CORES=1`
 makes that omission fail the build; use it for a release or factory image that
 must contain every selected core. `FES_SKIP_OPTIONAL_CORES=1`, or
-`FES_SKIP_CORES=fes.atari-st`, skips the producer before place-and-route for a
+`FES_SKIP_CORES=<core id>`, skips the producer before place-and-route for a
 fast image of an unrelated change. Verify reuses the recorded omission, ignores
 skip flags, and does not rewrite `unavailable-cores.json`.
 `FES_REQUIRE_ALL_CORES=1` on verify rejects an image that left an optional core
 out.
 
-The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
-`fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.riscv`, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. Spectrum recipes, including the DE25 `fes.spectrum` Quartus Pro recipe, are read from `sources/misteross/cores/fes-spectrum/fes/core.toml`. Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
-SMS and SG-1000 retain development recipes but are outside the first-party
-catalog. Spectrum and Atari ST have sealed packages for independent installation.
-`config/cores.toml` currently pins the MiSTer ports `mister.template`,
-`mister.nes`, `mister.snes` and `mister.gba` for `de25-nano`. Runtime and
-FogCast also launch PSX discs on the DE25 MiSTer shell. No native family
-repository is pinned yet ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)).
-C64 remains registered and package-only. Its shared-pin retirement
+The image selector supports seven IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
+`fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
+`fes.pcxt-dos`, `fes.pc286` and `fes.pc386` are registered for `make core-dev` only. The Spectrum, Atari ST and ZX81 recipes now live in [fes-spectrum](https://github.com/fes-system/fes-spectrum), [fes-atari-st](https://github.com/fes-system/fes-atari-st) and [fes-zx81](https://github.com/fes-system/fes-zx81). Registered `board = "de25-nano"` Quartus Pro recipes currently include `fes.menu`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`.
+Spectrum, Atari ST and ZX81 have sealed packages for independent installation.
+The MiSTer ports and their release scopes are listed in
+[What FES is today](what-fes-is-today.md#mister-ports).
+C64 remains registered and package-only. The separately built
+[FES Open C64 firmware](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
+uses the existing 36 KiB ROM input. The 1.2.0 core sources add writable
+35-track D64 media and a separate C64 TAP player on the two standalone
+boards. The [disk and cassette guide](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+describes the required interfaces. The disk-only package remains protected.
+Earlier package and game tests used
+different firmware and do not qualify this replacement. The shared-pin retirement
 is complete on the recorded CUDA seal, package `1d599353eaef5502…` (build
-`6f865fddebe62184…`). The current 0.5.0 native-drive core is sealed as HIP
+`6f865fddebe62184…`). The 0.5.0 native-drive core is sealed as HIP
 package `668a640d25bfdf7b…` and has exact-artifact game acceptance on Kit B
 ([C64 PAL game acceptance](validation/2026-11-07-c64-game-acceptance/summary.md)),
 including live eject in two launches and measured audio/video cadence.
@@ -73,10 +73,9 @@ The earlier firmware/probe [functional diagnostic](validation/2026-10-06-c64-fun
 used nextpnr `0c5ed400` and does not qualify the 0.5.0 package. Factory-image
 acceptance or promotion remains open. Keyboard transposition
 (archive issue 750) is unrelated. The factory
-packages and Apple II seal with HIP/nextpnr. The accepted policy allows
+packages seal with HIP/nextpnr. The accepted policy allows
 labelled Quartus product variants alongside OSS builds; current registered
-DE10 playable recipes use HIP/nextpnr, except the ZX81 (`fes.zx81`), which selects its Quartus Lite package producer
-`build_fes_zx81_quartus.py`, `fes.pcxt-dos`, which selects its sole Quartus
+DE10 playable recipes use HIP/nextpnr, except `fes.pcxt-dos`, which selects its sole Quartus
 DOS producer (`build_fes_pcxt_quartus.py`, Yosys front end), the experimental
 `fes.pc286` (`build_fes_pc286_quartus.py`), and `fes.pc386`,
 which selects its registered Quartus Lite producer (`build_pc386_product.py`,
@@ -93,18 +92,13 @@ falls back to Quartus.
 | `fes.ramtest` | 1.1.0 | Package-only | `fes.application` 1.0 | `fes.gamepad` 1.0, `fes.video.fixed-720p60` 1.0, `fes.memory.hps-ddr` 1.0 | — | ROM-less RAM testing utility for the SDRAM addon and all three HPS DDR ports. After the scans it measures single-line read latency on each memory ([2026-10-25 kit record](validation/2026-10-25-hps-ddr-latency.md)). Ships the one OSS 100 MHz package using `sources/misteross/cores/fes-ramtest/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`). The separately sealed OSS 130 MHz package was removed; the OSS-versus-Quartus 130 MHz gap (#264) no longer has a package behind it. No exact-image hardware acceptance is claimed. A separate DE25 managed producer is registered for a full 128 MiB board-SDRAM test; both LPDDR banks remain untested and exact-package seal and kit acceptance remain pending. |
 | `fes.pong` | 1.1.0 | Package-only | `fes.simple-game` 1.0 | `fes.gamepad` 1.0, `fes.video.fixed-720p60` 1.0, `fes.persistence.words` 1.0, `fes.pong.progress` 1.0 | — | ROM-less Pong. Paddle speed and best rally persist. Lock `cores/fes-pong/toolchain.lock`. |
 | `fes.zx81` | 2.0.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.zx81-tape` 1.0, `fes.media.zx81-tape-write` 1.0, `fes.persistence.words` 1.0, `fes.machine.model` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0 | — | Sinclair ZX81, ZX80 and Timex Sinclair 1000 and 1500 in one package: the Model and Memory settings choose the machine and its RAM (16 KiB, or as sold) at launch. HID keyboard mapped to the 40-key matrix, exact 12288-byte `machine-rom` (8 KiB ZX81 or Timex ROM, then 4 KiB ZX80 ROM) linked before download, and a 1..16384-byte `.p` or `.o` media unit. SAVE works on every model but the ZX80. Completed BASIC SAVE images remain pending until FogCast stores them for the library game and acknowledges that package generation. HDMI passes through the shared [display plane](display-pipeline.md), which blends premultiplied launcher frames over the machine picture and restores machine pixels on close. This is host-software coverage; the 2 Oct note does not accept these bytes. Still the first-party NMOS Z80. Built by the Quartus Lite producer (`build_fes_zx81_quartus.py`); lock `cores/fes-zx81/quartus.lock`. No expansion socket until archive issue 1875 builds the 16K RAM and Zon X carts into the shell; the nextpnr lock `cores/fes-zx81/toolchain.lock` is advisory. |
-| `fes.coleco` | 1.5.0 | Package-only | `fes.application` 1.0 | `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.gamepad.ports` 1.0, `fes.keypad.ports` 1.0, `fes.video.fixed-720p60` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0 | `fes.expansion.coleco-bus` 2.0, `fes.fabric.video.native-pixels` 1.0 | Format 4 ColecoVision. Exact 8 KiB `coleco-bios` at source offset 0 and 16 KiB `coleco-cart` at offset 8192; the cartridge map is mirrored at `0x8000`. Pad a shorter cart with `0xff` before import. Two gamepads, two 12-key keypads, SN76489, and an optional SGM socket. No blob, stream, or firmware mailbox. The factory shell is the native-pixel video lane and requires a linked part; the shared session-display plane follows the part. Not a retail-complete core. Lock `cores/fes-coleco/toolchain.lock` (Yosys `a4f4f071`; nextpnr `bec82e36` and Mistral `8fcc4cb4`). |
-| `fes.sms` | 1.4.0 | Package-only | `fes.simple-computer` 1.0 | `fes.keyboard` 1.0, `fes.video.fixed-720p60` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0 | — | Sega Master System slice. Do not use `fes.mastersystem`. Exact 32 KiB `cartridge-rom` is linked through a sealed ROM map before download; pad shorter fixed-map images with `0xff`. 8 KiB RAM at `0xc000`, Mode 4 VDP, SN76489 on `0x7E`/`0x7F`, shared PCM-to-I2S into the ADV7513. No host audio-stream mailbox or Sega mapper. Lock `cores/fes-sms/toolchain.lock` (matches shared pin). |
 | `fes.atari-st` | 0.2.0 | Package-only | `fes.computer` 1.0 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.atari-st-floppy` 1.0, `fes.mouse.relative` 1.0, `fes.media.atari-st-floppy-write` 1.0, `fes.media.atari-st-floppy-geometry` 1.0 | `fes.expansion.atari-st-bus` 1.0, `fes.fabric.video.raster-rgb888` 1.0 | Atari 520ST: 8 MHz 68000, 512 KiB SDRAM, exact 192 KiB `atari-st-firmware` link, original MMU aliases, MFP/ACIA/IKBD/YM2149, writable 80–82 track, one/two-sided, nine/ten-sector `.st` drive A, relative mouse and all three video modes. Library-bound disk saves and independently selected video parts pass host tests. Stock EmuTOS runs the original GEMDOS write/read/rename/delete diagnostic through the real CPU and modeled SDRAM. The earlier 0.1.0 shell seals at seed 4 (74.45/53.55/276.63 MHz), with separate sealed Direct/Scanlines parts. Both physical memory diagnostics, stock GEM/mouse and independent Direct/Scanlines video checks pass on Kit A. Automatic initial-disk boot and save/Stop/cold-reload/restore pass in the same runtime and agent lifetime, with exact complete payload comparisons against the guest model. See the [automatic-boot record](validation/2026-10-06-atari-st-auto-boot.md) and the [startup budget follow-up](validation/2026-10-06-atari-st-startup-budget.md). See the [current bring-up record](validation/2026-10-06-atari-st-bringup.md). Lock `cores/fes-atari-st/toolchain.lock` (Yosys `a4f4f071`, nextpnr `5fe55f3d`); the [earlier qualification](validation/2026-10-04-atari-st-nextpnr-head.md) records the read-only shell. |
-| `fes.sg1000` | 1.4.0 | Package-only | `fes.application` 1.0 | `fes.gamepad.ports` 1.0, `fes.video.fixed-720p60` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0 | — | Sega SG-1000 with the first-party NMOS Z80 at native cadence. Exact 16 KiB `cartridge-rom` linked before download at `0x0000`; pad shorter fixed-map images with `0xff`. 1 KiB RAM at `0xc000`, joysticks on `0xdc`/`0xdd`, SN76489 PSG at `0x40–0x7f` through HDMI I2S. No startup media blob. Lock `cores/fes-sg1000/toolchain.lock` (matches shared pin). |
-| `fes.c64` | 1.0.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.c64-disk` 1.0, `fes.persistence.words` 1.0, `fes.machine.model` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0 | `fes.expansion.c64-bus` 1.0 | One core for the PAL, NTSC, early NTSC and PAL-N C64 (MOS6581) and the PAL and NTSC C64C (MOS8580) by the Model setting. The records below are for the PAL package it replaces. [Game acceptance, 7–8 Nov](validation/2026-11-07-c64-game-acceptance/summary.md) (#1531): HIP package `668a640d25bfdf7b…` (build `c8928c51534a5e75…`), sealed from main `607922c6`, seed 2, system 57.10/52.224, pixel 74.84/74.25 MHz. Kit B library launches through a private host built from main, checked against VICE 3.9. Kikstart (KERNAL load, both joystick ports in two-player mode, split-screen; course times equal VICE), Lode Runner (Brøderbund multi-file loader, raw-sector levels; Ctrl+U reached LEVEL 002 in both launches, a correction of the first version, which misread the r2 level-end wipe as a death) and Metal Warrior 4 (custom 1541 drive-code fastloader, live side-2 replacement and live eject in both launches of the 8 Nov rerun `mw3`) pass. Lossless captures in `mw3` show 60 fps HDMI with complete 50 Hz PAL frames (49.7–50.2 picture changes/s in steady scrolling, no dropped frame) and no audio dropouts. An independent review of the record is done. `sim-fes-c64-joyports` checks the joystick port isolation nightly. The 7 Nov two-joystick failure was harness timing (archive issue 1542, closed). Native D64 stays read-only, so saves are N/A. [Resealed after #1001](validation/2026-10-24-c64-hps-ddr-reseal.md) moved the HPS DDR bridge into the shell: HIP package `3d5bfc914a91798f…` (build `795666e322409e56…`), seed 2, system 53.10/52.224, pixel 78.09/74.25 MHz; booted to BASIC on kit A with kit software built from `main` (run `kswA1`). Session display and live D64 insert/eject passed the [Kit A diagnostic](validation/2026-10-23-c64-session-display/README.md) on the earlier HIP package `713b811056616b15…` (build `b7bf0ddbbf358a3b…`); system 52.89/52.224, pixel 76.49/74.25 MHz. Fidelity evidence below describes its named earlier packages. Commodore 64 (PAL): 6510 at 0.985248 MHz PAL (312×63-cycle beam), 64 KiB RAM, VIC-II native matrix/glyph/sprite DMA, graphics shift/mode pipelines, sprite pixels/priority/collision IRQs, CPU DMA stalls, enabled-cycle IRQ polling and complete 384×272 PAL frames scaled into fixed 720p60 HDMI, three-voice MOS6581 digital oscillators and eight-bit ADSR with the default fixed-point state-variable filter (MOS6581-shaped cutoff and resonance, LP/BP/HP, voice-3 off and master volume); the C64C models have a MOS8580 (#2128) with VICE-matched nonlinear filter and D418 playback; the reSID DAC, nonlinear filter and external output network stay behind `RESID_FILTER` and are off in the package, CIA keyboard, joystick and time-of-day clocks/alarms. Exact 36 KiB `c64-firmware` (BASIC, KERNAL, character ROM, 1541 ROM) linked before download. Native 1541 CPU, two VIAs, GCR read channel and track cache for read-only 174,848-byte D64 on media unit 0. Two cartridge sockets (ROM window and I/O window) on one shared port. Open diagnostic and external-firmware host observation; build-specific checkpoints and a development PRG fixture accelerate host iteration. Native loading, matched intro frames and Frogger control/respawn outcomes have host evidence. Opt-in reSID PCM matches the reference chain; the default state-variable filter is checked against its own fixed-point equations, not that PCM; routed timing is sealed on CUDA package `139d53f88b210e6e…` (build `0d507d2bc92176ba…`), seed 4, system 55.33/52.224, pixel 100.60/74.25, audio 213.72/12.288; whole-demo and physical analogue audio remain open. The 7–8 Nov game acceptance is specific to the named 0.5.0 package and does not transfer to older packages. No Commodore ROM is shipped. The [bounded Kit A diagnostic](validation/2026-10-06-c64-functional-closure.md) passed both probes, input and a read-only D64 on that exact package. The earlier core's shared-pin move completed on recorded seals: CUDA package `1d599353eaef5502…` (build `6f865fddebe62184…`) and the HIP package with its Kit B READY check in the core README. No factory-image acceptance. Lock `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`, Mistral `8fcc4cb4`). The 6 Oct kit diagnostic used nextpnr `0c5ed400` and does not accept a later bitstream. |
-| `fes.apple2` | 0.1.0 | Package-only | `fes.computer` 1.0 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.apple2-floppy` 1.0 | `fes.expansion.apple2-bus` 1.0 | Apple II pathfinder: 6502 at 1.0205 MHz, 64 KiB RAM with language card, text/lores/hires, speaker. Exact 16 KiB `apple2-firmware` ($C000–$FFFF window) linked before download. Built-in Disk II in slot 6 reads a live-swappable 143,360-byte DOS-order image; no writes. Physical card sockets 2, 4, 5 and 7 take independently built cards composed by the target's Go linker. Open diagnostic firmware and probe card only; no Apple ROM is shipped. [Sealed build](validation/2026-09-26-apple2-pathfinder-seal.md) and a [kit hardware diagnostic](validation/2026-09-27-apple2-kit-diagnostic.md) with linked firmware, four cards and live disk swap, [re-checked](validation/2026-09-27-apple2-cart-clock-recheck.md) after the general cart-merge fix; no image acceptance. Those notes are the older pin. Product default on `toolchain.lock` remains HIP. The CUDA route reported with the lock move was exploratory as seal evidence only: its route outcomes are interchangeable with HIP, but backend-specific `BUILD_ID` and package identity make it a distinct artifact and it is not a recorded seal. The shared-pin HIP seal on this lock remains open. |
+| `fes.c64` | 1.2.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.c64-disk` 1.0, `fes.media.c64-disk-write` 1.0, `fes.media.c64-tape` 1.0, `fes.persistence.words` 1.0, `fes.machine.model` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0 | `fes.expansion.c64-bus` 1.0 | One core for the PAL, NTSC, early NTSC and PAL-N C64 (MOS6581) and the PAL and NTSC C64C (MOS8580) by the Model setting. The records below are for the PAL package it replaces. [Game acceptance, 7–8 Nov](validation/2026-11-07-c64-game-acceptance/summary.md) (#1531): HIP package `668a640d25bfdf7b…` (build `c8928c51534a5e75…`), sealed from main `607922c6`, seed 2, system 57.10/52.224, pixel 74.84/74.25 MHz. Kit B library launches through a private host built from main, checked against VICE 3.9. Kikstart (KERNAL load, both joystick ports in two-player mode, split-screen; course times equal VICE), Lode Runner (Brøderbund multi-file loader, raw-sector levels; Ctrl+U reached LEVEL 002 in both launches, a correction of the first version, which misread the r2 level-end wipe as a death) and Metal Warrior 4 (custom 1541 drive-code fastloader, live side-2 replacement and live eject in both launches of the 8 Nov rerun `mw3`) pass. Lossless captures in `mw3` show 60 fps HDMI with complete 50 Hz PAL frames (49.7–50.2 picture changes/s in steady scrolling, no dropped frame) and no audio dropouts. An independent review of the record is done. `sim-fes-c64-joyports` checks the joystick port isolation nightly. The 7 Nov two-joystick failure was harness timing (archive issue 1542, closed). That 0.5.0 package had read-only D64 media. [Resealed after #1001](validation/2026-10-24-c64-hps-ddr-reseal.md) moved the HPS DDR bridge into the shell: HIP package `3d5bfc914a91798f…` (build `795666e322409e56…`), seed 2, system 53.10/52.224, pixel 78.09/74.25 MHz; booted to BASIC on kit A with kit software built from `main` (run `kswA1`). Session display and live D64 insert/eject passed the [Kit A diagnostic](validation/2026-10-23-c64-session-display/README.md) on the earlier HIP package `713b811056616b15…` (build `b7bf0ddbbf358a3b…`); system 52.89/52.224, pixel 76.49/74.25 MHz. Fidelity evidence below describes its named earlier packages. Commodore 64 (PAL): 6510 at 0.985248 MHz PAL (312×63-cycle beam), 64 KiB RAM, VIC-II native matrix/glyph/sprite DMA, graphics shift/mode pipelines, sprite pixels/priority/collision IRQs, CPU DMA stalls, enabled-cycle IRQ polling and complete 384×272 PAL frames scaled into fixed 720p60 HDMI, three-voice MOS6581 digital oscillators and eight-bit ADSR with the default fixed-point state-variable filter (MOS6581-shaped cutoff and resonance, LP/BP/HP, voice-3 off and master volume); the C64C models have a MOS8580 (#2128) with VICE-matched nonlinear filter and D418 playback; the reSID DAC, nonlinear filter and external output network stay behind `RESID_FILTER` and are off in the package, CIA keyboard, joystick and time-of-day clocks/alarms. Exact 36 KiB `c64-firmware` (BASIC, KERNAL, character ROM, 1541 ROM) linked before download. Native 1541 CPU, two VIAs, GCR read and write channels and track cache for 174,848-byte D64 on media unit 0. Unit 1 plays C64 TAP v0/v1. Save a mounted library disk to keep its changes. Two cartridge sockets (ROM window and I/O window) on one shared port. Open diagnostic and external-firmware host observation; build-specific checkpoints and a development PRG fixture accelerate host iteration. Native loading, matched intro frames and Frogger control/respawn outcomes have host evidence. Opt-in reSID PCM matches the reference chain; the default state-variable filter is checked against its own fixed-point equations, not that PCM; routed timing is sealed on CUDA package `139d53f88b210e6e…` (build `0d507d2bc92176ba…`), seed 4, system 55.33/52.224, pixel 100.60/74.25, audio 213.72/12.288; whole-demo and physical analogue audio remain open. The 7–8 Nov game acceptance is specific to the named 0.5.0 package and does not transfer to older packages. No Commodore ROM is shipped. The [bounded Kit A diagnostic](validation/2026-10-06-c64-functional-closure.md) passed both probes, input and a read-only D64 on that exact package. The earlier core's shared-pin move completed on recorded seals: CUDA package `1d599353eaef5502…` (build `6f865fddebe62184…`) and the HIP package with its Kit B READY check in the core README. No factory-image acceptance. Lock `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`, nextpnr `219c260e`, Mistral `8fcc4cb4`). The 6 Oct kit diagnostic used nextpnr `0c5ed400` and does not accept a later bitstream. |
 | `fes.spectrum` | 1.0.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.hid` 1.0, `fes.gamepad.ports` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.media.spectrum-tape` 2.0, `fes.media.spectrum-disk` 1.0, `fes.persistence.words` 1.0, `fes.machine.model` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0 | `fes.expansion.spectrum-bus` 1.0, `fes.media.spectrum-snapshot` 1.0, `fes.media.spectrum-snapshot-128` 1.0, `fes.media.spectrum-snapshot-plus3` 1.0, `fes.media.spectrum-disk-plus3` 1.0, `fes.media.spectrum-disk-trdos` 1.0 | ZX Spectrum 48K, 128K/+2, +2A/+3 and Pentagon 128 in one package: the Model setting chooses the machine at launch. First-party NMOS Z80 with each model's ULA or gate-array contention, frame, interrupt and floating bus; 48 KiB, or 128 KiB paged through `$7FFD` (and `$1FFD` on the +2A/+3); AY-3-8912 on the 128K-class models. Exact 160 KiB `spectrum-firmware` linked before download: 48K at 0, 128K at 16 KiB, +3 at 48 KiB and the Pentagon at 112 KiB. Border, beeper and keyboard on port `$FE`, built-in Kempston on `$1F`, Sinclair joystick 1 on controller port 1; complete 50 Hz frames shown 3x3 through the shared display plane. Unit 0 plays a PZX stream of up to 16 MiB from HPS DDR, which the host converts from a `.tzx`, `.tap`, `.csw` or `.pzx` image of up to 32 MiB; tapes load about three times faster, exactly in T states, with the sound muted; there is no MIC write-back. The same unit restores `.z80`, `.sna` and `.szx` snapshots of the models that can run them. Unit 1 holds a write-protected raw track disk image: a `.dsk` for the +3's uPD765A, or a `.trd` or `.scl` for the Pentagon's Beta 128. Choosing a file only one model reads sets that model. The edge socket takes one independently built card. No Sinclair, Amstrad or TR-DOS ROM is shipped in the package. The one-core package has simulation evidence only: no seal and no kit run. The four one-model packages it replaces matched Fuse in simulation ([models record](validation/2026-10-22-spectrum-models-seal.md)) and ran games on kit B ([8 Nov game acceptance](validation/2026-11-08-spectrum-game-acceptance/summary.md), [turbo loading](validation/2026-10-26-spectrum-turbo-loading.md), [+3 disk](validation/2026-10-25-spectrum-plus3-disk.md), [TR-DOS](validation/2026-10-25-spectrum-trdos.md), [snapshots](validation/2026-10-25-spectrum-snapshots.md)); those records do not accept these bytes. Lock `cores/fes-spectrum/toolchain.lock` (nextpnr main `bd7a1c0d`). |
-| `fes.riscv` | 0.1.0 | Package-only | `fes.application` 1.0 | `fes.video.fixed-720p60` 1.0, `fes.gamepad` 1.0 | — | Original first-party RV32I machine-mode CPU (Zicsr, Zicntr, three interrupts) with 32 KiB M10K RAM, a 160x120 RGB332 framebuffer shown 6x in the 720p raster, a timer and a gamepad register, running a hand-assembled demonstration firmware. CPU, system and board shell pass host simulation; the producer seals a HIP route at 74.25 MHz from `toolchain.lock` ([2026-10-04 host seal](validation/2026-10-04-riscv-seal.md): seed 1, 75.18 MHz). A [kit A development load](validation/2026-10-04-riscv-kit-a.md) of package `e5c4bd79…` (build `55de600f…`) showed the picture, the timer-driven colour cycle and dpad-right. The qualified ALU package `c6c11fcd…` (build `a7118693…`, [receipt](validation/riscv-timing-alu-2026-10-11.json)) showed the scene, timer colour and Stop on both kits; that load does not test the gamepad and does not accept an image. The [11 Oct video diagnostic](validation/2026-10-11-riscv-video-diagnostic.md) of baseline `72f3b2be…` (build `39ccdf04…`) is a static-scene and Stop check; candidate `85bf8676…` there is a video comparison only. See [the core README](../sources/misteross/cores/fes-riscv/README.md). |
 | `fes.dreamcast` | 0.1.0 | Package-only | `fes.application` 1.0 | `fes.video.fixed-720p60` 1.0, `fes.fabric.de25-scanout` 1.3, `fes.gamepad.ports` 1.0, `fes.memory.hps-ddr` 1.0, `fes.fabric.de25-hps-window` 1.0, `fes.video.session-display` 1.0 | `fes.capture.de25-native` 1.0 | DE25 CPU HDMI, private firmware and [GDI discs](../sources/FogCast/docs/core-package-library.md#dreamcast-gdi). Compatibility testing in progress. |
 | `fes.pcxt-dos` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.media.pcxt-floppy` 1.0, `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0, `fes.pcxt.machine` 1.0, `fes.keyboard.hid` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0 | — | IBM PC/XT FreeDOS machine (GLaBIOS XT/5160, 8088, CGA/MDA/Hercules HGC Direct 720p with monochrome phosphor tints via `fes.pcxt.machine`, PC speaker, writable 360 KiB floppy in SDRAM). DE10 tier 1 (v2 release scope); built by `build_fes_pcxt_quartus.py` (`cores/fes-pcxt/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #2097). Separate DE25 Quartus Pro 26.3 recipe (`#2069`). See [PC/XT development packages](#pcxt-development-packages). |
 | `fes.pc286` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60`, `fes.keyboard.events`, `fes.audio.pcm-s16-stereo-48k`, `fes.memory.hps-ddr`, `fes.video.session-display`, `fes.fabric.video.display-plane`, `fes.media.ata-disk` at 1.0 | — | Experimental DE10 real-mode AT with FES AT/286 BIOS, FES VGA/286 option ROM and PC speaker. See [PC286](#pcat-286-cpu-development). |
-| `fes.pc386` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.events` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.mouse.relative` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0, `fes.media.ata-disk` 1.0, `fes.persistence.words` 1.0, `fes.rtc.wall-clock` 1.0, `fes.pc386.machine` 1.0 | — | 386 AT machine (`fes_i386_cpu`, Bochs BIOS + LGPL VGABios, cycle-exact VGA at 720p + display plane, OPL2, Sound Blaster 2.0, PS/2 keyboard/mouse, up to 128 MiB ATA hard disk on DE10; up to 2 GiB demand-paged ATA with BIOS CMOS `39h` LBA/LARGE translation via `fes.fabric.de25-ata-paged` 1.0 and A:/B: AT floppy drives via `fes.media.pc-floppy` 1.0 on DE25 `486sx`/`486dx`). DE10 tier 1 (v2 release scope, promoted 20–21 Nov with documented timing exceptions); built by `build_pc386_product.py` (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #1984 S4). Separate DE25 Quartus Pro 26.3 recipe registered (`#2368`); the exact-main `3f0965af` `486sx` package passed Kit D25 hardware acceptance ([2026-11-30 re-acceptance](validation/2026-11-30-de25-pc386-reacceptance/summary.md); [smoke receipt](validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json)), while `486dx` and paged-ATA / floppy DE25 reseal / Kit D25 HIL validation remain pending (Verilator simulation and host tests only). See [pc386 machine, phases M1 to M5](#pc386-machine-phases-m1-to-m5). |
+| `fes.pc386` | 0.1.0 | Package-only | `fes.computer` 1.1 | `fes.video.fixed-720p60` 1.0, `fes.keyboard.events` 1.0, `fes.audio.pcm-s16-stereo-48k` 1.0, `fes.mouse.relative` 1.0, `fes.memory.hps-ddr` 1.0, `fes.video.session-display` 1.0, `fes.fabric.video.display-plane` 1.0, `fes.media.ata-disk` 1.0, `fes.persistence.words` 1.0, `fes.rtc.wall-clock` 1.0, `fes.pc386.machine` 1.0 | — | 386 AT machine (`fes_i386_cpu`, Bochs BIOS + LGPL VGABios, cycle-exact VGA at 720p + display plane, OPL2, Sound Blaster 2.0, PS/2 keyboard/mouse, up to 128 MiB ATA hard disk on DE10; on DE25, default `486dx` at `125.33 MHz` with `x87`, VBE LFB, up to 2 GiB demand-paged ATA with BIOS CMOS `39h` LBA/LARGE translation via `fes.fabric.de25-ata-paged` 1.0, ATAPI CD-ROM, A:/B: AT floppy drives via `fes.media.pc-floppy` 1.0, SB16/OPL3/MPU-401 GM using bundled `TimGM6mb.sf2`, and `gameport=auto/on/off`; `486sx` remains available as an explicit `--model 486sx` build). DE10 tier 1 (v2 release scope, promoted 20–21 Nov with documented timing exceptions); built by `build_pc386_product.py` (`cores/fes-pc386/quartus.lock`, Yosys `a4f4f071`, `design-v2` since #1984 S4). Separate DE25 Quartus Pro 26.3 recipe registered (`#2368`), defaulting to `486dx`; the exact-main `3f0965af` `486sx` package passed Kit D25 hardware acceptance ([2026-11-30 re-acceptance](validation/2026-11-30-de25-pc386-reacceptance/summary.md); [smoke receipt](validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json)). `486dx` (`125.33 MHz`) holds a reference 11-game + benchmark baseline on DE25 (live gamepad `gameport=auto` verification pending). See [pc386 machine, phases M1 to M5](#pc386-machine-phases-m1-to-m5). |
 | `fes.pcp5` | 0.1.0 | Package-only | `fes.computer` 1.1 | pc386 machine interfaces plus `fes.fabric.de25-ata-paged` 1.0 and optional `fes.capture.pc386-native` 1.0 | — | DE25-only Pentium-class PC. Format-2 package: lean AT motherboard, P5 U/V integer pipes, x87, L1 caches and paging, BIOS and VGA BIOS linked in the netlist, memory in a `fes.fabric.de25-hps-window`. Registered Quartus Pro 26.3 recipe `boards/de25nano/producers/build_pcp5_package.py` (`boards/de25nano/quartus.lock`). Experimental; listed in the nightly catalog as PC Pentium. See the [PCP5 README](../sources/misteross/cores/fes-pcp5/README.md). |
 | splash / idle | sealed file | Board firmware | none | none | — | `sources/misteross/sealed/fes-splash.rbf`, pinned by image policy for splash and Stop-idle. 720p60 HDMI. No MiSTer user-io: nothing answers Probe `0x0014` or HPS framebuffer `0x002f`. |
 
@@ -113,16 +107,7 @@ different interface and admits 1–32768 bytes on the cores that require it.
 Host storage can hold larger files. Storage size is not cartridge capacity.
 See [media capacity](core-media-evolution.md).
 
-The named `fes.sg1000` 1.2.0 package, open sound ROM and installed image have
-[exact-artifact kit 1 audio diagnostic acceptance](validation/2026-09-29-sg1000-shared-audio-hil.md):
-captured tone/noise, checkerboard, Stop mute and silent Pong transition. This
-does not qualify a later artifact or commercial cartridge.
-
-An earlier native-Z80 SG-1000 1.3.0 package had an exact-package development
-diagnostic on 2026-10-03; it does not qualify the application-ABI package.
-Its identity and clock results are in the
-[SG-1000 README](../sources/misteross/cores/fes-sg1000/README.md#memory-and-host-interfaces).
-The Spectrum 0.2.0 packages diagnosed that day (native and the deleted 56 MHz
+The Spectrum 0.2.0 packages diagnosed on 2026-10-03 (native and the deleted 56 MHz
 variant) are superseded by the one-core package. Their [22 Oct Kit A
 diagnostic](validation/2026-10-22-spectrum-models-seal.md) records each model
 booting its named ROM and running a typed BASIC line, beeper edges captured on
@@ -135,51 +120,17 @@ also records AY title music heard on the Bubble Dizzy 128K snapshot on Kit B
 did not assemble or replace the appliance image.
 Physical NMOS pin equivalence remains open.
 
-The named `fes.sms` 1.4.0 package, open Mode 4 ROM and installed image have
-[exact-artifact kit 1 audio diagnostic acceptance](validation/2026-09-29-sms-shared-audio-hil.md):
-captured checkerboard, approximately 399 Hz tone and Stop mute. This does not
-qualify a later artifact or commercial cartridge.
-
-The Coleco v2 shell and independently linked SGM expansion have
-[exact-artifact kit diagnostic acceptance](validation/2026-09-25-coleco-sgm-v2-hil.md)
-for the named artifacts in that record. The factory image built from FES
-`3aa69308` has separate [exact-artifact kit acceptance](validation/2026-09-25-coleco-v2-main-image-acceptance.md)
-for its named Coleco v2 package and linked SGM probe. The bounded
-[retail-cartridge baseline](validation/2026-09-25-coleco-v2-retail-baseline.md)
-does not qualify a later bitstream or general game compatibility.
-
-The separate `fes.coleco` 1.3.0 MegaCart producer is a development lane. It
-requires an exact private 8 KiB BIOS and exact 128 KiB cartridge as two linked
-ROM inputs, with an optional SGM archive built against that exact shell. Its
-factory recipe and image selection are unchanged. The producer must pass a
-fresh authenticated route, all three timing gates, ROM-map authentication and
-socket containment before any package is imported; synthetic bank simulation
-does not qualify a retail mapper or a kit artifact. The sealed synthetic
-BIOS/MegaCart pair has [exact-artifact kit diagnostic acceptance](validation/2026-09-26-coleco-megacart-two-rom-hil.md)
-with and without SGM, including Stop/relaunch and retained selections after
-host restart. That record does not qualify a retail mapper, a proprietary
-BIOS, or an appliance image.
-
-The factory Coleco [video-parts lane](../sources/misteross/docs/cores.md#video-parts-development-lane)
-emits the TMS9918's active indexed 256×192 pixels through a checked clock
-crossing. Its mandatory linked Direct or Scanlines part owns both frame banks
-and 720p HDMI timing; the system shell owns no framebuffer. The native marker,
-map and wider physical layout are distinct from the earlier raster profile.
-The native link preserves every in-fence routing bit; legacy whole-column
-exclusions are not applied to this wider socket.
-
 FES builds the matching Direct/Scanlines pair and retains its exact-shell
 inventory separately from the canonical package. Normal catalog Install imports
 both companions. FogCast stores the household video preference and normal
-library Play composes that choice with the title's optional Coleco bus 2.0
-expansion before download. Missing Scanlines may fall back to a valid installed
-Direct part. Native shells have no built-in Direct fallback; an unavailable or
-invalid selected output blocks launch. Older installed raster shells retain
-built-in Direct output and cannot use native parts. Settings changes affect the
-next launch, preserving the running generation. Format-3/4 video parts,
-additional source standards, settings overlays, CRT/DDR and audio parts remain
-subsequent work.
+library Play composes that choice with the title's optional CPU expansion before
+download. Missing Scanlines may fall back to a valid installed Direct part, and
+then to the shell's built-in Direct; an invalid selected part blocks launch.
+Settings changes affect the next launch, preserving the running generation. The
+Atari ST is the only core with video parts.
 
+The records below are from our own ColecoVision core, which brought video parts
+in and was removed on 29 December 2026.
 Hardware evidence applies only to the artifacts it names. The earlier raster
 [host seal](validation/2026-10-02-video-parts-seal.md),
 [developer Kit 2 diagnostic](validation/2026-10-02-video-parts-kit2-hil.md),
@@ -201,7 +152,7 @@ acceptance covers the named open diagnostics, not general cartridge compatibilit
 
 ## Atari 520ST integration
 
-The first 16-bit machine is [the `fes.atari-st` core](../sources/misteross/cores/fes-atari-st/README.md).
+The first 16-bit machine is [the `fes.atari-st` core](https://github.com/fes-system/fes-atari-st/blob/main/cores/fes-atari-st/README.md).
 It now assembles the real 8 MHz 68000, original ST MMU bank aliases, 512 KiB
 SDRAM, MFP vectored timers, native HBL/VBL interrupts, keyboard ACIA/IKBD,
 YM2149 audio and writable drive-A floppy/DMA. A separate buffer up to
@@ -482,7 +433,12 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 ## PC/AT 286 CPU development
 
-The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
+**Maintenance mode.** Keep PC286 in nightly qualification and fix reported
+bugs and regressions. Use the [Windows 3.11 and OS/2 1.30 regression](../sources/misteross/cores/fes-pc286/README.md#automated-windows-and-os2-regression)
+when the private disks are available. Further timing changes need new
+hardware evidence for the differences below. Package status stays experimental.
+
+The [PC286 core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party CPU with experimental DE10 protected mode and a separate SPK286 control. The
 default tests match 1,340 selected Harris captures. The [six wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
@@ -670,19 +626,19 @@ Native described cores remain the `fes.*` rows above. Two other core kinds
 now sit beside them:
 
 - **MiSTer ports.** [ADR 0011](adr/0011-mister-ports-as-forks.md) pins each
-  fork in `config/cores.toml`. Main currently pins Template, NES, SNES and
-  GBA for DE25-Nano. The porter procedure is [MiSTer ports](mister-ports.md).
-  Runtime and FogCast also launch PSX discs on the DE25 MiSTer shell.
+  fork in `config/cores.toml`. All are DE25-Nano cores
+  ([list](what-fes-is-today.md#mister-ports)). The porter procedure is
+  [MiSTer ports](mister-ports.md).
 - **Native family repositories.** [ADR 0013](adr/0013-native-cores-in-family-repositories.md)
-  moves each family to `fes-system/fes-<family>`. Spectrum already reads
-  recipes, simulations and its HDMI+PR persona from
-  `sources/misteross/cores/fes-spectrum/fes/core.toml`. No family repository
-  is pinned in `config/cores.toml` yet. See
+  moves each family to `fes-system/fes-<family>`. The recipes, simulations
+  and HDMI+PR personas of the Spectrum and the Atari ST now live in
+  [fes-spectrum](https://github.com/fes-system/fes-spectrum) and
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st). See
   [native core repositories](native-core-repos.md).
 
 DE25 HDMI+PR personas currently include idle/MENU, ZX81, 486SX/`fes.pc386`,
-Pong, RISC-V, Spectrum, C64, PC/XT, Atari ST, Apple II, PC/286, SG-1000,
-Coleco and SMS. See the
+Pong, Spectrum, C64, PC/XT, Atari ST and
+PC/286. See the
 [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
 
 ## Not implemented, or not this package

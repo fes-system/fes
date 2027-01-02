@@ -48,13 +48,19 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var hardDisk *hardDiskSource
 	var floppies []*floppySource
 	var cd *cdSource
-	var gd *catalog.PceCDImage
+	var onFolderDisc bool
+	cancelAfterDisc := func() {}
+	defer func() { cancelAfterDisc() }()
+	var m3, nds *catalog.PceCDImage
 	var imageSHA string
 	// readDisks opens every filled slot's disk and binds it to the game. The
 	// disks stay open for staging until the launch returns.
 	readDisks := func(ctx context.Context, descriptor corepackage.Descriptor) (*protocol.LibraryMachineBinding, time.Duration, error) {
 		machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		budget := hardDiskActivationBudget
+		if cd != nil { // the disc of a games folder
+			machine.CD, budget = &cd.cd, max(budget, CdImportBudget(cd.cd.Size))
+		}
 		for _, slot := range entry.Media {
 			switch {
 			case slot.Unit == protocol.AtaDiskUnit && slot.Role == protocol.HardDiskRole && protocol.DeclaresAtaDisk(descriptor):
@@ -65,7 +71,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				hardDisk, machine.Disk = source, &source.disk
 				budget = max(budget, HardDiskImportBudget(source.disk.Size))
 			case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(descriptor):
-				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaresPcFloppyAdf(descriptor))
+				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaredFloppyDisks(descriptor))
 				if err != nil {
 					return nil, 0, err
 				}
@@ -86,8 +92,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	defer func() {
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
-		if gd != nil {
-			resultErr = errors.Join(resultErr, gd.Close())
+		if nds != nil {
+			resultErr = errors.Join(resultErr, nds.Close())
+		}
+		if m3 != nil {
+			resultErr = errors.Join(resultErr, m3.Close())
 		}
 		for _, f := range floppies {
 			resultErr = errors.Join(resultErr, f.Close())
@@ -95,7 +104,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
 		if snap.directCD != nil {
-			entry = *snap.directCD
+			var err error
+			entry, err = s.boundDiscEntry(ctx, snap.directCD)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
 		} else {
 			selected, err := s.CoreEntry(ctx, gameID)
 			if err != nil {
@@ -116,28 +129,72 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if err := validateROMMediaContract(inspection.Descriptor); err != nil {
 			return coreLoadSource{}, err
 		}
-		if (protocol.DeclaresAtaDisk(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
+		if (protocol.DeclaresLaunchDisks(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
 			(inspection.Descriptor.ROM != nil || inspection.Descriptor.Format == 4) &&
 			(protocol.DeclaresPc386Machine(inspection.Descriptor) || !corepackage.FirmwareUpload(inspection.Descriptor)) {
 			// Only an uploaded ROM travels with the game's disks; a ROM-linked
 			// launch would send neither the game nor its disks.
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
-				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
+				Message: "a package with a hard disk, a CD drive or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
+		if protocol.StartsFromCD(inspection.Descriptor) {
+			if cd, err = s.folderDisc(parent, entry); err != nil {
+				return coreLoadSource{}, err
+			}
+			if onFolderDisc = cd != nil; onFolderDisc {
+				// A copy may have used up the launch's time.
+				ctx, cancelAfterDisc = serviceTimeout(parent, s.uploadTimeout)
+			}
+		}
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !onFolderDisc && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
-		if entry.CoreID == protocol.DreamcastCore {
-			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
-				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
+		if protocol.DeclaresNDS(inspection.Descriptor) || (snap.directCD != nil && snap.directCD.ndsCard != nil) {
+			if snap.directCD == nil || snap.directCD.ndsCard == nil || entry.HasMedia() ||
+				inspection.PackageID != entry.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
+				return coreLoadSource{}, directCDPackageError("select a DS card and its backup capacity")
 			}
-			gd, err = s.readDreamcast(ctx, entry.GameID, snap.directCD != nil)
+			nds, err = s.readNDSCard(ctx, entry.GameID, snap.directCD.ndsCard.SHA256)
 			if err != nil {
 				return coreLoadSource{}, err
 			}
-			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
-				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
+			card := *snap.directCD.ndsCard
+			s.awaitSystemBIOS(ctx, protocol.NDSPlatform)
+			system, images, err := catalog.ReadNDSSystem(s.ndsSystemFolder())
+			if err != nil {
+				return coreLoadSource{}, directCDPackageError("put bios7.bin, bios9.bin and firmware.bin in the BIOS folder of your Nintendo DS games folder")
+			}
+			card.System = system
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, nds: append(images, nds),
+				activationBudget: max(5*time.Minute, CdImportBudget(nds.Size)),
+				machine:          &protocol.LibraryMachineBinding{GameID: entry.GameID, NDSCard: &card}}, nil
+		}
+		if entry.CoreID == protocol.DreamcastCore || inspection.Descriptor.Target.ProgrammingProfile == protocol.DreamcastProfile {
+			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
+				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
+			}
+			// The menu has the disc copied before the launch. Another client's
+			// launch copies it here, and may use up the launch's time.
+			stageCtx, cancel := serviceTimeout(parent, discPrepareBudget)
+			defer cancel()
+			gd, err := s.stageDreamcast(stageCtx, entry.GameID, snap.directCD != nil)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.SHA256}}, nil
+		}
+		if protocol.DeclaresModel3(inspection.Descriptor) || inspection.Descriptor.Core.System == string(protocol.Model3Platform) {
+			if !protocol.DeclaresModel3(inspection.Descriptor) || entry.HasMedia() || snap.directCD == nil {
+				return coreLoadSource{}, directCDPackageError("select a DE25 Sega Model 3 package and supported ROM set")
+			}
+			m3, err = s.readModel3(ctx, entry.GameID)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, model3: m3, activationBudget: max(5*time.Minute, CdImportBudget(m3.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, Model3Image: m3.Digest}}, nil
 		}
 		if inspection.Descriptor.Format == 5 && entry.FirmwareRequired {
 			return coreLoadSource{}, protocol.FirmwareAdmissionError("static packages contain sealed firmware; a later firmware upload is unsupported")
@@ -150,7 +207,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// A PC/XT with uploaded firmware starts from its own disk or the
 			// bundled FreeDOS disk, as a format-2 PC/XT does below.
 			disk := entry
-			uploadedROMWithDisks := protocol.DeclaresAtaDisk(inspection.Descriptor)
+			uploadedROMWithDisks := protocol.DeclaresLaunchDisks(inspection.Descriptor)
 			if inspection.Descriptor.Format == 3 {
 				disk = s.pcxtStartDisk(inspection.Descriptor, entry)
 			}
@@ -163,11 +220,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			var initial *corepackage.InitialMedia
 			remaining := launchMedia[:0]
 			for _, m := range launchMedia {
-				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m)) {
-					if initialPcxtDisk(inspection.Descriptor, m) {
+				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m) || initialC64Disk(inspection.Descriptor, m)) {
+					if initialC64Disk(inspection.Descriptor, m) {
+						initial, err = snapshotFixedDisk(entry.GameID, m, protocol.C64DiskBytes, protocol.C64DiskInterface())
+					} else if initialPcxtDisk(inspection.Descriptor, m) {
 						initial, err = snapshotInitialPcxtDisk(disk.GameID, m)
 					} else {
-						initial, err = snapshotInitialSTDisk(entry.GameID, m)
+						initial, err = snapshotInitialSTDisk(inspection.Descriptor, entry.GameID, m)
 					}
 					closeErr := m.Close()
 					if err = errors.Join(err, closeErr); err != nil {
@@ -184,7 +243,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if err != nil {
 				return coreLoadSource{}, err
 			}
-			if uploadedROMWithDisks && entry.HasMedia() {
+			if uploadedROMWithDisks && (entry.HasMedia() || onFolderDisc) {
 				machine, budget, err := readDisks(ctx, inspection.Descriptor)
 				if err != nil {
 					return coreLoadSource{}, err
@@ -208,7 +267,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return source, nil
 		}
 		if protocol.DeclaresPc386Machine(inspection.Descriptor) ||
-			(protocol.DeclaresAtaDisk(inspection.Descriptor) && entry.HasMedia()) {
+			(protocol.DeclaresLaunchDisks(inspection.Descriptor) && (entry.HasMedia() || onFolderDisc)) {
 			// The game keys the disk delta and any machine record. Every filled
 			// slot is staged on the kit by digest and written by the runtime
 			// before release, so nothing is inserted after the core starts.
@@ -266,17 +325,6 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if inspection.Descriptor.Format == 5 {
 			return s.staticCoreLaunchSource(ctx, entry, inspection, data)
 		}
-		parts, err := s.composeVideoEntry(ctx, entry, inspection, data)
-		if err != nil {
-			return coreLoadSource{}, err
-		}
-		if parts != nil {
-			transport, err := parts.Write(ctx)
-			if err != nil {
-				return coreLoadSource{}, videoPartUnavailable()
-			}
-			return coreLoadSource{size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, partsComposition: &parts.Composition}, nil
-		}
 		slots, err := s.composeSlotEntry(ctx, entry, inspection, data)
 		if err != nil {
 			return coreLoadSource{}, err
@@ -333,7 +381,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		launchMedia[i] = nil
 		if media.unit != nil {
 			// Other removable-media contracts insert after Start. Writable format-3
-			// ST disks have already traveled with ROM activation before CPU release.
+			// disks have already traveled with ROM activation before CPU release.
 			dev := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 			unitBinding := protocol.MediaUnitBinding{PackageID: dev.PackageID, Generation: dev.Generation, Unit: *media.unit, Target: dev.Target, TargetID: dev.TargetID}
 			mediaBudget := 150 * time.Second
@@ -343,7 +391,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			mediaCtx, mediaCancel := context.WithTimeout(parent, max(s.uploadTimeout, mediaBudget))
 			var unitStatus protocol.Status
 			var unitErr error
-			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || (u.Interface == protocol.PcxtFloppyInterface() && protocol.MediaWriteCapable(status.CorePackage))) {
+			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || protocol.FloppyWriteUnitCapable(status.CorePackage, u)) {
 				library := protocol.LibraryMediaBinding{MediaUnitBinding: unitBinding, GameID: entry.GameID, BaseMediaID: media.mediaID}
 				unitStatus, unitErr = s.insertBoundMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding, &library)
 			} else {
@@ -358,7 +406,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			continue
 		}
 		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
-		binding.Stream = media.stream
+		binding.Stream, binding.Staged = media.stream, media.staged
 		// The DE10 upstream-binary profiles and the ports behind the DE25
 		// MiSTer shell keep cartridge saves per game.
 		profile := status.CorePackage.ProgrammingProfile
@@ -495,7 +543,8 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
-	dreamcast         *catalog.PceCDImage
+	model3            *catalog.PceCDImage
+	nds               []*catalog.PceCDImage
 	// typedMedia says a streamed file loads only as the type its extension
 	// names, so the kit must read that extension.
 	typedMedia bool

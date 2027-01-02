@@ -56,15 +56,23 @@ func TestRemoveScannedGameDeletesTheFileAndUserReferences(t *testing.T) {
 	}
 	s.plays["kit"] = targetPlay{execution: ExecutionFPGANative, gameID: id}
 	var api *protocol.APIError
+	revision := s.LibraryScanStatus().LibraryRevision
 	if err := s.RemoveScannedGame(ctx, id); !errors.As(err, &api) || api.Code != protocol.CodeBusy {
 		t.Fatalf("playing game removal = %v", err)
 	}
 	if _, err := os.Lstat(file); err != nil {
 		t.Fatalf("busy removal deleted the file: %v", err)
 	}
+	if got := s.LibraryScanStatus().LibraryRevision; got != revision {
+		t.Fatalf("a refused removal moved the library revision %d -> %d", revision, got)
+	}
 	delete(s.plays, "kit")
 	if err := s.RemoveScannedGame(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	// A menu that is open rereads its games.
+	if got := s.LibraryScanStatus().LibraryRevision; got == revision {
+		t.Fatalf("removal left the library revision at %d", got)
 	}
 	if _, err := os.Lstat(file); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("file survived: %v", err)

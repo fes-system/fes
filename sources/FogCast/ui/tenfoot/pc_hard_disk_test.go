@@ -21,10 +21,14 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 		nextStart    bool
+		refusal      string
+		status       string
 	}{
-		{"next start local file", "file", true},
-		{"initial setup host drive", "host", false},
-		{"next start local drive", "drive", true},
+		{"next start local file", "file", true, "", "Media saved for the next start. Back returns to the room."},
+		{"initial setup host drive", "host", false, "", "File imported. Review selections before adding the game."},
+		{"next start local drive", "drive", true, "", "Media saved for the next start. Back returns to the room."},
+		{"next start bad partition table", "file", true, "no geometry fits", "dos.img is kept, but it can't start as it is: no geometry fits."},
+		{"initial setup bad partition table", "file", false, "no geometry fits", "dos.img is kept, but it can't start as it is: no geometry fits."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const size = int64(64 << 20)
@@ -67,7 +71,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 					if n, err := io.Copy(io.Discard, r.Body); err != nil || n != size {
 						t.Errorf("streamed %d bytes: %v", n, err)
 					}
-					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size})
+					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size, GeometryError: tc.refusal})
 				case "/api/v1/library/core-entries/pc/media":
 					json.NewDecoder(r.Body).Decode(&selected)
 					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: next}}})
@@ -109,6 +113,9 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 			if imports != 1 {
 				t.Fatalf("imports=%d state=%+v", imports, a.coreLibrary)
 			}
+			if a.coreLibrary.Status != tc.status {
+				t.Fatalf("status %q, want %q", a.coreLibrary.Status, tc.status)
+			}
 			if tc.source == "host" && reads != 1 {
 				t.Fatalf("host reads=%d", reads)
 			}
@@ -130,7 +137,7 @@ func TestPCHardDiskPickerRefusesInvalidSizesWithoutWideningOrdinaryFiles(t *test
 		t.Fatal(err)
 	}
 	defer file.Close()
-	for _, size := range []int64{protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskPagedMaxBytes + 512} {
+	for _, size := range []int64{protocol.AtaDiskMinBytes - 512, protocol.AtaDiskMinBytes + 1, protocol.AtaDiskLargeMaxBytes + 512} {
 		if err := file.Truncate(size); err != nil {
 			t.Fatal(err)
 		}
@@ -139,11 +146,11 @@ func TestPCHardDiskPickerRefusesInvalidSizesWithoutWideningOrdinaryFiles(t *test
 			t.Fatalf("admitted invalid size=%d", size)
 		}
 	}
-	if err := file.Truncate(protocol.AtaDiskPagedMaxBytes); err != nil {
+	if err := file.Truncate(protocol.AtaDiskLargeMaxBytes); err != nil {
 		t.Fatal(err)
 	}
 	f, size, _, err := openHardDiskPickerFile(context.Background(), nil, nil, path)
-	if err != nil || size != protocol.AtaDiskPagedMaxBytes {
+	if err != nil || size != protocol.AtaDiskLargeMaxBytes {
 		t.Fatalf("maximum size=%d err=%v", size, err)
 	}
 	f.Close()

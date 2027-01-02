@@ -13,6 +13,11 @@ Related: [GTM plan](de10-first-release-gtm.md),
 ## v1 first-release decisions
 
 Deano chose the v1 scope on 1 November 2026: four families on DE10-Nano.
+On 26 December 2026 the board changed: v1 leads with the DE25-Nano, and the
+DE10-Nano is the lite option
+([forward plan](forward-plan.md#v1-de25-nano-first-de10-nano-as-the-lite-option)).
+The family list and the decisions below still stand.
+
 The [firmware licensing record](v1-firmware-licensing.md) links here as the
 v1 first-release decisions.
 
@@ -20,7 +25,8 @@ v1 first-release decisions.
 
 - v1 cores: ZX81 family, Spectrum family, Atari ST, C64. PC/XT (pcxt) and
   pc386 are v2.
-- Home shows families only; the model is chosen inside the family.
+- Home shows a family as one tile; once two or more of its models are
+  installed, each has its own (changed 30 December 2026).
 - The user chooses the games folders; FES suggests but imposes no layout.
 - Ship legally redistributable firmware where possible; show firmware info
   on first use of each system.
@@ -33,7 +39,7 @@ v1 first-release decisions.
 | 2 | Games folder layout | The user picks the folders. The picker suggests likely folders (e.g. existing `games/<System>` dirs) but no FES layout is imposed. |
 | 3 | Firmware/ROMs | Ship redistributable firmware where permitted and show firmware info on first use of each system. See the [firmware licensing record](v1-firmware-licensing.md). |
 | 4 | Controllers | Aim to support any pad (GameControllerDB); test a short list well and mark those as Tested. |
-| 5 | Model tiles on Home | Families only; the model is chosen inside the family. |
+| 5 | Model tiles on Home | One tile per family, or one per installed model once there are two or more (changed 30 December 2026; was families only). |
 
 The original November scope table named ZX81, Spectrum, Atari ST and C64 as
 v1, with PC/XT and pc386 as v2. Later registered cores stay on the

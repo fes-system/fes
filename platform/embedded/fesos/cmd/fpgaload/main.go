@@ -19,7 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
@@ -79,6 +79,9 @@ func decoded(s string, limit int) []byte {
 
 func main() {
 	de25nano.StartupCheckpoint("go_main")
+	// The heap may otherwise grow to twice what is live, and there is no more
+	// than about 170 MiB for it.
+	debug.SetMemoryLimit(128 << 20)
 	panicReboot, panicFlagErr := psci.ParsePanicRebootFlag(expectedPanicReboot)
 	if panicFlagErr != nil {
 		panic(panicFlagErr)
@@ -348,6 +351,26 @@ func main() {
 			programWritableVol = writableVol
 			var ext4Err error
 			ext4Vol, ext4Err = ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
+			if fesData3Writable && errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
+				createdVol, createPlan, createErr := ext4.CreatePartitionByLabel(programBlockMetrics, "FESDATA3")
+				if createErr == nil {
+					refreshCtx, refreshDone := context.WithTimeout(context.Background(), 30*time.Second)
+					refreshErr := writableVol.RefreshMBR(refreshCtx)
+					refreshDone()
+					if refreshErr != nil {
+						fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", refreshErr)
+						ext4Vol = nil
+						ext4Err = refreshErr
+					} else {
+						ext4Vol = createdVol
+						ext4Err = nil
+						info := createdVol.Info()
+						fmt.Printf("FES_NATIVE_FESDATA3_PROVISIONED action=%s blocks=%d block_size=%d\n", createPlan.Action, info.BlockCount, info.BlockSize)
+					}
+				} else if !errors.Is(createErr, ext4.ErrNothingToExpand) {
+					fmt.Printf("FES_NATIVE_FESDATA3_PROVISION_WARN err=%v\n", createErr)
+				}
+			}
 			if ext4Err == nil {
 				var attachErr error
 				if fesData3Writable {
@@ -412,9 +435,13 @@ func main() {
 		if err := store.SetLibraryDataRoots(packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot); err != nil {
 			panic(err)
 		}
-		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s coredata=%s mediadata=%s diskimages=%s\n",
+		if err := store.SetSoundFontsRoot(packagestore.FESData3SoundFontsRoot); err != nil {
+			panic(err)
+		}
+		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s coredata=%s mediadata=%s diskimages=%s soundfonts=%s\n",
 			packagestore.FESData3SavesRoot, packagestore.FESData3PreferencesPath,
-			packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot)
+			packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot,
+			packagestore.FESData3StagedDiskImagesRoot, packagestore.FESData3SoundFontsRoot)
 	}
 	if err := store.EnableCache(64 << 20); err != nil {
 		panic(err)

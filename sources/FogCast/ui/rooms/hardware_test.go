@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	lua "github.com/yuin/gopher-lua"
 )
 
 type hardwareFixture struct {
@@ -492,7 +494,7 @@ func TestHardwareRoomReadOnlyHostKeepsInspection(t *testing.T) {
 	}
 	r.Activate("card:1")
 	f = r.Step(time.Now())
-	if !frameHas(f, "Previewing. This kit cannot save it.") || !frameHas(f, "Previewing: Test memory pack (not saved)") {
+	if !frameHas(f, "Previewing. This FES cannot save it.") || !frameHas(f, "Previewing: Test memory pack (not saved)") {
 		t.Fatal("inspection did not stay a preview")
 	}
 	r.Activate("fit")
@@ -1670,4 +1672,30 @@ func TestHardwareRoomPrewarmsDefaultDescriptionAtKitSize(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("upper picture not shown")
+}
+
+// The menu's memory limit on the board is 96 MiB, and Home keeps this table:
+// a large BIOS file must not cost more than a small one.
+func TestHardwareTableStaysSmallWithLargeBIOSFiles(t *testing.T) {
+	r := loadHardware(t, hardwareData(false), examplePack(t, "example.hardware"))
+	v := hostclient.HardwareSnapshot{BIOSSizes: map[string][]int64{"dreamcast": {128 << 10, 2 << 20}, "neogeo": {128 << 10, 4 << 20}}}
+	// The counter covers the whole process, and the room's background work
+	// allocates too. That only ever adds, so the smallest reading is the one
+	// that counts.
+	var table *lua.LTable
+	used := uint64(math.MaxUint64)
+	for range 20 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		table = r.hardwareTable(v)
+		runtime.ReadMemStats(&after)
+		used = min(used, after.TotalAlloc-before.TotalAlloc)
+	}
+	if used > 1<<20 {
+		t.Errorf("hardware table took %d bytes", used)
+	}
+	sizes := table.RawGetString("bios_sizes").(*lua.LTable).RawGetString("dreamcast").(*lua.LTable)
+	if sizes.RawGetString("2097152") != lua.LTrue || sizes.RawGetString("131072") != lua.LTrue {
+		t.Error("a file's size is missing from bios_sizes")
+	}
 }

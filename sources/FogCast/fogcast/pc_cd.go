@@ -89,7 +89,7 @@ func launchCDInserted(status protocol.Status, machine protocol.LibraryMachineBin
 
 func launchCDMissingError() *protocol.APIError {
 	return &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Phase: "recovery",
-		Message: "the kit started the machine without its launch CD; update the kit software"}
+		Message: "FES started the machine without its launch CD; update the FES software"}
 }
 
 // InsertPcCd mounts a catalog CD-ROM image in pc386 unit 3 while execution runs.

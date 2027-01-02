@@ -55,14 +55,15 @@ func (a *App) handleNativeKeyboardUIOnly(id localhid.DeviceID, rawCode uint16, n
 		if action.repeat {
 			return false
 		}
-		coleco := a.colecoSessionLocked()
-		available := a.playingHardwareRoomAvailableLocked()
-		media := available && a.sessionLiveMediaOfferedLocked()
-		colecoOffer := available && coleco && !a.sessionLiveMediaOfferedLocked() && !a.roomDuringPlay
-		if !media && !colecoOffer {
-			if down && coleco && !a.roomDuringPlay {
-				a.status = colecoSelectorUnavailableStatus
-			}
+		// Linux evdev left/right Ctrl and Alt on this validated device.
+		held := func(code uint16) bool { return d.down[code] && !d.suppressed[code] && (!d.unknown || d.armed[code]) }
+		if down && rawCode == nativeKeyF12 && (held(29) || held(97)) && (held(56) || held(100)) && a.toggleRunningProgrammingLocked() {
+			return false
+		}
+		if a.nativeUIRaw.shiftHeld() && a.nextSessionDiskLocked(down) {
+			return false
+		}
+		if !a.playMenuAvailableLocked() {
 			a.playingRoomKeyLocked(down, now, true)
 		} else if down {
 			a.nativeUIPressLocked(id, rawCode, CmdHome, now)

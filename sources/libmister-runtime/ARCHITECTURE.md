@@ -445,6 +445,110 @@ mutation. The selected MENU package supplies idle startup; safe restart adoption
 native factory/MENU acceptance remain open. Scripted-register and selected-driver
 regressions are software evidence. The [2026-11-01 shared-lifecycle diagnostic](../../docs/validation/2026-11-01-de25-shared-lifecycle/README.md) runs this actual driver/video backend through two NativeHardware package loads, BASIC7 and software reboot; that earlier result does not accept the new factory or normal idle/MENU path.
 
+### Nintendo DS image preparation
+
+For DSi cartridges with extended programs, the host reads the extended
+header and resolves each program span into the stopped loader's Bank B
+window. It uploads those spans and the boot records after the card header
+has triggered the RAM clear. The two reset stubs synchronize in the first
+4 MiB, apply the per-CPU bank maps, and enter the normal ARM9/ARM7 entry
+points. Unsupported protected sections fail admission.
+
+The DS simulation and host share the [direct entry image](src/native/de25_nds_image.hpp)
+and [streaming uploader](src/native/de25_nds_stream.hpp). These headers have no
+device or filesystem ownership. The caller supplies an immutable, bounded
+file, a clock and the register resource. The uploader checks the loader version
+and both stopped ports before sending LOAD. It transfers and reads back the
+card in 16 KiB chunks and checks each region, including BIOS slots, before
+returning. It never issues RUN or STOP. A failed transfer leaves execution held.
+The caller owns the grant, the deadline and any save transaction.
+
+The four boot ID words use the [DS header capacity](https://mgba-emu.github.io/gbatek/#ds-cartridge-header)
+at offset `0x14`. A trimmed card can report its full capacity. If the
+declaration is outside 8 to 512 MiB or the file is larger, the host uses
+the smallest power of two in that range that fits the file. Only the
+[chip size byte](https://mgba-emu.github.io/gbatek/#ds-cartridge-protocol)
+changes. The loader still transfers the original bytes and exact length.
+
+The host checks both [firmware settings records](https://mgba-emu.github.io/gbatek/#ds-firmware-user-settings)
+before copying either to boot RAM. A valid record has a matching CRC16
+over its first 112 bytes and a 16-bit counter in the range 0–127. With
+two valid records the second wins only if its counter follows the first
+modulo 128. A single valid record wins regardless of its counter. If
+neither passes, direct entry sets the bad-settings word at `0x027ff864`
+and supplies the built-in profile. The SPI flash stays byte-for-byte intact.
+
+The host snapshots the two calibration points when it loads the user
+profile. Both supplied firmware and the built-in SPI profile count
+screen coordinates from (1,1). The host subtracts one from each
+coordinate before interpolating over zero-based LCD pixels. The native
+loader builds its two ADC tables from that snapshot. The simulator uses
+the same points even if the guest reuses its settings area in main RAM.
+
+The [ARM entry stubs](src/native/de25_nds_bootstrap.S) are original source.
+With ARM bare-metal binutils on PATH, run `python3 tools/de25_nds_bootstrap.py`
+from this directory to compare the assembled bytes to the header. Use
+`--write` to regenerate the header after editing the assembly. The runtime
+build needs no assembler. The DS family checks the stubs when building its
+homebrew diagnostics.
+
+### Nintendo DS launch and persistence
+
+A local Protocol 2 `load_nds_core` request supplies an admitted package
+(`package_path`, `package_id`), an absolute `image_path` and an explicit
+`save_bytes` capacity. Valid sizes are 512, 8192, 65536, 262144, 524288
+and 1048576 bytes. Callers may supply `firmware_path` and a matched
+`bios7_path`, `bios9_path` pair. They must provide their own files.
+The host validates the direct-entry image before retiring a running
+session. A generic launch cannot supply a DS cartridge.
+
+The required `fes.fabric.de25-nds-loader` 1.0 register block at offset
+`0x10800` from the peripheral base has a dedicated MMIO owner. The GP
+mailbox owns identity and execution release. After identity and window
+grant, [De25NdsLoader](src/native/de25_nds_loader.cpp) uploads while
+execution is held. Only after GP start does the loader issue RUN and
+verify the session. Guest RAM and media reside in FPGA LPDDR4 Bank B.
+The HPS DDR window serves frame and audio capture. The package must declare
+the optional native capture interface to present the two panels.
+
+For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
+routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
+The loader holds one snapshot per port for this guest. It combines both
+with the diagnostic keys, keeps the lid and pause bits and writes only
+the Keys register at offset `0x20`. Face buttons go by their place on the
+pad: its A (bottom), B (right), X (left) and Y (top) press the DS's B, A,
+Y and X. Keyboard HID remains on GP and the
+board combines it with the loader input. Taking launcher focus releases
+both pads and lifts the pen. A new guest starts with neutral controls.
+
+Omit both `data_root` and `game_id` for volatile play. For a persistent
+session the caller supplies an existing absolute data root and the library
+game identity. During admission the runtime opens the root without following
+links, creates `<data_root>/fes.nds/<game-data-digest>/` when needed
+and syncs each parent. The 64 lowercase hexadecimal characters from
+`GameDataNamespace("fes.nds", game_id)` fit on VFAT even for a 256-byte
+game ID. During admission the runtime hashes the entire open card in
+bounded reads. Within the game directory each card has its own raw
+`<card-sha256>.bin` file, using the lowercase SHA-256 of exactly the
+card bytes. Replacing a card at the same library path leaves the original
+save available when those bytes return. Package and system image changes
+do not select a different save.
+
+The runtime retains the title directory descriptor through staging.
+It locks that directory before rechecking the file length and loading
+the latest bytes, and holds the lock through publication. A different
+capacity for a saved card is rejected. An erased first boot leaves no
+file, so the capacity can still be corrected. Erasing an existing save
+publishes the erased bytes at the original capacity.
+On stop or replacement the loader stops the guest, waits for drain and
+reads the backup. It checks for changes to the previous save and syncs
+a complete replacement before rename. It then verifies and syncs the
+published file at its new VFAT directory entry before syncing the directory.
+A retry in the same process reuses the captured bytes. A pending save blocks quiesce and window withdrawal.
+Orderly DE25 daemon shutdown asks the running DS session to stop after
+the socket workers have exited. A failed stop is reported. Unexpected
+process death or power loss can lose progress since the last stop.
+
 ## DE25 PR-control diagnostic
 
 `De25PrControl` is a separate internal diagnostic protocol consumer. Its caller
@@ -598,7 +702,7 @@ back slot or commits a frame. Both paths are local diagnostics.
 `Clock` interfaces with resource-relative offsets. The client owns no Linux device opener or independent daemon operation;
 its selected driver and production binding supply MMIO/lifecycle ownership.
 Its software proofs include scripted-register tests and the native/AArch64
-DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81-hps/client_proof.py`.
+DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81/hps/client_proof.py`.
 That test connects the actual client to the endpoint/machine RTL, with explicit
 simulation-time advances and separately labeled observation/transport faults.
 The production factory binds the same client only after the explicit DE25
@@ -683,7 +787,7 @@ constructed by the production factory or exposed by the runtime daemon.
 `Clock` interfaces with resource-relative offsets. There is no Linux MMIO
 constructor, physical base, daemon operation or platform/profile admission for
 this client. Its callers are scripted-register unit tests and the native/AArch64
-DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81-hps/client_proof.py`.
+DE25 ZX81 co-simulation in `misteross/boards/de25nano/zx81/hps/client_proof.py`.
 That test connects the actual client to the endpoint/machine RTL, with explicit
 simulation-time advances and separately labeled observation/transport faults.
 The production factory and its exact ARMv7/DE10 guard above are unchanged.
@@ -790,6 +894,19 @@ the same read-only sampler and drops poison only on success. A separate wall
 bound prevents a stalled runtime clock from extending response sampling.
 This software sampling policy does not establish the cause of a physical
 failure or qualify a package, runtime image or appliance.
+
+The bytes of a disk or a ROM are the exception on the DE25. `FesGp::SendBytes`
+carries up to 512 at a time. Its first word is a whole exchange. Each later word
+is one GPO write and GPI reads until its ACK, with no guard or second sample:
+both DE25 bridges give a whole GPI word on their own clock. Each word keeps the
+100 ms bound, and a bad signature or an MMIO failure poisons the exchange at
+once. The run ends with the settled sample above, one check of the bridge (the
+slot isn't frozen on `de25_pr_bridge`; ready, idle and no fault on
+`de25_computer`) and one that GPO still holds the last word. The atomic bridge
+keeps a fault and drops every write after it, so a fault on the way can't pass.
+An error seen with an ACK ends the run early. The mailbox refuses a word out of
+order, and checks the image's size and CRC at the commit before it is ready. The
+DE10 sends every word as a whole exchange.
 
 `FesGpTransport::de25_computer` selects the atomic register bridge through the
 existing injected Mmio interface. The DE10 default keeps its settling preload;
@@ -1187,6 +1304,19 @@ Physical controller acceptance remains pending.
 tag 4. Admission requires fixed video; `fes.keyboard.hid`, `fes.gamepad.ports`,
 `fes.audio.pcm-s16-stereo-48k` and the Apple II, C64, Spectrum, ZX81 tape and
 Atari ST media interfaces are independent and must be required when declared.
+
+Under `fes.computer` 1.1, the C64's fixed 174,848-byte D64 drive
+can advertise two more capabilities. Both require the base disk.
+`fes.media.c64-disk-write` adds per-game writable media on unit 0. A
+library launch stages the exact disk alongside its game and ROM. The
+runtime restores a matching save before it starts the CPU. Snapshot tag 5
+identifies a complete 35-track D64. Copy all 341 full chunks and the
+256-byte tail, then acknowledge only the saved epoch. Neither the ST boot
+sector geometry check nor the PC/XT disk layout applies.
+`fes.media.c64-tape` plays a validated C64 TAP v0/v1 on unit 1.
+Mounting or ejecting tape preserves unit 0 and its save binding. A disk-only
+package stays write-protected and cannot accept a cassette.
+
 `fes.media.zx81-tape-write` 1.0 is admitted only with the base ZX81 tape
 interface. Its snapshot capture leaves a completed SAVE frozen and dirty until
 the host has durably stored the `.p` and issues a package/generation-bound
@@ -1223,7 +1353,7 @@ core. `set_keyboard_hid` sends a nine-row USB HID snapshot. Since rows update
 independently, the driver sends key releases, modifier releases, modifier
 presses, then key presses; it neutralizes all nine first when its cache is
 unknown. A slow multi-row update can still expose intermediate states; this is
-not an atomic snapshot. `set_controller` uses
+not an atomic snapshot. The GP path for `set_controller` uses
 opcode 4 with a zero keypad. `insert_media` transfers into one declared unit
 while the machine keeps running and confirms MediaInfo ready; any failure after
 its first exchange ejects that unit once, realigning and re-identifying an
@@ -1253,15 +1383,18 @@ the core recomputes, and saved at Stop as content-addressed dirty chunks under
 a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
 1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
 window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
-against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+against the staged base image (up to 2 GiB, or 128 GiB less one sector with
+`fes.fabric.de25-ata-paged-large` 1.0) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
 staging files until Stop freezes the guest and publishes the merged manifest;
 when a pending spill is replaced, its old file is removed once no pending or
 committed chunk references its content hash. A per-digest shared staging lease
 keeps an unpublished spill alive across concurrent manifest collection; a
 successful publication or explicit removal releases the writer's lease.
-The server verifies the staged base image against its media identity before
-granting the window. It passes optional BIOS CMOS `39h` translation mode in
+Before granting the window the server loads the base image's chunk list
+(`<image>.chunks`), or without a valid one hashes the whole image against its
+media identity and writes the list; it then checks each base chunk as it reads
+it. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
 range before releasing the HPS DDR window. Host coverage only.
 
@@ -1289,6 +1422,11 @@ from a same-image replacement. An error in this second read reports a
 admission takes it on `fes.computer` 1.1 only with the HPS window
 (`fes.fabric.de25-hps-window`), the same terms as `fes.media.pc-floppy`, and
 refuses it optional or at another version.
+
+`fes.fabric.de25-save-memory` 1.0 is a CD core's save memory, as in the Amiga
+CD32. It has no unit and no capability bit. The image is restored before release
+and saved at Stop and replacement, in the record of the launched game and disc
+([computer I/O](docs/computer-io.md#save-memory)).
 
 `fes.media.atari-st-floppy` 1.0 uses capability bit 7 and unit 0. Discovery
 and every insertion without the geometry extension require live minimum and maximum sizes of 737,280 bytes,
@@ -1470,20 +1608,16 @@ software coverage only; no physical support claim is added.
 `NativeHardware::AdmitCoreComposition` first performs normal sealed base-package
 admission, then opens expansion companions with descriptor-relative, no-follow
 traversal beneath the package roots. `core_composition.cpp` accepts the fixed
-canonical ZX81 and Coleco CPU-bus manifest grammar. ZX81 requires
+canonical ZX81 CPU-bus manifest grammar. ZX81 requires
 `fes.simple-computer` 1.0 and admits optional `fes.expansion.zx81-bus`
 1.0 with `fes.zx81-bus.socket/1`, or 2.0 with `fes.zx81-bus.socket/2`.
 Version 2 adds CPU clock and active-low reset; its physical socket rectangle
-is unchanged. A cart and shell must declare the same bus version. Coleco
-requires `fes.application` 1.0. The matching
+is unchanged. A cart and shell must declare the same bus version. The matching
 optional slot and map are checked together with the manifest-derived expansion
 ID, exact base package/BUILD_ID/payload binding, cart digest and linked payload
 size/digest. The composition ID uses the shared `fes-composition-v1` domain and
 base/expansion/payload identities. Descriptor and GP identity remain the base's;
 only the FPGA programming artifact comes from the admitted composition.
-Coleco manifests may carry the canonical `fes.coleco.response-boundary/4`
-patch before the cart fields. Runtime admission accepts only its two fixed
-coordinates and binary values; ZX81 manifests cannot carry that patch.
 
 A `fes.computer` shell declaring optional `fes.expansion.apple2-bus` 1.0 is
 composed per slot instead: the composed operations carry an `expansions` array
@@ -1495,7 +1629,7 @@ physical socket set is sealed. The composition ID uses the separate
 `fes-composition-v2` domain over the package, each `slot:expansion` pair and
 the payload. Every card is retained and rechecked before programming, and
 status reports the same multi-slot tuple. The two request shapes never compose
-each other's bus; single-socket ZX81 and Coleco behavior is unchanged.
+each other's bus; single-socket ZX81 behavior is unchanged.
 
 Optional `fes.expansion.atari-st-bus` 1.0 uses the slot-composition tuple with
 map `fes.atari-st-bus.socket/1`, exactly one physical socket (slot 1), and at
@@ -1514,59 +1648,29 @@ paths clear it together with package identity.
 
 ### Presentation parts admission
 
-Protocol-2 `inspect_parts_core` and `load_parts_core` accept a closed role list
-(`video`, plus optional `expansion`) and a separate typed parts composition.
-Parts admission accepts a Coleco application shell in format 2 or the factory
-format-4 layout with exact 8 KiB firmware and 16 KiB cartridge ROMs, provided it
-declares optional `fes.fabric.video.raster-rgb888` 1.0 or
-`fes.fabric.video.native-pixels` 1.0, and optional Coleco bus 2.0. Duplicate or
-simultaneous video markers are rejected. Fabric markers have no GP capability
-and do not enter the runtime interface registry. The raster marker selects
-layout `fes.coleco-video.parts/1` and map `fes.coleco-video.socket/1`. The native marker selects the separate
-`fes.coleco-native-video.parts/1` layout and `fes.coleco-native-video.socket/1`
-map; version 1.0 fixes a 256 by 192 indexed source with four-bit TMS9918 palette
-values. Parts from the two layouts cannot be interchanged. A CPU part uses
-`fes.coleco-bus.socket/2` in either layout.
-The shell is picked by the CPU bus it declares, not by its core ID: a format-3
-`fes.computer` shell declaring optional `fes.expansion.atari-st-bus` 1.0 takes
-the Atari ST layouts (`fes.atari-st-video.parts/1`, raster only), and any other
-shell must declare the Coleco bus to be a Coleco application shell.
+Only the Atari ST has linked video parts. A format-3 `fes.computer` shell with a
+firmware ROM, optional `fes.expansion.atari-st-bus` 1.0 and optional
+`fes.fabric.video.raster-rgb888` 1.0 takes a required `video` part and an
+optional `expansion` part. The shell is picked by the CPU bus it declares, not
+by its core ID. The layout is `fes.atari-st-video.parts/1`: the video part uses
+`fes.atari-st-video.socket/1` and the CPU part `fes.atari-st-bus.socket/1` in
+slot 1. The marker has no GP capability and does not enter the runtime
+interface registry.
 
-Native admission checks the exact shell package, payload, BUILD_ID, canonical
-part manifests, role ordering, part IDs, composed digest and the
+An application core with a video socket, and any core that declares
+`fes.fabric.video.native-pixels`, is refused with `unsupported_interface`.
+
+Protocol-2 `load_rom_composed_core` carries the parts, their typed composition
+and the firmware `rom_link`; there is no parts operation without a firmware
+link. Native admission checks the exact shell package, payload, BUILD_ID,
+canonical part manifests, role ordering, part IDs, composed digest and the
 `fes-parts-composition-v1` identity. Every file is retained and rehashed before
-physical mutation. The FogCast agent owns independent CRAM recomposition.
-Inspection admits those companions without programming. Load uses the existing
-physical lifecycle, drivers and fixed ADV7513 recipe; live GP capability and
-BUILD_ID checks remain those of the sealed base package. Active status carries
-layout and role identities under `active_package.composition`.
-
-The separate `load_parts_library_core` operation requires an absolute
-`data_root` and uses the same sealed admission and replacement lifecycle.
-It prepares the base core's data namespace before programming, even though
-this format-2 Coleco layout has no persistence contract and remains volatile.
-An existing durable namespace rejects the candidate with `incompatible_data`;
-selecting video cannot silently discard a previous persistence requirement.
-FogCast fixes the root locally and supplies explicit library identity.
-Its preceding `inspect_core_data` operation validates the sealed base package
-and namespace without requiring a video composition or changing hardware.
-This metadata admission also accepts native shells; it grants no activation
-permission and preserves package compatibility and persistence checks.
-
-Developer inspect/load operations have no data-root field and remain
-explicitly volatile. A native shell may be inspected, but ordinary package
-loads and CPU-only compositions reject it before quiescing or programming:
-its video part is mandatory. Both native and raster video use the explicit
-developer and normal library parts paths. Existing CPU composition operations
-reject the parts request shape.
-Admission has host software coverage. The earlier
-[native Kit 2 diagnostic](../../docs/validation/2026-10-03-native-video-parts-kit2.md)
-uses temporary diagnostic executables. The subsequent
-[factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the exact `6ed1dad4` appliance image through normal library Play with
-Direct/Scanlines, optional SGM, open media, captured audio and Stop/relaunch.
-It does not qualify alternate timing, DDR presentation, ROM-linked parts or
-general cartridge compatibility.
+physical mutation. The FogCast agent owns independent CRAM recomposition. Load
+uses the existing physical lifecycle, drivers and fixed ADV7513 recipe; live GP
+capability and BUILD_ID checks remain those of the sealed base package. Active
+status carries layout and role identities under `active_package.composition`
+beside the ROM link receipt. Existing CPU composition operations reject the
+parts request shape.
 
 ### Initialized bitstream
 
@@ -1919,14 +2023,91 @@ Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
 
-### DE10-Nano MiSTer Sega CD
+### DE25 Linux PC Engine CD
+
+The `mister.fes-pce` package runs its own drive in RTL. Its MiSTer shell
+advertises up to 900 MiB for a bound library disc, including firmware
+and metadata. A normal cartridge keeps the shell's ordinary size checks.
+The runtime accepts two disc extensions from FogCast.
+
+* `iso` contains one `FESBOOT1` download of a 256 KiB System Card on index
+  0 followed by complete 2048-byte Mode 1 sectors. The digest covers only
+  those sectors, as with other shell boot ROMs.
+* `pcd` is the internal stream type for a BIN/CUE or CHD launch. The
+  `FESPCD2` table, 256 KiB System Card and all raw sectors share the same
+  digest and validation as on DE10. At least one data track is required.
+
+The runtime checks the staged file and the core's wide PCE identity, file
+slot 0 and matching SD slot 0 before sending the card. Only a drive listing
+`PCD` on that slot accepts the raw stream. The shell keeps the console in
+reset during the card download and read-only mount. Its normal SD worker
+serves bursts from the verified descriptor even after the agent unlinks
+the staged path. Stop joins the worker and closes the file. Replacing a
+disc during a session also pulses the shell reset to discard any pending SD
+request before the new media takes over. No save record is created.
+
+An ISO maps directly to 512-byte SD blocks. For mixed discs, block 0 holds
+little-endian 32-bit words. Word 0 stores the track count in the high byte
+and sector count in the low 24 bits. Words 1 through N store each track's
+index-1 LBA and set bit 31 for data tracks.
+
+The DE25 PCD reader alone accepts a count of Q position records in
+bits 31:8 of the bound stream's track count. The low byte still gives the
+number of tracks. The optional eight-byte records follow the tracks and
+precede the card. They give a binary index, track, PRE bit and absolute
+sector as described in the FogCast architecture. The reader validates the
+table, numbers and addresses before delivering the card. Directory words
+1..99 use bits 30:24 for each track's number of transitions. Words 100..127
+hold them in track order with PRE at bit 31, the index in bits 30:24 and
+LBA in bits 20:0. For extended media, derive INDEX 00 from each existing
+pregap and INDEX 01 from the start. Only an emphasized track needs an
+explicit INDEX 01. Other images leave the extension zero.
+
+Sector L starts at block `1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
+from raw offset 16) or five for audio (2352 PCM bytes and 208 zero bytes).
+Pregaps and the rest of each 4096-byte stride read as zeros. The worker
+rejects unreadable sectors and requests that cross a stride or lead-out.
+
+### MiSTer Sega CD on DE10 and DE25 Linux
 
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
 bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
 track and optional CD audio. The shared raw-disc reader verifies and
-retains the staged file. The Mega-CD worker answers the core's drive
+retains the staged file. It checks an upload against its digest. The agent's
+kept copy, `<digest>.img`, was checked when it was made, so the reader checks
+only its size and structure. The Mega-CD worker answers the core's drive
 commands and sends data and CDDA through its two file slots. It shares the
 cartridge driver's SPI lock with input and backup transfers.
+
+On DE25 the same media identity selects the same drive on the active
+MiSTer shell. The core must identify itself as wide MegaCD with file bursts
+(shell 1.6 or newer). The shell driver owns reset and serializes drive
+polls, controller traffic and saves with its existing mutex. It uses file
+index 0 for the BIOS, 2 for data sectors and 4 for CD audio. The worker
+waits for the core's audio FIFO before priming two sectors. Region changes
+apply to the next load because they can retune the SDRAM clock.
+
+A format-6 DE25 shell package with the paired `sega32x` firmware slot
+also accepts a `FESBOOT1` prefix. Its only allowed entries are the
+2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
+The raw disc reader verifies the header and reads both ROMs from the
+same open file as the disc. The digest covers the complete
+`FESMCD1` part, so adding the pair leaves disc identity and saves intact.
+The shell driver clears RUN and verifies readback for an expansion launch.
+The adapter checks emu.RESET, which the console's status bit 0 cannot assert.
+The drive sends the pair as one wide file after loading the CD BIOS and
+backup RAM. The driver restores RUN before releasing console reset.
+A transfer failure leaves reset asserted and requires a fresh session.
+A bare disc leaves RUN unchanged and skips file 6.
+
+On DE25 a bound `32x` stream selects the separate cartridge bus when
+the package also declares the required `sega32xcart` slot. The runtime
+requires an additional 256-byte vector ROM after the master and slave,
+checks the linear image header and hashes only the cartridge bytes.
+With RUN low, FileIO 64 loads the game first and selects cartridge
+mode. FileIO 6 then sends the three ROMs as one 3,328-byte transfer.
+Failure requires a fresh session. The cartridge path opens no drive
+or backup file and starts no CD polling worker.
 
 The core mounts a 16-sector virtual backup disk through file slot 5. The
 runtime restores internal backup RAM before releasing reset and reads it
@@ -2055,6 +2236,53 @@ explicit `cpu_hdmi_stop`, or worker failures synchronously stop both threads,
 zero scanout slots before closing presenter suppression, and unmap both views
 before releasing kernel grants.
 
+### DS panels on standalone DE25 Linux
+
+For an admitted DE25 package with a non-empty core ID declaring required `fes.fabric.de25-nds-loader`
+1.0, the worker takes complete `512x192` FV56 captures. The upper
+LCD occupies the left half of every row. The presenter stacks the two
+`256x192` panels into a reusable `256x384` frame and scales each LCD to
+`480x360`. Nearest filtering keeps the boundary between the LCDs sharp.
+Automatic and explicit starts both use frame delivery, nearest sampling
+and no CRT effects. Changing only those settings leaves the presenter running.
+
+The reported picture is `{400, 0, 480, 720}` in physical HDMI coordinates,
+including when scanout packs the middle 960 columns. Only the bottom panel
+accepts touch. `De25NdsTouchPixel` maps its physical coordinates back to the
+sampled pixel before calibration. The worker also implements side-by-side
+presentation at `{160, 180, 960, 360}` internally. The runtime currently
+selects stacked. Raw captures preserve the original side-by-side pixels,
+auto captures follow the layout at native resolution, and display captures
+include scaling and any overlay. Host tests exercise this path with a mock
+capture and scanout backend. DE25 hardware validation remains open.
+
+Protocol 2 operation `set_nds_touch` carries a complete pen snapshot.
+Always send the current `runtime_instance`, `package_id` and
+`expected_generation`, integer `x` from 0 to 1279, integer `y` from 0 to 719
+and boolean `down`. Map the input device to the physical HDMI image before
+sending. The same coordinates apply in packed and full-width scanout.
+
+While the presenter runs, `down: true` over the lower LCD samples the pixel
+under the pointer. The loader applies that game's firmware calibration and
+writes only the touch register. Dragging outside the LCD lifts the pen.
+Send `x: 0, y: 0, down: false` on release or disconnect. Releases remain valid
+when CPU HDMI is off. Taking launcher focus and explicitly stopping the
+presenter also lift the pen. A busy response means the client should send
+the latest state again only while the original session still owns input.
+Ordinary GP gamepad and keyboard reports leave the pen unchanged.
+
+### The loading picture
+
+A core that takes its game after it is loaded (`fes.media.blob-stream`) stands
+still meanwhile, 20 s and more with a large cartridge. Before such a core with
+`fes.capture.de25-native` is loaded, the runtime copies the menu's displayed
+frame, which during a launch is its loading box. The first
+`load_media_stream` of that generation shows the copy as the CPU HDMI overlay
+until the game is in. It is a still picture and no menu display: `menu_display`
+stays unavailable, and a client's overlay slots are not written. Without a
+menu frame, without CPU HDMI or under an open overlay, the load goes on as
+before. The FPGA load itself stays black.
+
 ### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
 
 Sealed `.fhshell` bundles may declare an optional per-persona `"capture"` string
@@ -2123,7 +2351,8 @@ pending.
 
 `Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
 read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
-overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
+overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers and `FVD1`
+[direct frames](../../docs/design/cpu-hdmi-capture-path.md)), and
 `display` (presented `960x720`/`1280x720` scanout slot or idle/active `MENU`
 display slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
 coalesces concurrent waiters (up to 16), serves static screens directly from

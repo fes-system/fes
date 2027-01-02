@@ -18,22 +18,24 @@ import (
 )
 
 const (
-	MaxCoreMediaBytes = protocol.MaxContentBytes
+	MaxCoreMediaBytes = protocol.MaxStreamContentBytes
 	// MaxHardDiskMediaBytes bounds only the hard-disk role's imports (up to
-	// 2 GiB for DE25 paged ATA); every other role keeps MaxCoreMediaBytes and
-	// its own contract limits.
-	MaxHardDiskMediaBytes  = protocol.AtaDiskPagedMaxBytes
+	// 128 GiB less a sector for DE25 cores that take large images); every
+	// other role keeps MaxCoreMediaBytes and its own contract limits.
+	MaxHardDiskMediaBytes = protocol.AtaDiskLargeMaxBytes
 	// MaxCdMediaBytes bounds the cd role's imports (2048 B to 900 MiB for
 	// ATAPI CD-ROM images).
 	MaxCdMediaBytes        = protocol.AtapiCdMaxBytes
 	CoreMediaChunkBytes    = 64 << 10
 	legacyCoreMediaBytes   = 16 << 10
 	maxRemoteCassetteBytes = 16 << 10
+	maxOverrideCylinders   = 16383
 )
 
 var (
 	ErrInvalidCoreMedia  = errors.New("catalog core media is invalid")
 	ErrCoreMediaNotFound = errors.New("catalog core media not found")
+	ErrCoreMediaInUse    = errors.New("catalog core media is in use")
 )
 
 // CoreMedia describes immutable, content-addressed bytes. It exposes no path.
@@ -52,7 +54,7 @@ func coreMediaIdentity(data []byte) (CoreMedia, error) {
 
 // ImportCoreMedia is the allocating compatibility helper.
 func (s *Store) ImportCoreMedia(ctx context.Context, data []byte) (CoreMedia, bool, error) {
-	if len(data) < 1 || int64(len(data)) > MaxCoreMediaBytes {
+	if len(data) < 1 || int64(len(data)) > protocol.MaxContentBytes {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
 	return s.ImportCoreMediaStream(ctx, int64(len(data)), bytes.NewReader(bytes.Clone(data)))
@@ -60,20 +62,43 @@ func (s *Store) ImportCoreMedia(ctx context.Context, data []byte) (CoreMedia, bo
 
 type coreMediaSnapshot struct {
 	file     *os.File
+	unlinked bool
 	once     sync.Once
 	closeErr error
 }
 
-func newCoreMediaSnapshot() (*coreMediaSnapshot, error) {
-	file, err := os.CreateTemp("", "fogcast-core-media-*")
+// memorySnapshotBytes is the largest media copied through the temporary
+// directory, which is in RAM on a kit. A larger copy goes to the media files'
+// directory: a kit's RAM can't hold a large hard disk image.
+const memorySnapshotBytes = 64 << 20
+
+func (s *Store) newCoreMediaSnapshot(size int64) (*coreMediaSnapshot, error) {
+	if size <= memorySnapshotBytes || s.mediaDirectory == "" {
+		file, err := os.CreateTemp("", "fogcast-core-media-*")
+		if err != nil {
+			return nil, err
+		}
+		return &coreMediaSnapshot{file: file}, nil
+	}
+	if err := os.MkdirAll(s.mediaDirectory, 0o700); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(s.mediaDirectory, mediaImportPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
-	return &coreMediaSnapshot{file: file}, nil
+	// Without its name the file goes when it is closed, also in a crash. A
+	// system that keeps an open file's name removes it in Close.
+	return &coreMediaSnapshot{file: file, unlinked: os.Remove(file.Name()) == nil}, nil
 }
 func (s *coreMediaSnapshot) Read(p []byte) (int, error) { return s.file.Read(p) }
 func (s *coreMediaSnapshot) Close() error {
-	s.once.Do(func() { s.closeErr = errors.Join(s.file.Close(), os.Remove(s.file.Name())) })
+	s.once.Do(func() {
+		s.closeErr = s.file.Close()
+		if !s.unlinked {
+			s.closeErr = errors.Join(s.closeErr, os.Remove(s.file.Name()))
+		}
+	})
 	return s.closeErr
 }
 
@@ -105,13 +130,17 @@ func (s *Store) ImportRemoteCassetteStream(ctx context.Context, size int64, body
 	return s.importCoreMediaStream(ctx, size, body, maxRemoteCassetteBytes, true, nil)
 }
 
-// ImportHardDiskMediaStream imports a raw hard-disk image: 1 MiB to 2 GiB in
-// whole 512-byte sectors.
+// ImportHardDiskMediaStream imports a raw hard-disk image: at least 1 MiB in
+// whole 512-byte sectors. Past databaseMediaLimit it becomes a file beside the
+// database.
 func (s *Store) ImportHardDiskMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
 	if !protocol.AdmitHardDiskImportSize(size) {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
-	return s.importCoreMediaStream(ctx, size, body, MaxHardDiskMediaBytes, false, nil)
+	if size > s.databaseMediaLimit {
+		return s.importMediaFile(ctx, size, body)
+	}
+	return s.importCoreMediaStream(ctx, size, body, s.databaseMediaLimit, false, nil)
 }
 
 // ImportCdMediaStream imports an ATAPI CD-ROM image (raw .iso or FESCD01 .cue/.bin container): 2048 bytes to 900 MiB.
@@ -153,7 +182,7 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 	if err := ctx.Err(); err != nil {
 		return CoreMedia{}, false, err
 	}
-	snapshot, err := newCoreMediaSnapshot()
+	snapshot, err := s.newCoreMediaSnapshot(size)
 	if err != nil {
 		return CoreMedia{}, false, err
 	}
@@ -197,7 +226,7 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 			return CoreMedia{}, false, err
 		}
 		if exists != 0 {
-			if _, err := verifyCoreMedia(ctx, tx, media.MediaID, io.Discard); err != nil {
+			if _, err := s.verifyCoreMedia(ctx, tx, media.MediaID, io.Discard); err != nil {
 				return CoreMedia{}, false, err
 			}
 			if err := tx.Commit(); err != nil {
@@ -215,7 +244,7 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 		return CoreMedia{}, false, err
 	}
 	if changed == 0 {
-		if _, err := verifyCoreMedia(ctx, tx, media.MediaID, io.Discard); err != nil {
+		if _, err := s.verifyCoreMedia(ctx, tx, media.MediaID, io.Discard); err != nil {
 			return CoreMedia{}, false, err
 		}
 	} else {
@@ -238,8 +267,7 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 			return CoreMedia{}, false, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO core_media_imports(media_id, imported_ns) VALUES (?, ?)
-  ON CONFLICT(media_id) DO UPDATE SET imported_ns = excluded.imported_ns`, media.MediaID, s.now().UnixNano()); err != nil {
+	if err := s.recordMediaImport(ctx, tx, media.MediaID); err != nil {
 		return CoreMedia{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -255,7 +283,9 @@ type coreMediaQuerier interface {
 
 // verifyCoreMedia writes only to private sinks. Callers must hold a transaction.
 // Every payload expression is bounded in SQL before the driver materializes it.
-func verifyCoreMedia(ctx context.Context, q coreMediaQuerier, id string, dst io.Writer) (CoreMedia, error) {
+// A media file is not read: only its presence and size are checked, and dst
+// gets nothing.
+func (s *Store) verifyCoreMedia(ctx context.Context, q coreMediaQuerier, id string, dst io.Writer) (CoreMedia, error) {
 	if protocol.ValidateDigest(id) != nil {
 		return CoreMedia{}, ErrInvalidCoreMedia
 	}
@@ -273,6 +303,19 @@ func verifyCoreMedia(ctx context.Context, q coreMediaQuerier, id string, dst io.
 	}
 	if size < 1 || size > MaxHardDiskMediaBytes || legacySize < 0 || legacySize > legacyCoreMediaBytes {
 		return CoreMedia{}, ErrInvalidCoreMedia
+	}
+	if size > s.databaseMediaLimit {
+		var chunks bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM core_media_chunks WHERE media_id = ?)`, id).Scan(&chunks); err != nil {
+			return CoreMedia{}, err
+		}
+		if !chunks {
+			file, err := s.openMediaFile(id, size)
+			if err != nil {
+				return CoreMedia{}, err
+			}
+			return CoreMedia{MediaID: id, Size: size}, file.Close()
+		}
 	}
 	hash := sha256.New()
 	sink := io.MultiWriter(dst, hash)
@@ -337,7 +380,7 @@ func (s *Store) readCoreMediaSnapshot(ctx context.Context, id string, dst io.Wri
 		return CoreMedia{}, err
 	}
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
-	media, err := verifyCoreMedia(ctx, conn, id, dst)
+	media, err := s.verifyCoreMedia(ctx, conn, id, dst)
 	if err != nil {
 		return CoreMedia{}, err
 	}
@@ -347,13 +390,15 @@ func (s *Store) readCoreMediaSnapshot(ctx context.Context, id string, dst io.Wri
 	return media, nil
 }
 
-// CoreMediaInfo verifies all stored bytes without retaining them.
+// CoreMediaInfo verifies all bytes stored in the database without retaining
+// them, and a media file's size.
 func (s *Store) CoreMediaInfo(ctx context.Context, id string) (CoreMedia, error) {
 	return s.readCoreMediaSnapshot(ctx, id, io.Discard)
 }
 
 // OpenCoreMedia returns a verified private snapshot positioned at byte zero.
-// Close releases the file and removes it. No database cursor escapes.
+// Close releases the file and removes it. No database cursor escapes. A media
+// file is opened in place instead of copied, and is checked only for its size.
 func (s *Store) OpenCoreMedia(ctx context.Context, id string) (CoreMedia, io.ReadCloser, error) {
 	if protocol.ValidateDigest(id) != nil {
 		return CoreMedia{}, nil, ErrInvalidCoreMedia
@@ -361,11 +406,30 @@ func (s *Store) OpenCoreMedia(ctx context.Context, id string) (CoreMedia, io.Rea
 	if err := ctx.Err(); err != nil {
 		return CoreMedia{}, nil, err
 	}
-	snapshot, err := newCoreMediaSnapshot()
+	var size int64
+	if err := s.db.QueryRowContext(ctx, `SELECT size FROM core_media WHERE media_id = ?`, id).Scan(&size); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return CoreMedia{}, nil, err
+	}
+	snapshot, err := s.newCoreMediaSnapshot(size)
 	if err != nil {
 		return CoreMedia{}, nil, err
 	}
 	media, err := s.readCoreMediaSnapshot(ctx, id, snapshot.file)
+	var copied int64
+	if err == nil {
+		copied, err = snapshot.file.Seek(0, io.SeekCurrent)
+	}
+	if err == nil && copied == 0 {
+		// Nothing was copied: it is a media file.
+		file, openErr := s.openMediaFile(id, media.Size)
+		if err := errors.Join(openErr, snapshot.Close()); err != nil {
+			if file != nil {
+				_ = file.Close()
+			}
+			return CoreMedia{}, nil, err
+		}
+		return media, file, nil
+	}
 	if err == nil {
 		_, err = snapshot.file.Seek(0, io.SeekStart)
 	}
@@ -396,6 +460,12 @@ func validateCoreMediaSelection(role, id string) error {
 		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk, floppy, cd, cartridge or romset role and media digest, or both empty", ErrInvalidCoreMedia)
 	}
 	return nil
+}
+
+// validDiskGeometryOverride also holds the 16,383-cylinder limit of the
+// core_entries table. Larger disks take the geometry their size implies.
+func validDiskGeometryOverride(g protocol.DiskGeometry, size int64) bool {
+	return g.Cylinders <= maxOverrideCylinders && g.ValidFor(size, protocol.AtaDiskLargeMaxBytes)
 }
 
 // SetCoreEntryDiskGeometry overrides, or with nil clears, the CHS geometry of
@@ -429,11 +499,11 @@ func (s *Store) SetCoreEntryDiskGeometry(ctx context.Context, gameID, expectedPa
 	}
 	var value protocol.DiskGeometry
 	if geometry != nil {
-		media, err := verifyCoreMedia(ctx, tx, expectedMediaID, io.Discard)
+		media, err := s.verifyCoreMedia(ctx, tx, expectedMediaID, io.Discard)
 		if err != nil {
 			return CoreEntry{}, err
 		}
-		if !geometry.ValidFor(media.Size, protocol.AtaDiskPagedMaxBytes) {
+		if !validDiskGeometryOverride(*geometry, media.Size) {
 			return CoreEntry{}, fmt.Errorf("%w: geometry exceeds the image", ErrInvalidCoreEntry)
 		}
 		value = *geometry
@@ -481,7 +551,7 @@ func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackag
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
 	if mediaID != "" {
-		if _, err := verifyCoreMedia(ctx, tx, mediaID, io.Discard); err != nil {
+		if _, err := s.verifyCoreMedia(ctx, tx, mediaID, io.Discard); err != nil {
 			return CoreEntry{}, err
 		}
 	}
@@ -589,10 +659,10 @@ func AdmitCoreEntryMediaName(name string) bool {
 
 // AdmitSlotMediaName also takes any basename with an extension for a file
 // sent to the core as it is (role blob): a MiSTer core picks the file's type
-// by that extension.
+// by that extension. A hard disk's name is display text (.img, an Amiga's .hdf).
 func AdmitSlotMediaName(role, name string) bool {
 	return AdmitCoreEntryMediaName(name) ||
-		(role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) &&
+		(role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole || role == protocol.HardDiskRole) &&
 			plainMediaName(name) && !strings.ContainsAny(name, `/\`) && protocol.MediaExtension(name) != ""
 }
 

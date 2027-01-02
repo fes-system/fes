@@ -1,8 +1,10 @@
 # Nightly core qualification
 
-The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
-takes the event's main SHA after the full-tier plan and FPGA producer checks
-pass. It uses the protected main runner environment. A missed night leaves the
+The qualification job runs in the distribution repository's nightly
+(fes-system/fes-distribution, `.github/workflows/nightly.yml`). It takes the
+fes commit the distribution pins once fes's own
+[nightly workflow](../.github/workflows/nightly.yml) at that commit has passed
+the full-tier plan and FPGA producer checks. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
 ## From the distribution repository
@@ -41,8 +43,9 @@ those trees (#668).
 - `report` treats a `native-plan` or `native-simulation` failure as a
   nightly regression.
 
-No native family is pinned in `config/cores.toml` yet. Spectrum remains
-in-tree (`config/core-recipes.toml` `families`). Until a family is pinned,
+No native family is pinned in this repository's `config/cores.toml`. The
+Spectrum has left the tree and is pinned in fes-distribution instead, once its
+fes pin has passed the removal. Without a pinned family,
 `native-plan` writes `matrix=[]` and the `native-simulation` jobs are
 skipped.
 
@@ -69,10 +72,10 @@ one of these holds (`scripts/core_ownership.py`):
   an interface neither place offers fails its cell before any kit run, because
   it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
-  `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
+  `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
-whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
+whose recipe comes from its row in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml):
 the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
@@ -109,6 +112,13 @@ and that package records the earlier main as its build revision. Its request
 names that revision as `package_revision` (an ancestor of `main`), and the
 smoke checks the package against it.
 
+A native family package records the assembled tree as its producer.
+Its kit request takes both the FES main revision and the distribution
+commit from the simulation receipt staged with the package. A pending
+request keeps its identity across unrelated nightly updates. A change
+to the kit checks can select a newer `policy_main` while keeping the
+same package and simulation evidence.
+
 A DE25 kit runs the host and kit software of `policy_main` (`main` when the
 request names none), not those of the package's own commit. That is what a user
 runs the package with, and a fault fixed in newer kit software cannot fail an
@@ -119,8 +129,9 @@ simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). The `de25-combined` family runs the DE25 ZX81 client proof with its
-native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+family). The `de25-combined` family runs the runtime's DE25 clients, native and
+AArch64, against the reference computer. No core contains that machine, so a
+failure turns the nightly red but holds back no cell.
 A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
@@ -133,7 +144,6 @@ the receipt reports the newest run with the inputs of tonight's SHA:
 
 | Simulation | Holds back |
 | --- | --- |
-| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
 | `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
 
 A result that is missing, unfinished or failed holds its cells back. Rerun the
@@ -277,7 +287,7 @@ Every cell's current qualified object is the official `nightly` channel
 `scripts/nightly_catalog.py` takes each cell with an `object` in
 `state.json`, re-checks its tree identity, PASS evidence and package
 identity, and publishes the rows of
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
+[`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. So is
 the cell of a core whose recipe was deleted: while the live index still lists
@@ -298,7 +308,7 @@ API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
-([catalog README](../config/catalog-v2/README.md#nightly-channel-key)).
+([catalog README](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#nightly-channel-key)).
 The key and certificate live on Powerboat in `~/.config/fes-catalog/`
 (`nightly-signing.pem`, `nightly-channel-key/`), backed up on wizball at the
 same path. The store lives on chip, so Powerboat mirrors the current objects
@@ -322,16 +332,40 @@ the live channel, checks its signature and copies every kit software bundle
 and OS image listed there into the history, so an entry published by hand is
 kept too.
 
-`stage` refuses a feed that lacks a row the live index lists: a core, kit
-software bundle, OS image, room, theme, firmware or starter game. Only a
+Firmware comes only from explicit `[[firmware]]` entries in the official
+distribution spec. Before staging, follow [ADR 0014](adr/0014-firmware-from-the-catalog.md).
+The first entries need Deano's approval and a compatible reader on every
+kit following the channel. Run from a clean checkout of the pushed FES pin
+with `FES_DISTRIBUTION` pointing to the distribution checkout.
+For each `dir = "generated-firmware/<id>"`, `stage` builds exactly the selected
+[catalog objects](bundled-firmware.md#catalog-only-objects) in its temporary
+directory using the recipes in `scripts/bundled_firmware.py`. A mismatched
+`config/fes.toml` pin, unknown ID, duplicate ID or changed source stops the
+build before signing. Run `python3 scripts/nightly_catalog.py check-firmware`
+to check that build without contacting the live channel or using signing keys.
+Other relative directories still name prepared inputs beside `official.toml`.
+One declaration serves both board variants. The staging report lists the
+verified archive digest for each published object. A spec without firmware
+continues to omit the field.
+
+`stage` protects every live core, kit software bundle, OS image, room,
+theme, firmware object and starter game against accidental removal. Only a
 bundle or image pushed out by newer ones of its platform may go. Some live
 cores were published by hand after a kit trial, before the store had a
 qualified cell for them. Until those cells qualify, publish by hand on top of
 the live index. `--drop ROW` (for example `cores/de25_nano/mister.snes`)
 removes a row on purpose. A dropped bundle or image stays out of later feeds;
 a dropped core comes back while its cell is qualified, so also take its row
-out of the official spec or its port pin. `upload` repeats the check against the index that is
+out of the official spec or its port pin. To retire a firmware object,
+remove its declaration and pass `--drop firmware/<id>`.
+`upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
+
+A kit moves by itself to the kit software row with the latest `published_at`.
+So `stage` and `upload` also refuse a new row unless its fes commit contains
+the commits of the rows it follows on that board. Older software may be unable
+to read core packages the kit has already installed. The check reads the
+commit from the row's version and needs it in the checkout's git history.
 
 A live core whose package changes is allowed and listed under `replaced`.
 `stage` cannot tell which package is newer, so check there that no
@@ -373,9 +407,35 @@ image under a version already kept, is refused. `stage` publishes the newest thr
 `de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
+For `de25-nano.fesos`, [`scripts/powerboat/nightly-fesos.py`](../scripts/powerboat/nightly-fesos.py)
+automates the build, Contract 5 kit test, descriptor generation, and history
+admission:
+
+```sh
+python3 scripts/powerboat/nightly-fesos.py plan
+python3 scripts/powerboat/nightly-fesos.py run
+```
+
+`plan` inspects `origin/main` against the newest `de25-nano.fesos` entry in
+`~/.local/share/fes-catalog/nightly/os-images/entries.json` and reports
+`qualify` when no entry exists yet or when FesOS-affecting paths changed.
+`run` builds `UPLOAD.BIN` via `build-de25-fesos.sh`, claims a serial-attached
+DE25 kit through `de25_pool.py --needs-video no --needs-serial --wait --run`
+(without `--kit`), requires all 8 Contract 5 surfaces and `restore_verified: true`
+in `verdict.json`, writes the `fes.os-image` descriptor via
+`fes-catalog-publish os-image --fesos-fit`, admits the image via
+`nightly_catalog.add_os_image()`, and removes large build outputs while
+retaining logs, `verdict.json`, descriptor, and evidence. It enforces a
+single-flight lock, `>=30 GiB` free disk, `OWNER` files, and a 2-FAIL latch per
+head. Powerboat adoption requires installing the script beside
+`build-de25-fesos.sh`, `hil-de25-fesos.sh`, `de25_pool.py`, and
+`verify_fesos_2b.py`, staging `FESOS_INPUTS_DIR`, and enabling a periodic
+systemd user timer.
+
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
-cells, kit software and OS images it published. `upload --feed DIR --host HOST` copies a staged feed to
+cells, firmware, kit software and OS images it published.
+`upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin and
 switches `v2/nightly` to it. Blobs are append-only: the new generation also
 hard-links every blob of the previous one, so a kit still holding the
@@ -385,6 +445,70 @@ first upload, widen the origin's Caddy `@index` matcher to
 `^/v2/[^/]+/(index|channel-key)\.json(\.sig)?$` so the certificate is served
 `no-cache` like the index. Upload only from a host that already trusts the
 origin's SSH host key.
+
+### Experimental cores
+
+The experimental cores feed (ADR 0017) is a second catalog, publisher
+`org.fes.experimental`, at `v2/experimental-cores`. A core reaches it as soon
+as a commit on its published branch builds and passes timing and seal: no pin
+PR, nightly run or kit test. It lists DE25 cores only.
+
+[`scripts/experimental_cores.py`](../scripts/experimental_cores.py) runs on
+Powerboat from a systemd user timer at 00:00, 06:00, 12:00 and 18:00. A pass
+that starts sooner than five hours after the last one finished exits without
+building, so a leftover short-interval timer cannot run the job nonstop. Each
+pass reads the head of every repository in `config/cores.toml` (a port's `fes`
+branch, a family's `main`) and the files each core still in fes owns. It builds
+every core whose commit or inputs moved, two at a time, with the nightly's own
+build step, and publishes each as it finishes. Each DE25 build goes through
+`quartus_jobs.py remote --host auto` (fes-hetzner preferred when it can take
+the job); the producer on that host uses the Verilator queue when it needs
+Verilator. Each core is sealed in its own job, so one seal does not rebuild
+another. A commit that nightly already lists is not built again. A core whose
+last result is for the same commit and inputs is not built again. A fresh push
+goes first. A core that fails keeps its last build in the feed. The failure is
+recorded for that commit and those inputs and is not tried again until they
+change. A clearly transient infrastructure error (host, network, disk or
+queue) may be retried once in the same pass. `--retry CORE` asks for
+another try, and `--force` runs inside the minimum gap. A row takes
+`release_scope = "v2"`, so an installed core shows on Home even when nightly
+holds it back.
+
+The feed carries no firmware entries. A core installed only from here needs its
+firmware file added by hand.
+
+Everything lives in `~/.local/share/fes-catalog/experimental`: `state.json`
+(what is built, what failed and why), `builds/`, `logs/<core>.log`, and clones
+of fes and fes-distribution that follow `main`. Don't clean it up: without
+`state.json` an upload refuses to drop the rows that are live. The origin keeps
+the newest three generations of this feed.
+
+```sh
+job=~/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh
+$job --dry-run               # what the next pass would build
+$job --retry mister.nes      # try a core again after a recorded failure
+$job --force                 # run now, inside the five-hour gap
+journalctl --user -u fes-experimental-cores
+systemctl --user stop fes-experimental-cores.timer   # pause it
+```
+
+To install it:
+
+1. Make `~/.config/fes-catalog/experimental` with the feed's own key as
+   `signing.pem`, and `channel-key.json` with its `.sig` from
+   `fes-catalog-publish channel-key --source-id org.fes.experimental --channel experimental`.
+2. Clone fes to `~/.local/share/fes-catalog/experimental/fes` and put an
+   `OWNER` file beside the clone.
+3. Run the script once with `--dry-run`.
+4. Copy the two units from
+   [`scripts/powerboat/systemd`](../scripts/powerboat/systemd) to
+   `~/.config/systemd/user` and enable `fes-experimental-cores.timer`.
+   After a timer change, copy `fes-experimental-cores.timer` and
+   `fes-experimental-cores.service` again, then
+   `systemctl --user daemon-reload` and
+   `systemctl --user restart fes-experimental-cores.timer`. The job's fes
+   clone follows `main` on the next pass, so the Python change lands without
+   a separate install; the timer unit does not.
 
 ### Powerboat and chip deployment
 
@@ -416,8 +540,10 @@ shares with PR runs, and the pool picks the kit, claims it and releases it. A
 cell that needs physical HDMI gets the kit the capture switch points at (J8G
 unless `DE25_HDMI_SWITCH` says otherwise); network-video and no-video cells
 can run on any eligible kit. `hil.video` set to `false` marks a no-video cell.
-A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
-`B`); the pool refuses a named DE25 kit that cannot do the cell's video. A
+A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, a
+joined kit's short name or `NET` serial, `A`, `B`); the pool refuses a
+named DE25 kit that cannot do the cell's video. The live DE25 list is in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). A
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
@@ -455,6 +581,12 @@ the coordinator consider earlier complete sets. The release owner may also
 submit an exact request-bound verdict using `record` after a separate
 release-matched kit run. The bootstrap-only release uses its existing
 Linux MENU admission path.
+
+Admission and `select --catalog-output` use the same private
+[ZX81 development catalog](../config/de10-zx81-release.toml). The worker reads
+the family pin from the qualified object and verifies the prepared archive
+against that pin. The family recipe lives in the assembled tree. Updating the
+worker requires updating the installed release adapter on the build runner.
 
 For an operator-approved correction to a kit gate, run
 `retry-staged --request OLD_KIT_REQUEST_SHA256 --config /absolute/releases.json`

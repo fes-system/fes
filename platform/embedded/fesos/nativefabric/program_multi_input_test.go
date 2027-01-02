@@ -18,8 +18,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
@@ -217,6 +217,7 @@ type fakeMultiSource struct {
 	gameplayCalls    []bool
 	pairingActive    bool
 	pairingRem       time.Duration
+	pairingPasskey   string
 	dongleConn       bool
 	dongleName       string
 	btDevices        []usbhub.BluetoothDevice
@@ -372,6 +373,7 @@ func (s *fakeMultiSource) BluetoothSnapshot() usbhub.BluetoothSnapshot {
 		DongleName:       s.dongleName,
 		PairingActive:    s.pairingActive,
 		PairingRemaining: s.pairingRem,
+		PairingPasskey:   s.pairingPasskey,
 		ConnectedCount:   connected,
 		Devices:          append([]usbhub.BluetoothDevice(nil), s.btDevices...),
 		BondsPending:     s.bondsDirty,
@@ -972,7 +974,7 @@ func TestProgramMultiInputPlatformTenfootBluetoothSettings(t *testing.T) {
 	if src.PairingActive() || p.BluetoothStatus().PairingActive {
 		t.Fatal("first confirmation unexpectedly started pairing")
 	}
-	if got := app.Snapshot().Settings.Rows[1].Value; got != "A again to pair a nearby pad or keyboard" {
+	if got := app.Snapshot().Settings.Rows[1].Value; got != "A again to pair a nearby pad, keyboard or mouse" {
 		t.Fatalf("expected pairing confirmation in row value, got %q", got)
 	}
 	src.pads(
@@ -2679,5 +2681,37 @@ func TestProgramMultiInputLocalConsoleRouting(t *testing.T) {
 	multiNext(t, p, "Escape closes console")
 	if app.ConsoleOpen() {
 		t.Fatal("expected Escape to close console")
+	}
+}
+
+func TestProgramMultiInputBluetoothPasskeyPropagation(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	src := newFakeMultiSource()
+	src.dongleConn = true
+	src.dongleName = "Realtek RTL8761BU"
+	src.pairingActive = true
+	src.pairingRem = 30 * time.Second
+
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := p.BluetoothStatus().PairingPasskey; got != "" {
+		t.Fatalf("initial PairingPasskey = %q, want empty", got)
+	}
+
+	src.pairingPasskey = "042719"
+	src.btGen++
+	p.refreshBluetoothStatus(false)
+	if got := p.BluetoothStatus().PairingPasskey; got != "042719" {
+		t.Fatalf("propagated PairingPasskey = %q, want %q", got, "042719")
+	}
+
+	src.pairingPasskey = ""
+	src.btGen++
+	p.refreshBluetoothStatus(false)
+	if got := p.BluetoothStatus().PairingPasskey; got != "" {
+		t.Fatalf("cleared PairingPasskey = %q, want empty", got)
 	}
 }

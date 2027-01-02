@@ -98,8 +98,8 @@ func (ins *nativeInputs) deviceKind(fd int) (InputKind, bool) {
 }
 
 // freePlayer is the lowest controller port no connected pad holds. Ports
-// follow the order pads are opened (path order at startup, then hotplug). A
-// pad retains its port until unplugged unless it is a yielding fixture.
+// follow the order pads are opened (path order at startup, then hotplug); placePad
+// says when a pad gives its port up.
 func (ins *nativeInputs) freePlayer() int8 {
 	var taken [localControllerPorts]bool
 	for _, in := range ins.devices {
@@ -265,6 +265,7 @@ func (ins *nativeInputs) drop(app *App, lost *nativeInput) {
 		ins.releaseLostPlayInput(app, lost)
 	}
 	app.DetachInput(InputKeyboard, lost.fd)
+	app.DetachInput(InputMouse, lost.fd)
 	app.DetachInput(InputGamepad, lost.fd)
 	ins.publishPads(app)
 }
@@ -355,12 +356,20 @@ func releasePortLocked(app *App, in *nativeInput) []remoteinput.Event {
 		// The port was this pad's alone, so everything held on it comes up.
 		player := uint8(in.player)
 		for _, event := range in.padHeld {
-			event.Action = remoteinput.ActionRelease
+			if app.amigaMouseShoulderLocked(event) {
+				// forgetPadLocked releases the mouse source for this port.
+				continue
+			}
+			// A held stick goes back to rest; a held button comes up.
+			if event.Kind != remoteinput.KindAxis {
+				event.Action = remoteinput.ActionRelease
+			}
 			event.Value = 0
 			padEvents = append(padEvents, event)
 		}
 		in.padHeld = nil
 		in.padSent = nil
+		in.stickSent = [4]int32{}
 		app.forgetPadLocked(player, time.Now())
 		// After its releases, the pad gives its port back. mister-agent
 		// drops that player's claim and leaves the other pad alone.

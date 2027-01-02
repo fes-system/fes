@@ -14,6 +14,7 @@ const (
 	DeviceKeyboard Device = iota
 	DeviceGamepad
 	DeviceMouse
+	DeviceNDSTouch Device = Device(protocol.InputDeviceNDSTouch)
 )
 
 type Kind uint8
@@ -24,6 +25,7 @@ const (
 	KindAxis
 	KindSystem
 	KindRelative
+	KindNDSTouch Kind = Kind(protocol.InputKindNDSTouch)
 )
 
 type Action uint8
@@ -57,9 +59,16 @@ const (
 	ButtonY         Code = Code(protocol.InputCodeButtonY)
 	ButtonL         Code = Code(protocol.InputCodeButtonL)
 	ButtonR         Code = Code(protocol.InputCodeButtonR)
+	ButtonL2        Code = Code(protocol.InputCodeButtonL2)
+	ButtonR2        Code = Code(protocol.InputCodeButtonR2)
+	ButtonL3        Code = Code(protocol.InputCodeButtonL3)
+	ButtonR3        Code = Code(protocol.InputCodeButtonR3)
 
 	AxisLeftX Code = 200
 	AxisLeftY Code = 201
+	// The second stick, for a core that declares fes.gamepad.analog.
+	AxisRightX Code = 202
+	AxisRightY Code = 203
 
 	Keypad0    Code = 120
 	Keypad9    Code = 129
@@ -75,6 +84,15 @@ type Event struct {
 	Action Action
 	Code   Code
 	Value  int32
+}
+
+// ValidNDSTouch checks the launcher sample before it reaches the bridge.
+// A press carries x in Value bits 0..15 and y in 16..31, with Code 1.
+// A release has both Value and Code zero.
+func ValidNDSTouch(e Event) bool {
+	frame := protocol.InputFrame{Player: e.Player, Device: uint8(e.Device), Kind: uint8(e.Kind), Action: uint8(e.Action), Code: uint16(e.Code), Value: e.Value}
+	_, _, _, ok := frame.NDSTouch()
+	return ok
 }
 
 // MouseEvent carries one transient vector and a complete left/right snapshot.
@@ -131,7 +149,7 @@ func (s *State) Apply(e Event) error {
 		s.axes = make(map[Code]int16)
 	}
 	if e.Kind == KindAxis {
-		if e.Code != AxisLeftX && e.Code != AxisLeftY {
+		if e.Code < AxisLeftX || e.Code > AxisRightY {
 			return fmt.Errorf("unsupported axis code %d", e.Code)
 		}
 		if e.Action != ActionAbsolute {
@@ -194,8 +212,26 @@ func NormalizeKeyboard(key string, pressed bool) (Event, error) {
 	}
 	return Event{Device: DeviceKeyboard, Kind: KindKey, Action: action(pressed), Code: c}, nil
 }
+
+// SticksOnly reports a pad control that only a core taking a pad with its
+// sticks reads: the second stick, a trigger or a stick click. The left stick
+// is not one, since every core's D-pad follows it.
+func SticksOnly(e Event) bool {
+	if e.Device != DeviceGamepad {
+		return false
+	}
+	switch e.Code {
+	case ButtonL2, ButtonR2, ButtonL3, ButtonR3:
+		return e.Kind == KindButton
+	case AxisRightX, AxisRightY:
+		return e.Kind == KindAxis
+	}
+	return false
+}
+
 func NormalizeGamepad(button string, pressed bool) (Event, error) {
-	m := map[string]Code{"dpad-up": ButtonDPadUp, "dpad-down": ButtonDPadDown, "dpad-left": ButtonDPadLeft, "dpad-right": ButtonDPadRight, "a": ButtonA, "b": ButtonB, "c": ButtonC, "x": ButtonX, "y": ButtonY, "l": ButtonL, "r": ButtonR, "start": ButtonStart, "select": ButtonSelect}
+	m := map[string]Code{"dpad-up": ButtonDPadUp, "dpad-down": ButtonDPadDown, "dpad-left": ButtonDPadLeft, "dpad-right": ButtonDPadRight, "a": ButtonA, "b": ButtonB, "c": ButtonC, "x": ButtonX, "y": ButtonY, "l": ButtonL, "r": ButtonR, "start": ButtonStart, "select": ButtonSelect,
+		"l2": ButtonL2, "r2": ButtonR2, "l3": ButtonL3, "r3": ButtonR3}
 	c, ok := m[button]
 	if !ok {
 		return Event{}, fmt.Errorf("unsupported gamepad button %q", button)
@@ -203,7 +239,7 @@ func NormalizeGamepad(button string, pressed bool) (Event, error) {
 	return Event{Device: DeviceGamepad, Kind: KindButton, Action: action(pressed), Code: c}, nil
 }
 func NormalizeAxis(axis string, value int32) (Event, error) {
-	m := map[string]Code{"left-x": AxisLeftX, "left-y": AxisLeftY}
+	m := map[string]Code{"left-x": AxisLeftX, "left-y": AxisLeftY, "right-x": AxisRightX, "right-y": AxisRightY}
 	c, ok := m[axis]
 	if !ok {
 		return Event{}, fmt.Errorf("unsupported gamepad axis %q", axis)

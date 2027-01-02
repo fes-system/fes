@@ -8,24 +8,10 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
-func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}, x, y, maxW int) int {
-	show := snap.Preview.Live || snap.Preview.Image != nil
-	if !show {
-		if item, ok := textures["preview"]; ok {
-			dev.Destroy(item.tex)
-			delete(textures, "preview")
-		}
-		return y
-	}
-	label := strings.TrimSpace(snap.Preview.Label)
-	if label == "" {
-		label = previewLabel
-	}
-	drawLabel(dev, labels, used, "np-preview-label", x, y, maxW, 16, label)
-	y += 24
+func sessionPreviewTexture(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) (gpuTexture, bool) {
 	img := snap.Preview.Image
 	if img == nil {
-		return y
+		return gpuTexture{}, false
 	}
 	b := img.Bounds()
 	tw, th := b.Dx(), b.Dy()
@@ -54,7 +40,26 @@ func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[stri
 			textures["preview"] = tex
 		}
 	}
-	if tex, ok := textures["preview"]; ok {
+	tex, ok := textures["preview"]
+	return tex, ok
+}
+
+func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}, x, y, maxW int) int {
+	show := snap.Preview.Live || snap.Preview.Image != nil
+	if !show {
+		if item, ok := textures["preview"]; ok {
+			dev.Destroy(item.tex)
+			delete(textures, "preview")
+		}
+		return y
+	}
+	label := strings.TrimSpace(snap.Preview.Label)
+	if label == "" {
+		label = previewLabel
+	}
+	drawLabel(dev, labels, used, "np-preview-label", x, y, maxW, 16, label)
+	y += 24
+	if tex, ok := sessionPreviewTexture(dev, snap, textures); ok {
 		stageH := 280
 		remain := snap.Screen.Height - snap.Screen.Safe.Bottom - y - 160
 		if remain < stageH {
@@ -72,6 +77,10 @@ func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[stri
 
 func drawNowPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture) {
 	dev.BeginFrame()
+	if snap.Preview.nds != nil {
+		drawNDSPlaying(dev, snap, textures, labels)
+		return
+	}
 	dev.Clear(drawTheme(snap).SofaBackground)
 	used := map[string]struct{}{}
 	drawHeader(dev, snap, labels, used)
@@ -146,7 +155,7 @@ func drawNowPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 		drawLabel(dev, labels, used, fmt.Sprintf("np-ev-%d", i), x, y, maxW, 15, line)
 		y += 22
 	}
-	drawHardwareRoomButton(dev, snap, labels, used)
+	drawPlayMenuButton(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
 	drawOSK(dev, snap, labels, used)
 	drawDebugHUD(dev, snap)
@@ -155,6 +164,10 @@ func drawNowPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 }
 
 func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, textures map[string]gpuTexture) {
+	if picker := snap.Detail.nds; picker != nil {
+		picker.draw(dev, snap, labels, used)
+		return
+	}
 	geom, ok := detailGeomOf(snap)
 	if !ok {
 		return
@@ -211,6 +224,12 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	}
 	lineY := metaY + 28
 	bottom := y + h - 8
+	if snap.Room.NoPanel && snap.Detail.Open {
+		// The pane covers the room's own legend.
+		hintY := y + h - 34
+		drawFESLabel(dev, labels, used, "d-hint", x+pad, hintY, w-pad-330, 18, snap.HeaderHint())
+		bottom = hintY - 8
+	}
 	// Readiness comes before history and editorial text. Every later row
 	// consumes the space it actually draws, within the same pane boundary.
 	lineY += drawDetailReadiness(dev, labels, used, x+pad, lineY, textW, bottom, snap.DetailPlay)

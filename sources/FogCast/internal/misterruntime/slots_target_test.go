@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func canonicalTar(t *testing.T, members ...[2][]byte) []byte {
@@ -47,9 +48,8 @@ func canonicalTar(t *testing.T, members ...[2][]byte) []byte {
 	return out.Bytes()
 }
 
-// apple2TargetFixture is a synthetic fes.computer shell with the optional
-// Apple II slot bus, optionally format 3 with the misteross ROM map.
-func apple2TargetFixture(t *testing.T, rom bool) (archive, firmware []byte, cards []expansion.Asset) {
+// slotTargetFixture builds a synthetic slotted computer with two cards.
+func slotTargetFixture(t *testing.T, bus string, rom bool) (archive, firmware []byte, cards []expansion.Asset) {
 	t.Helper()
 	readGzip := func(name string) []byte {
 		f, err := os.Open(filepath.Join("..", "..", "..", "misteross", "expansion", "testdata", "rom", name+".gz"))
@@ -78,21 +78,39 @@ func apple2TargetFixture(t *testing.T, rom bool) (archive, firmware []byte, card
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.NewReplacer(`id = "fes.pong"`, `id = "fes.apple2"`, `id = "fes.simple-game"`, `id = "fes.computer"`, `id = "fes.gamepad"`, `id = "fes.gamepad.ports"`,
+	sockets := []int{4, 2}
+	system := "apple2"
+	if bus == expansion.C64Slot {
+		sockets = []int{2, 1}
+		system = "c64"
+	} else if bus != expansion.Apple2Slot {
+		t.Fatal("unsupported fixture bus")
+	}
+	text := strings.NewReplacer(`id = "fes.pong"`, `id = "fes.`+system+`"`, `id = "fes.simple-game"`, `id = "fes.computer"`, `id = "fes.gamepad"`, `id = "fes.gamepad.ports"`,
 		fmt.Sprintf("%x", sha256.Sum256(old)), fmt.Sprintf("%x", sha256.Sum256(base)),
 		fmt.Sprintf("size = %d", len(old)), fmt.Sprintf("size = %d", len(base))).Replace(string(manifest))
-	text += "\n[[interfaces]]\nid = \"fes.keyboard.hid\"\nmajor = 1\nminor = 0\nrequired = true\n\n[[interfaces]]\nid = \"fes.expansion.apple2-bus\"\nmajor = 1\nminor = 0\nrequired = false\n"
+	text += "\n[[interfaces]]\nid = \"fes.keyboard.hid\"\nmajor = 1\nminor = 0\nrequired = true\n\n[[interfaces]]\nid = \"" + bus + "\"\nmajor = 1\nminor = 0\nrequired = false\n"
+	if bus == expansion.C64Slot {
+		text = strings.Replace(text, "major = 1\nminor = 0", "major = 1\nminor = 1", 1)
+		for _, id := range []string{"fes.persistence.words", "fes.machine.model"} {
+			text += fmt.Sprintf("\n[[interfaces]]\nid = \"%s\"\nmajor = 1\nminor = 0\nrequired = true\n", id)
+		}
+	}
+	layout, ok := expansion.SlotMap(bus, 1)
+	if !ok {
+		t.Fatal("missing slot map")
+	}
 	members := [][2][]byte{{[]byte("manifest.toml"), nil}, {[]byte("core.rbf"), base}}
 	if rom {
 		mapping := readGzip("map.json")
 		firmware = readGzip("ramp.rom")
 		text = strings.Replace(text, "format = 2", "format = 3", 1)
-		text += fmt.Sprintf("\n[rom]\nid = \"apple2-firmware\"\nrole = \"firmware\"\nsource_size = %d\nfile = \"rom-map.json\"\nsize = %d\nsha256 = \"%x\"\n", len(firmware), len(mapping), sha256.Sum256(mapping))
+		text += fmt.Sprintf("\n[rom]\nid = \"%s-firmware\"\nrole = \"firmware\"\nsource_size = %d\nfile = \"rom-map.json\"\nsize = %d\nsha256 = \"%x\"\n", system, len(firmware), len(mapping), sha256.Sum256(mapping))
 		members = append(members, [2][]byte{[]byte("rom-map.json"), mapping})
 	}
 	members[0][1] = []byte(text)
 	archive = canonicalTar(t, members...)
-	path := filepath.Join(t.TempDir(), "apple2.fcore")
+	path := filepath.Join(t.TempDir(), "computer.fcore")
 	if err := os.WriteFile(path, archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +118,11 @@ func apple2TargetFixture(t *testing.T, rom bool) (archive, firmware []byte, card
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, slot := range []int{4, 2} {
+	for _, slot := range sockets {
 		card, err := expansion.NewAsset(expansion.Manifest{CartSHA256: fmt.Sprintf("%x", sha256.Sum256(base)), CartSize: int64(len(base)), Device: expansion.Device,
-			Format: 1, Map: expansion.Apple2Map, RecipeSHA256: strings.Repeat("b", 64), Revision: strings.Repeat("c", 40),
+			Format: 1, Map: layout, RecipeSHA256: strings.Repeat("b", 64), Revision: strings.Repeat("c", 40),
 			ShellBuildID: inspection.Descriptor.Build.ID, ShellPackageID: inspection.PackageID, ShellSHA256: fmt.Sprintf("%x", sha256.Sum256(base)),
-			Slot: expansion.Apple2Slot, SlotIndex: slot, SlotMajor: 1}, base)
+			Slot: bus, SlotIndex: slot, SlotMajor: 1}, base)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +164,10 @@ func (c *slotTargetControl) LoadSlotComposedCore(ctx context.Context, path, id s
 	return response, err
 }
 
-func (c *slotTargetControl) LoadROMSlotComposedCore(ctx context.Context, path, id string, paths []misterruntime.SlotExpansionPath, payloadPath string, composition expansion.SlotComposition, programmedPath string, link corepackage.ROMLinkIdentity) (misterruntime.Protocol2Response, error) {
+func (c *slotTargetControl) LoadROMSlotComposedCore(ctx context.Context, path, id string, paths []misterruntime.SlotExpansionPath, payloadPath string, composition expansion.SlotComposition, programmedPath string, link corepackage.ROMLinkIdentity, gameID string, initial *misterruntime.InitialMediaRequest) (misterruntime.Protocol2Response, error) {
+	if gameID != "" || initial != nil {
+		c.t.Fatal("unexpected library binding")
+	}
 	c.romSlotCalls++
 	c.checkSlots(paths, payloadPath)
 	c.composition = composition
@@ -165,7 +186,7 @@ func (c *slotTargetControl) LoadROMSlotComposedCore(ctx context.Context, path, i
 }
 
 func TestSlotTargetRelinksROMCardsAndDispatchesV2(t *testing.T) {
-	archive, firmware, cards := apple2TargetFixture(t, true)
+	archive, firmware, cards := slotTargetFixture(t, expansion.Apple2Slot, true)
 	transport, err := corepackage.PrepareROMInput(context.Background(), corepackage.ROMInput{Package: archive, ROM: firmware, SlotExpansions: cards})
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +214,7 @@ func TestSlotTargetRelinksROMCardsAndDispatchesV2(t *testing.T) {
 }
 
 func TestSlotTargetStagesROMLessCardsThroughComposedLoad(t *testing.T) {
-	archive, _, cards := apple2TargetFixture(t, false)
+	archive, _, cards := slotTargetFixture(t, expansion.Apple2Slot, false)
 	bundle, err := corepackage.ComposeSlotArchive(context.Background(), archive, cards)
 	if err != nil {
 		t.Fatal(err)
@@ -210,5 +231,66 @@ func TestSlotTargetStagesROMLessCardsThroughComposedLoad(t *testing.T) {
 	}
 	if _, apiErr := runtime.Stop(context.Background()); apiErr != nil {
 		t.Fatal(apiErr)
+	}
+}
+
+// The C64 binds its settings before dispatch, including when there is no disk.
+type gameSlotControl struct {
+	*misterruntime.Client
+	shell              *slotTargetControl
+	inspected, applied string
+}
+
+func (c *gameSlotControl) Protocol2Status(ctx context.Context) (misterruntime.Protocol2Response, error) {
+	return c.shell.Protocol2Status(ctx)
+}
+func (c *gameSlotControl) Protocol2Stop(ctx context.Context) (misterruntime.Protocol2Response, error) {
+	return c.shell.Protocol2Stop(ctx)
+}
+func (c *gameSlotControl) InspectCore(ctx context.Context, path, id string) (misterruntime.Protocol2Response, error) {
+	r, err := c.shell.InspectCore(ctx, path, id)
+	if err == nil {
+		layout := protocol.MachineModelInterface()
+		r.InspectedPackage.PersistenceLayout = &layout
+	}
+	return r, err
+}
+func (c *gameSlotControl) InspectMachineCoreData(_ context.Context, _, id, root, game string) (misterruntime.Protocol2Response, error) {
+	if root != misterruntime.CoreDataRoot {
+		c.shell.t.Fatal("wrong settings root")
+	}
+	c.inspected = game
+	layout := protocol.MachineModelInterface()
+	return misterruntime.Protocol2Response{OK: true, CoreData: &protocol.CoreData{
+		CoreID: "fes.c64", PackageID: id, GameID: game, Layout: &layout, Mode: "persistent", Revision: "absent", MachineModel: &protocol.MachineModelSettings{Model: 1},
+	}}, nil
+}
+func (c *gameSlotControl) LoadROMSlotComposedCore(ctx context.Context, path, id string, paths []misterruntime.SlotExpansionPath, payload string, composition expansion.SlotComposition, programmed string, link corepackage.ROMLinkIdentity, game string, disk *misterruntime.InitialMediaRequest) (misterruntime.Protocol2Response, error) {
+	c.applied = game
+	r, err := c.shell.LoadROMSlotComposedCore(ctx, path, id, paths, payload, composition, programmed, link, "", disk)
+	if err == nil {
+		r.ActivePackage.PersistenceMode = "persistent"
+	}
+	return r, err
+}
+
+func TestC64SlotLaunchKeepsTheLibraryGame(t *testing.T) {
+	archive, firmware, cards := slotTargetFixture(t, expansion.C64Slot, true)
+	ctx := context.Background()
+	src, err := corepackage.PrepareROMInput(ctx, corepackage.ROMInput{Package: archive, ROM: firmware, SlotExpansions: cards})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &gameSlotControl{shell: &slotTargetControl{romTargetControl: newROMTargetControl(t, 1)}}
+	r := misterruntime.NewRuntime(c, "", 0, 0, misterruntime.WithCorePackageRoot(t.TempDir()))
+	m := protocol.LibraryMachineBinding{GameID: "computer-with-probes"}
+	id := src.SlotComposition.PackageID
+	active, attempted, failure := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, src.Size(), src.Reader(), id, m)
+	if failure != nil || !attempted || c.inspected != m.GameID || c.applied != m.GameID ||
+		active.PersistenceMode != "persistent" || !reflect.DeepEqual(active.SlotComposition, src.SlotComposition) {
+		t.Fatalf("inspect %q, load %q, mode %q, launch %+v", c.inspected, c.applied, active.PersistenceMode, failure)
+	}
+	if _, err := r.Stop(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

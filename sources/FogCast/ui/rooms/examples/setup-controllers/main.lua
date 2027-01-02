@@ -1,7 +1,7 @@
 -- First-run setup, step 1: controls. Find the player's pad, let them try
 -- its buttons, and swap A and B if they feel the wrong way round. A
--- keyboard works everywhere and a mouse points and clicks, so neither needs
--- a step. FES lists the kit's pads in room.pads(): it makes the first pad
+-- keyboard works everywhere and a mouse works in the games that use one, so
+-- neither needs a step. FES lists the kit's pads in room.pads(): it makes the first pad
 -- Player 1 and the second Player 2 as they attach. A Bluetooth pad pairs on
 -- its own when its pairing button is held, so this step only says how.
 -- Mapping a pad button by button is Settings › Controllers, which the
@@ -280,11 +280,12 @@ local function draw_screen()
   local ph = buttons_y - 8 - top
 
   if #pads == 0 then
-    S.frame(g, room.title, "Enter Continue with keyboard")
+    -- The bar names what Enter does now: the button the focus is on.
+    S.frame(g, room.title, "Enter " .. ((list[focus] and list[focus].label) or "Continue with keyboard"))
     y = S.title(g, "PICK UP A CONTROLLER", x, y, g.right - g.left)
     y = S.text(g, "Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", x, y, left_w)
     y = y + 4
-    y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses. A USB mouse points and clicks.", x, y, left_w, { color = t.secondary, dim = true })
+    y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses. A mouse works in the games that use one.", x, y, left_w, { color = t.secondary, dim = true })
     y = y + 8
     local note = "Hold the pairing button of a Bluetooth pad, keyboard or mouse until its light flashes. FES pairs it by itself while setup is open. Ones paired before connect when switched on."
     local nh = #retro.wrap(g, note, left_w - 12, t.body_face) * 13 + 24

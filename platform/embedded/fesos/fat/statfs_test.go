@@ -263,6 +263,9 @@ func TestMkdirAllNestedIdempotentAndErrors(t *testing.T) {
 	if stGrow.FreeClusters != 2 {
 		t.Fatalf("expected 2 free clusters preserved after ErrNoSpace, got %+v", stGrow)
 	}
+	if freeBytes, err := vGrow.FreeSpaceBytes(ctx); err != nil || freeBytes != stGrow.FreeBytes {
+		t.Fatalf("FreeSpaceBytes() = (%d, %v), want (%d, nil)", freeBytes, err, stGrow.FreeBytes)
+	}
 
 	// Existing full parent directory needing extra cluster extension: fill root cluster except 1 slot,
 	// leave 2 free clusters (enough only for 1 dir + 1 parent growth = 2, NOT 2 levels = 3 clusters).

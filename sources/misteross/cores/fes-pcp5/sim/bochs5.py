@@ -165,6 +165,8 @@ def main() -> None:
         test, top, label = HERE/'bochs5_compare_tb.cpp', 'pcp5_fp', 'bochs5-compare'
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
+    if args.compare or args.fp32:
+        rtl.append(HERE/'bochs5_x87_deposit.vlt')
     if args.boot or at_test:
         rtl.append(common/'fes_i386_pkg.sv')
         rtl.extend(HERE.parent/'rtl'/name for name in (

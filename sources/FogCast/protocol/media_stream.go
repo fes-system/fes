@@ -16,8 +16,18 @@ const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMa
 const MaxMisterBootOverheadBytes int64 = 4 << 20
 
 const PceCDPlatform System = "pcecd"
+const MisterFesPCECore = "mister.fes-pce"
+
+// PceDiscExtension identifies the two read-only streams on the DE25 port.
+// The host converts CUE and CHD into the private pcd format before upload.
+func PceDiscExtension(ext string) bool {
+	return ext == "iso" || ext == "pcd"
+}
+
 const MegaCDPlatform System = "segacd"
+const Sega32XPlatform System = "32x"
 const MegaCDProfile = "mister-megacd-v1"
+const MisterMegaCDCore = "mister.megacd"
 
 // NeoGeoPlatform games are .neo cartridges. The host joins each one with the
 // user's own BIOS into one FESNEO1 stream for the MiSTer port's runtime.
@@ -46,6 +56,9 @@ func MisterShellABIServes(runtimeID string, runtimeMajor, runtimeMinor int64, pa
 
 // PsxPlatform discs launch on the PSX port behind the DE25 MiSTer shell.
 const PsxPlatform System = "psx"
+
+// AmigaCD32Platform discs start on the Amiga CD32 cores.
+const AmigaCD32Platform System = "amiga-cd32"
 const MisterPsxCore = "mister.psx"
 const (
 	GbaDiagnosticROMBytes = 32 << 10
@@ -68,7 +81,7 @@ func MisterShellActive(p *CorePackageStatus) bool {
 // an installed core package, the host building the media with firmware or, for
 // an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == N64Platform || system == ArcadePlatform || system == DreamcastPlatform
+	return IsDirectCDPlatform(system) || system == Sega32XPlatform || system == NeoGeoPlatform || system == N64Platform || system == ArcadePlatform || system == DreamcastPlatform || system == Model3Platform
 }
 
 const PceCDMaxBytes int64 = 900 << 20
@@ -96,7 +109,7 @@ func (c *MediaStreamCapability) Valid() bool {
 }
 
 func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
-	// The MiSTer shell advertises a raw-CD bound for the PSX core's disc.
+	// Disc-capable MiSTer shell ports can advertise the raw-CD bound.
 	if profile == "mister-pce-v1" || profile == MegaCDProfile || profile == MisterShellProfile {
 		return c.validWithin(PceCDMaxBytes)
 	}
@@ -119,12 +132,24 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 	}
 	c := s.CorePackage.MediaStream
 	maxBytes := int64(c.MaxBytes)
+	if MisterShellActive(s.CorePackage) && s.CorePackage.CoreID == MisterFesPCECore {
+		if PceDiscExtension(b.Extension) {
+			// Older software can mistake a small ISO for a writable save.
+			// Only the read-only drive advertises the full disc limit.
+			if b.GameID == "" || maxBytes != PceCDMaxBytes {
+				return false
+			}
+		} else {
+			maxBytes = min(maxBytes, MaxMediaStreamBytes+MaxMisterBootOverheadBytes)
+		}
+	}
 	declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile)
 	if (s.CorePackage.ProgrammingProfile == "mister-pce-v1" || s.CorePackage.ProgrammingProfile == MisterShellProfile) &&
 		b.GameID != "" {
 		declaredMax = PceCDMaxBytes
 	}
-	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
+	if b.GameID == "" && (s.CorePackage.ProgrammingProfile == MegaCDProfile ||
+		(MisterShellActive(s.CorePackage) && s.CorePackage.CoreID == MisterMegaCDCore)) {
 		return false
 	}
 	if s.CorePackage.ProgrammingProfile == "mister-gba-v1" {

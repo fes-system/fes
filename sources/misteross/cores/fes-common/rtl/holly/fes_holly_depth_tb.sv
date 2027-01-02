@@ -16,7 +16,17 @@ module fes_holly_depth_tb;
     logic unused_pair;
     logic [31:0] unused_pair_depth;
     logic signed [46:0] unused_mip_difference;
+    wire unused_p_available;
+    wire unused_p_setup;
+    wire unused_p_pending;
+    wire unused_p_xy_valid;
+    wire unused_p_xy_pair;
+    wire [4:0] unused_p_xy_x;
+    wire [4:0] unused_p_xy_y;
     fes_holly_triangle dut (
+        .p_fire('0), .p_lane_ready('0), .p_available(unused_p_available), .p_setup(unused_p_setup),
+        .p_pending(unused_p_pending), .p_xy_valid(unused_p_xy_valid), .p_xy_pair(unused_p_xy_pair), .p_xy_x(unused_p_xy_x),
+        .p_xy_y(unused_p_xy_y),
         .drop_rows(2'b00),
         .repeat_span(1'b0),
         .mip_mul(1'b0), .mip_y(1'b0), .mip_left('0), .mip_right('0), .mip_difference(unused_mip_difference),

@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
 #include "native/mister_arcade.hpp"
 #include "native/mister_n64.hpp"
@@ -91,7 +92,11 @@ public:
 	}
 	mister::Error Write32(std::uint32_t offset, std::uint32_t value) override
 	{
-		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
+		if (offset == FesMisterShellControlOffset) {
+			if (!ignore_run_write) run = value & 1;
+			run_changes.push_back(run);
+			return {};
+		}
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
 		if (offset == FesMisterShellAudioCapCsrOffset) {
 			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
@@ -108,12 +113,26 @@ public:
 			// or from 1.11 into a sector's 0x17.
 			if (Sector() && !(gpo & FesMisterShellGpStrobeMask) && value && value <= bank.size()) {
 				for (std::uint32_t i = 0; i < value; ++i) { ++count; sector_words.push_back(bank[i]); }
+				if (requested_blocks && sector_words.size() == requested_blocks * 256) {
+					reading = -1;
+					received.store(true);
+				}
 				bank.clear();
 				++commits;
 				return {};
 			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
+			if (open && file_index == 64) {
+				cartridge_while_running |= run != 0;
+				if (fail_cartridge && cartridge_words == fail_at_word)
+					return {mister::ErrorCode::io_failed, "32X cartridge transfer failure"};
+				cartridge_words += value;
+			}
+			if (open && file_index == 6) {
+				expansion_while_running |= run != 0;
+				if (fail_expansion) return {mister::ErrorCode::io_failed, "32X file transfer failure"};
+			}
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
 			files.back().insert(files.back().end(), bank.begin(), bank.begin() + value);
 			count += int(value);
@@ -168,6 +187,8 @@ public:
 			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
 			dout = 0;
 			const auto& command = files.back();
+			// The selected index persists across all 0x54 commands in a file.
+			if (count == 1 && command[0] == 0x55) file_index = word;
 			if (command == std::vector<std::uint16_t>{0x53, 0xaa}) { uploading = true; upload_at = 0; }
 			if (command == std::vector<std::uint16_t>{0x53, 0}) uploading = false;
 			if (uploading && command[0] == 0x54 && count >= 1)
@@ -181,6 +202,11 @@ public:
 			else if (command == 0x17 && !sd_core) { sector_words.push_back(word); dout = 0; }
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
+			if (command == 0x34 && count >= 0 && count < 5) {
+				if (count == 1) cd_fifo_query = word == 1;
+				dout = count == 2 && cd_fifo_query ? cd_fifo_ready : cd_request[count];
+			}
+			if (command == 0x35 && count >= 1) cd_reply.push_back(word);
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x05) { if (count == 0) keys.push_back({}); else keys.back().push_back(std::uint8_t(word)); }
@@ -190,6 +216,8 @@ public:
 			if (command == 0x02 && count == 2) joystick_high = word;
 			if (command == 0x03 && count == 1) second = word;
 			if (command == 0x03 && count == 2) second_high = word;
+			if ((command == 0x1a || command == 0x3d) && count == 1) sticks.push_back({command, word, 0xffff});
+			if ((command == 0x1a || command == 0x3d) && count == 2) sticks.back()[2] = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
@@ -203,10 +231,11 @@ public:
 		if (command == 0x1d && count == 2) mount_size |= std::uint32_t(word) << 16;
 		if (command == 0x1c && count == 1) {
 			mounted = word;
+			mounted_in_reset = status_word & 1;
 			mounted_in_download = files.size() >= 2 && files.back()[0] == 0x54;
-			reading = mount_size ? 0 : -1;
+			reading = mount_size ? first_lba : -1;
 		}
-		if (command == 0x1e && count == 1) {
+		if (command == 0x1e && count == save_word) {
 			const bool save = word & save_bit;
 			if (save && !save_level && sector < 0 && reading < 0 && saves) writing = 0;
 			save_level = save;
@@ -214,6 +243,7 @@ public:
 		if (command == 0x16) {
 			if (count == 1) return 0;
 			sector = reading >= 0 ? reading : writing;
+			if (count == 2 && writing >= 0 && writing == wrong_sector) return std::uint16_t(writing + 1);
 			return count == 2 ? std::uint16_t(sector < 0 ? 0 : sector) : 0;
 		}
 		const std::size_t at = std::size_t(sector) * 512 + std::size_t(count - 1) * (wide ? 2 : 1);
@@ -232,10 +262,16 @@ public:
 		}
 		return 0;
 	}
-	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, slot 0, one block.
+	// A single burst read on mount when requested_blocks is nonzero.
+	unsigned requested_blocks = 0;
+	int first_lba = 0;
+	bool mounted_in_reset = false;
+	std::atomic<bool> received{false};
+	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, one block by default.
 	std::uint16_t SdStatus() const
 	{
-		return std::uint16_t(0x8000 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
+		const unsigned extra = requested_blocks ? requested_blocks - 1 : 0;
+		return std::uint16_t(0x8000 | extra << 9 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
 	}
 	// An arcade core with hiscore.v: its table in game RAM, and the copy the
 	// host reads.
@@ -248,6 +284,7 @@ public:
 	bool stuck = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
+	int save_word = 1, wrong_sector = -1;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
 	std::vector<std::uint16_t> sector_words;
@@ -258,12 +295,19 @@ public:
 	std::vector<std::vector<std::uint8_t>> keys;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
+	std::vector<std::uint32_t> run_changes;
+	bool expansion_while_running = false, ignore_run_write = false;
+	bool cartridge_while_running = false, fail_cartridge = false;
+	std::uint16_t file_index = 0;
+	std::size_t cartridge_words = 0, fail_at_word = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::uint16_t second = 0xffff, second_high = 0xffff;
+	// UIO_ASTICK and UIO_ASTICK_2 as sent: the command, the port and the word.
+	std::vector<std::array<std::uint16_t, 3>> sticks;
 	std::vector<std::uint16_t> status_words;
 	std::array<std::uint16_t, 8> status{};
-	bool dropped = false, video_ready = true;
+	bool dropped = false, video_ready = true, fail_expansion = false;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
@@ -279,6 +323,9 @@ public:
 	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
+	std::array<std::uint16_t, 5> cd_request{};
+	std::vector<std::uint16_t> cd_reply;
+	bool cd_fifo_query = false, cd_fifo_ready = false;
 	// Each file I/O command as the core received it, command word first.
 	std::vector<std::vector<std::uint16_t>> files;
 	std::vector<std::uint32_t> reads;
@@ -390,6 +437,94 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
 	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
+}
+
+void TestTheN64StickIsStretchedOntoItsOctagon()
+{
+	auto stick = [](int x, int y) {
+		std::int8_t out_x = 99, out_y = 99;
+		mister::native::MisterN64Stick(std::int16_t(x), std::int16_t(y), &out_x, &out_y);
+		return std::pair<int, int>(out_x, out_y);
+	};
+	assert(stick(0, 0) == std::make_pair(0, 0));
+	// 85 steps along an axis, and in proportion below full tilt.
+	assert(stick(32767, 0) == std::make_pair(85, 0) && stick(0, -32767) == std::make_pair(0, -85));
+	assert(stick(-32767, 0) == std::make_pair(-85, 0) && stick(8192, 0) == std::make_pair(21, 0));
+	// 69 on each axis along a diagonal, from a round stick and from a square one.
+	assert(stick(23170, 23170) == std::make_pair(69, 69) && stick(32767, 32767) == std::make_pair(69, 69));
+	assert(stick(-23170, 23170) == std::make_pair(-69, 69) && stick(32767, -32767) == std::make_pair(69, -69));
+	// Between the two the edge is a straight line: from (85, 0) to (69, 69).
+	const auto between = stick(30274, 12540);
+	assert(between.first == 78 && between.second == 32);
+}
+
+void TestAPadWithSticksReachesACoreThatDeclaresThem()
+{
+	// The N64 port's own line: Z on either trigger or Select, the C buttons on
+	// the second stick, C Down and C Left on B and Y as well.
+	const std::string n64 = "N64;;J1,A,B,Start,L,R,Z,C Up,C Right,C Down,C Left,Softreset;"
+		"jn,A,X,Start,L,R,L2/R2/Select,RS Up,RS Right,RS Down/B,RS Left/Y;V,v1;";
+	auto joystick = [&](std::uint32_t pad) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(n64)) if (pad & entry.first) bits |= entry.second;
+		return bits;
+	};
+	assert(joystick(kMisterShellPadA) == 1u << 4 && joystick(kMisterShellPadX) == 1u << 5);
+	assert(joystick(kMisterShellPadStart) == 1u << 6 && joystick(kMisterShellPadL) == 1u << 7);
+	assert(joystick(kMisterShellPadL2) == 1u << 9 && joystick(kMisterShellPadSelect) == 1u << 9);
+	assert(joystick(kMisterShellPadRightStickUp) == 1u << 10 && joystick(kMisterShellPadRightStickRight) == 1u << 11);
+	assert(joystick(kMisterShellPadRightStickDown) == 1u << 12 && joystick(kMisterShellPadB) == 1u << 12);
+	assert(joystick(kMisterShellPadRightStickLeft) == 1u << 13 && joystick(kMisterShellPadY) == 1u << 13);
+	assert(joystick(kMisterShellPadR2) == 1u << 9 && joystick(kMisterShellPadL3 | kMisterShellPadR3) == 0);
+
+	FakeShell fake;
+	fake.config = n64;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	// A core that does not declare the sticks takes no snapshot with them.
+	assert(driver.Identify(context, 100).error.ok());
+	assert(driver.SetAnalogController(0, 0, {}, 100).code == ErrorCode::unsupported_interface);
+	assert(driver.SetController(0, kMisterShellPadA, 0, 100).ok() && fake.sticks.empty());
+	CoreInterface analog;
+	analog.id = kGamepadAnalogInterfaceID;
+	analog.major = 1;
+	descriptor.interfaces.push_back(analog);
+	assert(driver.Identify(context, 100).error.ok());
+	// Full right on the left stick, the right stick pushed up, A and L2 held.
+	assert(driver.SetAnalogController(0, kMisterShellPadA | kMisterShellPadL2, {32767, 0, 0, -32767}, 100).ok());
+	assert(fake.joystick == (1u << 4 | 1u << 9 | 1u << 10) && fake.joystick_high == 0);
+	using Sent = std::vector<std::array<std::uint16_t, 3>>;
+	assert((fake.sticks == Sent{{0x1a, 0, 0x0055}, {0x3d, 0, 0x8100}}));
+	// A stick that has not moved is not sent again.
+	assert(driver.SetAnalogController(0, 0, {32767, 0, 0, -32767}, 100).ok());
+	assert(fake.joystick == 1u << 10 && fake.sticks.size() == 2);
+	// Down and right on a round stick is the octagon's corner; under half way
+	// the right stick presses nothing.
+	assert(driver.SetAnalogController(0, 0, {23170, 23170, 16000, 16382}, 100).ok());
+	assert(fake.joystick == 0);
+	assert((fake.sticks == Sent{{0x1a, 0, 0x0055}, {0x3d, 0, 0x8100}, {0x1a, 0, 0x4545}, {0x3d, 0, 0x3f3e}}));
+	assert(driver.SetAnalogController(1, 0, {0, 0, 16384, 16384}, 100).ok());
+	assert(fake.second == (1u << 11 | 1u << 12) && fake.sticks.size() == 6);
+	assert(driver.SetAnalogController(2, 0, {}, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetAnalogController(0, 0, {-32768, 0, 0, 0}, 100).code == ErrorCode::invalid_request);
+	// A snapshot without sticks, as Stop sends, puts them at rest.
+	fake.sticks.clear();
+	assert(driver.NeutralizeButtons(context, 100).error.ok());
+	assert((fake.sticks == Sent{{0x1a, 0, 0}, {0x3d, 0, 0}, {0x3d, 1, 0}}));
+	assert(fake.joystick == 0 && fake.second == 0);
+
+	// Another core's sticks go through as they are, 127 at full tilt.
+	FakeShell plain;
+	plain.config = "PLAIN;;J1,A,B;V,v1;";
+	De25MisterShellSpi plain_shell(plain, clock);
+	De25MisterShellCoreDriver plain_driver(plain_shell);
+	assert(plain_driver.Identify(context, 100).error.ok());
+	assert(plain_driver.SetAnalogController(0, 0, {32767, -32767, -16384, 8192}, 100).ok());
+	assert((plain.sticks == Sent{{0x1a, 0, 0x817f}, {0x3d, 0, 0x1fc1}}));
 }
 
 KeyboardHidRows Keys(std::initializer_list<unsigned> usages)
@@ -1256,12 +1391,12 @@ void TestABoundN64StreamPastTheSnapshotIsReadWhole()
 	close(fd);
 	FixedClock clock;
 	std::vector<std::uint8_t> stream;
-	assert(MisterN64ReadBound(name, bytes.size(), clock, 2, &stream).ok());
+	assert(ReadBoundMisterMedia(name, bytes.size(), kMisterN64MaximumBytes, clock, 2, &stream).ok());
 	assert(stream == bytes);
-	assert(!MisterN64ReadBound(name, bytes.size() - 1, clock, 2, &stream).ok());
-	assert(!MisterN64ReadBound(name, bytes.size(), clock, 1, &stream).ok());
-	assert(!MisterN64ReadBound(name, kMisterN64MaximumBytes + 1, clock, 2, &stream).ok());
-	assert(!MisterN64ReadBound("relative", bytes.size(), clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, bytes.size() - 1, kMisterN64MaximumBytes, clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, bytes.size(), kMisterN64MaximumBytes, clock, 1, &stream).ok());
+	assert(!ReadBoundMisterMedia(name, kMisterN64MaximumBytes + 1, kMisterN64MaximumBytes, clock, 2, &stream).ok());
+	assert(!ReadBoundMisterMedia("relative", bytes.size(), kMisterN64MaximumBytes, clock, 2, &stream).ok());
 	unlink(name);
 }
 
@@ -1431,6 +1566,119 @@ void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
 	assert(fake.joystick == (0x10 | 0x40 | 0x80));
 }
 
+void TestCps15SettingsAndTwoButtons()
+{
+	FakeShell fake;
+	fake.config = "JTCPS15;;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterCps15CoreId;
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+
+	// JTFRAME leaves four unused slots between the game buttons and Start.
+	auto stream = ArcadeStream("Attack,Jump,-,-,-,-,Start,Coin,Core credits,Test,Service",
+		"A,B,Start,Select,L2,R2,L3", {{0, {1, 2}}, {2, std::vector<std::uint8_t>(128, 7)}, {1, {3, 4}}});
+	PutLe32(&stream, 20, 2);
+	PutLe32(&stream, 24, 128);
+	std::vector<std::uint8_t> saved(128, 9);
+	assert(driver.KeepsSave(stream) && driver.LoadCartridge(stream, &saved, 100).ok());
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	// The saved EEPROM follows the MRA defaults and mod, both in reset.
+	assert(fake.files.size() == 16);
+	assert((fake.files[4] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[6].size() == 129 && fake.files[6].back() == 7);
+	assert((fake.files[12] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[14].size() == 129 && fake.files[14].back() == 9);
+	assert(driver.SetController(0, kMisterShellPadA | kMisterShellPadX, 0, 100).ok() && fake.joystick == 0x10);
+	assert(driver.SetController(0, kMisterShellPadB | kMisterShellPadStart, 0, 100).ok() && fake.joystick == 0x420);
+	assert(driver.SetController(1, kMisterShellPadSelect, 0, 100).ok() && fake.second == 0x800);
+}
+
+void TestAnArcadePauseNamesTheButtonThatEndsIt()
+{
+	FakeShell fake;
+	fake.config = "A.ARKANOID;;J1,Fire,Fast,Start P1,Coin,Start P2,Pause;jn,A,B,Start,Select,R,L;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	auto pads = [&](std::uint16_t first, std::uint16_t second) {
+		assert(driver.SetController(0, first, 0, 100).ok() && driver.SetController(1, second, 0, 100).ok());
+		return driver.PausedButton();
+	};
+	// A console core's Pause need not be a toggle: only an arcade game reports one.
+	assert(pads(kMisterShellPadL, 0).empty() && pads(0, 0).empty());
+	assert(driver.LoadMedia(ArcadeStream("", "", {{0, {1}}}), 100).ok());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadA, 0).empty());
+	assert(pads(kMisterShellPadL, 0) == "l" && pads(kMisterShellPadL | kMisterShellPadA, 0) == "l");
+	assert(pads(0, 0) == "l");
+	// Either pad ends it. A second pad's press during the first's is not another.
+	assert(pads(0, kMisterShellPadL).empty() && pads(kMisterShellPadL, kMisterShellPadL).empty());
+	assert(pads(0, 0).empty() && pads(kMisterShellPadL, 0) == "l");
+	// Holding the core in reset ends the pause.
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Quiesce(context, 100).error.ok() && driver.PausedButton().empty());
+
+	const std::string config = "X;;J1,Fire,Pause;jn,A,L;";
+	auto pause = [&](const std::string& names, const std::string& defaults) {
+		return MisterPauseButton(config, names, MisterJoystickMap(config, names, defaults));
+	};
+	using Entry = std::pair<std::uint32_t, std::uint32_t>;
+	assert(pause("", "") == Entry(kMisterShellPadL, 0x20));
+	assert(pause("Jump,-,Coin, PAUSE", "A,Select,X") == Entry(kMisterShellPadX, 0x80));
+	// No Pause button, one without a control, and one off the twelve buttons.
+	assert(pause("Jump,Coin", "A,B") == Entry() && pause("Jump,Pause", "A") == Entry());
+	assert(pause("Jump,Pause", "A,L2") == Entry());
+}
+
+void TestCps2ByteBurstsAndSixButtons()
+{
+	FakeShell fake;
+	fake.config = "JTCPS2;;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterCps2CoreId;
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+
+	// A synthetic 44 MiB set with a partial last bank, then EEPROM and mod.
+	constexpr std::size_t rom_size = 0x2c42040;
+	auto stream = ArcadeStream("P1,P2,P3,K1,K2,K3,Start,Coin", "A,B,X,Y,L,R,Start,Select",
+		{{0, std::vector<std::uint8_t>(rom_size)}, {2, std::vector<std::uint8_t>(128, 7)}, {1, {8, 9}}});
+	PutLe32(&stream, 20, 2);
+	PutLe32(&stream, 24, 128);
+	MisterArcadeLoad load;
+	assert(MisterArcadePlan(stream, &load).ok() && driver.KeepsSave(stream));
+	const auto rom = stream.begin() + load.downloads.front().offset;
+	for (std::size_t i = 0; i < rom_size; ++i) rom[i] = std::uint8_t(i ^ (i >> 20));
+	assert(driver.LoadMedia(stream, clock.NowMs() + NativeTimeouts{}.media_io_ms).ok());
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	assert(fake.commits > 44000 && !fake.fault && !fake.dropped);
+	assert((fake.files[0] == std::vector<std::uint16_t>{0x55, 0}));
+	std::size_t command = 2, bytes = 0;
+	while (fake.files.at(command)[0] == 0x54) {
+		const auto& words = fake.files[command++];
+		assert(bytes + words.size() - 1 <= rom_size);
+		assert(std::equal(words.begin() + 1, words.end(), rom + bytes));
+		bytes += words.size() - 1;
+	}
+	assert(bytes == rom_size && fake.files.size() == command + 9);
+	assert((fake.files[command + 1] == std::vector<std::uint16_t>{0x55, 2}));
+	assert(fake.files[command + 3].size() == 129);
+	assert((fake.files[command + 5] == std::vector<std::uint16_t>{0x55, 1}));
+	assert((fake.files[command + 7] == std::vector<std::uint16_t>{0x54, 8, 9}));
+	assert(driver.SetController(0, kMisterShellPadA | kMisterShellPadB | kMisterShellPadX | kMisterShellPadY |
+		kMisterShellPadL | kMisterShellPadR, 0, 100).ok() && fake.joystick == 0x3f0);
+	assert(driver.SetController(1, kMisterShellPadStart | kMisterShellPadSelect, 0, 100).ok() && fake.second == 0xc00);
+}
+
 void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
 {
 	MisterArcadeLoad load;
@@ -1459,14 +1707,18 @@ void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
 	assert(!MisterArcadePlan(ArcadeStream("", "", {{0, {}}}), &load).ok());
 }
 
-// A one-track FESPSX1 disc: the BIOS, then ten data sectors.
-std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
+// One data track and optionally a CDDA track, the BIOS, then ten raw sectors.
+std::unique_ptr<RawCdFile> DataDisc(std::vector<std::uint8_t>* bios, const char* magic, std::size_t bios_bytes,
+	bool audio = false)
 {
-	std::vector<std::uint8_t> file(kPsxDiscMagic, kPsxDiscMagic + 8);
-	for (const std::uint32_t value : {1u, 10u, 0u, 0u, 1u})
+	std::vector<std::uint8_t> file(magic, magic + 8);
+	const auto put = [&](std::uint32_t value) {
 		for (int i = 0; i < 4; ++i) file.push_back(std::uint8_t(value >> (8 * i)));
-	file.resize(file.size() + kPsxBiosBytes + 10 * kRawSectorBytes, 0x5a);
-	char path[] = "/tmp/de25_mister_psx_XXXXXX";
+	};
+	for (const auto value : {audio ? 2u : 1u, 10u, 0u, 0u, 1u}) put(value);
+	if (audio) for (const auto value : {4u, 4u, 0u}) put(value);
+	file.resize(file.size() + bios_bytes + 10 * kRawSectorBytes, 0x5a);
+	char path[] = "/tmp/de25_mister_disc_XXXXXX";
 	const int fd = mkstemp(path);
 	assert(fd >= 0 && write(fd, file.data(), file.size()) == ssize_t(file.size()));
 	close(fd);
@@ -1474,10 +1726,513 @@ std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
 	hash.Update(file.data(), file.size());
 	FixedClock clock;
 	std::unique_ptr<RawCdFile> disc;
-	assert(RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, file.size(), Sha256Hex(hash.Final()),
+	assert(RawCdFile::Open(magic, bios_bytes, path, file.size(), Sha256Hex(hash.Final()),
 		clock, 100, bios, &disc).ok());
 	unlink(path);
 	return disc;
+}
+
+void TestMegaCdDriveOverShell()
+{
+	FakeShell fake;
+	fake.wide = true;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	assert(shell.Identify(6, 100).ok() && shell.SynchronizeCore(100).ok());
+	std::vector<std::uint8_t> bios;
+	MisterMegaCd drive(shell, DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes, true));
+	// PLAY at 00:02:00. An unchanged request counter issues only one reply.
+	fake.cd_request = {1, 0, 3, 0x0020, 0};
+	for (unsigned tick = 0; tick != 17; ++tick) assert(drive.Poll(tick * 14, 100).ok());
+	assert((fake.cd_reply == std::vector<std::uint16_t>{0x00f2, 0, 0x01e0}));
+	// Four data sectors, then the audio FIFO blocks the first CDDA transfer.
+	assert(fake.files.size() == 16 && fake.cd_fifo_query && fake.commits);
+	for (unsigned i = 0; i != 4; ++i) {
+		const auto& sector = fake.files[4 * i + 2];
+		assert((fake.files[4 * i] == std::vector<std::uint16_t>{0x55, 2}));
+		assert(sector.size() == 1 + kRawSectorBytes / 2 && sector.front() == 0x54);
+		assert(sector[7] == 0x0200 && sector[8] == 0x0100 + i && sector[9] == 0x5a5a);
+	}
+	fake.cd_fifo_ready = true;
+	assert(drive.Poll(17 * 14, 100).ok());
+	assert(fake.files.size() == 20 && (fake.files[16] == std::vector<std::uint16_t>{0x55, 4}));
+	assert(fake.files[18].size() == 1 + kRawSectorBytes && fake.files[18].back() == 0x5a5a);
+	assert(drive.Poll(18 * 14, 100).ok());
+	assert(fake.files.size() == 24 && fake.files[22].size() == 1 + kRawSectorBytes / 2);
+}
+
+void TestMegaCdMountAndSave()
+{
+	for (int bad_sector : {-1, 15}) {
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;O67,Region,Auto,JP,US,EU;";
+		fake.save_word = 2;
+		fake.save_bit = 1u << 1;
+		fake.wrong_sector = bad_sector;
+		fake.ram.resize(kMegaCdBackupBytes);
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		std::vector<std::uint8_t> bios, ram(kMegaCdBackupBytes);
+		for (std::size_t i = 0; i < ram.size(); ++i) ram[i] = std::uint8_t(i ^ (i >> 8));
+		auto disc = DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes);
+		bios[0] = 0x12;
+		bios[1] = 0x34;
+		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).ok());
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1}));
+		assert(driver.SetOption(6, 2, 100).ok());
+		std::vector<CoreOption> options;
+		assert(driver.Options(&options, 100).ok());
+		assert(options.size() == 1 && options.front().next_launch && options.front().value == 2);
+		std::vector<std::uint8_t> saved{0xcc};
+		auto result = driver.ReadBackup(&saved, 100);
+		if (bad_sector < 0) {
+			assert(result.ok() && saved == ram);
+		} else {
+			assert(!result.ok() && saved == std::vector<std::uint8_t>{0xcc});
+		}
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+		assert(fake.ram == ram && fake.mounted == 1 && fake.mount_size == ram.size());
+		assert((fake.status[1] & fake.save_bit) == 0 && !(fake.status[0] & (3 << 6)));
+		assert(fake.files.front() == std::vector<std::uint16_t>({0x55, 0}));
+		assert(fake.files[3][0] == 0x54 && fake.files[3][1] == 0x3412);
+		std::size_t sent = 0;
+		for (const auto& words : fake.files)
+			if (words[0] == 0x54) sent += 2 * (words.size() - 1);
+		assert(sent == bios.size());
+		const auto end = fake.files.end();
+		assert((end[-3] == std::vector<std::uint16_t>{0x55, 5}));
+		assert((end[-2] == std::vector<std::uint16_t>{0x53, 0xff}));
+		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
+		assert(!driver.ReadBackup(&saved, 100).ok());
+	}
+}
+
+void TestMegaCd32XBoot()
+{
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterMegaCdCoreId;
+	descriptor.target.programming_profile = "de25-mister-shell-v1";
+	descriptor.abi.minor = 6;
+	descriptor.format = 6;
+	descriptor.abi.major = 1;
+	assert(!MisterMegaCdBoot(descriptor));
+	descriptor.has_firmware = true;
+	CoreFirmwareSlot slot;
+	slot.id = "sega32x";
+	slot.delivery = "mister-ioctl";
+	slot.when_extensions = {".cue", ".chd"};
+	slot.files = {{"master", 6, {"32x_m_bios.bin"}, {2048}}, {"slave", 6, {"32x_s_bios.bin"}, {1024}}};
+	descriptor.firmware.slots.push_back(slot);
+	const auto* boot = MisterMegaCdBoot(descriptor);
+	assert(boot && boot->payload_bytes == 3072);
+	auto wrong = descriptor;
+	wrong.firmware.slots.front().files[1].target_index = 5;
+	assert(!MisterMegaCdBoot(wrong));
+	wrong = descriptor;
+	wrong.target.programming_profile = "mister-megacd-v1";
+	assert(!MisterMegaCdBoot(wrong));
+	assert(!Mister32XCartridge(descriptor));
+	slot.id = "sega32xcart";
+	slot.required = true;
+	slot.when_extensions = {".32x"};
+	slot.files.push_back({"vector", 6, {"32x_g_bios.bin"}, {256}});
+	descriptor.firmware.slots.push_back(slot);
+	assert(Mister32XCartridge(descriptor) && MisterMegaCdBoot(descriptor) == boot);
+	wrong = descriptor;
+	wrong.firmware.slots.back().files[2].sizes[0] = 512;
+	assert(!MisterMegaCdBoot(wrong) && !Mister32XCartridge(wrong));
+	wrong = descriptor;
+	wrong.firmware.slots.back().required = false;
+	assert(!Mister32XCartridge(wrong));
+	wrong = descriptor;
+	wrong.firmware.slots.back().when_extensions = {".cue"};
+	assert(!Mister32XCartridge(wrong));
+
+	// Keep the same digest, BIOS, sector zero and save slot whether or not
+	// firmware is supplied. Include two tracks to catch shifted table offsets.
+	using Bytes = std::vector<std::uint8_t>;
+	Bytes cd{'F','E','S','M','C','D','1',0};
+	cd.resize(40);
+	cd[8] = 2;
+	cd[12] = 10;
+	cd[24] = 1;
+	cd[28] = cd[32] = 4;
+	cd.resize(40 + kMegaCdBiosBytes, 0x5a);
+	cd.resize(cd.size() + 10 * kRawSectorBytes, 0x81);
+	Sha256 hash;
+	hash.Update(cd.data(), cd.size());
+	const auto digest = Sha256Hex(hash.Final());
+	Bytes stream{'F','E','S','B','O','O','T','1', 2,0,0,0, 6,0,0,0, 0,8,0,0, 6,0,0,0, 0,4,0,0};
+	for (unsigned i = 0; i != 3072; ++i) stream.push_back(std::uint8_t((i >> 8) ^ i));
+	stream.insert(stream.end(), cd.begin(), cd.end());
+	FixedClock clock;
+	Bytes bios;
+	auto open = [&](const Bytes& data, const RawCdBoot* declared) {
+		char path[] = "/tmp/de25_megacd_XXXXXX";
+		const int fd = mkstemp(path);
+		assert(fd >= 0 && write(fd, data.data(), data.size()) == ssize_t(data.size()));
+		close(fd);
+		std::unique_ptr<RawCdFile> media;
+		const auto result = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, data.size(), digest,
+			clock, 100, &bios, &media, declared);
+		unlink(path);
+		assert(!media || result.ok());
+		return media;
+	};
+	assert(!open(stream, nullptr));
+	assert(open(cd, boot)->boot().empty());
+	for (auto offset : {0, 8, 12, 16, 20, 24, 3100, 3140, int(stream.size()) - 1}) {
+		auto broken = stream;
+		broken[offset] ^= 1;
+		assert(!open(broken, boot));
+	}
+	assert(!open(Bytes(stream.begin(), stream.begin() + 3099), boot));
+	{
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		fake.ignore_run_write = true;
+		Bytes ram(kMegaCdBackupBytes);
+		auto media = open(stream, boot);
+		assert(media && !driver.LoadMegaCd(bios, std::move(media), ram, 100).ok());
+		assert(fake.run && (fake.status_word & 1) && fake.files.empty() && !fake.mounted);
+	}
+	for (bool fail : {false, true}) {
+		auto media = open(stream, boot);
+		assert(media && media->tracks().size() == 2 && media->tracks()[1].start == 4);
+		assert(bios == Bytes(kMegaCdBiosBytes, 0x5a));
+		std::uint8_t first = 0;
+		assert(media->Read(0, &first, 1) && first == 0x81);
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		fake.ram.resize(kMegaCdBackupBytes);
+		fake.fail_expansion = fail;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		Bytes ram(kMegaCdBackupBytes, 0x42);
+		const auto result = driver.LoadMegaCd(bios, std::move(media), ram, 100);
+		assert(fake.ram == ram && fake.mounted == 1);
+		assert(!fake.expansion_while_running);
+		if (fail) {
+			assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0}));
+			assert(!result.ok() && (fake.status_word & 1));
+			assert(!driver.LoadMegaCd(bios, open(stream, boot), ram, 100).ok());
+			assert(fake.status_word & 1);
+			continue;
+		}
+		assert(result.ok() && !(fake.status_word & 1));
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+		const auto end = fake.files.end();
+		assert((end[-7] == std::vector<std::uint16_t>{0x55, 5}));
+		assert((end[-4] == std::vector<std::uint16_t>{0x55, 6}));
+		assert((end[-3] == std::vector<std::uint16_t>{0x53, 0xff}));
+		assert(end[-2].size() == 1537 && end[-2][0] == 0x54);
+		for (unsigned i = 0; i < 3072; i += 2)
+			assert(end[-2][1 + i / 2] == (stream[28 + i] | (stream[29 + i] << 8)));
+		assert((end[-1] == std::vector<std::uint16_t>{0x53, 0}));
+	}
+}
+
+void TestMegaCd32XCartridge()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	const std::size_t offset = 36 + kSega32XBootBytes;
+	Bytes stream{'F','E','S','B','O','O','T','1'};
+	stream.resize(offset + 4096);
+	PutLe32(&stream, 8, 3);
+	for (unsigned i = 0; i < 3; ++i) {
+		PutLe32(&stream, 12 + i * 8, 6);
+		PutLe32(&stream, 16 + i * 8, i == 0 ? 2048 : (i == 1 ? 1024 : 256));
+	}
+	for (std::size_t i = 36; i < stream.size(); ++i) stream[i] = std::uint8_t(i * 19 + (i >> 5));
+	std::copy_n("SEGA 32X", 8, stream.begin() + offset + 256);
+	Sha256 hash;
+	hash.Update(stream.data() + offset, stream.size() - offset);
+	const auto digest = Sha256Hex(hash.Final());
+	CoreDescriptor descriptor = Descriptor();
+	descriptor.core.id = kMisterMegaCdCoreId;
+	descriptor.abi.minor = 6;
+	enum { success, fail_hold, fail_cart, fail_boot, fail_last, maximum };
+	for (int mode = success; mode <= maximum; ++mode) {
+		FixedClock clock;
+		FakeShell fake;
+		fake.wide = true;
+		fake.config = "MegaCD;;S0,CUECHD,Insert Disk;";
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		IdentifyAndStart(driver, descriptor);
+		auto invalid = [&](const Bytes& data, const std::string& id) {
+			assert(!driver.Load32XCartridge(data, id, 100).ok());
+			assert(fake.files.empty() && fake.run && !(fake.status_word & 1));
+		};
+		invalid(stream, std::string(64, '0'));
+		invalid(Bytes(stream.begin() + offset, stream.end()), digest);
+		invalid(Bytes(stream.begin(), stream.begin() + offset), digest);
+		for (auto i : {8u, 12u, 16u, 20u, 24u, 28u, 32u}) {
+			auto bad = stream;
+			bad[i] ^= 1;
+			invalid(bad, digest);
+		}
+		for (auto size : {1022u, 1025u, 4096u, (4u << 20) + 2u}) {
+			auto bad = stream;
+			bad.resize(offset + size);
+			if (size == 4096) bad[offset + 256] ^= 1;
+			Sha256 changed;
+			changed.Update(bad.data() + offset, size);
+			invalid(bad, Sha256Hex(changed.Final()));
+		}
+		// A full cartridge needs four FileIO data commands under one download.
+		// Distinct page data makes an offset reset at a command boundary visible.
+		auto image = stream;
+		if (mode == maximum || mode == fail_last) {
+			image.resize(offset + (4u << 20));
+			for (std::size_t i = 4096; i < (4u << 20); ++i)
+				image[offset + i] = std::uint8_t(i + (i >> 9) + (i >> 20));
+		}
+		Sha256 payload;
+		payload.Update(image.data() + offset, image.size() - offset);
+		const auto id = Sha256Hex(payload.Final());
+		fake.ignore_run_write = mode == fail_hold;
+		fake.fail_cartridge = mode == fail_cart || mode == fail_last;
+		if (mode == fail_last) fake.fail_at_word = (image.size() - offset) / 2 - FesMisterShellFileBankWords;
+		fake.fail_expansion = mode == fail_boot;
+		const bool ok = mode == success || mode == maximum;
+		assert(driver.Load32XCartridge(image, id, 100).ok() == ok);
+		assert(!fake.expansion_while_running && !fake.cartridge_while_running);
+		assert(!fake.mounted);
+		const auto before = fake.files;
+		assert(!driver.Load32XCartridge(image, id, 100).ok() && fake.files == before);
+		if (!ok) {
+			assert(fake.status_word & 1);
+			if (mode == fail_hold) assert(fake.files.empty());
+			else assert(!fake.run);
+			if (mode == fail_cart) assert(fake.files.size() == 4);
+			if (mode == fail_last) assert(fake.files.size() == 7 && fake.cartridge_words == fake.fail_at_word);
+			continue;
+		}
+		assert(!(fake.status_word & 1));
+		assert((fake.run_changes == std::vector<std::uint32_t>{0, 1, 0, 1}));
+		assert(fake.files.size() == (mode == maximum ? 11 : 8));
+		assert(fake.cartridge_words == (image.size() - offset) / 2);
+		std::size_t command = 0;
+		auto download = [&](std::uint16_t index, std::size_t start, std::size_t size) {
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x55, index}));
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0xff}));
+			for (std::size_t base = 0; base < size; base += 1u << 20) {
+				const auto& words = fake.files.at(command++);
+				const auto length = std::min<std::size_t>(size - base, 1u << 20);
+				assert(words.size() == length / 2 + 1 && words[0] == 0x54);
+				for (std::size_t i = 0; i < length; i += 2) {
+					const auto p = start + base + i;
+					assert(words[1 + i/2] == (image[p] | (image[p+1] << 8)));
+				}
+			}
+			assert((fake.files.at(command++) == std::vector<std::uint16_t>{0x53, 0}));
+		};
+		download(64, offset, image.size() - offset);
+		download(6, 36, kSega32XBootBytes);
+		assert(command == fake.files.size());
+	}
+}
+
+void TestMegaCdRequiresWideMegaCdCore()
+{
+	for (int which = 0; which < 3; ++which) {
+		FakeShell fake;
+		fake.wide = which != 0;
+		fake.config = which == 1 ? "PSX;;" : "MegaCD;;";
+		if (which == 2) fake.version = (1u << 16) | 5;
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		std::vector<std::uint8_t> bios, ram(kMegaCdBackupBytes);
+		auto disc = DataDisc(&bios, "FESMCD1", kMegaCdBiosBytes);
+		assert(driver.LoadMegaCd(bios, std::move(disc), ram, 100).code == mister::ErrorCode::unsupported_interface);
+		assert(fake.files.empty());
+	}
+}
+
+void TestPceDisc()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	FixedClock clock;
+	const Bytes bios(kPceCdBiosBytes, 0x49);
+	Bytes iso(4096, 0x5a);
+	std::copy_n("FESBOOT1", 8, iso.begin()); // The data itself stays opaque.
+	const Bytes cooked = BootStream(bios, iso);
+	Bytes raw{'F','E','S','P','C','D','2',0};
+	raw.resize(40);
+	raw[8] = 2;
+	raw[12] = 5;
+	raw[20] = 1; // Track 1, audio, begins after one sector of pregap.
+	raw[28] = 3;
+	raw[32] = 4;
+	raw[36] = 1; // Track 2, data, begins at LBA 4.
+	raw.insert(raw.end(), bios.begin(), bios.end());
+	const auto payload = raw.size();
+	raw.resize(payload + 5 * kRawSectorBytes, 0xcc);
+	const auto audio = payload + kRawSectorBytes;
+	for (unsigned i = 0; i < kRawSectorBytes; ++i) raw[audio + i] = std::uint8_t(7 * i + 1);
+	const auto user = payload + 4 * kRawSectorBytes + 16;
+	std::fill_n(raw.begin() + user, kPceCdSectorBytes, 0xe9);
+
+	const auto digest = [](const Bytes& data) {
+		Sha256 hash;
+		hash.Update(data.data(), data.size());
+		return Sha256Hex(hash.Final());
+	};
+	const auto iso_id = digest(iso);
+	const auto raw_id = digest(raw);
+	Bytes card;
+	auto open = [&](const Bytes& bytes, const std::string& id, bool mixed, bool truncate = false) {
+		char path[] = "/tmp/de25_pce_XXXXXX";
+		const int fd = mkstemp(path);
+		assert(fd >= 0 && write(fd, bytes.data(), bytes.size()) == ssize_t(bytes.size()));
+		std::unique_ptr<MisterPceDisc> disc;
+		auto result = MisterPceDisc::Open(path, bytes.size(), id, mixed, clock, 100, &card, &disc);
+		assert(result.ok() == bool(disc));
+		if (truncate) assert(ftruncate(fd, 0) == 0);
+		close(fd);
+		assert(unlink(path) == 0); // As on the kit after staging.
+		if (disc) assert(card == bios);
+		return disc;
+	};
+	assert(!open(cooked, digest(cooked), false)); // The card is outside the ISO digest.
+	assert(!open(raw, iso_id, true));
+	assert(!open(raw, raw_id, false));
+	assert(!open(cooked, iso_id, true));
+	for (unsigned at : {0, 8, 12, 16, 20 + int(kPceCdBiosBytes)}) {
+		auto broken = cooked;
+		broken[at] ^= 1;
+		assert(!open(broken, iso_id, false));
+	}
+	assert(!open(BootStream(bios, {}), digest({}), false));
+	assert(!open(BootStream(bios, {1}), digest({1}), false));
+	Bytes bad = raw;
+	bad[36] = 0;
+	assert(!open(bad, digest(bad), true)); // No data track.
+	clock.now = 100;
+	assert(!open(raw, raw_id, true) && !open(cooked, iso_id, false));
+	clock.now = 1;
+	Bytes block(512);
+	assert(!open(cooked, iso_id, false, true)->ReadSd(0, 0, 512, &block).ok());
+	assert(!open(raw, raw_id, true, true)->ReadSd(0, 9, 512, &block).ok());
+
+	// PRE on track 1 and a second index. Carry both pregaps as INDEX 00.
+	Bytes over_capacity = raw;
+	over_capacity[9] = 29;
+	assert(!open(over_capacity, digest(over_capacity), true));
+	Bytes positions = raw;
+	positions[9] = 2;
+	positions.insert(positions.begin() + 40, 16, 0);
+	PutLe32(&positions, 40, 0x10101);
+	PutLe32(&positions, 44, 1);
+	PutLe32(&positions, 48, 0x10102);
+	PutLe32(&positions, 52, 2);
+	auto indexed = open(positions, digest(positions), true);
+	Bytes directory(512);
+	assert(indexed && indexed->ReadSd(0, 0, 512, &directory).ok());
+	Bytes expected(512);
+	PutLe32(&expected, 0, 0x02000005);
+	PutLe32(&expected, 4, 0x03000001);
+	PutLe32(&expected, 8, 0x81000004);
+	PutLe32(&expected, 400, 0x80000000);
+	PutLe32(&expected, 404, 0x81000001);
+	PutLe32(&expected, 408, 0x82000002);
+	PutLe32(&expected, 412, 3);
+	assert(directory == expected);
+	assert(indexed->ReadSd(0, 9, 512, &block).ok() && block[0] == 1);
+	for (auto field : {9, 40, 41, 44, 48, 49, 50, 52}) {
+		auto broken = positions;
+		broken[field] = 0xff;
+		assert(!open(broken, digest(broken), true));
+	}
+	auto disc = open(raw, raw_id, true);
+	assert(disc && disc->size() == 512 + 5 * 4096);
+	Bytes toc(512, 0);
+	PutLe32(&toc, 0, 0x02000005);
+	PutLe32(&toc, 4, 1);
+	PutLe32(&toc, 8, 0x80000004);
+	assert(disc->ReadSd(0, 0, 512, &block).ok() && block == toc);
+	assert(!disc->ReadSd(0, 41, 512, &block).ok());
+	assert(!disc->ReadSd(0, UINT32_MAX, 512, &block).ok());
+	assert(!disc->ReadSd(1, 0, 512, &block).ok());
+	assert(!disc->ReadSd(0, 0, 256, &block).ok());
+	assert(!disc->WriteSd(0, 1, 512, block).ok());
+	Bytes burst(2560, 0xcc);
+	assert(disc->ReadSd(0, 1, 512, &burst).ok() && burst == Bytes(2560, 0));
+	assert(disc->ReadSd(0, 25, 512, &burst).ok() && burst == Bytes(2560, 0));
+	assert(!disc->ReadSd(0, 8, 512, &burst).ok());
+	Bytes data(kPceCdSectorBytes, 0xe9);
+	assert(disc->ReadSd(0, 33, 512, &burst).ok());
+	auto padded = data;
+	padded.resize(2560);
+	assert(burst == padded); // Audio prefetch onto a data track cannot expose raw ECC bytes.
+	Bytes pcm(raw.begin() + audio, raw.begin() + audio + kRawSectorBytes);
+	pcm.resize(2560);
+
+	const char* legacy = "PCE;;F0,PCE,Card;F1,SGX,SuperGrafx;S0,ISO,Data disc;";
+	const char* both = "PCE;;F0,PCE,Card;F1,SGX,SuperGrafx;S0,ISOPCD,Disc;";
+	const auto mount = [&](const char* config, bool mixed, int lba, const Bytes& expected) {
+		FakeShell fake;
+		fake.wide = fake.sd_core = true;
+		fake.config = config;
+		fake.first_lba = lba;
+		fake.requested_blocks = expected.size() / 512;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		IdentifyAndStart(driver, descriptor);
+		auto media = mixed ? open(raw, raw_id, true) : open(cooked, iso_id, false);
+		const auto size = media->size();
+		auto err = driver.LoadPceDisc(card, std::move(media), 100);
+		if (expected.empty()) {
+			assert(err.code == mister::ErrorCode::unsupported_interface);
+			assert(fake.files.empty() && !fake.mounted);
+			return;
+		}
+		assert(err.ok());
+		for (int i = 0; i < 2000 && !fake.received.load(); ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		Bytes saved;
+		assert(!driver.ReadBackup(&saved, 100).ok());
+		assert(fake.received.load() && fake.sector_words == MisterIoWords(expected.data(), expected.size(), true));
+		assert(fake.mounted == 0x81 && fake.mount_size == size && fake.mounted_in_reset && !fake.mounted_in_download);
+		assert(fake.status_word == 0 && fake.files.size() == 4);
+		assert(fake.files[0] == std::vector<std::uint16_t>({0x55, 0}));
+		assert(fake.files[2].size() == 1 + kPceCdBiosBytes / 2 && fake.files[2][1] == 0x4949);
+		driver.NameMedia("pce");
+		assert(driver.LoadMedia({1, 2, 3, 4}, 100).ok());
+		assert(fake.run_changes == std::vector<std::uint32_t>({0, 1, 0, 1}));
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Quiesce(context, 100).error.ok());
+	};
+	mount(legacy, true, 0, {});
+	mount("PCE;;F0,PCE;S1,ISOPCD;", true, 0, {});
+	mount("PCE;;F1,PCE;S0,ISOPCD;", true, 0, {});
+	mount("Other;;F0,PCE;S0,ISOPCD;", true, 0, {});
+	mount(legacy, false, 0, Bytes(iso.begin(), iso.begin() + 512));
+	mount(both, false, 4, Bytes(iso.begin() + 2048, iso.end()));
+	mount(both, true, 0, toc);
+	mount(both, true, 9, pcm);
+	mount(both, true, 33, data);
 }
 
 void TestThePsxCoreMountsItsDiscAndSavesItsCard()
@@ -1493,7 +2248,7 @@ void TestThePsxCoreMountsItsDiscAndSavesItsCard()
 	std::vector<std::uint8_t> bios;
 	auto card = MisterPsxBlankMemcard();
 	card[5000] = 0x77;
-	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), card, 100).ok());
+	assert(driver.LoadPsxDisc(bios, DataDisc(&bios, kPsxDiscMagic, kPsxBiosBytes), card, 100).ok());
 	std::vector<std::uint8_t> saved;
 	// Main's "Save Memory Cards" is a status bit 13 pulse; the card follows.
 	assert(driver.ReadBackup(&saved, 100).ok());
@@ -1523,7 +2278,7 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 	const CoreDescriptor descriptor = Descriptor();
 	IdentifyAndStart(driver, descriptor);
 	std::vector<std::uint8_t> bios;
-	assert(driver.LoadPsxDisc(bios, PsxDisc(&bios), MisterPsxBlankMemcard(), 100).code ==
+	assert(driver.LoadPsxDisc(bios, DataDisc(&bios, kPsxDiscMagic, kPsxBiosBytes), MisterPsxBlankMemcard(), 100).code ==
 		mister::ErrorCode::unsupported_interface);
 	assert(fake.files.empty());
 }
@@ -1554,7 +2309,7 @@ void TestTheCoresPictureShapeIsRead()
 void TestAnArcadeGameTurnsThePicture()
 {
 	FakeShell fake;
-	fake.config = "A.TAITO;;J1,Fire;";
+	fake.config = "A.TAITO;;J1,Fire;jn,A;";
 	fake.aspect = 1u << 29 | 896u << 16 | 1024u;
 	FixedClock clock;
 	De25MisterShellSpi shell(fake, clock);
@@ -1568,14 +2323,16 @@ void TestAnArcadeGameTurnsThePicture()
 		return value;
 	};
 	const auto launch = [&](std::uint8_t turn) {
-		auto stream = ArcadeStream("", "", {{0, {1, 2}}});
+		auto stream = ArcadeStream("Shot,-,Bomb", "X,A", {{0, {1, 2}}});
 		PutLe32(&stream, 28, turn);
 		assert(driver.LoadMedia(stream, 100).ok());
 	};
 	assert(rotation() == 1);
-	for (const std::uint8_t turn : {1, 2, 3, 4}) {
+	assert((driver.GamepadActions() == PadActions{{"a", "fire"}}));
+ for (const std::uint8_t turn : {1, 2, 3, 4}) {
 		launch(turn);
-		assert(rotation() == turn - 1);
+		assert((driver.GamepadActions() == PadActions{{"x", "shot"}, {"a", "bomb"}}));
+  assert(rotation() == turn - 1);
 	}
 	launch(0);
 	assert(rotation() == 1);
@@ -2214,6 +2971,8 @@ int main()
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
+	TestTheN64StickIsStretchedOntoItsOctagon();
+	TestAPadWithSticksReachesACoreThatDeclaresThem();
 	TestAKeyIsItsPs2Bytes();
 	TestKeysReachTheCoreAsPs2Events();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
@@ -2251,7 +3010,16 @@ int main()
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
 	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestCps15SettingsAndTwoButtons();
+	TestAnArcadePauseNamesTheButtonThatEndsIt();
+	TestCps2ByteBurstsAndSixButtons();
 	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
+	TestMegaCdDriveOverShell();
+	TestMegaCdMountAndSave();
+	TestMegaCd32XBoot();
+	TestMegaCd32XCartridge();
+	TestMegaCdRequiresWideMegaCdCore();
+	TestPceDisc();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");

@@ -8,7 +8,7 @@
     },
     "drivers/firmware/stratix10-svc.c": {
       "before_sha256": "493301f526657473b05700ba54bea38d1b63d43a99a341e78c338e0908ca9f4a",
-      "after_sha256": "cb7eac545f32cac67fea4b16d4552154c397f445a5d5dd68e22f5add6aea5f4e"
+      "after_sha256": "00f2ace4def711bda3f484a1a9613f9bbf544c8e733076331d6680a26f31a174"
     },
     "drivers/fpga/of-fpga-region.c": {
       "before_sha256": "5dbc8e9bf7a2eb30fdd9db3491455cdbf4ec95a93feec4ca73665e8dc702da52",
@@ -26,6 +26,18 @@
       "before_sha256": "032a441905aa8694fdd9d331c3b9a0ca700268e4d376516abd0490aa15d2caa1",
       "after_sha256": "a219868214ae90835e9af4ecac445f205e97aa129364efaeed9f4ba8e5cd8e81"
     },
+    "drivers/usb/dwc2/hcd.c": {
+      "before_sha256": "1bc5d50dcd78750f7e9c0152e49fe6d41b43e0f3df8e9694ab094df97458dc97",
+      "after_sha256": "7d9dd21eca15ccfe9ae7353b1d9223d6ecb224ee7925532704ab3d84338bab8e"
+    },
+    "drivers/usb/dwc2/hcd.h": {
+      "before_sha256": "dc6b426776b45322cda95ed20edb3364a29af814505df34f08926db874e0a4e4",
+      "after_sha256": "7511e07efcf85aaff3ec444e1151a472ed82bd7fca5e4bc29322a486c32e95f7"
+    },
+    "drivers/usb/dwc2/hcd_queue.c": {
+      "before_sha256": "b1763ad52395a181a1a0c4152742c8644a5fe59beae93c54c814db6a2fe468cc",
+      "after_sha256": "0e5739fd8fe01e68f14be68261d304ba954f7a7f54d2e09b10943a6245a20567"
+    },
     "include/linux/fes-de25-sdm.h": {
       "before_sha256": null,
       "after_sha256": "ad606c101e3c2d6392c4fd31934f042fded23ae0cde908c436e067bb9c746874"
@@ -35,7 +47,7 @@
       "after_sha256": "942f2d64f85e51a07f35125d799aeade06a25df8b8d6a64b5b2e3f596fb7c9a5"
     }
   },
-  "patch_sha256": "da2ef1912f0dce07fb95f7614a1889da606eda18fde30e1a60a1e36148f98417",
+  "patch_sha256": "3119fc077e05c08490b0ae643f555a26c54506c9308cd3d8db5b014823ce63ba",
   "unchanged_supplier_sources": {
     "drivers/clk/socfpga/clk-agilex5.c": "65b805f28a29d342eb9076415f3f0ab4668ddd88cb0686139161cb4e9d7aeb41"
   }

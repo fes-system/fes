@@ -651,19 +651,26 @@ module pcp5_boot16 (
     // phase names. A protected far transfer steps from the cursor's offset,
     // and a return also skips its count of parameter bytes.
     wire [31:0] cursor_base=(protected_call_write || (protected_return_read && frame_step==2'd0)) ? stack_offset(stack_cursor) : stack_cursor;
-    wire [16:0] return_skip={1'b0,saved[15:0]}+((ret_pop && frame_step==2'd1) ? {1'b0,stack_step} :
-                                                (protected_return_read && frame_step==2'd1) ? (pref32 ? 17'd8 : 17'd4) : 17'd0);
+    // The count, the operand's size and the mode are fixed from the first pop,
+    // so the second finds their sum already made.
+    wire [16:0] return_skip_sum={1'b0,saved[15:0]}+(protected_return_read ? (pref32 ? 17'd8 : 17'd4) : {1'b0,stack_step});
+    logic [16:0] return_skip;
+    always_ff @(posedge clk) return_skip<=return_skip_sum;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!reset && (ret_pop || protected_return_read) && frame_step==2'd1)
+        assert (return_skip==return_skip_sum);
+`endif
     logic [31:0] cursor_delta;
     always_comb case (phase)
-        PUSH_ALL: cursor_delta=-all_step;
+        PUSH_ALL: cursor_delta={29'h1fffffff,1'b1,!all_wide,1'b0};
         POP_ALL_READ: cursor_delta=all_step;
         PUSH_FRAME: cursor_delta=protected_call_write ?
             (frame_step==2'd0 ? (pref32 ? -32'd4 : -32'd2) : (pref32 ? -32'd8 : -32'd4)) :
-            -{16'd0,stack_step};
+            {29'h1fffffff,1'b1,!stack_step[2],1'b0};
         POP_FRAME: cursor_delta=(protected_return_read && frame_step==2'd0) ? (pref32 ? 32'd4 : 32'd2) :
             ((ret_pop || protected_return_read) && frame_step==2'd1) ? {15'd0,return_skip} :
             {16'd0,stack_step};
-        WRITE_GPR: cursor_delta={15'd0,return_skip};
+        WRITE_GPR: cursor_delta={16'd0,saved[15:0]};
         default: cursor_delta={16'd0,stack_step};
     endcase
     assign fetch_addr = cs_base + ip;
@@ -833,6 +840,8 @@ module pcp5_boot16 (
     // read port. A real-mode near CALL pushes a word.
     wire stack_four=phase==RUN ? wide && op!=8'he8 : pref32;
     wire [31:0] stack_size=stack_four ? 32'd4 : 32'd2;
+    // -stack_size, chosen rather than negated: the limit check waits for it.
+    wire [31:0] stack_size_down={29'h1fffffff,1'b1,!stack_four,1'b0};
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire run_pop_seg = ext_seg_stack ? mr[0] : op[0];
     wire run_reg_pop = op[7:4]==4'h5 ? op[3] : group_pop;
@@ -843,7 +852,7 @@ module pcp5_boot16 (
                                     (stack_frame && op[0]) || (register_stack && run_reg_pop)));
     wire sp_direct = phase==RUN || phase==POP_MEM_READ || phase==PUSH_STACK || phase==NEAR_TRANSFER;
     wire [31:0] sp_add_base = sp_direct ? (sp_uses_b ? data_b : data_a) : cursor_base;
-    wire [31:0] sp_add_delta = sp_direct ? (sp_is_up ? stack_size : -stack_size) : cursor_delta;
+    wire [31:0] sp_add_delta = sp_direct ? (sp_is_up ? stack_size : stack_size_down) : cursor_delta;
     wire [31:0] stack_step_sum = sp_add_base + sp_add_delta;
     wire [31:0] all_offset=stack_offset(phase==PUSH_ALL ? stack_step_sum : stack_cursor);
     wire [15:0] frame_offset=(int_push || call_push) ? stack_step_sum[15:0] : stack_cursor[15:0];
@@ -879,6 +888,9 @@ module pcp5_boot16 (
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     logic [4:0] length;
     logic rf_expires;
+    // Where a relative branch goes, and whether it goes there.
+    logic [31:0] branch_target;
+    logic relative_taken, relative_sized;
     logic valid, supported, range_error, stack_limit_fault, reg_we, flag_we,
           load_segment, write_cr0, write_debug, far_jump;
     logic stack_pop, memory_fault, complete, pop_segment;
@@ -1421,7 +1433,7 @@ module pcp5_boot16 (
         stack_bus_offset=0;
         wanted_selector=0; wanted_segment=0; wanted_target=0;
         load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
-        n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
+        n_ip=ip; branch_target=ip; relative_taken=0; relative_sized=1; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
         pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; alu_sum=0; write_result=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
         mul_left=0; mul_right=0; run_alu=0; run_shift=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
@@ -1450,6 +1462,7 @@ module pcp5_boot16 (
         RUN: begin
             logic short_cc_taken, short_relative, direct_near;
             logic [31:0] relative_delta;
+            logic [4:0] relative_size;
             if (cpuid) length=length+1;
             else if (sequencer_x87) begin
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
@@ -1866,8 +1879,15 @@ module pcp5_boot16 (
             relative_delta=(short_relative ? {{24{mr[7]}},mr} : 32'd0) |
                            (direct_near ? (wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]}) : 32'd0) |
                            (near_cc_taken ? bytes[47:16] : 32'd0);
-            if (short_relative || direct_near || near_cc_taken)
-                n_ip=advance(n_ip,relative_delta,short_cc_taken ? code32 : wide);
+            // A relative branch has no ModR/M byte, so its own size, not the
+            // general length, starts the target and the limit check on it.
+            relative_size=5'(prefix_count)+(near_cc_taken ? (wide ? 5'd6 : 5'd4) :
+                                            direct_near ? (wide ? 5'd5 : 5'd3) : 5'd2);
+            branch_target=advance(advance(ip,{27'd0,relative_size},code32 || (loop_branch && wide)),
+                                  relative_delta,short_cc_taken ? code32 : wide);
+            relative_taken=short_relative || direct_near || near_cc_taken;
+            relative_sized=relative_size==length;
+            if (relative_taken) n_ip=branch_target;
         end
         PUSH_ALL,POP_ALL_READ: begin
             mem_valid=1; mem_write=phase==PUSH_ALL;
@@ -2366,8 +2386,8 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
         // their target checks off bus admission while still blocking retirement.
-        if (phase==RUN && ((loop_taken && (code32 ? n_ip>cs_limit : wide && loop_target_out16(ip,mr,prefix_count))) ||
-            (pm && near_cc_taken && n_ip>cs_limit)))
+        if (phase==RUN && ((loop_taken && (code32 ? branch_target>cs_limit : wide && loop_target_out16(ip,mr,prefix_count))) ||
+            (pm && near_cc_taken && branch_target>cs_limit)))
             range_error=1;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
@@ -2541,6 +2561,10 @@ module pcp5_boot16 (
         io_granted<=0;
         go(PM_EVENT);
     endtask
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (!reset && valid && phase==RUN && supported && relative_taken) assert (relative_sized);
+`endif
     // A fault the instruction's own operands raise, at the instruction.
     task automatic instruction_fault(input logic [7:0] vector);
         if (cr0[0]) begin

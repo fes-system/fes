@@ -424,7 +424,52 @@ module fes_dreamcast_gdrom (
             if (scanout_latch) scan_seq <= scan_seq + 32'd1;
         end
 
-`ifndef FES_DC_PLAYABLE
+`ifdef FES_DC_PLAYABLE
+    // RPS1, a private, passive P1 WRAM instruction counter. The two
+    // clocks are related. Each direction has a register boundary. Read
+    // after the programming write has propagated and disarm between
+    // different targets. No signal feeds any CPU or device transaction.
+    logic [7:0][31:0] sample_view;
+    logic [7:0][23:0] sample_targets;
+    logic sample_wrampc;
+    logic [14:0] sample_now, sample_then;
+    always_ff @(posedge cpu_clk) begin
+        sample_wrampc <= trace_c2dma[95] && trace_retired_pc[31:24] == 8'h8c && !trace_retired_pc[0];
+        sample_now <= trace_c2dma[94:80];
+        sample_then <= sample_now;
+    end
+    for (genvar slot = 0; slot < 8; ++slot) begin : sample_slot
+        // Register three-bit comparisons in place of a copy of each
+        // target. The last slice has two bits. The two enable stages
+        // still disarm the counter on the matching sample edge.
+        logic [7:0] fragments;
+        logic armed, enabled, hit;
+        logic [15:0] count;
+        logic [15:0] last;
+        always_ff @(posedge clk) begin
+            if (reset || !running)
+                sample_targets[slot] <= '0;
+            else if (select_trace && host_writedata[7:0] == 8'he0 + 8'(slot))
+                sample_targets[slot] <= host_writedata[31:8];
+            sample_view[slot] <= {count, last};
+        end
+        always_ff @(posedge cpu_clk) begin
+            for (int part = 0; part < 7; ++part)
+                fragments[part] <= trace_retired_pc[3*part+1+:3] == sample_targets[slot][3*part+:3];
+            fragments[7] <= trace_retired_pc[23:22] == sample_targets[slot][22:21];
+            armed <= sample_targets[slot][23];
+            enabled <= armed;
+            hit <= sample_wrampc && (&fragments);
+            if (!enabled) begin
+                count <= '0;
+                last <= '0;
+            end else if (hit) begin
+                count <= count + 1'd1;
+                last <= {1'b1, sample_then};
+            end
+        end
+    end
+`else
     // Passive Holly event history. TA already stages one clock, so delay
     // the other pulse sources to match it. Stored tick is the commit edge,
     // one clock after ALL events in the same row. No backpressure or clear
@@ -612,6 +657,12 @@ module fes_dreamcast_gdrom (
             8'h94: selected_trace = {16'b0, record_head};
             8'h95: selected_trace = selected_record[31:0];
             8'h96: selected_trace = {24'b0, selected_record[39:32]};
+`else
+            8'he8, 8'he9, 8'hea, 8'heb, 8'hec, 8'hed, 8'hee, 8'hef:
+                selected_trace = sample_view[trace_index[2:0]];
+            8'hf0, 8'hf1, 8'hf2, 8'hf3, 8'hf4, 8'hf5, 8'hf6, 8'hf7:
+                selected_trace = {sample_targets[trace_index[2:0]], 8'b0};
+            8'hf8: selected_trace = 32'h52505331; // RPS1
 `endif
 
             8'h99: selected_trace = 32'h4c544d31; // LTM1

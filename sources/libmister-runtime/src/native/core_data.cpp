@@ -248,6 +248,14 @@ Error CoreDataFile::OpenGame(const std::string& root, const std::string& id,
 		output->reset(new CoreDataFile(directory, id, game, layout_id));
 	return error;
 }
+Error CoreDataFile::OpenBackupDirectory(const std::string& root, const std::string& id,
+	const std::string& game, int* directory)
+{
+	if (!directory || !ID(id) || !ValidLibraryGameID(game))
+		return Bad("invalid backup root or identity");
+	// A valid slug can exceed the 255-character VFAT component limit.
+	return OpenNamespace(root, id.c_str(), GameDataNamespace(id, game), directory);
+}
 Error CoreDataFile::OpenNamespace(const std::string& root, const char* parent_name,
 	const std::string& name, int* output)
 {

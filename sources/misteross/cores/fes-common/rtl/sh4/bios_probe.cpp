@@ -726,6 +726,10 @@ int main(int argc, char** argv) {
     cpu.nmi = 0;
     cpu.nmi_while_blocked = 0;
     cpu.ext_mem_ready = 1;
+#if !FES_BIOS_AXI_VRAM
+    cpu.gd_task_ready = cpu.ext_mem_ready;
+#endif
+    cpu.ext_mem_line_done = 1;
     cpu.ext_mem_rvalid = 0;
     cpu.ext_mem_rdata = 0;
     cpu.eval();

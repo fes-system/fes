@@ -21,8 +21,11 @@ type ControllerBinding struct {
 	PackageID  string
 	Generation uint64
 	Keypad     bool
-	// Shoulders: the core's pads also have X, Y, L and R.
-	Shoulders bool
+	XY         bool // X and Y face buttons
+	Shoulders  bool // L and R
+	// Analog: the core declares fes.gamepad.analog. Its pads also have L2, R2,
+	// L3, R3 and both sticks, and the left stick no longer presses the D-pad.
+	Analog bool
 }
 
 // CoreObservation is what mister-agent can learn from the runtime without a
@@ -45,23 +48,32 @@ type CoreObservation struct {
 	// KeyboardHID names the generation when fes.keyboard.hid 1.0 is active.
 	KeyboardHID *KeyboardHIDBinding
 	Mouse       *MouseBinding
+	NDSTouch    bool
 	Binding     *ControllerBinding
 }
 
 type ControllerPoster func(context.Context, string, uint64, uint8, uint16, uint16) error
 
+// AnalogControllerPoster posts a snapshot with sticks for an Analog binding:
+// sixteen buttons and the axes left X, left Y, right X, right Y.
+type AnalogControllerPoster func(context.Context, string, uint64, uint8, uint16, [4]int16) error
+
 type portLevel struct {
 	buttons uint16
 	keypad  uint16
+	axes    [4]int16
 	known   bool
 }
 
 type controllerPortsSink struct {
+	touch       ndsTouchSink
+	ndsTarget   protocol.RuntimeInputIdentity
 	mu          sync.Mutex
 	publishOnce sync.Once
 	publish     sync.Cond
 	fallback    bridge.Sink
 	poster      ControllerPoster
+	analog      AnalogControllerPoster
 	binding     *ControllerBinding
 	sources     [sourceCount]remoteinput.State
 	localClaim  [controllerPortCount]bool
@@ -130,7 +142,7 @@ func (s *controllerPortsSink) bind(binding *ControllerBinding) error {
 }
 
 func sameBinding(left, right *ControllerBinding) bool {
-	return left.PackageID == right.PackageID && left.Generation == right.Generation && left.Keypad == right.Keypad && left.Shoulders == right.Shoulders
+	return *left == *right
 }
 
 func (s *controllerPortsSink) setObservation(obs CoreObservation) {
@@ -216,6 +228,7 @@ func (s *controllerPortsSink) updateObservationContext(ctx context.Context, obs 
 		s.coreGeneration = obs.Generation
 		s.keyboardHID = obs.KeyboardHID != nil && s.hid != nil
 	}
+	s.ndsTarget = obs.ndsTarget()
 	s.coreActive = obs.Active
 	// A negative result can still be cached once no neutral write is pending.
 	// Failed neutral writes return above with the cache invalidated.

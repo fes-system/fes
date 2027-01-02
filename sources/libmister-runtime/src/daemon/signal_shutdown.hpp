@@ -2,6 +2,7 @@
 #pragma once
 
 #include "daemon/server.hpp"
+#include "native/de25_core_contract.hpp"
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -11,6 +12,17 @@
 #include <thread>
 
 namespace mister { namespace daemon {
+
+// The server must have joined every peer before this check. A DS
+// backup lives in Bank B until Stop drains it and publishes it to disk.
+// Leave other guests to the existing board-specific shutdown policy.
+inline Error StopNdsForShutdown(Runtime& runtime)
+{
+    const auto status = runtime.status();
+    if (status.state != State::running_development || !native::DeclaresDe25NdsLoader(status.active_package.descriptor))
+        return {};
+    return runtime.Stop();
+}
 
 // Block before runtime workers start. Only this normal thread consumes the
 // signals; no hardware, allocator or mutex operation runs in a signal handler.

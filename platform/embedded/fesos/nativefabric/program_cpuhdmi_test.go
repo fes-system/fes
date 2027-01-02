@@ -14,14 +14,15 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 var _ agentapi.CpuHdmiController = controllableProgramTarget{}
@@ -167,13 +168,14 @@ func TestProgramServiceCpuHdmiLifecycleAndOverlay(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
+	s.state.sessionDisplay.state = protocol.SessionDisplayShown
 	// Present non-empty live overlay frame -> publishes overlay over black.
 	ovFrame := stdimage.NewRGBA(stdimage.Rect(0, 0, cpuhdmi.OutWidth, cpuhdmi.OutHeight))
 	ovFrame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+0] = 0xAA
 	ovFrame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+1] = 0xBB
 	ovFrame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+2] = 0xCC
 	ovFrame.Pix[(10*cpuhdmi.OutWidth+cpuhdmi.PictureLeft+5)*4+3] = 0xFF
-	if err := s.PresentOverlay(ctx, ovFrame); err != nil {
+	if err := s.PresentSessionDisplay(ctx, ovFrame, 0, tenfoot.ProgrammingKeyboard{}); err != nil {
 		t.Fatalf("PresentOverlay non-empty: %v", err)
 	}
 	deadline := time.Now().Add(time.Second)
@@ -186,7 +188,7 @@ func TestProgramServiceCpuHdmiLifecycleAndOverlay(t *testing.T) {
 
 	// Present empty transparent frame -> clears overlay cleanly.
 	clear(ovFrame.Pix)
-	if err := s.PresentOverlay(ctx, ovFrame); err != nil {
+	if err := s.PresentSessionDisplay(ctx, ovFrame, 0, tenfoot.ProgrammingKeyboard{}); err != nil {
 		t.Fatalf("PresentOverlay clear: %v", err)
 	}
 

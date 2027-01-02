@@ -18,10 +18,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 BOARD = "sources/misteross/boards/de25nano/"
 MINIMAL_LOCAL = ("fes_de25_min_scanout.v", "fes_de25_min_scanout_hw.tcl", "integrate_min.tcl", "clocks_min.sdc")
-LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", *MINIMAL_LOCAL,
+LOCAL = ("build.py", "linux_dma.py", "shared_resets.py", *MINIMAL_LOCAL,
          "fes_de25_scanout_board.v", "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
          "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
 DREAMCAST_MINIMAL_SDC = "clocks_min_dreamcast.sdc"
+HDMI_CONFIG = "fes_de25_scanout_hdmi_config.v"
 EDID_LOCAL = ("fes_de25_edid_reader.v", "clocks_edid.sdc")
 TIMED_RESET_RELEASE = "timed-system-reset-release-v3"
 MANAGED_FABRIC = "managed-scanout-initiators-v4"
@@ -104,15 +105,11 @@ def needs_shared_fifo_resets(inputs):
     return "gdrom_integration_sha256" in inputs.get("dreamcast", {})
 
 
-def timed_vendor_reset_sdc(original, *, timed_instances=TIMED_RESET_INSTANCES):
+def timed_vendor_reset_sdc(original):
     if sha(original) != RESET_SDC_SHA256:
         raise ValueError("generated reset SDC differs from reviewed Quartus 26.3 source")
-    # MENU has a third system receiver for its scanout bridge. BRAM ZX81
-    # shares only the original top/peripheral pair; no other scope is reviewed.
-    if timed_instances not in (TIMED_RESET_INSTANCES, TIMED_RESET_INSTANCES[:2]):
-        raise ValueError("unreviewed same-clock reset receiver selection")
     source = original.decode()
-    guard = "[lsearch -exact {" + " ".join(timed_instances) + "} [get_current_instance]] < 0"
+    guard = "[lsearch -exact {" + " ".join(TIMED_RESET_INSTANCES) + "} [get_current_instance]] < 0"
     for pin in ("aclr", "clrn"):
         source = replace_once(source, "if {$" + pin + "_counter > 0} {",
                               "if {$" + pin + "_counter > 0 && " + guard + "} {")
@@ -220,7 +217,8 @@ def enable_edid_top(top):
 
 
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False):
+            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False,
+            coherent_arena=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
     if type(dreamcast_minimal_sdc) is not bool:
@@ -271,24 +269,12 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         target.write_bytes(sources[BOARD + "scanout/" + name])
     if dreamcast_minimal_sdc:
         (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/" + DREAMCAST_MINIMAL_SDC])
-    hdmi = load(snapshot / BOARD / "scanout/hdmi_inputs.py", "scanout_retained_hdmi_inputs")
-    vendor_hdmi = {name: (project / "fes_combined" / name).read_bytes()
-                   for name in ("I2C_HDMI_Config.v", "I2C_Controller.v")}
-    original_hdmi = output / "hdmi-vendor-inputs"
-    original_hdmi.mkdir()
-    for name, data in vendor_hdmi.items():
-        (original_hdmi / name).write_bytes(data)
-    hdmi_files, hdmi_inputs = hdmi.derive(vendor_hdmi["I2C_HDMI_Config.v"], vendor_hdmi["I2C_Controller.v"])
-    for name, data in hdmi_files.items():
-        (local / name).write_bytes(data)
     for name in ("video.v", "fes_splash_core.v"):
         (project / "fes_combined" / name).unlink()
     qsf = (project / "golden_top.qsf").read_text()
-    for before, after in (("I2C_HDMI_Config.v", "fes_de25_scanout_hdmi_config.v"),
-                          ("I2C_Controller.v", "fes_de25_scanout_i2c_controller.v")):
-        qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + before + "\n",
-                           "set_global_assignment -name VERILOG_FILE fes_mailbox/" + after + "\n")
-        (project / "fes_combined" / before).unlink()
+    (project / "fes_combined" / HDMI_CONFIG).rename(local / HDMI_CONFIG)
+    qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + HDMI_CONFIG + "\n",
+                       "set_global_assignment -name VERILOG_FILE fes_mailbox/" + HDMI_CONFIG + "\n")
     for name in ("video.v", "fes_splash_core.v"):
         qsf = replace_once(qsf, "set_global_assignment -name VERILOG_FILE fes_combined/" + name + "\n", "")
     qsf = replace_once(qsf, "set_global_assignment -name SDC_FILE fes_combined/clocks.sdc\n",
@@ -361,13 +347,13 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     if linux_dma:
         dma = load(snapshot / BOARD / "scanout/linux_dma.py", "scanout_retained_linux_dma")
         prefix, dma_profile, parameter_changes = dma.configure(project, definition, hps,
-                                                               managed_fabric=package_build_id is not None,
-                                                               window=window)
+                                                               managed_fabric=package_build_id is not None or coherent_arena,
+                                                               window=window, coherent_arena=coherent_arena)
         script = dma.isolate_script(script, before)
-        if package_build_id is not None:
+        if package_build_id is not None or coherent_arena:
             if dma.MANAGED_FABRIC != MANAGED_FABRIC:
                 raise ValueError("managed fabric producer policy differs")
-            script = dma.isolate_managed_fabric_script(script, before)
+            script = dma.isolate_managed_fabric_script(script, before, coherent_arena=coherent_arena)
             dma.retire_managed_jtag_constraints(project)
         script = replace_once(script, "package require -exact qsys 26.3\n", "package require -exact qsys 26.3\n" + prefix)
     (project / "integrate-mailbox.tcl").write_text(script)
@@ -375,12 +361,12 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     inputs.pop("base_revision", None); inputs.update(selected)
     inputs["functional_snapshot_sha256"] = {name: sha(data) for name, data in sources.items()}
     inputs["combined_display"] = {name: value for name, value in inputs["combined_display"].items()
-        if name in ("vendor_source_sha256", "reviewed_pll_device_repair",
-                    "pixel_pll_parameters", "pixel_clock_hz", "i2c_internal_clock", "configuration_release",
+        if name in ("vendor_source_sha256",
+                    "pixel_pll_parameters", "pixel_clock_hz", "configuration_release",
                     "warm_reset_ack_n", "debug_paths")}
     inputs["combined_display"].update(mode="allocated-buffer-scanout", ddr_scanout=True, runtime_menu=False)
     inputs["scanout"] = {"build_id": build_id,
-        "hdmi_inputs": hdmi_inputs,
+        "hdmi_inputs": {"config_sha256": sha((local / HDMI_CONFIG).read_bytes())},
         "build_identity_scheme": "canonical-functional-record-v2" if package_build_id else "diagnostic-source-profile",
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
         "pixel_hz": 74250000, "system_hz": 100000000,
@@ -654,6 +640,8 @@ def verify_managed_fabric(project, hps, *, wet_audio_ref=False):
     selected = inputs["scanout"].get("linux_dma") or {}
     options = {"window": selected.get("master_ownership") == "scanout+window",
                "minimal_scanout": True}
+    if selected.get("coherent_arena") is True:
+        options["coherent_arena"] = True
     if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
         options["gdrom"] = True
     if wet_audio_ref:
@@ -730,24 +718,19 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=(), wet_audi
     return artifact
 
 
-def verify_hdmi_inputs(project, inputs, hps, *, profile="scanout", board_file="fes_de25_scanout_board.v"):
-    expected = inputs[profile]["hdmi_inputs"]
-    names = {"fes_de25_scanout_hdmi_config.v", "fes_de25_scanout_i2c_controller.v"}
-    if set(expected["derived_source_sha256"]) != names:
-        raise ValueError("HDMI derived source inventory differs")
-    for name, digest in expected["derived_source_sha256"].items():
-        if hps.digest(project / "fes_mailbox" / name) != digest:
-            raise ValueError("HDMI derived source changed: " + name)
-    board = (project / "fes_mailbox" / board_file).read_text()
+def verify_hdmi_inputs(project, inputs, hps):
+    expected = inputs["scanout"]["hdmi_inputs"]
+    if hps.digest(project / "fes_mailbox" / HDMI_CONFIG) != expected["config_sha256"]:
+        raise ValueError("HDMI setup source changed")
+    board = (project / "fes_mailbox/fes_de25_scanout_board.v").read_text()
     board = re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", board))
     if "always@(posedgeCLOCK0_50ornegedgeconfig_reset_n)beginif(!config_reset_n)beginhdmi_sda_sync<=2'b11;hdmi_int_sync<=2'b11;endelsebegin" not in board:
         raise ValueError("HDMI input synchronizers require the 50 MHz reset/clock domain")
     for name, pin in (("hdmi_sda_sync", "HDMI_I2C_SDA"), ("hdmi_int_sync", "HDMI_TX_INT")):
         if name + "<={" + name + "[0]," + pin + "};" not in board:
             raise ValueError("HDMI input first-stage binding changed")
-    # Only the scanout board has the EDID reader, which holds off HDMI setup while it reads.
-    hold = "||edid_busy" if board_file == "fes_de25_scanout_board.v" else ""
-    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]" + hold + ")"):
+    # The EDID reader holds off HDMI setup while it reads.
+    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]||edid_busy)"):
         if binding not in board:
             raise ValueError("HDMI input controller bypassed synchronizer")
     return {**expected, "input_clock_hz": 50000000, "input_stages": 2,

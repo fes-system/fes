@@ -12,21 +12,21 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func (s *sessionCoordinator) launch(ctx context.Context, id, target string, stamp clientStamp) (sessionResult, error) {
+func (s *sessionCoordinator) launch(ctx context.Context, id, target string, stamp clientStamp, nds *protocol.NDSSelection) (sessionResult, error) {
 	if !s.begin() {
 		return sessionResult{}, busyError()
 	}
 	defer s.end()
 	s.observationMu.Lock()
 	defer s.observationMu.Unlock()
-	return s.launchLocked(ctx, id, target, stamp)
+	return s.launchLocked(ctx, id, target, stamp, nds)
 }
 
 // launchLocked performs a launch while the caller holds coordinator
 // admission and observationMu. Cartridge replacement uses the same guarded
 // path so a Stop or another launch cannot replace the admitted machine after
 // its status check and before this launch begins.
-func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string, stamp clientStamp) (sessionResult, error) {
+func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string, stamp clientStamp, nds *protocol.NDSSelection) (sessionResult, error) {
 	ctx = s.scoped(ctx)
 	if target != "" {
 		ctx = fogcast.WithSessionTarget(ctx, s.target)
@@ -46,8 +46,22 @@ func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string
 	if game, err := s.service.Game(ctx, id); err == nil && (game.Kind == catalog.SourceKindCorePackage || protocol.IsDirectMediaPlatform(game.System)) {
 		packageLaunch = true
 	}
-	if packageLaunch {
-		response, err := s.launchGame(ctx, id, target, nil)
+	if packageLaunch || nds != nil {
+		var response protocol.CachedLaunchResponse
+		var err error
+		if nds != nil {
+			launcher, ok := s.service.(interface {
+				LaunchNDS(context.Context, fogcast.NDSLaunchRequest) (protocol.CachedLaunchResponse, error)
+			})
+			if !ok {
+				return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "Nintendo DS launch unavailable"}
+			}
+			response, err = launcher.LaunchNDS(ctx, fogcast.NDSLaunchRequest{
+				GameID: id, Target: target, PackageID: nds.PackageID, Card: nds.NDSCard,
+			})
+		} else {
+			response, err = s.launchGame(ctx, id, target, nil)
+		}
 		placed := response.Status.State == protocol.StateActive || response.Status.State == protocol.StateLaunching
 		owner := s
 		if target == "" {
@@ -84,6 +98,7 @@ func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string
 			}); ok {
 				_ = recorder.RecordPlay(owner.scoped(ctx), id)
 			}
+			owner.loadMedia(owner.scoped(ctx), id, response.Status)
 		}
 		return result, err
 	}
@@ -156,6 +171,7 @@ func (s *sessionCoordinator) finishOrdinaryLaunch(ctx context.Context, owner *se
 	owner.mu.Lock()
 	owner.bindExecutionPackageLocked(status)
 	owner.mu.Unlock()
+	owner.nameStartedMedia(ctx, id, status)
 	result := owner.publicSession(status, progress)
 	result.Execution = execution
 	if status.State == protocol.StateActive {
@@ -470,6 +486,9 @@ func (s *sessionCoordinator) finishCoreLoad(ctx context.Context, status protocol
 	s.mu.Lock()
 	s.bindExecutionPackageLocked(status)
 	s.mu.Unlock()
+	if status.GameID != nil {
+		s.nameStartedMedia(ctx, *status.GameID, status)
+	}
 	if detachErr == nil && s.remoteInput != nil && inputEligibleStatus(status) {
 		core := sessionCore(status)
 		if core == "" || s.attachInputForStatus(ctx, status) != nil {
@@ -562,4 +581,44 @@ func (s *sessionCoordinator) launchGame(ctx context.Context, id, target string, 
 		return launcher.LaunchOn(ctx, id, target, progress)
 	}
 	return s.service.Launch(ctx, id, progress)
+}
+
+// nameStartedMedia records the file names of the media a core entry starts
+// with, as an insert during play records its medium's, so the menu over play
+// names the disk or tape in each unit instead of "Inserted media name
+// unavailable". A launch that is no core entry, or of another package, names
+// nothing.
+func (s *sessionCoordinator) nameStartedMedia(ctx context.Context, id string, status protocol.Status) {
+	if status.State != protocol.StateActive || status.CorePackage == nil || status.CorePackage.PackageID == "" {
+		return
+	}
+	entries, ok := s.service.(interface {
+		CoreEntry(context.Context, string) (catalog.CoreEntry, error)
+	})
+	if !ok {
+		return
+	}
+	entry, err := entries.CoreEntry(ctx, id)
+	if err != nil || entry.PackageID != status.CorePackage.PackageID {
+		return
+	}
+	target, targetID := s.target, ""
+	if target != "" {
+		if resolver, ok := s.service.(interface{ TargetIDForName(string) string }); ok {
+			targetID = resolver.TargetIDForName(target)
+		}
+	} else if resolver, ok := s.service.(interface{ SessionTarget() (string, string) }); ok {
+		target, targetID = resolver.SessionTarget()
+	}
+	// The same binding a live insert or eject carries (no game id), so a later
+	// change to one drive keeps the names of the others.
+	b := protocol.DevelopmentMediaBinding{PackageID: status.CorePackage.PackageID,
+		Generation: status.CorePackage.Generation, Target: target, TargetID: targetID}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range entry.Media {
+		if m.Name != "" {
+			s.setLiveMediaUnitNameLocked(m.Unit, m.Name, b, s.flightID)
+		}
+	}
 }

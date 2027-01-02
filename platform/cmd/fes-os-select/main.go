@@ -91,6 +91,8 @@ type AckResult struct {
 	BootDir string `json:"boot_dir"`
 	Target  string `json:"target"`
 	Cleared bool   `json:"cleared"`
+	// SeedCreated is true when this call gave the card its FesOS boot seed.
+	SeedCreated bool `json:"seed_created"`
 }
 
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mountsPath string, rebootFn func() error) error {
@@ -222,16 +224,23 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		if err != nil {
 			return err
 		}
+		// ack runs at every Linux start, so a new card has its own seed before
+		// FesOS first needs it, whichever way FesOS is then started.
+		seeded, err := dualboot.EnsureBootSeed(bootDir)
+		if err != nil {
+			return err
+		}
 		if *jsonOut {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
 			return enc.Encode(AckResult{
-				BootDir: bootDir,
-				Target:  dualboot.OSLinux,
-				Cleared: cleared,
+				BootDir:     bootDir,
+				Target:      dualboot.OSLinux,
+				Cleared:     cleared,
+				SeedCreated: seeded,
 			})
 		}
-		fmt.Fprintf(stdout, "boot_dir: %s\ntarget: %s\ncleared: %t\n", bootDir, dualboot.OSLinux, cleared)
+		fmt.Fprintf(stdout, "boot_dir: %s\ntarget: %s\ncleared: %t\nseed_created: %t\n", bootDir, dualboot.OSLinux, cleared, seeded)
 		return nil
 
 	case "rollback":

@@ -25,6 +25,7 @@ const (
 // Shelf drives: the package media format a shelf's disks are, named by the
 // writable floppy interface a core's package declares.
 const (
+	ShelfDriveC64     = "c64-d64"
 	ShelfDriveAtariSt = "atari-st-floppy"
 	ShelfDrivePcxt    = "pcxt-floppy"
 )
@@ -47,6 +48,7 @@ type shelfDriveSpec struct {
 }
 
 var shelfDrives = map[string]shelfDriveSpec{
+	ShelfDriveC64:     {unit: protocol.C64DiskUnit, image: newC64ShelfImage},
 	ShelfDriveAtariSt: {unit: protocol.AtariStFloppyUnit, image: newAtariStShelfImage},
 	ShelfDrivePcxt:    {unit: protocol.PcxtFloppyUnit, image: newPcxtShelfImage},
 }
@@ -54,6 +56,8 @@ var shelfDrives = map[string]shelfDriveSpec{
 // shelfDriveOf is the writable floppy a package declares, if any.
 func shelfDriveOf(d corepackage.Descriptor) (string, bool) {
 	switch {
+	case d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware" && corepackage.DeclaresWritableC64Disk(d):
+		return ShelfDriveC64, true
 	case corepackage.ValidateWritableAtariStLibraryDiskPackage(d) == nil:
 		return ShelfDriveAtariSt, true
 	case pcxtWritableFloppyPackage(d):
@@ -116,8 +120,8 @@ type ShelfDisk struct {
 // kit, so KeptKnown is false when that kit could not be asked; the shelf
 // then lists only the disks made here, each with Kept "unknown".
 type DiskShelf struct {
-	// Drive is the floppy the core's packages declare: ShelfDriveAtariSt
-	// or ShelfDrivePcxt. It says what disks the shelf makes and takes.
+	// Drive is the floppy the core's packages declare: ShelfDriveC64,
+	// ShelfDriveAtariSt or ShelfDrivePcxt. It says what disks the shelf makes and takes.
 	Drive     string      `json:"drive"`
 	Target    string      `json:"target"`
 	TargetID  string      `json:"target_id"`
@@ -126,7 +130,8 @@ type DiskShelf struct {
 }
 
 // ShelfNewDisk asks for a new disk on a shelf. Title is the disk's name in
-// the library. An ST disk is blank, and zero geometry is the 720 KiB disk.
+// the library. A C64 disk is a 35-track D64, blank or a copy of Field Notes 64.
+// An ST disk is blank, and zero geometry is the 720 KiB disk.
 // A PC/XT disk is 360 KiB and takes no geometry; Contents is blank (the
 // default) or freedos, a copy of the bundled FreeDOS boot disk.
 type ShelfNewDisk struct {
@@ -161,6 +166,7 @@ var (
 	errShelfDisk       = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "that is not a disk on this shelf", Phase: "request"}
 	errShelfFamily     = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "that computer has no disk shelf", Phase: "request"}
 	errShelfContents   = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "that computer cannot make a disk like that", Phase: "request"}
+	errShelfNoNotes    = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "this host has no usable Field Notes 64 disk to copy", Phase: "admission"}
 	errShelfNoFreeDOS  = &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "this host has no FreeDOS disk to copy", Phase: "admission"}
 	errShelfName       = &protocol.APIError{Code: protocol.CodeBadRequest, Message: "a game or disk already has that name", Phase: "request"}
 	errShelfKitRunning = &protocol.APIError{Code: protocol.CodeBusy, Message: "stop the running computer before discarding saved changes", Phase: "admission"}
@@ -363,12 +369,12 @@ func (s *Service) DiskShelf(parent context.Context, coreID string) (DiskShelf, e
 	return shelf, nil
 }
 
-// shelfVolumeLabel turns a disk's name into a FAT volume label, for GEMDOS
-// or DOS: the characters both can store, at most eleven of them.
-func shelfVolumeLabel(title string) string {
+// Use the printable subset shared by PETSCII and FAT. The 1541 accepts
+// sixteen label bytes, GEMDOS and DOS accept eleven.
+func shelfVolumeLabel(title string, width int) string {
 	var label strings.Builder
 	for _, r := range strings.ToUpper(strings.TrimSpace(title)) {
-		if label.Len() == 11 {
+		if label.Len() == width {
 			break
 		}
 		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == ' ' || r == '-' {
@@ -415,13 +421,17 @@ func (s *Service) shelfNameFree(ctx context.Context, coreID, title string) error
 	return nil
 }
 
+func shelfSlots(mediaID string) []catalog.SlotMedia {
+	return []catalog.SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: mediaID}}
+}
+
 // Caller holds lifecycle admission.
-func (s *Service) addShelfDiskLocked(ctx context.Context, title, packageID, mediaID string) (catalog.CoreEntry, error) {
+func (s *Service) addShelfDiskLocked(ctx context.Context, title, packageID string, inputs coreEntryInputs) (catalog.CoreEntry, error) {
 	marks, ok := s.catalog.(shelfDiskCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, []catalog.SlotMedia{{Unit: 0, Role: protocol.DiskRole, MediaID: mediaID}}, "", false, nil)
+	entry, err := s.writeCoreEntryLocked(ctx, "", title, "", packageID, inputs, false, nil)
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
@@ -468,9 +478,6 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	if protocol.ValidateDigest(req.PackageID) != nil {
 		return ShelfDisk{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	if req.Contents != "" && req.Contents != ShelfContentsBlank && req.Contents != ShelfContentsFreeDOS {
-		return ShelfDisk{}, errShelfContents
-	}
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	inspection, err := s.installedCoreInspection(ctx, req.PackageID)
@@ -492,31 +499,122 @@ func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfN
 	if err := s.shelfNameFree(ctx, family.coreID, req.Title); err != nil {
 		return ShelfDisk{}, err
 	}
-	media, _, err := s.ImportCoreMedia(ctx, int64(len(image)), bytes.NewReader(image))
-	if err != nil {
-		return ShelfDisk{}, err
-	}
-	entry, err := s.addShelfDiskLocked(ctx, req.Title, req.PackageID, media.MediaID)
+	entry, err := s.addShelfDiskLocked(ctx, req.Title, req.PackageID, coreEntryInputs{newDisk: image})
 	if err != nil {
 		return ShelfDisk{}, err
 	}
 	slot, _ := entry.Slot(family.unit)
 	return ShelfDisk{
 		GameID: entry.GameID, Title: entry.Title, PackageID: entry.PackageID, MediaID: slot.MediaID,
-		Size: media.Size, Made: true, Kept: ShelfKeptNone,
+		Size: int64(len(image)), Made: true, Kept: ShelfKeptNone,
 	}, nil
+}
+
+// newC64ShelfImage gives a blank disk or a private copy of Field Notes 64
+// its own label and disk ID. No user disk is ever a template.
+func newC64ShelfImage(s *Service, ctx context.Context, d corepackage.Descriptor, req ShelfNewDisk) ([]byte, error) {
+	if drive, ok := shelfDriveOf(d); !ok || drive != ShelfDriveC64 {
+		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 {
+		return nil, errShelfContents
+	}
+	var image []byte
+	switch req.Contents {
+	case "", ShelfContentsBlank:
+		image = blankC64Disk()
+	case protocol.FieldNotes64:
+		disk, ok := s.bundledDisk(d.Core.ID)
+		if !ok || !disk.IsFieldNotes64() {
+			return nil, errShelfNoNotes
+		}
+		image, ok = s.bundledDiskImage(ctx, disk)
+		if !ok || !isNotebookDisk(image) {
+			return nil, errShelfNoNotes
+		}
+	default:
+		return nil, errShelfContents
+	}
+	var id [2]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, canonicalError(protocol.CodeInternal, err)
+	}
+	labelC64Disk(image, req.Title, id)
+	return image, nil
+}
+
+func labelC64Disk(image []byte, title string, id [2]byte) {
+	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	bam := image[c64BAM:]
+	for i := 144; i < 160; i++ {
+		bam[i] = 0xa0
+	}
+	copy(bam[144:160], shelfVolumeLabel(title, 16))
+	first, last := digits[int(id[0])%len(digits)], int(id[1])%len(digits)
+	// A notebook can keep its template's label, but needs a distinct disk ID.
+	if first == bam[162] && digits[last] == bam[163] {
+		last = (last + 1) % len(digits)
+	}
+	bam[162], bam[163] = first, digits[last]
+}
+
+const c64BAM = 17 * 21 * 256 // track 18 sector 0
+
+// The signed template has a standard BAM pointing to 18/1 and NOTES as
+// its first closed PRG. Check the layout before replacing the volume label.
+func isNotebookDisk(image []byte) bool {
+	if int64(len(image)) != protocol.C64DiskBytes {
+		return false
+	}
+	bam, directory := image[c64BAM:c64BAM+256], image[c64BAM+256:c64BAM+512]
+	return bytes.Equal(bam[:4], []byte{18, 1, 'A', 0}) &&
+		directory[2] == 0x82 && directory[3] != 0 &&
+		bytes.Equal(directory[5:21], append([]byte("NOTES"), bytes.Repeat([]byte{0xa0}, 11)...))
+}
+
+// A blank 1541 volume reserves the BAM and an empty directory in 18/1.
+// Keep the rest of track 18 free for directory growth.
+func blankC64Disk() []byte {
+	image := make([]byte, protocol.C64DiskBytes)
+	bam := image[c64BAM:]
+	copy(bam, []byte{18, 1, 'A', 0})
+	for track := 1; track <= 35; track++ {
+		sectors := 17
+		switch {
+		case track <= 17:
+			sectors = 21
+		case track <= 24:
+			sectors = 19
+		case track <= 30:
+			sectors = 18
+		}
+		entry := bam[track*4:][:4]
+		for sector := 0; sector < sectors; sector++ {
+			if track == 18 && sector < 2 {
+				continue
+			}
+			entry[0]++
+			entry[1+sector/8] |= 1 << (sector % 8)
+		}
+	}
+	for i := 160; i < 171; i++ {
+		bam[i] = 0xa0
+	}
+	copy(bam[165:], "2A")
+	bam[257] = 0xff
+	return image
 }
 
 // newAtariStShelfImage formats a blank ST disk at the requested geometry.
 func newAtariStShelfImage(_ *Service, _ context.Context, descriptor corepackage.Descriptor, req ShelfNewDisk) ([]byte, error) {
-	if req.Contents == ShelfContentsFreeDOS {
+	if req.Contents != "" && req.Contents != ShelfContentsBlank {
 		return nil, errShelfContents
 	}
 	var serial [3]byte
 	if _, err := rand.Read(serial[:]); err != nil {
 		return nil, canonicalError(protocol.CodeInternal, err)
 	}
-	disk, err := atarist.FormatSerial(shelfVolumeLabel(req.Title), req.Tracks, req.Heads, req.Sectors, serial)
+	disk, err := atarist.FormatSerial(shelfVolumeLabel(req.Title, 11), req.Tracks, req.Heads, req.Sectors, serial)
 	if err != nil {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "blank ST disk geometry is invalid", Phase: "request"}
 	}
@@ -539,13 +637,20 @@ func newPcxtShelfImage(s *Service, ctx context.Context, descriptor corepackage.D
 	if _, err := rand.Read(serial[:]); err != nil {
 		return nil, canonicalError(protocol.CodeInternal, err)
 	}
-	label := shelfVolumeLabel(req.Title)
-	if req.Contents != ShelfContentsFreeDOS {
+	label := shelfVolumeLabel(req.Title, 11)
+	if req.Contents == "" || req.Contents == ShelfContentsBlank {
 		return pcdisk.Blank(label, serial)
 	}
-	boot, err := s.bundledDiskImage(ctx, descriptor.Core.ID)
-	if err != nil {
-		return nil, err
+	if req.Contents != ShelfContentsFreeDOS {
+		return nil, errShelfContents
+	}
+	disk, ok := s.bundledDisk(descriptor.Core.ID)
+	if !ok {
+		return nil, errShelfNoFreeDOS
+	}
+	boot, ok := s.bundledDiskImage(ctx, disk)
+	if !ok {
+		return nil, errShelfNoFreeDOS
 	}
 	image, err := pcdisk.Named(boot, label, serial)
 	if err != nil {

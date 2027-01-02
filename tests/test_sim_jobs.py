@@ -84,6 +84,27 @@ class SimJobsTests(unittest.TestCase):
         self.assertFalse(clean)
         self.assertNotIn("fes-gcp-burst", probed, "paid cloud time needs --burst")
 
+    def test_pick_skips_a_host_without_verilator_and_prefers_hetzner(self):
+        gib = 1024 ** 2
+        ready = {"available_kib": 40 * gib, "load_1m": 1.0, "cpus": 16,
+                 "held_quartus_slots": 0, "home": "/home/u", "verilator": "/usr/bin/verilator"}
+        probes = {
+            "powerboat": dict(ready, host="powerboat", cpus=24),
+            "chip-30x0-ai-dev": dict(ready, host="chip-30x0-ai-dev"),
+            "fes-hetzner": dict(ready, host="fes-hetzner", cpus=32, verilator=""),
+        }
+        with mock.patch.object(sim_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")), \
+                mock.patch.object(sim_jobs, "probe", side_effect=lambda host, timeout=30: probes[host]):
+            host, _, clean = sim_jobs.pick()
+        self.assertTrue(clean)
+        self.assertNotEqual(host, "fes-hetzner")
+
+        probes["fes-hetzner"]["verilator"] = "/usr/bin/verilator"
+        with mock.patch.object(sim_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")), \
+                mock.patch.object(sim_jobs, "probe", side_effect=lambda host, timeout=30: probes[host]):
+            host, _, clean = sim_jobs.pick()
+        self.assertEqual((host, clean), ("fes-hetzner", True))
+
     def test_remote_wakes_burst_host_and_notifies_on_finish(self):
         gib = 1024 ** 2
         busy_boat = {"host": "powerboat", "available_kib": 20 * gib, "load_1m": 18.0,
@@ -177,9 +198,6 @@ class SimJobsTests(unittest.TestCase):
         pcxt_full = sim_jobs.expand_targets(["pcxt"], [], tier="full")
         self.assertEqual(sim_jobs.plan_parallelism(pcxt_full, 16, 56 * gib), (4, 4))
 
-        coleco_full = sim_jobs.expand_targets(["coleco"], [], tier="full")
-        self.assertEqual(sim_jobs.plan_parallelism(coleco_full, 16, 56 * gib), (8, 2))
-
         self.assertEqual(sim_jobs.plan_parallelism(["sim-fes-pong"], 16, 56 * gib), (1, 16))
 
     def test_remote_script_enforces_shared_deadline_and_persists_heartbeat_and_result(self):
@@ -209,6 +227,8 @@ class SimJobsTests(unittest.TestCase):
         self.assertIn('$SIM_RUN_DIR/result.json', script)
         self.assertIn("unset FES_TOOLCHAIN_CACHE_ROOT CACHE_ROOT", script)
         self.assertNotIn("export FES_TOOLCHAIN_CACHE_ROOT", script)
+        self.assertIn("verilator_jobs.py", script)
+        self.assertIn("run --stay --label", script)
         with tempfile.TemporaryDirectory() as tmp:
             script_path = Path(tmp) / "remote.sh"
             script_path.write_text(script, encoding="utf-8")

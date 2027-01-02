@@ -8,7 +8,7 @@
    `HasError`, `Configured`, and `String`).
 2. **`ConfigModel` (off-board software protocol model):** models the
    `START`/`WRITE`/`COMPLETED_WRITE`/`ISDONE` state machine for QEMU/host tests
-   under [fabricmodel](../fabricmodel/README.md).
+   under [fabricmodel](../../../de25runtime/fabricmodel/README.md).
 
 Real DE25-Nano FPGA reconfiguration runs through
 [nativefabric](../nativefabric/README.md) (`ConfigurationTransfer`) and the
@@ -49,7 +49,7 @@ aligned HPS DDR window at or above `0x82000000`:
 ```
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py fpga \
+python3 platform/embedded/fesos/run.py fpga \
   --board de25-nano --profile out/actual-firmware-handoff.json \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --output out/nano-sdm-probe

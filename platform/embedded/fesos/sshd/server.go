@@ -25,6 +25,13 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 )
 
+const (
+	// hangUpDrain bounds the wait for output a client has not taken yet.
+	hangUpDrain = time.Second
+	// hangUpFlush is the time for the closing packets to leave.
+	hangUpFlush = 200 * time.Millisecond
+)
+
 // Endpoint creates a TCP listener on the TamaGo network stack (or host net).
 type Endpoint interface {
 	ListenTCP(ctx context.Context, port uint16) (net.Listener, error)
@@ -242,11 +249,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
+	hangUp(conns)
 	if ln != nil {
 		_ = ln.Close()
-	}
-	for _, c := range conns {
-		_ = c.Close()
 	}
 
 	done := make(chan struct{})
@@ -264,6 +269,26 @@ func (s *Server) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// hangUp closes conns and leaves the network stack time to say so to the
+// clients. It comes before the listener closes, because a closed lneto listener
+// sends nothing more for the connections it accepted.
+func hangUp(conns []net.Conn) {
+	if len(conns) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, c := range conns {
+		wg.Go(func() { _ = c.Close() })
+	}
+	closed := make(chan struct{})
+	go func() { wg.Wait(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(hangUpDrain): // a client that reads nothing
+	}
+	time.Sleep(hangUpFlush)
 }
 
 // Addr returns the listening address, or empty if not started.

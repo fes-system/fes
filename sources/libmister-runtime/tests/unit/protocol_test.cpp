@@ -149,6 +149,22 @@ void TestControllerSnapshotRequest()
 		"\"port\":0,\"buttons\":0}",
 		"\"port\":0,\"buttons\":0,\"keypad\":0,\"extra\":1}"})
 		ExpectError(prefix + fields, ErrorCode::invalid_request);
+	// axes makes it a snapshot with sticks: four values, and buttons up to bit 15.
+	assert(!request.controller_analog);
+	Request analog;
+	assert(Parse(prefix + "\"port\":1,\"buttons\":65535,\"keypad\":0,\"axes\":[32767,-32767,0,-1]}", &analog).ok());
+	assert(analog.operation == Operation::set_controller && analog.controller_analog);
+	assert(analog.controller_port == 1 && analog.controller_buttons == 65535 && analog.controller_keypad == 0);
+	assert((analog.controller_axes == mister::ControllerAxes{32767, -32767, 0, -1}));
+	for (const auto& fields : {"\"port\":0,\"buttons\":65536,\"keypad\":0,\"axes\":[0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":1,\"axes\":[0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,32768]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[-32768,0,0,0]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":[0,0,0,\"1\"]}",
+		"\"port\":0,\"buttons\":0,\"keypad\":0,\"axes\":7}"})
+		ExpectError(prefix + fields, ErrorCode::invalid_request);
 }
 
 
@@ -211,6 +227,10 @@ void TestProtocol2GoldenRequestsAndResponses()
 	status.state = State::idle;
 	status.capabilities = FixtureCapabilities();
 	assert(mister::daemon::EncodeResponse(2, true, status, "fixture") == lines[1]);
+	status.capabilities.pad_actions = {{"x", "jump"}, {"b", "9\" kick"}};
+	const auto guide = mister::daemon::EncodeResponse(2, true, status, "fixture");
+	assert(guide.find(R"("pad_actions":{"x":"jump","b":"9\" kick"})") != std::string::npos);
+	status.capabilities.pad_actions.clear();
 
 	mister::CorePackageInspection inspection;
 	inspection.package_id = request.package_id =
@@ -465,7 +485,10 @@ void TestPc386CoreDataProtocol()
 	assert(request.operation == Operation::update_core_settings && request.settings.pc386 &&
 		request.game_id == "ultima-vi" && request.settings.machine.preset == 3 &&
 		request.settings.machine.frequency == 250 && request.settings.machine.sb_base == 576 &&
-		request.settings.machine.sb_irq == 5);
+		request.settings.machine.sb_irq == 5 && request.settings.machine.gameport == 0);
+	assert(Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":2}}", &request).ok());
+	assert(request.settings.machine.gameport == 2);
+	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"gameport\":65536}}", &request).ok());
 	// The record checks value sets; the wire takes any 16-bit word, exact keys only.
 	assert(!Parse(update + "{\"preset\":3}}", &request).ok());
 	assert(!Parse(update + machine.substr(0, machine.size() - 1) + ",\"extra\":1}}", &request).ok());
@@ -492,9 +515,15 @@ void TestPc386CoreDataProtocol()
 	assert(request.ata_disk.size == 0x80000000u && request.ata_disk.cylinders == 4161 &&
 		request.ata_disk.heads == 16 && request.ata_disk.sectors_per_track == 63 &&
 		request.ata_disk.translation == 2);
+	// A hard disk past 4 GiB with more than 16,383 cylinders.
+	std::string disk_10g = disk_2g;
+	disk_10g.replace(disk_10g.find("2147483648"), 10, "10277535744");
+	disk_10g.replace(disk_10g.find("4161"), 4, "19914");
+	assert(Parse(load + disk_10g + "}}", &request).ok() && request.ata_disk.size == 10277535744ull &&
+		request.ata_disk.cylinders == 19914);
 	for (const auto& bad : {std::string("\"cylinders\":5"), std::string("\"heads\":17"),
 		std::string("\"sectors_per_track\":0"), std::string("\"size\":2098689"), std::string("\"size\":524288"),
-		std::string("\"size\":2147484160"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
+		std::string("\"size\":137438953472"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
 		std::string changed = disk;
 		const auto key = bad.substr(0, bad.find(':') + 1);
 		const auto at = changed.find(key);
@@ -557,6 +586,59 @@ void TestPc386CoreDataProtocol()
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
 		",\"midi\":{\"enabled\":false}}", &request).ok());
 
+	// load_library_core optional serial bridge configuration.
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"modem\",\"listen_port\":2323,\"turbo_baud\":true}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "modem" &&
+		request.serial.listen_port == 2323 && request.serial.turbo_baud);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1:2323\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "tcp_client" &&
+		request.serial.remote == "127.0.0.1:2323" && request.serial.listen_port == 0);
+	assert(Parse(load + game + ",\"serial\":{\"mode\":\"off\"}}", &request).ok());
+	assert(request.has_serial && request.serial.mode == "off");
+		// load_library_core optional paravirt Ethernet configuration.
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"nat\",\"mac\":\"02:fe:53:11:22:33\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "nat" && request.net.mac == "02:fe:53:11:22:33");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"ipx_client\",\"remote\":\"127.0.0.1:213\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "ipx_client" && request.net.remote == "127.0.0.1:213");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"ipx_server\",\"listen_port\":2130}}", &request).ok());
+	assert(request.has_net && request.net.mode == "ipx_server" && request.net.listen_port == 2130);
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"udp_l2\",\"listen_port\":3000,\"remote\":\"127.0.0.1:3001\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "udp_l2");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"off\"}}", &request).ok());
+	for (const std::string& bad : {
+		std::string("\"serial\":true"),
+		std::string("\"serial\":{}"),
+		std::string("\"serial\":{\"mode\":\"bogus\"}"),
+		std::string("\"serial\":{\"mode\":\"off\",\"turbo_baud\":true}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_client\",\"remote\":\"127.0.0.1\"}"),
+		std::string("\"serial\":{\"mode\":\"tcp_listen\",\"listen_port\":0}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"listen_port\":70000}"),
+		std::string("\"serial\":{\"mode\":\"modem\",\"extra\":1}"),
+		std::string("\"net\":true"),
+		std::string("\"net\":{}"),
+		std::string("\"net\":{\"mode\":\"bogus\"}"),
+		std::string("\"net\":{\"mode\":\"off\",\"mac\":\"02:fe:53:00:00:01\"}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"mac\":\"01:02:03:04:05:06\"}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"listen_port\":213}"),
+		std::string("\"net\":{\"mode\":\"ipx_client\"}"),
+		std::string("\"net\":{\"mode\":\"ipx_server\",\"listen_port\":0}"),
+		std::string("\"net\":{\"mode\":\"udp_l2\",\"listen_port\":3000}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"extra\":1}"),
+	}) {
+		assert(!Parse(load + game + "," + bad + "}", &request).ok());
+	}
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"net\":{\"mode\":\"nat\"}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"net\":{\"mode\":\"nat\"}}", &request).ok());
+
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
 	assert(Parse(pcxt_update + "{\"video_card\":2,\"mono_tint\":2}}", &request).ok());
@@ -598,6 +680,21 @@ void TestPc386CoreDataProtocol()
 		request.ata_disk.size == 2097152 && request.floppies.size() == 1 && request.floppies[0].size == 901120 &&
 		request.floppies[0].binding.game_id == "beast-1984");
 	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	// Or with its CD.
+	const std::string rom_cd = ",\"cd_image\":{\"path\":\"/disc.img\",\"size\":416937360,\"base_media_id\":\"" +
+		std::string(64, 'e') + "\"}";
+	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}", &request).ok() && request.has_cd_image &&
+		!request.has_ata_disk && request.cd_image.path == "/disc.img" && request.cd_image.size == 416937360);
+	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	// The CD of a machine with save memory names the root of its saves.
+	assert(request.cd_image.data_root.empty());
+	auto saving_cd = rom_lib.substr(0, rom_lib.size() - 1) + rom_cd.substr(0, rom_cd.size() - 1) + ",\"data_root\":\"/tmp/media\"}}";
+	assert(Parse(saving_cd, &request).ok() && request.cd_image.data_root == "/tmp/media");
+	saving_cd.replace(saving_cd.rfind("/tmp/media"), 10, "tmp/media");
+	assert(!Parse(saving_cd, &request).ok());
+	auto linked_cd = rom_lib.substr(0, rom_lib.size() - 1) + rom_cd + "}";
+	linked_cd.replace(linked_cd.find("firmware_path"), 13, "programmed_path");
+	assert(!Parse(linked_cd, &request).ok());
 	auto linked_disks = rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + "}";
 	linked_disks.replace(linked_disks.find("firmware_path"), 13, "programmed_path");
 	assert(!Parse(linked_disks, &request).ok());
@@ -1493,6 +1590,23 @@ void TestSlotCompositionProtocol()
 	assert(Parse(with_disk, &request).ok() && request.has_initial_media);
 	assert(request.operation == Operation::load_rom_composed_core && request.composition_request.expansions.size() == 2);
 
+	// A slotted family machine binds its settings to the same game as
+	// its optional initial disk. A half binding is never a plain load.
+	auto bind = [](const std::string& base, const std::string& fields) {
+		return base.substr(0, base.size() - 1) + "," + fields + "}";
+	};
+	const std::string root = R"("data_root":"/core-data")";
+	const std::string game = R"("game_id":"st-game")";
+	assert(Parse(bind(rom, root + "," + game), &request).ok());
+	assert(request.operation == Operation::load_rom_composed_core && request.data_root == "/core-data" &&
+		request.game_id == "st-game" && request.composition_request.expansions.size() == 2);
+	assert(Parse(bind(with_disk, root + "," + game), &request).ok() && request.has_initial_media);
+	assert(request.initial_media.binding.game_id == request.game_id);
+	for (const auto& fields : {root, game, root + R"(,"game_id":"other-game")",
+			root + R"(,"game_id":"../bad")", R"("data_root":"relative",)" + game})
+		assert(!Parse(bind(with_disk, fields), &request).ok());
+	assert(!Parse(bind(composed, root + "," + game), &request).ok());
+
 	const std::string initialized = "{\"protocol\":2,\"operation\":\"load_initialized_composed_core\","
 		"\"package_path\":\"/base\",\"package_id\":\"" + id + "\",\"expansions\":" + paths +
 		",\"payload_path\":\"/composition/linked.rbf\",\"composition\":" + SlotTuple(id, slots) +
@@ -1576,7 +1690,6 @@ std::vector<std::string> ComputerResponseFixtures()
 	status.capabilities.rom_linking = 1;
 	status.capabilities.abis = {
 		{"fes.application", 1, 0, {{"fes.audio.pcm-s16-stereo-48k", 1, 0},
-			{"fes.expansion.coleco-bus", 1, 0},
 			{"fes.gamepad", 1, 0}, {"fes.gamepad.ports", 1, 0}, {"fes.keypad.ports", 1, 0},
 			{"fes.media.blob", 1, 0}, {"fes.media.blob-stream", 1, 0},
 			{"fes.memory.hps-ddr", 1, 0}, {"fes.video.fixed-720p60", 1, 0}}},
@@ -1896,6 +2009,9 @@ void TestSessionDisplayRequestAndBoundStatus()
  status.menu_display.picture={312,90,656,540};
  auto response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"session\":true,\"core_generation\":7,\"focus\":\"machine\",\"picture\":[312,90,656,540]")!=std::string::npos);
+ assert(response.find("\"paused\"")==std::string::npos);
+ status.menu_display.paused="l";
+ assert(mister::daemon::EncodeResponse(2,true,status,"test").find("\"picture\":[312,90,656,540],\"paused\":\"l\",")!=std::string::npos);
  status.menu_display.launcher_focus=true;
  response=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(response.find("\"core_generation\":7,\"focus\":\"launcher\",")!=std::string::npos);
@@ -1913,17 +2029,21 @@ void TestSessionDisplayRequestAndBoundStatus()
 
 std::vector<std::string> PartsResponseFixtures() {
  Status status;status.state=State::running_development;status.execution=Execution::development;
- status.core="fes.coleco";status.generation=1;status.core_data.mode="volatile";
+ status.core="fes.atari-st";status.generation=1;status.core_data.mode="volatile";
  status.active_package.package_id=std::string(64,'a');
- auto& d=status.active_package.descriptor;d=FixtureDescriptor();d.core.id=status.core;d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{"fes.fabric.video.raster-rgb888",1,0,false}};
+ auto& d=status.active_package.descriptor;d=FixtureDescriptor();d.format=3;d.core.id=status.core;d.abi={"fes.computer",1,0};
+ d.rom.id="atari-st-firmware";d.rom.role="firmware";d.rom.source_size=196608;d.rom.file="rom-map.json";d.rom.size=3;d.rom.sha256=std::string(64,'e');
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.atari-st-bus",1,0,false},{"fes.fabric.video.raster-rgb888",1,0,false}};
  status.active_package.observed={d.abi,d.build.id};
  status.capabilities.programming_profiles={"development-contained-v1","fes-gp-v1"};
- status.capabilities.abis={{"fes.application",1,0,{{"fes.video.fixed-720p60",1,0}}}};
+ status.capabilities.abis={{"fes.computer",1,0,{{"fes.video.fixed-720p60",1,0}}}};
+ status.capabilities.rom_linking=1;
  status.capabilities.active_interfaces={{"fes.video.fixed-720p60",1,0}};
- auto& c=status.active_package.composition;c.package_id=status.active_package.package_id;c.layout="fes.coleco-video.parts/1";
+ auto& c=status.active_package.composition;c.package_id=status.active_package.package_id;c.layout="fes.atari-st-video.parts/1";
  c.shell_sha256=d.payload.sha256;c.payload_sha256=std::string(64,'d');c.payload_size=40408;
  c.parts={{"video",std::string(64,'c')}};
+ auto& link=status.active_package.rom_link;link.rom_id=d.rom.id;link.map_sha256=d.rom.sha256;link.source_sha256=std::string(64,'f');
+ link.source_size=d.rom.source_size;link.programmed_sha256=std::string(64,'1');link.programmed_size=50000;
  std::vector<std::string> output;
  for(bool with_cpu:{false,true}) {
   if(with_cpu)c.parts.insert(c.parts.begin(),{"expansion",std::string(64,'b')});
@@ -1958,54 +2078,35 @@ void TestLibraryDiskProtocol()
  const auto encoded=mister::daemon::EncodeResponse(2,true,status,"test");assert(encoded.find("\"persistence\":{\"mode\":\"persistent\"")!=std::string::npos);
 }
 
-void TestDeveloperPartsProtocol() {
+void TestVideoPartsProtocol() {
  const std::string a(64,'a'),b(64,'b'),c(64,'c');
  const std::string tuple="{\"composition_id\":\""+a+"\",\"package_id\":\""+a+
-  "\",\"layout\":\"fes.coleco-video.parts/1\",\"parts\":[{\"role\":\"video\",\"part_id\":\""+b+
+  "\",\"layout\":\"fes.atari-st-video.parts/1\",\"parts\":[{\"role\":\"video\",\"part_id\":\""+b+
   "\"}],\"shell_sha256\":\""+b+"\",\"payload_sha256\":\""+c+"\",\"payload_size\":40408}";
- const auto request=[&](const std::string& operation) {
-  return "{\"protocol\":2,\"operation\":\""+operation+"\",\"package_path\":\"/tmp/p\",\"package_id\":\""+a+
-   "\",\"parts\":[{\"role\":\"video\",\"path\":\"/tmp/v\"}],\"payload_path\":\"/tmp/l/linked.rbf\",\"composition\":"+tuple+"}";
- };
- Request parsed;assert(Parse(request("load_parts_core"),&parsed).ok());
- std::string st=request("load_rom_composed_core");const std::string old="fes.coleco-video.parts/1";st.replace(st.find(old),old.size(),"fes.atari-st-video.parts/1");
- st.insert(st.size()-1,",\"programmed_path\":\"/tmp/rom/programmed.rbf\",\"rom_link\":{\"rom_id\":\"atari-st-firmware\",\"map_sha256\":\""+a+"\",\"source_sha256\":\""+b+"\",\"source_size\":196608,\"programmed_sha256\":\""+c+"\",\"programmed_size\":50000}");
- assert(Parse(st,&parsed).ok()&&parsed.operation==Operation::load_rom_composed_core&&parsed.composition_request.parts.size()==1&&parsed.composition_request.composition.layout=="fes.atari-st-video.parts/1"&&parsed.rom_link.source_size==196608);
- assert(!Parse(request("load_rom_composed_core"),&parsed).ok());auto invalidst=st;invalidst.insert(invalidst.size()-1,",\"expansions\":[]");assert(!Parse(invalidst,&parsed).ok());invalidst=st;invalidst.replace(invalidst.find("fes.atari-st-video.parts/1"),25,"fes.atari-st-video.parts/2");assert(!Parse(invalidst,&parsed).ok());
- assert(Parse(request("load_parts_core"),&parsed).ok());
-
- assert(parsed.operation==mister::daemon::Operation::load_parts_core&&parsed.data_root.empty()&&parsed.composition_request.parts.size()==1);
- assert(Parse(request("inspect_parts_core"),&parsed).ok());
- assert(parsed.operation==mister::daemon::Operation::inspect_parts_core);
- std::string persistent=request("load_parts_core");persistent.insert(1,"\"data_root\":\"/tmp/data\",");
- assert(!Parse(persistent,&parsed).ok());
- assert(!Parse(request("load_parts_library_core"),&parsed).ok());
- std::string library=request("load_parts_library_core");library.insert(1,"\"data_root\":\"/tmp/data\",");
- assert(Parse(library,&parsed).ok());
- assert(parsed.operation==mister::daemon::Operation::load_parts_library_core&&parsed.data_root=="/tmp/data");
- library.replace(library.find("/tmp/data"),9,"relative");assert(!Parse(library,&parsed).ok());
- assert(!Parse(request("load_composed_core"),&parsed).ok());
- std::string unknown=request("load_parts_core");
- unknown.replace(unknown.find("\"role\":\"video\""),14,"\"role\":\"other\"");assert(!Parse(unknown,&parsed).ok());
+ const std::string plain="\"protocol\":2,\"package_path\":\"/tmp/p\",\"package_id\":\""+a+
+  "\",\"parts\":[{\"role\":\"video\",\"path\":\"/tmp/v\"}],\"payload_path\":\"/tmp/l/linked.rbf\",\"composition\":"+tuple;
+ const std::string st="{\"operation\":\"load_rom_composed_core\","+plain+
+  ",\"programmed_path\":\"/tmp/rom/programmed.rbf\",\"rom_link\":{\"rom_id\":\"atari-st-firmware\",\"map_sha256\":\""+a+
+  "\",\"source_sha256\":\""+b+"\",\"source_size\":196608,\"programmed_sha256\":\""+c+"\",\"programmed_size\":50000}}";
+ Request parsed;
+ assert(Parse(st,&parsed).ok()&&parsed.operation==Operation::load_rom_composed_core&&parsed.composition_request.parts.size()==1&&
+  parsed.composition_request.composition.layout=="fes.atari-st-video.parts/1"&&parsed.rom_link.source_size==196608);
+ for (const auto& edit : std::vector<std::pair<std::string,std::string>>{
+  {"fes.atari-st-video.parts/1","fes.atari-st-video.parts/2"},{"fes.atari-st-video.parts/1","fes.coleco-video.parts/1"},
+  {"\"role\":\"video\"","\"role\":\"other\""},{"\"protocol\":2","\"protocol\":2,\"expansions\":[]"}}) {
+  auto bad=st;bad.replace(bad.find(edit.first),edit.first.size(),edit.second);assert(!Parse(bad,&parsed).ok());
+ }
+ // Parts need their firmware link, and the operations without one are gone.
+ for (const auto* operation : {"load_rom_composed_core","load_composed_core","load_parts_core","inspect_parts_core","load_parts_library_core"})
+  assert(!Parse("{\"operation\":\""+std::string(operation)+"\","+plain+"}",&parsed).ok());
  mister::Status status;status.state=mister::State::running_development;status.execution=mister::Execution::development;
  status.active_package.package_id=a;status.active_package.composition.id=a;status.active_package.composition.package_id=a;
- status.active_package.composition.layout="fes.coleco-video.parts/1";status.active_package.composition.parts={{"video",b}};
+ status.active_package.composition.layout="fes.atari-st-video.parts/1";status.active_package.composition.parts={{"video",b}};
  status.active_package.composition.shell_sha256=b;status.active_package.composition.payload_sha256=c;status.active_package.composition.payload_size=40408;
  const std::string encoded=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(encoded.find("\"parts\":[{\"role\":\"video\",\"part_id\":")!=std::string::npos);
+ assert(encoded.find("\"layout\":\"fes.atari-st-video.parts/1\"")!=std::string::npos);
  assert(encoded.find("\"expansion_id\":")==std::string::npos);
- for (const auto& operation:{"load_parts_core","inspect_parts_core","load_parts_library_core"}) {
-  std::string native=request(operation);
-  native.replace(native.find("fes.coleco-video.parts/1"),24,"fes.coleco-native-video.parts/1");
-  if (std::string(operation)=="load_parts_library_core") native.insert(1,"\"data_root\":\"/tmp/data\",");
-  assert(Parse(native,&parsed).ok());
-  assert(parsed.composition_request.composition.layout=="fes.coleco-native-video.parts/1");
-  native.replace(native.find("native-video.parts/1"),20,"native-video.parts/2");
-  assert(!Parse(native,&parsed).ok());
- }
- status.active_package.composition.layout="fes.coleco-native-video.parts/1";
- const std::string native_encoded=mister::daemon::EncodeResponse(2,true,status,"test");
- assert(native_encoded.find("\"layout\":\"fes.coleco-native-video.parts/1\"")!=std::string::npos);
 }
 
 // inspect_media_data and discard_media_data name one saved record.
@@ -2211,8 +2312,49 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(encoded.find("\"personas\":[\"idle\",\"zx81\",\"486sx\"]") != std::string::npos);
 }
 
+static void NdsTouch()
+{
+	const std::string instance(32, 'f'), package(64, 'b');
+	const std::string op = R"({"protocol":2,"operation":"set_nds_touch","runtime_instance":")";
+	const std::string prefix = op + instance + R"(","package_id":")" + package + R"(","expected_generation":)";
+	Request request;
+	assert(Parse(prefix + R"(7,"x":1279,"y":719,"down":true})", &request).ok());
+	assert(request.operation == Operation::set_nds_touch && request.runtime_instance == instance &&
+		request.package_id == package && request.expected_generation == 7 &&
+		request.nds_x == 1279 && request.nds_y == 719 && request.nds_down);
+	assert(Parse(prefix + R"(7,"x":0,"y":0,"down":false})", &request).ok() && !request.nds_down);
+	for (const char* invalid : {
+		R"(0,"x":0,"y":0,"down":false})", R"(1,"x":0,"y":0})", R"(1,"x":0,"down":false})",
+		R"(1,"x":-1,"y":0,"down":true})", R"(1,"x":1280,"y":0,"down":true})",
+		R"(1,"x":0,"y":720,"down":false})", R"(1,"x":0,"y":0,"down":1})",
+		R"(1,"x":0,"y":0,"down":false,"extra":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+	assert(!Parse(op + "bad" + prefix.substr(op.size() + instance.size()) +
+		R"(1,"x":0,"y":0,"down":true})", &request).ok());
+}
+
+static void NdsLaunch()
+{
+	const std::string prefix = R"({"protocol":2,"operation":"load_nds_core","package_path":"/pkg","package_id":")" +
+		std::string(64, 'b') + R"(","image_path":"/games/probe.nds","save_bytes":)";
+	Request request;
+	assert(Parse(prefix + "512}", &request).ok());
+	assert(request.operation == Operation::load_nds_core && request.nds.save_bytes == 512);
+	assert(request.nds.image_path == "/games/probe.nds" && request.nds.game_id.empty());
+	assert(Parse(prefix + R"(8192,"bios7_path":"/7","bios9_path":"/9","firmware_path":"/f","data_root":"/s","game_id":"test-game"})",
+		&request).ok());
+	assert(request.nds.game_id == "test-game" && request.nds.firmware_path == "/f");
+	for (const char* invalid : {"0}", "513}", "16384}", "1048577}", R"(512,"bios7_path":"/7"})",
+		R"(512,"bios9_path":"/9"})", R"(512,"firmware_path":"relative"})",
+		R"(512,"data_root":"/s"})", R"(512,"game_id":"test-game"})",
+		R"(512,"game_id":"a--b","data_root":"/s"})", R"(512,"junk":1})"})
+		assert(!Parse(prefix + invalid, &request).ok());
+}
+
 int main(int argc, char** argv)
 {
+	NdsTouch();
+	NdsLaunch();
 	TestCoreOptionsAreReadAndSet();
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
@@ -2221,7 +2363,7 @@ int main(int argc, char** argv)
  TestCpuHdmiProtocolParsingAndEncoding();
  TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
- TestDeveloperPartsProtocol();
+ TestVideoPartsProtocol();
  TestLibraryDiskProtocol();
  TestSessionDisplayRequestAndBoundStatus();
  TestRetiredProtocolRejected();

@@ -16,10 +16,10 @@ import subprocess
 import sys
 
 
-PRODUCERS = {
-    'coleco': 'build_video_part.py',
-    'atari-st': 'build_atari_st_video_part.py',
-}
+def producers(root: Path) -> dict[str, str]:
+    """Every scripts/build_<family>_video_part.py of the observed source tree."""
+    return {path.name.removeprefix('build_').removesuffix('_video_part.py').replace('_', '-'): path.name
+            for path in (root / 'scripts').glob('build_*_video_part.py')}
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -91,7 +91,7 @@ def _source_event(event: str, args: tuple, root: Path) -> dict | None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--producer', choices=sorted(PRODUCERS), required=True)
+    parser.add_argument('--producer', required=True, help='family, as in build_<family>_video_part.py')
     parser.add_argument('--root', type=Path, required=True, help='misteross source tree')
     parser.add_argument('--output', type=Path, required=True, help='new directory outside the source tree')
     parser.add_argument('producer_args', nargs=argparse.REMAINDER)
@@ -107,9 +107,10 @@ def main(argv: list[str] | None = None) -> None:
         if os.environ.get(name) == '1':
             parser.error(f'unset {name}; this observer does not relax producer checks')
     root = args.root.resolve(strict=True)
-    script = root / 'scripts' / PRODUCERS[args.producer]
-    if not script.is_file():
+    known = producers(root)
+    if args.producer not in known:
         parser.error('selected producer is missing from source tree')
+    script = root / 'scripts' / known[args.producer]
     script_sha256 = hashlib.sha256(script.read_bytes()).hexdigest()
     revision = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'],
                               capture_output=True, text=True, check=False)

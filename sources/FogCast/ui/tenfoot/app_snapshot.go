@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"image"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -12,7 +13,7 @@ import (
 
 const detailMetaGap = 12
 
-// layoutDetailMeta gives attribution its own reserved width so fitLabel cannot
+// layoutDetailMeta gives attribution its own reserved width so gfx.FitFace cannot
 // clip provenance off a shared facts line.
 func layoutDetailMeta(d shared.FocusDetail, x, maxWidth, sizePx int) (facts string, factsX, factsW int, attr string, attrX, attrW int) {
 	facts = d.MetaFacts()
@@ -101,32 +102,32 @@ func (a *App) Snapshot() Snapshot {
 		status = health.Line
 	}
 	snap := Snapshot{
-		Screen:      a.screen,
-		Status:      status,
-		Covers:      covers,
-		Launch:      a.launch,
-		Gamepads:    a.gamepads,
-		Keyboards:   a.keyboards,
-		Mice:        a.mice,
-		Affinity:    a.affinity.current.Kind,
-		AffinityID:  a.affinity.current.ID,
-		Prompts:     a.affinityPromptsLocked(),
-		FocusDetail: a.focusDetailLocked(),
-		DetailPlay:  a.detailPlayLocked(),
-		KitPlay:     a.kitPlayStateLocked(),
-		Controllers: a.controllersSnapshotLocked(),
-		Session:     session,
-		GPUParked:   a.gpuParked,
-		Surround: func() SurroundSnapshot {
-			surround := SurroundSnapshot{Active: a.surroundShownLocked()}
-			if surround.Active && a.nativeSessionPicture != nil {
-				surround.Picture = a.nativeSessionPicture()
-			}
-			return surround
-		}(),
+		Screen:              a.screen,
+		Status:              status,
+		PowerAction:         a.powerAction,
+		Covers:              covers,
+		Launch:              a.launch,
+		LaunchBIOS:          a.launchBIOSLocked(),
+		Prepare:             a.kitHostPrepare,
+		Gamepads:            a.gamepads,
+		Keyboards:           a.keyboards,
+		Mice:                a.mice,
+		Affinity:            a.affinity.current.Kind,
+		AffinityID:          a.affinity.current.ID,
+		Prompts:             a.affinityPromptsLocked(),
+		FocusDetail:         a.focusDetailLocked(),
+		DetailPlay:          a.detailPlayLocked(),
+		KitPlay:             a.kitPlayStateLocked(),
+		Controllers:         a.controllersSnapshotLocked(),
+		Session:             session,
+		PadGuide:            a.padGuideSnapshotLocked(),
+		GPUParked:           a.gpuParked,
+		Surround:            a.surroundSnapshotLocked(),
+		GuestKeyboard:       a.guestKeyboard,
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
+		Background:          a.backgroundWorkLocked(a.lastTickAt),
 		OSK:                 a.oskSnapshotLocked(),
 		Health:              health,
 		KitLease:            a.kitLeaseSnapshotLocked(),
@@ -142,6 +143,7 @@ func (a *App) Snapshot() Snapshot {
 		FirmwarePicker:      a.firmwarePickerSnapshotLocked(),
 		FirmwareCard:        a.firmwareCardSnapshotLocked(),
 		TapePicker:          a.tapePickerSnapshotLocked(),
+		PlayMenu:            a.playMenuSnapshotLocked(session),
 		ReducedMotion:       a.reducedMotion,
 		MenuSounds:          a.menuSounds,
 		sessionObservation:  a.sessionObservation,
@@ -149,6 +151,7 @@ func (a *App) Snapshot() Snapshot {
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),
 		HostLateAdopt:       (a.kitHost && (a.hostAwaitStatus || a.session.State == "active" || a.session.State == "launching" || a.session.State == "stopping")),
 	}
+	a.programmingSnapshotLocked(&snap, time.Now())
 	return snap
 }
 
@@ -163,20 +166,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 				snap.Masked = true
 				snap.Buffer = shared.MaskSecret(a.settingsOSKField.Buffer)
 			}
-		case settingsOSKLibraryPath:
-			snap.Prompt = "Library path"
-		case settingsOSKFamilyFolder:
-			if label := a.settingsFolderLabelLocked(a.settingsFamilyOSKSystem); label != "" {
-				snap.Prompt = label + " games folder"
-			} else {
-				snap.Prompt = "Games folder path"
-			}
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
 		case settingsOSKKitName:
-			snap.Prompt = "Kit name"
+			snap.Prompt = "FES name"
 			if fallback := kitDefaultName(); fallback != "" {
-				snap.Prompt = "Kit name (empty for " + fallback + ")"
+				snap.Prompt = "FES name (empty for " + fallback + ")"
 			}
 		case settingsOSKTargetAddress:
 			snap.Prompt = "Target address"
@@ -346,10 +341,13 @@ func (a *App) detailPlayLocked() rooms.Destination {
 	case a.room != nil && strings.TrimSpace(a.roomDetail.ID) != "":
 		// Details for one chosen edition describes that edition.
 		game = a.roomDetail
-		d := a.gamePlayDestinationLocked(game)
-		if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() && d.Confirm() == rooms.ConfirmLaunch {
-			d.Status = colecoRunningDestinationStatus
-			d.Action = colecoRunningDestinationAction
+		// A folder game the kit host starts through an entry of its own is
+		// browse-only to the host; Details says what Confirm will do.
+		d := a.applyKitHostCartridgeLocked(a.gamePlayDestinationLocked(game))
+		if a.canSetUpNDSLocked() && !a.pairedKitStatusUnavailableLocked() && !a.foreignKitLeaseLocked() {
+			d.Availability = rooms.AvailNeedsChoice
+			d.Status = "Set up Nintendo DS"
+			d.Action = "Choose an installed core and the card's save size."
 		}
 		return d
 	case a.room != nil:

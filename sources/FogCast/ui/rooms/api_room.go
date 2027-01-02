@@ -4,12 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/systems"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -49,6 +52,12 @@ func (r *Instance) installRoom() *lua.LTable {
 			name = r.opts.KitName()
 		}
 		L.Push(lua.LString(name))
+		return 1
+	}))
+	// room.hint(text) draws a hint's button words as the glyphs of the pad
+	// in use.
+	t.RawSetString("hint", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(gfx.PromptHint(L.CheckString(1), r.prompts)))
 		return 1
 	}))
 	// room.dev_mode() is {hold, user} on a kit in developer mode, else nil.
@@ -93,8 +102,10 @@ func (r *Instance) installRoom() *lua.LTable {
 	// family_label, mark, model, media, disk, cassette, hint, drive,
 	// maker, year, system, systems (every system it plays, its own first),
 	// origin, core_class, shelf, adf (its floppy drives take Amiga disks),
+	// disc (its system's games are discs),
 	// icon (the icon blob's digest when the entry names one; pass it to
-	// image.core_icon) and facts ({label, value} pairs). stdlib/systems.lua
+	// image.core_icon), machine_models (a family core's models, each {value,
+	// label}) and facts ({label, value} pairs). stdlib/systems.lua
 	// builds its rows from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
@@ -130,6 +141,13 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.setup_status() is the live state the network and update steps
 	// show (see SetupStatus); an empty table off setup.
 	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
+	t.RawSetString("qr", L.NewFunction(r.luaQR))
+	// room.system_label(id) is a system's display name ("Atari ST" for
+	// atari-st), or "" when FES doesn't know the system.
+	t.RawSetString("system_label", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(systems.Label(protocol.System(strings.TrimSpace(L.CheckString(1))))))
+		return 1
+	}))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
@@ -139,6 +157,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
 	t.RawSetString("initial_core_id", lua.LString(r.opts.InitialCoreID))
+	t.RawSetString("initial_model", lua.LBool(r.opts.InitialModel))
 	th := r.opts.Theme
 	colors := L.NewTable()
 	background := FormatHexColor(th.SofaBackground)
@@ -327,6 +346,16 @@ func (r *Instance) installRooms() *lua.LTable {
 			r.actions = append(r.actions, Action{Kind: ActionHome})
 			return 0
 		},
+		"place": func(L *lua.LState) int {
+			place := L.CheckString(1)
+			switch place {
+			case PlaceGames, PlaceSystems, PlaceCatalog, PlaceSettings:
+			default:
+				L.ArgError(1, "unknown place")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionPlace, Place: place})
+			return 0
+		},
 		"open": func(L *lua.LState) int {
 			id := strings.TrimSpace(L.CheckString(1))
 			if id == "" {
@@ -432,7 +461,7 @@ func (r *Instance) installSession() *lua.LTable {
 			if coreID == "" {
 				L.ArgError(2, "core id required")
 			}
-			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID})
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCartridge, GameID: id, CoreID: coreID, Model: luaKitHostModel(L, 3)})
 			return 0
 		},
 		"launch_core": func(L *lua.LState) int {
@@ -440,7 +469,7 @@ func (r *Instance) installSession() *lua.LTable {
 			if protocol.ValidateDigest(packageID) != nil {
 				L.ArgError(1, "installed core package ID required")
 			}
-			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, ""))})
+			r.actions = append(r.actions, Action{Kind: ActionLaunchCore, PackageID: packageID, FamilyLabel: strings.TrimSpace(L.OptString(2, "")), Model: luaKitHostModel(L, 3)})
 			return 0
 		},
 		"state": func(L *lua.LState) int {
@@ -449,6 +478,24 @@ func (r *Instance) installSession() *lua.LTable {
 		},
 	})
 	return t
+}
+
+// luaKitHostModel reads an optional {value=, label=} choice of a row's
+// machine_models. The core's default model goes without a name.
+func luaKitHostModel(L *lua.LState, arg int) protocol.KitHostModel {
+	t := L.OptTable(arg, nil)
+	if t == nil {
+		return protocol.KitHostModel{}
+	}
+	value, ok := t.RawGetString("value").(lua.LNumber)
+	model := protocol.KitHostModel{Value: uint16(value)}
+	if model.Value != 0 {
+		model.Name = optString(t, "label")
+	}
+	if !ok || lua.LNumber(model.Value) != value || !model.Valid() {
+		L.ArgError(arg, "machine model required")
+	}
+	return model
 }
 
 // The host process ID alone is not a play identity. Carry the exact observed
@@ -498,6 +545,17 @@ func (r *Instance) SetPads(gen uint64, pads []Pad) {
 	r.padsGen = gen
 }
 
+// SetPrompts gives the room the button glyphs room.hint draws, by word; none
+// leaves the words. A change drops the presented frame, so the next draw
+// paints the hints again.
+func (r *Instance) SetPrompts(glyphs map[string]string) {
+	if maps.Equal(r.prompts, glyphs) {
+		return
+	}
+	r.prompts = maps.Clone(glyphs)
+	r.presentFrame(false)
+}
+
 // PadsGeneration is the gen of the last SetPads, 0 before it.
 func (r *Instance) PadsGeneration() uint64 { return r.padsGen }
 
@@ -535,17 +593,32 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	return 2
 }
 
-// corePresentationsVersion digests the presented cores and their copy.
+// corePresentationsVersion digests the presented cores, their copy and which
+// of them the room lists: reinstalling a hidden core changes only the last.
 func (r *Instance) corePresentationsVersion() string {
 	if r.opts.CorePresentations == nil {
 		return ""
 	}
-	raw, err := json.Marshal(r.opts.CorePresentations())
+	cores := r.opts.CorePresentations()
+	shown := make([]bool, len(cores))
+	for i, c := range cores {
+		shown[i] = r.coreShown(c.CoreID)
+	}
+	raw, err := json.Marshal([]any{cores, shown})
 	if err != nil {
 		return ""
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
+}
+
+// playedTable lists the systems whose games a core plays (systems.Played).
+func playedTable(L *lua.LState, system string, extensions []string) *lua.LTable {
+	t := L.NewTable()
+	for _, played := range systems.Played(protocol.System(system), extensions) {
+		t.Append(lua.LString(played))
+	}
+	return t
 }
 
 func (r *Instance) luaCorePresentations(L *lua.LState) int {
@@ -564,23 +637,22 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
-			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin), "origin_name": c.OriginName(),
 			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))
 			}
 		}
-		played := L.NewTable()
-		for _, system := range systems.Played(protocol.System(c.System), c.MediaProfile.Extensions) {
-			played.Append(lua.LString(system))
-		}
-		row.RawSetString("systems", played)
+		row.RawSetString("systems", playedTable(L, c.System, c.MediaProfile.Extensions))
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
 		}
 		if slices.Contains(c.MediaProfile.Extensions, ".adf") {
 			row.RawSetString("adf", lua.LTrue)
+		}
+		if own, ok := systems.Lookup(protocol.System(c.System)); ok && slices.Contains(own.Extensions, ".chd") {
+			row.RawSetString("disc", lua.LTrue)
 		}
 		if c.Icon != nil && r.opts.CoreIcon != nil {
 			row.RawSetString("icon", lua.LString(c.Icon.SHA256))
@@ -595,10 +667,33 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			}
 			row.RawSetString("facts", facts)
 		}
+		if models := machineModels(c.Options); len(models) > 1 {
+			list := L.NewTable()
+			for _, m := range models {
+				choice := L.NewTable()
+				choice.RawSetString("value", lua.LNumber(m.Value))
+				choice.RawSetString("label", lua.LString(m.Label))
+				list.Append(choice)
+			}
+			row.RawSetString("machine_models", list)
+		}
 		out.Append(row)
 	}
 	L.Push(out)
 	return 1
+}
+
+// machineModels is the models of a family core, its default (0) first.
+func machineModels(options *coreoptions.Schema) []coreoptions.Choice {
+	if options == nil || options.Layout != protocol.MachineModelInterface().ID {
+		return nil
+	}
+	for _, option := range options.Options {
+		if option.Word == 0 {
+			return option.Choices
+		}
+	}
+	return nil
 }
 
 func (r *Instance) luaSetupStatus(L *lua.LState) int {
@@ -616,7 +711,10 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"os_image": st.OSImage, "os_image_text": st.OSImageText,
 		"cores": st.Cores, "cores_text": st.CoresText,
 		"next": st.Next, "next_label": st.NextLabel,
-		"note": st.Note,
+		"note":       st.Note,
+		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
+		"replace_id": st.ReplaceID, "replace_system": st.ReplaceSystem, "replace_root": st.ReplaceRoot,
+		"pick": st.Pick,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}

@@ -2311,6 +2311,55 @@ func TestHubServiceFastDefersBTControlPlaneWhileDeliveringInput(t *testing.T) {
 	}
 }
 
+type fastServiceFakeBus struct {
+	*fakeBus
+	serviceCount     int
+	serviceFastCount int
+}
+
+func (b *fastServiceFakeBus) Service() error {
+	b.serviceCount++
+	return b.fakeBus.Service()
+}
+
+func (b *fastServiceFakeBus) ServiceFast() error {
+	b.serviceFastCount++
+	return b.fakeBus.Service()
+}
+
+func TestHubServiceFastUsesBusServiceFast(t *testing.T) {
+	base := newFakeBus()
+	bus := &fastServiceFakeBus{fakeBus: base}
+	kbd := makeKeyboardDev(2)
+	base.attach(kbd)
+
+	hub, err := NewHub(bus, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if bus.serviceCount != 1 || bus.serviceFastCount != 0 {
+		t.Fatalf("after Service(): full=%d fast=%d, want (1, 0)", bus.serviceCount, bus.serviceFastCount)
+	}
+
+	kbdPipe := base.pipes[key32(2, 0x81)]
+	want := [8]byte{0, 0, 0x05, 0, 0, 0, 0, 0}
+	kbdPipe.inQueue = append(kbdPipe.inQueue, want[:])
+	if err := hub.ServiceFast(); err != nil {
+		t.Fatalf("ServiceFast: %v", err)
+	}
+	if bus.serviceCount != 1 || bus.serviceFastCount != 1 {
+		t.Fatalf("after ServiceFast(): full=%d fast=%d, want (1, 1)", bus.serviceCount, bus.serviceFastCount)
+	}
+	got, ok := hub.NextKeyboardReport()
+	if !ok || got != want {
+		t.Fatalf("NextKeyboardReport = (%x, %t), want (%x, true)", got, ok, want)
+	}
+}
+
 func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
 	var nilHub *Hub
 	if err := nilHub.SetPlayerPort(1, 1); err == nil {
@@ -2649,5 +2698,52 @@ func TestHubOnBusEventForwardsInitialAndHotplug(t *testing.T) {
 	}
 	if len(seen) != 3 || seen[1].Kind != usb.DeviceDetached || seen[2].Kind != usb.DeviceAttached {
 		t.Fatalf("expected attach/detach/attach, got %+v", seen)
+	}
+}
+
+func TestHubBluetoothPasskeySnapshotAndGeneration(t *testing.T) {
+	now := time.Unix(700, 0)
+	bus := newFakeBus()
+	bus.attach(makeBTDongleDev(2))
+
+	hub, err := NewHub(bus, Config{
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.StartPairing(30 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	genBefore := hub.BluetoothGeneration()
+
+	addr, _ := l2cap.ParseBDAddr("AA:BB:CC:DD:EE:44")
+	passkeyEv := append([]byte{hci.EventUserPasskeyNotification, 10}, addr[:]...)
+	passkeyEv = binary.LittleEndian.AppendUint32(passkeyEv, 42719)
+	bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue, passkeyEv)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.BluetoothGeneration() <= genBefore {
+		t.Fatal("expected BluetoothGeneration to advance on passkey notification")
+	}
+	if got := hub.BluetoothSnapshot().PairingPasskey; got != "042719" {
+		t.Fatalf("PairingPasskey = %q, want %q", got, "042719")
+	}
+
+	genWithPasskey := hub.BluetoothGeneration()
+	sspDone := append([]byte{hci.EventSimplePairingComplete, 7, 0}, addr[:]...)
+	bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue, sspDone)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.BluetoothGeneration() <= genWithPasskey {
+		t.Fatal("expected BluetoothGeneration to advance when passkey clears")
+	}
+	if got := hub.BluetoothSnapshot().PairingPasskey; got != "" {
+		t.Fatalf("PairingPasskey after SSP complete = %q, want empty", got)
 	}
 }

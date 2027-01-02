@@ -29,6 +29,7 @@ subshells, globs, or scripting.
   `packages [list|install [--select] <path.fcore>|select <core> <pkg>|rm <pkg>|refresh]`.
 - **System & recovery:** `help`, `dmesg [-n]`, `status` (`diag`),
   `ssh [status|enable <user> <pw> [port]|password <pw>|port <p>|disable]`,
+  (`ssh` changes apply at once; see [`sshd/`](../sshd/README.md)),
   `devmode [status|on|off|hold on|hold off]`,
   `boot [status|next|default|switch|rollback [--reboot]]`,
   `backup [list|<dest.zip>]`, `restore [-l] <archive.zip>`,

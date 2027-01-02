@@ -54,23 +54,13 @@ func (a *App) controllersSnapshotLocked() ControllersSnapshot {
 	} else {
 		snap.Identity += "  ·  Menus only"
 	}
-	sends := a.padEffectiveLocked()
-	for _, s := range padSources {
-		snap.Rows = append(snap.Rows, ControllerRow{
-			Control: s.control,
-			Glyph:   string(gfx.PromptRune(info.Family, s.control)),
-			Label:   s.label,
-			Target:  padTargetLabel(sends[s.code]),
-			Changed: sends[s.code] != s.code,
-			Pressed: a.padDown[c.pad][s.code],
-		})
-	}
+	a.appendPadRowsLocked(&snap, c.pad)
 	snap.SwapAB = a.padProfilesLocked()[info.GUID].Preset == inputmap.PresetSwapAB
 	snap.Learn = a.learnSnapshotLocked(time.Now())
 	if c.picker.open {
 		snap.Picker.Open = true
 		snap.Picker.Index = c.picker.index
-		now := sends[padSources[c.focus].code]
+		now := a.padRemapLocked(info.GUID).Target(padSources[c.focus].code)
 		for _, t := range padTargets {
 			snap.Picker.Targets = append(snap.Picker.Targets, ControllerTarget{Label: t.label, Note: t.note, Group: t.group, Now: t.code == now})
 		}
@@ -79,7 +69,7 @@ func (a *App) controllersSnapshotLocked() ControllersSnapshot {
 		snap.PortPicker.Open = true
 		snap.PortPicker.Index = c.portPicker.index
 		padIDs := a.padIDsLocked()
-		for p := 1; p <= controllerPlayerPortCount; p++ {
+		for p := 1; p <= a.padPortCount; p++ {
 			opt := ControllerPortOption{
 				Player: p,
 				Now:    info.Player == p,
@@ -126,6 +116,8 @@ var promptFamilyNames = map[gfx.PromptFamily]string{
 	gfx.PromptGeneric:     "generic",
 	gfx.PromptXbox:        "xbox",
 	gfx.PromptPlayStation: "playstation",
+	gfx.PromptDualShock4:  "playstation",
+	gfx.PromptDualShock3:  "playstation",
 	gfx.PromptNintendo:    "nintendo",
 }
 
@@ -206,9 +198,29 @@ func promptFamily(family controller.Family) gfx.PromptFamily {
 		return gfx.PromptXbox
 	case controller.FamilyPlayStation:
 		return gfx.PromptPlayStation
+	case controller.FamilyDualShock4:
+		return gfx.PromptDualShock4
+	case controller.FamilyDualShock3:
+		return gfx.PromptDualShock3
 	case controller.FamilyNintendo:
 		return gfx.PromptNintendo
 	default:
 		return gfx.PromptGeneric
+	}
+}
+
+func (a *App) appendPadRowsLocked(snap *ControllersSnapshot, id int) {
+	info := a.pads[id]
+	remap := a.padRemapLocked(info.GUID)
+	for _, s := range padSources {
+		dst := remap.Target(s.code)
+		snap.Rows = append(snap.Rows, ControllerRow{
+			Control: s.control,
+			Glyph:   string(gfx.PromptRune(info.Family, s.control)),
+			Label:   s.label,
+			Target:  padTargetLabel(dst),
+			Changed: dst != s.code,
+			Pressed: a.padDown[id][s.code],
+		})
 	}
 }

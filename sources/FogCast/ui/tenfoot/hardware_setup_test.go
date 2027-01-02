@@ -18,7 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/zx81tapes"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -498,12 +498,12 @@ func TestHardwarePickerDoesNotOpenDuringPlay(t *testing.T) {
 	if app.coreLibrary.Open {
 		t.Fatal("opened pre-launch picker during play")
 	}
-	if !app.playingHardwareRoomAvailableLocked() {
-		t.Fatal("host display should retain its live room")
+	if !app.playMenuAvailableLocked() {
+		t.Fatal("host display should offer the play menu")
 	}
 	app.localCores = &fakeLocalCores{}
-	if app.playingHardwareRoomAvailableLocked() {
-		t.Fatal("idle-only HDMI offered a live hardware room")
+	if app.playMenuAvailableLocked() {
+		t.Fatal("idle-only HDMI offered the play menu")
 	}
 	app.openTapePickerLocked()
 	if app.tapePickerOpen {

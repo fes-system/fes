@@ -21,3 +21,6 @@ image/de25-nano/pr-isolation-fix/*.patch -whitespace
 sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_add.ip -whitespace
 sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_mul.ip -whitespace
 sources/misteross/boards/de25nano/dreamcast/holly_city_sampler.patch -whitespace
+
+# Built-in arcade MRAs keep the bytes of the forks they come from.
+sources/FogCast/catalog/arcademra/*.mra -whitespace -text

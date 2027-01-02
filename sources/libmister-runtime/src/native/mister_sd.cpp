@@ -36,6 +36,48 @@ Error MisterSdMount(Spi& spi, unsigned slot, std::uint64_t size, bool read_only,
 	return error;
 }
 
+Error MisterFixedBackup(Spi& spi, bool wide, bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
+{
+	if (image.empty() || image.size() % 512)
+		return {ErrorCode::invalid_request, "cartridge backup needs complete sectors"};
+	const unsigned words_per_sector = wide ? 256 : 512;
+	for (unsigned sector = 0; sector < image.size() / 512; ++sector) {
+		std::vector<std::uint16_t> status;
+		Error error;
+		do {
+			error = spi.Exchange(kUserIoTarget, {kSdStatus, 0, 0, 0}, &status, deadline);
+			if (!error.ok()) return error;
+			if (status.size() != 4 || !(status[0] & 0x8000))
+				return {ErrorCode::io_failed, "invalid cartridge backup status"};
+		} while (!(status[0] & 3));
+		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
+			return {ErrorCode::io_failed, "unexpected cartridge backup sector"};
+
+		std::vector<std::uint16_t> words(1 + words_per_sector), reply;
+		words[0] = load ? kSectorRead : kSectorWrite;
+		const unsigned base = sector * 512;
+		if (load) {
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				words[w + 1] = image[offset];
+				if (wide) words[w + 1] |= std::uint16_t(image[offset + 1]) << 8;
+			}
+		}
+		error = spi.Exchange(kUserIoTarget, words, load ? nullptr : &reply, deadline);
+		if (!error.ok()) return error;
+		if (!load) {
+			if (reply.size() != words.size())
+				return {ErrorCode::io_failed, "incomplete cartridge backup sector"};
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				image[offset] = reply[w + 1];
+				if (wide) image[offset + 1] = reply[w + 1] >> 8;
+			}
+		}
+	}
+	return {};
+}
+
 Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served, std::uint64_t deadline)
 {
 	*served = false;
@@ -65,7 +107,8 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 		}
 		return backend.WriteSd(slot, lba, block, data);
 	}
-	backend.ReadSd(slot, lba, block, &data);
+	error = backend.ReadSd(slot, lba, block, &data);
+	if (!error.ok()) return error;
 	std::vector<std::uint16_t> words{std::uint16_t(kSectorRead | ack)};
 	const auto payload = MisterIoWords(data.data(), data.size(), wide);
 	words.insert(words.end(), payload.begin(), payload.end());
@@ -73,9 +116,9 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 		spi.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
 
-void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+Error MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
-	if (slot != 0) return;
+	if (slot != 0) return {};
 	read_bytes_ += data->size();
 	// Past the image is erased battery RAM.
 	std::fill(data->begin(), data->end(), 0xff);
@@ -83,6 +126,7 @@ void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block
 	if (offset < image_.size())
 		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
 			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+	return {};
 }
 
 Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)
@@ -97,12 +141,13 @@ Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t blo
 	return {};
 }
 
-void MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+Error MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
 	const std::uint64_t offset = std::uint64_t(lba) * block;
 	if (slot == slot_ && offset < image_.size())
 		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
 			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+	return {};
 }
 
 Error MisterDiskImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)

@@ -468,6 +468,17 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	f.hardware.on_controller = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
 	assert(f.runtime.SetController(id, generation, 1, 4095, 4095).ok());
 	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 4095, 4095}));
+	assert(!f.hardware.controller_analog);
+	// A snapshot with sticks holds four more buttons and no keypad.
+	assert(f.runtime.SetController(id, generation, 0, 0, 1, mister::ControllerAxes{}).code ==
+		ErrorCode::invalid_request);
+	assert(f.runtime.SetController(id, generation, 0, 0, 0, mister::ControllerAxes{0, 0, 0, -32768}).code ==
+		ErrorCode::invalid_request);
+	assert(f.hardware.controller_calls == 1);
+	assert(f.runtime.SetController(id, generation, 1, 0xf010, 0, mister::ControllerAxes{1, -2, 32767, -32767}).ok());
+	assert(f.hardware.controller_analog && f.hardware.controller_calls == 2);
+	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 0xf010, 0}));
+	assert((f.hardware.controller_axes == mister::ControllerAxes{1, -2, 32767, -32767}));
 	f.hardware.controller_result = {ErrorCode::unsupported_interface, "unsupported"};
 	assert(!f.runtime.SetController(id, generation, 0, 0, 0).ok());
 	assert(f.runtime.status().state == State::running_development);
@@ -832,7 +843,16 @@ void TestInitialMediaGameIDMismatchRejectedBeforeHardwareMutation()
 	auto same_game = other_game;
 	same_game[0].binding.game_id = "game-a";
 
+	mister::Pc386CdImage cd;
+	cd.path = "/tmp/disc.img";
+	cd.size = 4096;
+	cd.base_media_id = digest;
+	auto short_cd = cd;
+	short_cd.size = 2047;
+
 	for (const auto& error : {
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, nullptr, &short_cd),
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, nullptr, &cd),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, &other_game),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, &same_game),
 		fixture.runtime.LoadLibraryCore("/package", digest, "/tmp/fes-data", "game-a", nullptr, &initial),
@@ -1341,7 +1361,7 @@ void TestComputerMouseBindingAndFaultRetirement()
 	f.hardware.core_info.descriptor.interfaces.push_back({"fes.mouse.relative",1,0,true});
 	f.hardware.supported.abis.back().interfaces.push_back({"fes.mouse.relative",1,0});
 	Start(f); const std::string id(64,'a');
-	assert(f.runtime.SendMouseRelative(id,1,1,1,0).code==ErrorCode::busy);
+	assert(f.runtime.SendMouseRelative(id,1,1,1,0).code==ErrorCode::invalid_request);
 	assert(f.runtime.LoadCore("/packages/apple2",id).ok());
 	const auto generation=f.runtime.status().generation;
 	assert(f.runtime.SendMouseRelative(id,generation+1,1,1,0).code==ErrorCode::invalid_request);
@@ -1354,7 +1374,7 @@ void TestComputerMouseBindingAndFaultRetirement()
 	assert(WaitForState(f.runtime, State::idle));
 	assert(f.runtime.status().execution==mister::Execution::none);
 	assert(f.hardware.mouse_calls==2);
-	assert(f.runtime.SendMouseRelative(id,generation,1,1,0).code==ErrorCode::busy);
+	assert(f.runtime.SendMouseRelative(id,generation,1,1,0).code==ErrorCode::invalid_request);
 }
 
 void TestComputerKeyboardBindingSerializationAndFaults()
@@ -3309,6 +3329,136 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 
+	// A core that gets its game after its load shows the menu's last frame
+	// until the game is in, and only for the first game.
+	rig.closed = false;
+	hardware.core_info.descriptor.interfaces.push_back({"fes.media.blob-stream", 1, 0, false});
+	const auto had_capabilities = hardware.supported;
+	hardware.supported.media_stream = {{"fes.media.blob-stream", 1, 0}, 1, 32768};
+	unsigned menu_reads = 0;
+	hardware.capture_menu_frame = [&](mister::CapturedFrame* frame) -> mister::Error {
+		++menu_reads;
+		frame->width = 1280;
+		frame->height = 720;
+		frame->stride = 1280 * 3;
+		frame->sequence = 7;
+		frame->rgb24.assign(1280u * 720u * 3u, '\x22');
+		frame->rgb24[0] = '\x11';
+		frame->rgb24[2] = '\x33';
+		return {};
+	};
+	const auto shows = [&](std::uint32_t pixel) {
+		for (int i = 0; i < 400; ++i) {
+			std::uint8_t back = 0;
+			if (hardware.MenuBackSlot(&back).ok() &&
+				__atomic_load_n(&rig.scan[(back ^ 1u) * kScanSlotWords], __ATOMIC_ACQUIRE) == pixel)
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return false;
+	};
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(menu_reads == 1);
+	unsigned seen = 0;
+	hardware.on_media_stream = [&] {
+		if (shows(0xFF112233u)) ++seen;
+		assert(!runtime.status().menu_display.available);
+	};
+	const auto loading = runtime.status().generation;
+	assert(runtime.LoadComputerMediaStream("/media", pkg, loading, 3).ok());
+	assert(seen == 1);
+	assert(shows(0xFF000000u));
+	hardware.on_media_stream = [&] { assert(!shows(0xFF112233u)); };
+	assert(runtime.LoadComputerMediaStream("/media", pkg, loading, 3).ok());
+	// A menu frame that can't be read costs the picture, never the launch.
+	hardware.capture_menu_frame = nullptr;
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(runtime.LoadComputerMediaStream("/media", pkg, runtime.status().generation, 3).ok());
+	hardware.on_media_stream = nullptr;
+	hardware.supported = had_capabilities;
+	hardware.core_info.descriptor.interfaces.pop_back();
+	assert(runtime.Stop().ok());
+
+	// The admitted loader, not a core name alone, selects the two DS panels.
+	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.nds";
+	mister::NdsLaunchFiles card{"/games/homebrew.nds", 512, "", "", "", "/data", "homebrew"};
+	hardware.core_info.descriptor.interfaces.push_back({"fes.fabric.de25-nds-loader", 1, 0, false});
+	for (bool required : {false, true}) {
+		hardware.core_info.descriptor.interfaces.back().required = required;
+		if (required) {
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).ok());
+			assert(hardware.nds_launch_files.game_id == card.game_id);
+			assert(runtime.status().core_data.mode == "persistent");
+			assert(runtime.status().core_data.layout.id.empty());
+			// A generic load or failed DS admission must not retire the
+			// current game, even if the package IDs match.
+			const auto generation = runtime.status().generation;
+			const auto calls = hardware.core_calls, flushes = hardware.flush_calls;
+			assert(runtime.LoadCore("/fixture", pkg).code == ErrorCode::invalid_request);
+			hardware.nds_prepare_result = {ErrorCode::save_failed, "unwritable save directory"};
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).code == ErrorCode::save_failed);
+			hardware.nds_prepare_result = {};
+			assert(runtime.status().generation == generation && !rig.closed);
+			assert(hardware.core_calls == calls && hardware.flush_calls == flushes);
+		} else {
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).code == ErrorCode::invalid_request);
+			assert(runtime.LoadCore("/fixture", pkg).ok());
+		}
+		assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+		assert(st.state == "running");
+		assert(st.mode == (required ? mister::CpuHdmiDeliveryMode::frame : mister::CpuHdmiDeliveryMode::beam));
+		assert(st.scale == (required ? mister::CpuHdmiScaleMode::nearest : mister::CpuHdmiScaleMode::bilinear));
+		if (required) {
+			auto filters = default_req;
+			filters.crt = mister::CpuHdmiCrtMode::crt_full;
+			const auto transitions = hardware.presenter_suppress_history.size();
+			assert(runtime.CpuHdmi(filters, &st).ok());
+			assert(hardware.presenter_suppress_history.size() == transitions);
+			assert(st.crt == mister::CpuHdmiCrtMode::none);
+		}
+		assert(runtime.CpuHdmi(req, &st).ok());
+		assert(st.mode == (required ? mister::CpuHdmiDeliveryMode::frame : mister::CpuHdmiDeliveryMode::stripe));
+		assert(st.crt == (required ? mister::CpuHdmiCrtMode::none : mister::CpuHdmiCrtMode::scanlines));
+		const auto ds = runtime.status();
+		const auto touch = [&](unsigned x, unsigned y, bool down) {
+			return runtime.SetNdsTouch(ds.runtime_instance, pkg, ds.generation, x, y, down);
+		};
+		if (!required) {
+			assert(touch(520, 480, true).code == ErrorCode::unsupported_interface);
+		} else {
+			assert(runtime.SetNdsTouch("", pkg, ds.generation, 1, 2, true).code == ErrorCode::invalid_request);
+			assert(runtime.SetNdsTouch(ds.runtime_instance, std::string(64, 'a'), ds.generation,
+				1, 2, true).code == ErrorCode::invalid_request);
+			assert(runtime.SetNdsTouch(ds.runtime_instance, pkg, ds.generation - 1,
+				1, 2, false).code == ErrorCode::invalid_request);
+			assert(touch(1280, 480, true).code == ErrorCode::invalid_request && !hardware.nds_touch_calls);
+			assert(touch(520, 480, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{64,64,1}));
+			assert(touch(520, 359, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{0,0,0}));
+			assert(runtime.SetSessionDisplay(pkg, ds.generation, true, true).ok());
+			const auto writes = hardware.nds_touch_calls;
+			assert(touch(879, 719, true).ok() && hardware.nds_touch_calls == writes);
+			assert(runtime.SetSessionDisplay(pkg, ds.generation, false, false).ok());
+			assert(touch(879, 719, true).ok());
+			assert((hardware.nds_touch == std::vector<unsigned>{255,191,1}));
+			assert(runtime.CpuHdmi(stop_req, &st).ok() && !hardware.nds_touch.back());
+			assert(touch(879, 719, true).code == ErrorCode::busy);
+			assert(touch(879, 719, false).ok());
+			hardware.flush_result = {ErrorCode::save_failed, "injected flush failure"};
+			assert(runtime.Stop().code == ErrorCode::save_failed);
+			assert(runtime.status().core_data.mode == "persistent");
+			hardware.flush_result = {};
+			assert(runtime.Stop().ok());
+			card.data_root.clear();
+			card.game_id.clear();
+			assert(runtime.LoadNdsCore("/fixture", pkg, card).ok());
+			assert(runtime.status().core_data.mode == "volatile");
+		}
+		assert(runtime.Stop().ok());
+	}
+	hardware.core_info.descriptor.interfaces.pop_back();
+
 	// A Dreamcast package using the shared capture interface takes its screenshot
 	// from CPU HDMI. The native mailbox is still covered by TestDreamcastWipLifecycle.
 	rig.closed = false;
@@ -3500,6 +3650,10 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(pong_pic.x == mister::CpuHdmiScaler::kPictureLeft && pong_pic.y == 0 &&
 		pong_pic.w == mister::CpuHdmiScaler::kPictureWidth &&
 		pong_pic.h == mister::CpuHdmiScaler::kPictureHeight);
+	assert(runtime.status().menu_display.paused.empty());
+	hw.paused_button = "l";
+	assert(runtime.status().menu_display.paused == "l");
+	hw.paused_button.clear();
 
 	// 2. Live overlay toggle works while CPU-HDMI runs on the persistent shell.
 	const std::uint64_t pong_gen = runtime.status().generation;
@@ -4349,6 +4503,46 @@ int main(int argc, char** argv)
 		assert(switch_checked);
 
 		(void)pr_probe.CaptureAndWaitForMap(&pr.runtime, shell_idle_map.first);
+	}
+
+	// Verify live DE25 SetController and SetKeyboardHid updates mirror into LinuxAppCoreSlotSession.
+	{
+		Fixture f;
+		UseComputerPackage(f.hardware);
+		f.hardware.core_info.descriptor.target.platform = "de25_nano";
+		Start(f);
+		const std::string id(64, 'a');
+		assert(f.runtime.LoadCore("/packages/apple2", id).ok());
+		const auto active = f.runtime.status();
+		assert(f.runtime.SetController(id, active.generation, 0, 0x15u, 0).ok());
+		mister::KeyboardHidRows key_a{};
+		key_a[0] = static_cast<std::uint16_t>(1u << 4); // HID usage 0x04 ('a')
+		assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, key_a).ok());
+
+		bool armed = true;
+		std::uint32_t chord_flags = 0;
+		std::uint32_t pad0_buttons = 0;
+		std::array<std::uint8_t, 8> kbd_hid{};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+		while (std::chrono::steady_clock::now() < deadline) {
+			f.runtime.ReadAppCoreInputForTest(&armed, &chord_flags, &pad0_buttons, &kbd_hid);
+			if (pad0_buttons == 0x15u && kbd_hid[2] == 0x04) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(armed && pad0_buttons == 0x15u && kbd_hid[2] == 0x04);
+
+		mister::KeyboardHidRows chord{};
+		chord[8] = 0x05;                                // LCtrl + LAlt
+		chord[2] = static_cast<std::uint16_t>(1u << 9); // HID usage 0x29 (Escape)
+		assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, chord).ok());
+		const auto chord_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+		while (std::chrono::steady_clock::now() < chord_deadline) {
+			f.runtime.ReadAppCoreInputForTest(&armed, &chord_flags, &pad0_buttons, &kbd_hid);
+			if (!armed && (chord_flags & 1u) != 0) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(!armed && (chord_flags & 1u) != 0 && kbd_hid[0] == 0x05 && kbd_hid[2] == 0x29);
+		assert(f.runtime.Stop().ok());
 	}
 #endif
 	puts("runtime_test: all groups passed");

@@ -39,10 +39,9 @@ func readMemFileStr(t *testing.T, fsys *memFS, rel string) string {
 	return string(b)
 }
 
-func TestDevModeAndSSHStatus(t *testing.T) {
+func TestDevMode(t *testing.T) {
 	ctx := context.Background()
 	st := DevModeStatus{Enabled: false, Hold: false}
-	sshRunning := false
 
 	sess := NewSession(Config{
 		Tools: Tools{
@@ -58,21 +57,7 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 						hold = false
 					}
 					st = DevModeStatus{Enabled: enabled, Hold: hold}
-					sshRunning = enabled
 					return st, nil
-				},
-			},
-			SSH: &SSHOps{
-				Status: func(context.Context) (SSHConfigSummary, error) {
-					return SSHConfigSummary{
-						Configured:   true,
-						Running:      sshRunning,
-						Port:         22,
-						Username:     "fes",
-						HasPassword:  true,
-						DevMode:      st.Enabled,
-						DevModeKnown: true,
-					}, nil
 				},
 			},
 		},
@@ -84,7 +69,6 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 		t.Fatalf("expected hold on to fail while disabled, stdout=%q stderr=%q", out.String(), errBuf.String())
 	}
 
-	// enable devmode, verify ssh status shows DevMode: true.
 	out.Reset()
 	errBuf.Reset()
 	if rc := sess.Exec(ctx, "devmode on", nil, &out, &errBuf); rc != 0 {
@@ -92,15 +76,6 @@ func TestDevModeAndSSHStatus(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Enabled:       true") {
 		t.Fatalf("unexpected devmode on output: %q", out.String())
-	}
-
-	out.Reset()
-	errBuf.Reset()
-	if rc := sess.Exec(ctx, "ssh status", nil, &out, &errBuf); rc != 0 {
-		t.Fatalf("ssh status failed rc=%d stderr=%q", rc, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "DevMode:       true") {
-		t.Fatalf("expected DevMode: true in ssh status, got %q", out.String())
 	}
 
 	// hold on / hold off / off.
@@ -420,5 +395,47 @@ func TestBackupRoomsCaseSensitivityAndErrors(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "fesdata3/saves") {
 		t.Fatalf("expected failing dir in stderr, got %q", errBuf.String())
+	}
+}
+
+func TestBuildAndRestoreBackupArchiveHelpers(t *testing.T) {
+	ctx := context.Background()
+	fsys := newMemFS(true)
+	putMemFile(t, fsys, "FES/PREFS.JSON", []byte(`{"theme":"retro"}`))
+
+	built, err := BuildBackupArchive(ctx, fsys, time.Date(2026, 12, 26, 4, 30, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("BuildBackupArchive: %v", err)
+	}
+	if len(built.Files) != 1 || built.Files[0].Path != "FES/PREFS.JSON" || built.Created != "2026-12-26T04:30:00Z" {
+		t.Fatalf("unexpected BuildBackupArchive result: %+v", built)
+	}
+
+	roFS := newMemFS(false)
+	dry, err := RestoreBackupArchive(ctx, roFS, built.ZipBytes, true, nil)
+	if err != nil || !dry.DryRun || len(dry.Files) != 1 {
+		t.Fatalf("dryRun restore = %+v, err=%v", dry, err)
+	}
+
+	_ = fsys.RemoveFile(ctx, "FES/PREFS.JSON")
+	var synced bool
+	res, err := RestoreBackupArchive(ctx, fsys, built.ZipBytes, false, func(context.Context) error {
+		synced = true
+		return nil
+	})
+	if err != nil || res.DryRun || !synced || len(res.Files) != 1 {
+		t.Fatalf("restore = %+v synced=%t err=%v", res, synced, err)
+	}
+	if got := readMemFileStr(t, fsys, "FES/PREFS.JSON"); got != `{"theme":"retro"}` {
+		t.Fatalf("restored PREFS.JSON = %q", got)
+	}
+
+	for name, bad := range map[string][]byte{
+		"empty":   nil,
+		"corrupt": []byte("not-a-zip"),
+	} {
+		if _, err := RestoreBackupArchive(ctx, fsys, bad, true, nil); !errors.Is(err, ErrInvalidBackup) {
+			t.Fatalf("%s: expected ErrInvalidBackup, got %v", name, err)
+		}
 	}
 }

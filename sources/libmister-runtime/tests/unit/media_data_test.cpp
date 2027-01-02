@@ -78,14 +78,8 @@ int main()
         AtariStGeometry inferred;
         assert(InferAtariStGeometry(size,&inferred));
         assert(inferred.tracks==tracks&&inferred.heads==heads&&inferred.sectors==sectors);
-        assert(AtariStSizeAdmitted(size,true));
-        assert(AtariStSizeAdmitted(size,false)==(size==737280));
-        std::vector<unsigned char> boot(512);
-        const auto word=[&](unsigned at,unsigned value){boot[at]=value;boot[at+1]=value>>8;};
-        word(11,512);word(19,size/512);word(24,sectors);word(26,heads);
-        assert(AtariStBaseBpbValid(boot.data(),boot.size(),size));
-        word(26,3);
-        assert(AtariStBaseBpbValid(boot.data(),boot.size(),size)==(size==737280));
+        assert(AtariStSizeAdmitted(size,true,false));
+        assert(AtariStSizeAdmitted(size,false,false)==(size==737280));
         auto variable=record;variable.bytes.resize(size);
         std::vector<unsigned char> wire;assert(EncodeMediaData(variable,&wire).ok());
         assert(wire[108]==(size==737280?0:1));
@@ -218,6 +212,28 @@ int main()
     pcxt_file.reset();
     assert(unlink((pcxt_ns+"/record.bin").c_str())==0 && rmdir(pcxt_ns.c_str())==0 && rmdir(pcxt_root)==0);
     pcxt.bytes.pop_back(); assert(!EncodeMediaData(pcxt,&pcxt_wire).ok());
+    MediaDiskRecord c64, restored_disk;
+    c64.identity = {"fes.c64", "basic-lab", std::string(64, 'a'), 0};
+    c64.layout = MediaDataLayout::c64_disk;
+    c64.bytes.assign(patterned.bytes.begin(), patterned.bytes.begin() + 174848);
+    std::vector<unsigned char> disk_wire;
+    assert(EncodeMediaData(c64, &disk_wire).ok());
+    std::ifstream c64_fixture("tests/fixtures/media-data-v1/c64-disk.json"); assert(c64_fixture.good());
+    const std::string c64_fixture_bytes((std::istreambuf_iterator<char>(c64_fixture)),std::istreambuf_iterator<char>());
+    daemon::json::Value c64_vector; assert(daemon::json::ParseResponse(c64_fixture_bytes,&c64_vector,&message));
+    std::map<std::string,daemon::json::Value> c64_values; for(const auto& pair:c64_vector.object) c64_values[pair.first]=pair.second;
+    assert(c64_values["header_hex"].string_value==hex(disk_wire.data(),134));
+    assert(c64_values["checksum_hex"].string_value==hex(disk_wire.data()+disk_wire.size()-32,32));
+    assert(c64_values["revision"].string_value==digest(disk_wire));
+    assert(c64_values["namespace"].string_value==MediaDataNamespace(c64.identity));
+    assert(DecodeMediaData(disk_wire, c64.identity, &restored_disk).ok());
+    assert(restored_disk.layout == c64.layout && restored_disk.bytes == c64.bytes);
+    assert(!ExpectMediaDataLayout(&restored_disk, MediaDataLayout::pcxt_floppy).ok());
+    disk_wire.back() ^= 1;
+    assert(DecodeMediaData(disk_wire, c64.identity, &restored_disk).code == ErrorCode::corrupt_data);
+    c64.bytes.pop_back();
+    assert(!EncodeMediaData(c64, &disk_wire).ok());
+
     MediaDiskRecord cartridge; cartridge.identity=id; cartridge.identity.core_id="mister.megadrive";
     cartridge.layout=MediaDataLayout::megadrive_sram;
     cartridge.bytes.resize(kMegaDriveBackupBytes);
@@ -387,6 +403,27 @@ int main()
     assert(!EncodeMediaData(tape,&tape_wire).ok());
     auto odd=tape; odd.bytes.assign(125,0x5a); odd.layout=MediaDataLayout::zx81_tape;
     assert(EncodeMediaData(odd,&tape_wire).ok() && DecodeMediaData(tape_wire,id,&tape_back).ok() && tape_back.bytes==odd.bytes);
+    MediaDiskRecord memory; memory.identity=id; memory.identity.core_id="fes.amiga-cd32";
+    memory.layout=MediaDataLayout::save_memory; memory.bytes.assign(1024,0x5a);
+    assert(EncodeMediaData(memory,&tape_wire).ok() && tape_wire.size()==1024+169 &&
+        std::string(tape_wire.begin(),tape_wire.begin()+8)=="FESSAVM1");
+    assert(DecodeMediaData(tape_wire,memory.identity,&tape_back).ok() &&
+        tape_back.layout==MediaDataLayout::save_memory && tape_back.bytes==memory.bytes);
+    tape_wire[200]^=1;
+    assert(DecodeMediaData(tape_wire,memory.identity,&tape_back).code==ErrorCode::corrupt_data);
+    memory.identity.game_id="cd-game";
+    for (unsigned at=0;at<memory.bytes.size();++at) memory.bytes[at]=static_cast<unsigned char>(at*17+(at>>9));
+    assert(EncodeMediaData(memory,&tape_wire).ok());
+    std::ifstream memory_fixture("tests/fixtures/media-data-v1/save-memory.json"); assert(memory_fixture.good());
+    const std::string memory_text((std::istreambuf_iterator<char>(memory_fixture)),std::istreambuf_iterator<char>());
+    daemon::json::Value memory_vector; assert(daemon::json::ParseResponse(memory_text,&memory_vector,&message));
+    for (const auto& pair:memory_vector.object) {
+        if (pair.first=="header_hex") assert(pair.second.string_value==hex(tape_wire.data(),137));
+        if (pair.first=="revision") assert(pair.second.string_value==digest(tape_wire));
+        if (pair.first=="namespace") assert(pair.second.string_value==MediaDataNamespace(memory.identity));
+    }
+    memory.bytes.assign(65537,0);
+    assert(!EncodeMediaData(memory,&tape_wire).ok());
     // Inspect and discard name a record without binding it.
     {
         char discard_root[]="/tmp/fes-media-discard-XXXXXX";assert(mkdtemp(discard_root));

@@ -10,6 +10,10 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+func initialC64Disk(d corepackage.Descriptor, media *coreEntryMedia) bool {
+	return d.Format == 3 && media.unit != nil && *media.unit == protocol.C64DiskUnit && corepackage.DeclaresWritableC64Disk(d)
+}
+
 func initialSTDisk(d corepackage.Descriptor, media *coreEntryMedia) bool {
 	return d.Format == 3 && media.unit != nil && *media.unit == protocol.AtariStFloppyUnit && corepackage.DeclaresWritableAtariStFloppy(d)
 }
@@ -43,21 +47,25 @@ func pcxtWritableFloppyPackage(d corepackage.Descriptor) bool {
 }
 
 func snapshotInitialPcxtDisk(gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
-	if media.size != protocol.PcxtFloppyBytes {
+	return snapshotFixedDisk(gameID, media, protocol.PcxtFloppyBytes, protocol.PcxtFloppyInterface())
+}
+
+func snapshotFixedDisk(gameID string, media *coreEntryMedia, size int64, iface protocol.RuntimeContract) (*corepackage.InitialMedia, error) {
+	if media.size != size {
 		return nil, protocol.DiskMediaRequestError()
 	}
 	data, err := io.ReadAll(io.LimitReader(media, media.size+1))
 	if err != nil || int64(len(data)) != media.size || fmt.Sprintf("%x", sha256.Sum256(data)) != media.mediaID {
 		return nil, protocol.DiskMediaRequestError()
 	}
-	return &corepackage.InitialMedia{InterfaceID: protocol.PcxtFloppyInterface().ID, GameID: gameID, BaseMediaID: media.mediaID, Unit: *media.unit, Bytes: data}, nil
+	return &corepackage.InitialMedia{InterfaceID: iface.ID, GameID: gameID, BaseMediaID: media.mediaID, Unit: *media.unit, Bytes: data}, nil
 }
 
 // Snapshot the selected immutable disk before any target mutation. The ROM
 // envelope carries explicit library context; the runtime restores saved bytes
 // and commits drive A before releasing execution.
-func snapshotInitialSTDisk(gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
-	if !protocol.AdmitAtariStFloppySize(media.size) {
+func snapshotInitialSTDisk(d corepackage.Descriptor, gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
+	if !corepackage.AdmitsAtariStDisk(d, media.size) {
 		return nil, protocol.DiskMediaRequestError()
 	}
 	data, err := io.ReadAll(io.LimitReader(media, media.size+1))

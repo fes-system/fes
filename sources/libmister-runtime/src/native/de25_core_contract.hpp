@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include "native/ata_disk.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_application.hpp"
@@ -122,11 +123,27 @@ struct De25MachineInterface {
 	bool window;
 };
 constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
+constexpr const char* kDe25CoherentArenaInterfaceID = "fes.fabric.de25-coherent-arena";
 constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
-constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
+// Those drives also take images of raw tracks. Optional,
+// so a runtime that does not know it still serves the core its ADF images.
+constexpr const char* kDe25PcFloppyTracksInterfaceID = "fes.media.pc-floppy-tracks";
+// The Atari ST's drive takes them too. Optional for the same reason.
+constexpr const char* kDe25AtariStFloppyTracksInterfaceID = "fes.media.atari-st-floppy-tracks";
+// The fes.fabric.de25-ata-paged drive also takes images past 2 GiB: up to
+// FesDe25AtaPagedLargeMaxSectors sectors and FesDe25AtaPagedLargeMaxCylinders
+// cylinders. Optional, so a runtime that does not know it still serves the
+// core up to 2 GiB.
+constexpr const char* kDe25AtaPagedLargeInterfaceID = "fes.fabric.de25-ata-paged-large";
+// The machine's save memory, kept per library game and disc over the window.
+constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory";
+// Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
+constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
+constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
+constexpr std::array<De25MachineInterface, 37> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -152,8 +169,14 @@ constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
 	{{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
-	// The C64's read-only D64 holds nothing to save.
+	{{kDe25AtariStFloppyTracksInterfaceID, 1, 0, false}, 0,
+		{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID}, false},
+	// A C64 can add D64 snapshots and an independent playback unit.
 	{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaC64DiskWriteID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
+	{{generated::FesComputerInterfaceMediaC64TapeID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyID, 1, 0}, 1, {}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0}, 1,
 		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
@@ -167,12 +190,21 @@ constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceMediaAtaDiskID, 1, 0}, 1, {kDe25AtaPagedInterfaceID}, true},
 	{{kDe25AtaPagedInterfaceID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtaDiskID, kDe25HpsWindowInterfaceID}, true},
+	{{kDe25AtaPagedLargeInterfaceID, 1, 0, false}, 0, {kDe25AtaPagedInterfaceID}, true},
 	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
+	{{kDe25PcFloppyTracksInterfaceID, 1, 0, false}, 1, {kDe25PcFloppyAdfInterfaceID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
+	// A record is bound to the disc in the drive at launch.
+	{{kDe25SaveMemoryInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaAtapiCdID}, true},
+	{{kDe25NdsLoaderInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
+	// Sega Model 3 Step 1.0 loader bridge and control registers.
+	{{kDe25Model3LoaderInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMemoryHpsDdrID, kDe25HpsWindowInterfaceID}, true},
 }};
 // Not machine interfaces: the static profile's optional expansion bus, and
 // runtime-negotiated capture interfaces a DE25 machine may add.
@@ -210,6 +242,31 @@ inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
 			return true;
 	return false;
 }
+// The largest hard disk image a package takes.
+inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
+{
+	if (!DeclaresDe25AtaPaged(descriptor)) return generated::FesComputerAtaDiskMaxBytes;
+	return De25Declares(descriptor, kDe25AtaPagedLargeInterfaceID) ?
+		kAtaDiskLargeMaxBytes : generated::FesDe25AtaPagedMaxBytes;
+}
+inline bool DeclaresDe25NdsLoader(const CoreDescriptor& descriptor)
+{
+	if (descriptor.core.id.empty() || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
+		descriptor.target.programming_profile != "de25-linux-computer-v1") return false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25NdsLoaderInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
+// Whether a package uses the DE25 Model 3 host loader bridge.
+inline bool DeclaresDe25Model3Loader(const CoreDescriptor& descriptor)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25Model3LoaderInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0)
+			return true;
+	return false;
+}
 // Each declared interface at its registered version, with the interfaces it
 // needs; an unknown optional interface is ignored, as on DE10. Sets the
 // lowest fes.computer minor the declared interfaces need.
@@ -224,6 +281,14 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		for (std::size_t j = 0; j < i; ++j)
 			if (descriptor.interfaces[i].id == descriptor.interfaces[j].id) return differ();
 	const bool key_events = De25Declares(descriptor, FesComputerInterfaceKeyboardEventsID);
+	// The NDS loader owns the dedicated game-card and backup ports.
+	// Only the standard GP shell and its window are present alongside it.
+	const bool nds = DeclaresDe25NdsLoader(descriptor);
+	if (De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
+		return differ();
+	// CPU HDMI needs the optional native capture declaration to present
+	// both DS panels and locate the pen. The DS has no direct video path.
+	if (nds && (key_events || !De25Declares(descriptor, kDe25RawCaptureInterfaceID))) return differ();
 	std::uint16_t abi_minor = key_events ? 1 : 0;
 	bool static_bus = false;
 	for (const auto& interface : descriptor.interfaces) {
@@ -263,6 +328,8 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 			if (interface.required) return differ();
 			continue;
 		}
+		if (nds && interface.id != kDe25NdsLoaderInterfaceID && interface.id != kDe25HpsWindowInterfaceID &&
+			interface.id != FesComputerInterfaceMemoryHpsDdrID) return differ();
 		if (!matches(machine->contract)) return differ();
 		for (const char* needed : machine->extends)
 			if (needed && !De25Declares(descriptor, needed)) return differ();
@@ -277,6 +344,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		{FesComputerInterfaceMediaSpectrumDiskID, FesComputerSpectrumDiskUnit},
 		{FesComputerInterfaceMediaZx81TapeID, FesComputerZx81TapeUnit},
 		{FesComputerInterfaceMediaC64DiskID, FesComputerC64DiskUnit},
+		{FesComputerInterfaceMediaC64TapeID, FesComputerC64TapeUnit},
 		{FesComputerInterfaceMediaPcxtFloppyID, FesComputerPcxtFloppyUnit},
 		{FesComputerInterfaceMediaAtariStFloppyID, FesComputerAtariStFloppyUnit},
 	};
@@ -353,6 +421,10 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 // An arcade core that leaves its picture's turn to the game's MRA declares
 // kArcadeRotationInterfaceID, required.
 constexpr const char* kArcadeRotationInterfaceID = "fes.arcade.rotation";
+// A core that reads hps_io's analog sticks, or names a pad's L2, R2, L3, R3 or
+// right stick in its jn line, declares kGamepadAnalogInterfaceID, required:
+// its pads then arrive as snapshots with sticks.
+constexpr const char* kGamepadAnalogInterfaceID = "fes.gamepad.analog";
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -385,7 +457,9 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 	const std::size_t capture = (descriptor.abi.minor >= 3 && declares(kDe25RawCaptureInterfaceID, 1, 0, false)) ? 1 : 0;
 	const std::size_t keyboard = declares(FesComputerInterfaceKeyboardHidID, 1, 0) ? 1 : 0;
 	const std::size_t turn = declares(kArcadeRotationInterfaceID, 1, 0) ? 1 : 0;
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn)
+	const std::size_t sticks = declares(kGamepadAnalogInterfaceID, 1, 0) ? 1 : 0;
+	if (descriptor.interfaces.size() !=
+		sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn + sticks)
 		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (const auto& expected : shell)
 		if (!declares(expected.id, expected.major, expected.minor))
@@ -534,6 +608,8 @@ inline Error CheckDe25CoreV2Contract(const CoreDescriptor& descriptor)
 		} else if (iface.id == kDe25HpsWindowInterfaceID) {
 			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-hps-window must be required 1.0", "compatibility"};
 			hps_window = true;
+		} else if (iface.id == kDe25CoherentArenaInterfaceID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-coherent-arena must be required 1.0", "compatibility"};
 		} else if (iface.id == kDe25RawCaptureInterfaceID) {
 			if (iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-native capture must be optional 1.0", "compatibility"};
 		} else if (iface.required) {

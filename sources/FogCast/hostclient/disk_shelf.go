@@ -37,7 +37,7 @@ type ShelfDisk struct {
 }
 
 // DiskShelf is the shelf as one kit sees it. Drive is the floppy the
-// core's packages declare (ShelfDriveAtariSt or ShelfDrivePcxt). When
+// core's packages declare (ShelfDriveC64, ShelfDriveAtariSt or ShelfDrivePcxt). When
 // KeptKnown is false the kit could not be asked, and only the disks made
 // here are listed.
 type DiskShelf struct {
@@ -52,6 +52,7 @@ type DiskShelf struct {
 // new disk on one holds. A shelf is named by its core ID; its drive comes
 // from the floppy that core's packages declare.
 const (
+	ShelfDriveC64        = "c64-d64"
 	ShelfDriveAtariSt    = "atari-st-floppy"
 	ShelfDrivePcxt       = "pcxt-floppy"
 	ShelfContentsBlank   = "blank"
@@ -59,7 +60,8 @@ const (
 )
 
 // NewShelfDiskRequest asks for a new disk. Drive is the shelf's, as
-// DiskShelf reported it. An ST disk is blank, and zero geometry is the
+// DiskShelf reported it. A C64 disk is blank or a copy of Field Notes 64.
+// An ST disk is blank, and zero geometry is the
 // 720 KiB disk. A PC/XT disk is 360 KiB and takes no geometry; Contents is
 // blank or freedos.
 type NewShelfDiskRequest struct {
@@ -76,12 +78,14 @@ type NewShelfDiskRequest struct {
 // drive, for an answer about one disk, takes either drive's disks.
 func shelfDiskSize(drive string, size int64) bool {
 	switch drive {
+	case ShelfDriveC64:
+		return size == protocol.C64DiskBytes
 	case ShelfDriveAtariSt:
 		return protocol.AdmitAtariStFloppySize(size)
 	case ShelfDrivePcxt:
 		return size == protocol.PcxtFloppyBytes
 	case "":
-		return shelfDiskSize(ShelfDriveAtariSt, size) || shelfDiskSize(ShelfDrivePcxt, size)
+		return shelfDiskSize(ShelfDriveC64, size) || shelfDiskSize(ShelfDriveAtariSt, size) || shelfDiskSize(ShelfDrivePcxt, size)
 	}
 	return false
 }
@@ -141,7 +145,7 @@ func (c *Client) DiskShelf(ctx context.Context, coreID string) (DiskShelf, error
 	if err := c.libraryOperation().getJSON(ctx, shelfPath(coreID), &shelf); err != nil {
 		return DiskShelf{}, err
 	}
-	if shelf.Drive != ShelfDriveAtariSt && shelf.Drive != ShelfDrivePcxt {
+	if shelf.Drive != ShelfDriveC64 && shelf.Drive != ShelfDriveAtariSt && shelf.Drive != ShelfDrivePcxt {
 		return DiskShelf{}, fmt.Errorf("disk shelf response is invalid")
 	}
 	for _, disk := range shelf.Disks {
@@ -162,6 +166,15 @@ func (c *Client) NewShelfDisk(ctx context.Context, coreID string, req NewShelfDi
 	payload := map[string]any{"title": req.Title, "package_id": req.PackageID}
 	var want int64
 	switch req.Drive {
+	case ShelfDriveC64:
+		if req.Contents == "" {
+			req.Contents = ShelfContentsBlank
+		}
+		if req.Tracks != 0 || req.Heads != 0 || req.Sectors != 0 || (req.Contents != ShelfContentsBlank && req.Contents != protocol.FieldNotes64) {
+			return ShelfDisk{}, fmt.Errorf("new C64 shelf disk request is invalid")
+		}
+		payload["contents"] = req.Contents
+		want = protocol.C64DiskBytes
 	case ShelfDriveAtariSt:
 		geometry, ok := atarist.Geometry(req.Tracks, req.Heads, req.Sectors)
 		if !ok || (req.Contents != "" && req.Contents != ShelfContentsBlank) {

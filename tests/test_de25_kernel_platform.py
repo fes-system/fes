@@ -162,6 +162,28 @@ class KernelPlatformTests(unittest.TestCase):
             with self.subTest(setting=name), self.assertRaisesRegex(ValueError, name):
                 platform.verify_config(text.replace('CONFIG_'+name+'=y\n', 'CONFIG_'+name+'=m\n'))
 
+    def test_new_builds_require_pads_drives_and_fuse_but_kept_kernels_stay_valid(self):
+        kept = ''.join('CONFIG_' + n + '=y\n' for n in platform.ENABLED)
+        kept += 'CONFIG_LOCALVERSION="-fes-de25-owner"\n'
+        kept += 'CONFIG_LEDS_CLASS_MULTICOLOR=m\n# CONFIG_HID_PLAYSTATION is not set\nCONFIG_FUSE_FS=m\n'
+        kept += '# CONFIG_EXFAT_FS is not set\n# CONFIG_INPUT_JOYSTICK is not set\n# CONFIG_HID_NINTENDO is not set\n'
+        platform.verify_config(kept)
+        with self.assertRaisesRegex(ValueError, 'LEDS_CLASS_MULTICOLOR'):
+            platform.verify_new_build_settings(kept)
+        built = ''.join('CONFIG_' + n + '=y\n' for n in platform.NEW_BUILD_ONLY)
+        platform.verify_new_build_settings(built)
+        for name in ('EXFAT_FS', 'USB_UAS', 'NLS_UTF8', 'JOYSTICK_XPAD', 'JOYSTICK_XPAD_LEDS', 'HID_NINTENDO', 'HID_SONY'):
+            self.assertIn(name, platform.NEW_BUILD_ONLY)
+        self.assertEqual(len(platform.NEW_BUILD_ONLY), len(set(platform.NEW_BUILD_ONLY)))
+        self.assertFalse(set(platform.NEW_BUILD_ONLY) & {*platform.ENABLED, *platform.DISABLED,
+                                                         *platform.CONTAINMENT_EXCLUDED})
+        for name in platform.NEW_BUILD_ONLY:
+            with self.subTest(setting=name), self.assertRaisesRegex(ValueError, 'missing: ' + name + '$'):
+                platform.verify_new_build_settings(built.replace('CONFIG_'+name+'=y\n', '# CONFIG_'+name+' is not set\n'))
+        for name in platform.NEW_BUILD_ONLY:
+            with self.subTest(setting=name), self.assertRaisesRegex(ValueError, name):
+                platform.verify_new_build_settings(built.replace('CONFIG_'+name+'=y\n', 'CONFIG_'+name+'=m\n'))
+
     def test_static_kernel_mode_is_explicit_builtin_and_receipt_bound(self):
         text = ''.join('CONFIG_'+n+'=y\n' for n in platform.ENABLED)
         text += 'CONFIG_LOCALVERSION="-fes-de25-owner"\n'

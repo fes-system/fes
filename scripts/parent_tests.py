@@ -27,18 +27,13 @@ except ImportError:
 # (module basename, class name) keys for suites omitted unless their inputs
 # changed or the run is full. Sibling classes in the same files stay routine.
 VIDEO_CLASSES = frozenset({
-    ('test_factory_video_parts', 'RealProducerEvidenceTests'),
-    ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
-    ('test_factory_video_parts', 'STProducerEvidenceTests'),
+    ('test_factory_video_parts', 'FixtureProducerEvidenceTests'),
     ('test_factory_video_publication', 'FactoryVideoPublicationTests'),
-    ('test_factory_video_publication', 'RasterFactoryVideoPublicationTests'),
 })
 # The video suites that build parts from misteross producer scripts. They read
 # no FogCast input, so a video run caused only by FogCast paths omits them.
 VIDEO_PRODUCER_CLASSES = frozenset({
-    ('test_factory_video_parts', 'RealProducerEvidenceTests'),
-    ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
-    ('test_factory_video_parts', 'STProducerEvidenceTests'),
+    ('test_factory_video_parts', 'FixtureProducerEvidenceTests'),
 })
 MEDIA_CLASSES = frozenset({
     ('test_media_image', 'ContainerImageTests'),

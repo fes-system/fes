@@ -82,7 +82,14 @@ func (a *App) openRoomLocked(id string) {
 	a.openRoomWithSelectionLocked(id, "")
 }
 
-func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreID ...string) {
+// roomModel is the core a room opens on. only means that core itself: a
+// family's room then does not return to the model last browsed.
+type roomModel struct {
+	coreID string
+	only   bool
+}
+
+func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialModel ...roomModel) {
 	pack, ok := a.roomsIndex.Find(id)
 	if !ok || !pack.Valid() {
 		a.roomErr = fmt.Sprintf("room %s is not installed", id)
@@ -90,19 +97,19 @@ func (a *App) openRoomWithSelectionLocked(id, initialGameID string, initialCoreI
 		return
 	}
 	if pack.Revision != "" {
-		a.openInstalledRoomLocked(pack, false, initialGameID, initialCoreID...)
+		a.openInstalledRoomLocked(pack, false, initialGameID, initialModel...)
 		return
 	}
-	a.openValidRoomLocked(pack, initialGameID, initialCoreID...)
+	a.openValidRoomLocked(pack, initialGameID, initialModel...)
 }
 
 // openValidRoomLocked replaces the current room with pack. It reports
 // false only when rooms.New fails; a script error still leaves the
 // instance up so the existing error panel can show it.
-func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) bool {
+func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initialModel ...roomModel) bool {
 	a.closeRoomLocked()
 	a.closeRoomOverlaysLocked()
-	inst, err := a.newRoomInstanceLocked(pack, initialGameID, initialCoreID...)
+	inst, err := a.newRoomInstanceLocked(pack, initialGameID, initialModel...)
 	if err != nil {
 		a.roomErr = err.Error()
 		a.status = a.roomErr
@@ -229,9 +236,6 @@ func (a *App) resolveHomeRoomLocked(id string) (rooms.Pack, string, bool) {
 		return rooms.Pack{}, "invalid id", false
 	}
 	if !userFacingRoom(id) {
-		if id == colecoArcadeRoomID {
-			return rooms.Pack{}, "internal browser", false
-		}
 		return rooms.Pack{}, "internal setup", false
 	}
 	if a.roomsIndex == nil {
@@ -312,7 +316,7 @@ func (a *App) closeRoomLocked() {
 	id := a.room.ID()
 	a.room.Close()
 	a.room = nil
-	a.roomWaitAck = false
+	a.clearRoomPressLocked()
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.closeRoomOverlaysLocked()
@@ -332,6 +336,9 @@ func (a *App) closeAllRoomsLocked() {
 // room, opens Home. Home itself stays; a failed root Home is reopened as a
 // fresh instance.
 func (a *App) leaveRoomLocked() {
+	if a.room != nil {
+		defer a.reopenGamesFoldersAfterRoomLocked(a.room.ID())
+	}
 	a.closeRoomOverlaysLocked()
 	if n := len(a.roomStack); n > 0 {
 		parent := a.roomStack[n-1]
@@ -385,14 +392,6 @@ func roomCommandName(cmd Command) string {
 	return strings.ReplaceAll(cmd.String(), "-", "_")
 }
 
-// Reserve the west button only on the active system workbench. Room
-// overlays and the editable rows keep their own X actions.
-func (a *App) roomCoreSettingsShortcutLocked() bool {
-	return a.roomDuringPlay && a.room != nil && a.room.ID() == systemRoomID &&
-		!a.settingsOpen && !a.roomChoiceOpen && !a.detailOpen && !a.tapePickerOpen &&
-		!a.firmwarePickerOpen && !a.firmwareCard.Open && a.canOpenLiveCoreSettingsLocked()
-}
-
 func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	if a.room == nil {
 		return RoomSnapshot{}
@@ -402,12 +401,6 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		return RoomSnapshot{Open: true, ID: a.room.ID(), Title: a.room.Title(), Starting: true, Width: w, Height: h}
 	}
 	notice := a.roomSessionNotice
-	if a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID {
-		switch strings.TrimSpace(a.status) {
-		case colecoCartridgeSessionStatus:
-			notice = strings.TrimSpace(a.status)
-		}
-	}
 	snap := RoomSnapshot{
 		Open:          true,
 		ID:            a.room.ID(),
@@ -423,7 +416,6 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		Parents:       a.roomParentIDsLocked(),
 		ReducedMotion: a.room.ReducedMotion(),
 		DuringPlay:    a.roomDuringPlay,
-		CoreSettings:  a.roomCoreSettingsShortcutLocked(),
 		Notice:        notice,
 		CachedGames:   a.room.CachedGameCount(),
 		Setup:         a.setupRoomOpenLocked(),
@@ -431,7 +423,8 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
 	snap.HomeRetry = a.homeRetryPendingLocked()
-	snap.WaitAck = a.roomWaitAck && snap.Destination.Confirm() == rooms.ConfirmWait
+	snap.WaitAck = a.roomHeld.room == a.room
+	snap.Answer = a.roomAnswerTextLocked()
 	if withImages {
 		snap.Images = a.room.Images()
 	}
@@ -473,20 +466,22 @@ func settingsWord(kind InputKind) string {
 	}
 }
 
-func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initialCoreID ...string) (*rooms.Instance, error) {
+func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initialModel ...roomModel) (*rooms.Instance, error) {
 	// Every room instance, including an installed room's update trial, is
 	// created here. Drop queued grid covers before its scripts load, so
 	// workers do not decode hidden covers during its first callbacks.
 	// queueVisibleWork repeats this each frame while a room is on screen.
 	w, h := a.roomContentSizeLocked(pack.ID)
-	coreID := ""
-	if len(initialCoreID) > 0 {
-		coreID = initialCoreID[0]
+	var model roomModel
+	if len(initialModel) > 0 {
+		model = initialModel[0]
 	}
+	releaseLabel := a.ndsReleaseLabelLocked(pack.ID)
 	return rooms.New(pack, rooms.Options{
 		Width:                  w,
 		Height:                 h,
-		Services:               roomServices{client: a.client},
+		Services:               roomServices{client: a.client, ndsCards: releaseLabel != nil},
+		ReleaseLabel:           releaseLabel,
 		Index:                  a.roomsIndex,
 		Theme:                  a.theme,
 		ReducedMotion:          a.reducedMotion,
@@ -494,13 +489,15 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		Released:               a.coreReleased,
 		CoreName:               a.coreInfo.Name,
 		CorePresentations:      a.coreInfo.Presented,
+		CoreHasSettings:        a.coreHasSettingsLocked(),
 		CoreIcon:               a.coreInfo.Icon,
 		KitName:                a.shownKitName,
 		SetupStatus:            a.shownSetupStatus,
 		DevMode:                a.shownDevMode,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
-		InitialCoreID:          coreID,
+		InitialCoreID:          model.coreID,
+		InitialModel:           model.only,
 		SessionDisplayRequired: a.needsSessionDisplayLocked(),
 		StorePath:              a.roomStorePathLocked(pack.ID),
 		LocalShell:             a.localShell != nil,

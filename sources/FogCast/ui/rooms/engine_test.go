@@ -49,20 +49,18 @@ func memPack(t *testing.T, id, mainLua string, extra map[string]string) Pack {
 }
 
 type fakeServices struct {
-	mu          sync.Mutex
-	games       []hostclient.Game
-	details     map[string]hostclient.Game
-	platforms   []hostclient.Platform
-	queries     []hostclient.GameListQuery
-	queryLimits []int
-	err         error
+	mu        sync.Mutex
+	games     []hostclient.Game
+	details   map[string]hostclient.Game
+	platforms []hostclient.Platform
+	queries   []hostclient.GameListQuery
+	err       error
 }
 
 func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queries = append(f.queries, q)
-	f.queryLimits = append(f.queryLimits, max)
 	games := f.games
 	if len(q.Platforms) > 0 || len(q.CoreIDs) > 0 {
 		wanted := make(map[string]struct{}, len(q.CoreIDs))
@@ -75,7 +73,9 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 				continue
 			}
 			if len(wanted) > 0 {
-				if _, ok := wanted[game.CoreID]; !ok {
+				// As on the host: the cores' games, and the folder games of
+				// the systems they play.
+				if _, ok := wanted[game.CoreID]; !ok && !slices.Contains(q.CoreSystems, game.System) {
 					continue
 				}
 			}
@@ -89,7 +89,7 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			kind := game.CoreEntryKind
 			if kind == "" {
 				kind = "title"
-				if len(game.Media) == 0 {
+				if len(game.Media) == 0 && !slices.Contains(q.CoreSystems, game.System) {
 					kind = "machine"
 				}
 			}
@@ -127,11 +127,6 @@ func (f *fakeServices) recorded() []hostclient.GameListQuery {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]hostclient.GameListQuery(nil), f.queries...)
-}
-func (f *fakeServices) recordedQueryLimits() []int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]int(nil), f.queryLimits...)
 }
 func (f *fakeServices) Platforms(context.Context) ([]hostclient.Platform, error) {
 	return f.platforms, f.err

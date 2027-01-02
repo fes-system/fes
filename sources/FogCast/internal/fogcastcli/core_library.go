@@ -231,20 +231,20 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 	case "shelf":
 		method, path = http.MethodGet, "/api/v1/library/disk-shelves/"+url.PathEscape(args[1])
 	case "shelf-new":
-		// An ST disk takes an optional geometry; a PC/XT disk takes what it
-		// holds, blank or freedos.
+		// ST takes an optional geometry. A C64 or PC/XT disk can also
+		// copy that computer's starter disk.
 		disk := map[string]any{"title": args[2], "package_id": args[3]}
 		switch len(args) {
 		case 5:
-			if args[4] != "blank" && args[4] != "freedos" {
-				return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "a new disk holds blank or freedos"}, exit: 1}
+			if args[4] != "blank" && args[4] != "freedos" && args[4] != protocol.FieldNotes64 {
+				return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "choose blank, field-notes-64 or freedos"}, exit: 1}
 			}
 			disk["contents"] = args[4]
 		case 7:
 			for i, field := range []string{"tracks", "heads", "sectors"} {
 				count, err := strconv.Atoi(args[4+i])
 				if err != nil || count < 1 {
-					return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "new shelf disk is core ID, title, package ID, then tracks heads sectors or blank|freedos"}, exit: 1}
+					return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "new shelf disk is core ID, title, package ID, then tracks heads sectors or blank|field-notes-64|freedos"}, exit: 1}
 				}
 				disk[field] = count
 			}
@@ -320,7 +320,7 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 				// command's user-facing advice.
 				envelope.Error.Phase = ""
 			}
-			return commandResult{err: &envelope.Error, exit: 1}
+			return commandResult{err: hostAPIError(&envelope.Error), exit: 1}
 		}
 		return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "package library request failed"}, exit: 1}
 	}
@@ -359,7 +359,14 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 			MediaID string `json:"media_id"`
 			Size    int64  `json:"size"`
 		}
-		if json.Unmarshal(body, &result) != nil || result.MediaID != expectedMediaID || result.Size != mediaSnapshot.size {
+		installed := json.Unmarshal(body, &result) == nil
+		if mediaSnapshot.isIPF() {
+			// The host stores the raw tracks that it makes from the file.
+			installed = installed && protocol.ValidateDigest(result.MediaID) == nil && result.Size == protocol.TrackImageBytes
+		} else {
+			installed = installed && result.MediaID == expectedMediaID && result.Size == mediaSnapshot.size
+		}
+		if !installed {
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "installed media response differs from imported bytes"}, exit: 1}
 		}
 	}
@@ -406,7 +413,7 @@ func parseDiskGeometryCommand(args []string) (diskGeometryCommand, error) {
 		// ceiling. Untranslated geometry keeps the legacy DE10 limit.
 		maxBytes := protocol.AtaDiskMaxBytes
 		if geometry.Translation != protocol.AtaDiskTranslationNone {
-			maxBytes = protocol.AtaDiskPagedMaxBytes
+			maxBytes = protocol.AtaDiskLargeMaxBytes
 		}
 		if !geometry.ValidFor(maxBytes, maxBytes) {
 			return diskGeometryCommand{}, bad

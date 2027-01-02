@@ -460,6 +460,7 @@ jobs:
           go-version-file: sources/FogCast/go.mod
           cache-dependency-path: |
             sources/FogCast/go.sum
+            platform/de25runtime/go.sum
             platform/embedded/fesos/go.sum
       - name: Use official Ubuntu HTTPS mirrors
         run: |
@@ -494,7 +495,7 @@ jobs:
           path: |
             out/embedded-base-tools/tamago/mod
             out/embedded-base-tools/tamago/cache
-          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml', 'platform/embedded/fesos/go.sum') }}
+          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml', 'platform/de25runtime/go.sum', 'platform/embedded/fesos/go.sum') }}
           restore-keys: |
             fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}-
       - name: Prepare FesOS module cache and embedded FogCast host

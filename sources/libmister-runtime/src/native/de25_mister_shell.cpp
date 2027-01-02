@@ -1,20 +1,26 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_mister_shell.hpp"
+#include "native/de25_core_contract.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/mister_arcade.hpp"
 #include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
 #include <bitset>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <initializer_list>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace mister { namespace native {
@@ -620,6 +626,40 @@ std::uint32_t SnesMirror(std::uint32_t addr, std::uint32_t size)
 }
 } // namespace
 
+Error ReadBoundMisterMedia(const std::string& path, std::uint32_t size, std::uint32_t maximum,
+	Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* stream)
+{
+	auto refused = [](const char* message) {
+		return Error{ErrorCode::invalid_request, std::string("MiSTer launch: ") + message, "request"};
+	};
+	if (path.empty() || path[0] != '/' || path.find('\0') != std::string::npos || size == 0 || size > maximum)
+		return refused("invalid bound stream");
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return refused("bound stream cannot be opened");
+	struct stat file{};
+	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size) {
+		close(fd);
+		return refused("bound stream size does not match request");
+	}
+	stream->assign(size, 0);
+	constexpr std::size_t kBlock = 128u << 10;
+	for (std::size_t offset = 0; offset < size;) {
+		if (clock.NowMs() >= deadline) {
+			close(fd);
+			return {ErrorCode::io_failed, "MiSTer launch: bound stream read timed out", "request"};
+		}
+		const auto read_count = pread(fd, stream->data() + offset, std::min<std::size_t>(kBlock, size - offset), offset);
+		if (read_count < 0 && errno == EINTR) continue;
+		if (read_count <= 0) {
+			close(fd);
+			return refused("bound stream read failed");
+		}
+		offset += read_count;
+	}
+	close(fd);
+	return {};
+}
+
 Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load)
 {
 	static constexpr char kMagic[8] = {'F', 'E', 'S', 'B', 'O', 'O', 'T', '1'};
@@ -890,6 +930,7 @@ bool RetunesMemory(const std::string& core, const std::string& label)
 	return (CaseEqual(core, "NES") && CaseEqual(label, "System Type")) ||
 		(CaseEqual(core, "SNES") && CaseEqual(label, "Video Region")) ||
 		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode")) ||
+		(CaseEqual(core, "MegaCD") && CaseEqual(label, "Region")) ||
 		(CaseEqual(core, "MegaDrive") &&
 			(CaseEqual(label, "Region") || CaseEqual(label, "Auto Region") || CaseEqual(label, "Priority")));
 }
@@ -960,47 +1001,97 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 	return options;
 }
 
-std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
+namespace {
+
+std::string MisterConfigField(const std::string& config, const char* prefix)
+{
+	for (std::size_t start = 0; start <= config.size();) {
+		std::size_t end = config.find(';', start);
+		if (end == std::string::npos) end = config.size();
+		const std::string item = config.substr(start, end - start);
+		if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
+		start = end + 1;
+	}
+	return {};
+}
+
+std::vector<std::string> SplitButtons(const std::string& list)
+{
+	std::vector<std::string> items;
+	for (std::size_t start = 0; !list.empty() && start <= list.size();) {
+		std::size_t end = list.find(',', start);
+		if (end == std::string::npos) end = list.size();
+		// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
+		std::string item = list.substr(start, std::min(end, list.find_first_of("|(", start)) - start);
+		item.erase(0, item.find_first_not_of(' '));
+		item.erase(item.find_last_not_of(' ') + 1);
+		for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
+		if (item == "lt" || item == "rt") item.pop_back();
+		items.push_back(std::move(item));
+		start = end + 1;
+	}
+	return items;
+}
+
+std::vector<std::string> MisterButtonNames(const std::string& config, const std::string& button_names)
+{
+	std::string named = button_names;
+	if (named.empty()) named = MisterConfigField(config, "J1,");
+	if (named.empty()) named = MisterConfigField(config, "J,");
+	return SplitButtons(named);
+}
+
+const struct { const char* name; std::uint32_t bit; } kDigitalPadButtons[] = {{"a", kMisterShellPadA},
+	{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"y", kMisterShellPadY}, {"l", kMisterShellPadL},
+	{"r", kMisterShellPadR}, {"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
+
+} // namespace
+
+std::pair<std::uint32_t, std::uint32_t> MisterPauseButton(const std::string& config,
+	const std::string& button_names, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& joystick)
+{
+	const std::vector<std::string> names = MisterButtonNames(config, button_names);
+	const auto at = std::find(names.begin(), names.end(), "pause");
+	const auto button = std::size_t(at - names.begin());
+	if (at == names.end() || button >= 28) return {};
+	for (const auto& entry : joystick)
+		if (entry.second == 1u << (4 + button))
+			for (const auto& known : kDigitalPadButtons)
+				if (known.bit == entry.first) return entry;
+	return {};
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names, const std::string& button_defaults)
 {
-	std::vector<std::pair<std::uint16_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> map = {{kMisterShellPadRight, 1u << 0},
 		{kMisterShellPadLeft, 1u << 1}, {kMisterShellPadDown, 1u << 2}, {kMisterShellPadUp, 1u << 3}};
 	// Main_MiSTer takes C and D for the pad's third and fourth buttons.
-	static const struct { const char* name; std::uint16_t bit; } pad[] = {{"a", kMisterShellPadA},
+	static const struct { const char* name; std::uint32_t bit; } pad[] = {{"a", kMisterShellPadA},
 		{"b", kMisterShellPadB}, {"x", kMisterShellPadX}, {"c", kMisterShellPadX}, {"y", kMisterShellPadY},
 		{"d", kMisterShellPadY}, {"l", kMisterShellPadL}, {"r", kMisterShellPadR},
-		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart}};
-	auto field = [&](const char* prefix) {
-		for (std::size_t start = 0; start <= config.size();) {
-			std::size_t end = config.find(';', start);
-			if (end == std::string::npos) end = config.size();
-			const std::string item = config.substr(start, end - start);
-			if (item.compare(0, std::strlen(prefix), prefix) == 0) return item.substr(std::strlen(prefix));
-			start = end + 1;
-		}
-		return std::string();
-	};
-	auto split = [](const std::string& list) {
+		{"select", kMisterShellPadSelect}, {"start", kMisterShellPadStart},
+		{"l2", kMisterShellPadL2}, {"r2", kMisterShellPadR2}, {"l3", kMisterShellPadL3}, {"r3", kMisterShellPadR3},
+		{"rs up", kMisterShellPadRightStickUp}, {"rs right", kMisterShellPadRightStickRight},
+		{"rs down", kMisterShellPadRightStickDown}, {"rs left", kMisterShellPadRightStickLeft}};
+	// One entry's controls: "rs down/b" is the right stick pushed down, or B.
+	auto controls = [](const std::string& entry) {
 		std::vector<std::string> items;
-		for (std::size_t start = 0; !list.empty() && start <= list.size();) {
-			std::size_t end = list.find(',', start);
-			if (end == std::string::npos) end = list.size();
-			// A note in brackets is not part of the name: the SNES core's "LT(SS Cursor)".
-			std::string item = list.substr(start, std::min(end, list.find_first_of("|(", start)) - start);
+		for (std::size_t start = 0; start <= entry.size();) {
+			std::size_t end = entry.find('/', start);
+			if (end == std::string::npos) end = entry.size();
+			std::string item = entry.substr(start, end - start);
 			item.erase(0, item.find_first_not_of(' '));
 			item.erase(item.find_last_not_of(' ') + 1);
-			for (char& c : item) c = char(std::tolower(static_cast<unsigned char>(c)));
 			if (item == "lt" || item == "rt") item.pop_back();
 			items.push_back(std::move(item));
 			start = end + 1;
 		}
 		return items;
 	};
-	std::string named = button_names;
-	if (named.empty()) named = field("J1,");
-	if (named.empty()) named = field("J,");
-	const std::vector<std::string> names = split(named);
-	const std::vector<std::string> defaults = split(button_defaults.empty() ? field("jn,") : button_defaults);
+	const std::vector<std::string> names = MisterButtonNames(config, button_names);
+	const std::vector<std::string> defaults =
+		SplitButtons(button_defaults.empty() ? MisterConfigField(config, "jn,") : button_defaults);
 	std::size_t given = 0;
 	const std::size_t count = std::min<std::size_t>(names.empty() ? defaults.size() : names.size(), 28);
 	for (std::size_t button = 0; button < count; ++button) {
@@ -1008,12 +1099,13 @@ std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std
 		if (!names.empty() && names[button] == "-") continue;
 		const std::string name = defaults.empty() ? names[button] : given < defaults.size() ? defaults[given] : "";
 		++given;
-		for (const auto& entry : pad) {
-			// A pad button drives one core button: the first that names it.
-			const bool used = std::any_of(map.begin(), map.end(),
-				[&](const auto& m) { return m.first == entry.bit; });
-			if (name == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
-		}
+		for (const std::string& control : controls(name))
+			for (const auto& entry : pad) {
+				// A pad button drives one core button: the first that names it.
+				const bool used = std::any_of(map.begin(), map.end(),
+					[&](const auto& m) { return m.first == entry.bit; });
+				if (control == entry.name && !used) map.push_back({entry.bit, 1u << (4 + button)});
+			}
 	}
 	return map;
 }
@@ -1029,9 +1121,25 @@ void De25MisterShellCoreDriver::StopSd()
 	if (sd_thread_.joinable()) sd_thread_.join();
 	std::lock_guard<std::mutex> lock(mutex_);
 	psx_.reset();
+	pce_disc_.reset();
+	megacd_.reset();
 	save_.reset();
 	disk_.reset();
 	nvram_.reset();
+}
+
+Error De25MisterShellCoreDriver::RetireMedia(std::uint64_t deadline)
+{
+	// A soft reset leaves the PCE adapter's last SD request asserted until
+	// the host replies. Once the worker is joined, clear that request with
+	// emu.RESET before a shorter disc or a cartridge takes its place.
+	const bool replacing_disc = bool(pce_disc_);
+	StopSd();
+	if (!replacing_disc) return {};
+	std::lock_guard<std::mutex> lock(mutex_);
+	Error error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = shell_.SetRun(true, deadline);
+	return error;
 }
 
 void De25MisterShellCoreDriver::StartSd()
@@ -1042,11 +1150,14 @@ void De25MisterShellCoreDriver::StartSd()
 
 Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
 {
+	if (megacd_) return megacd_->Poll(shell_.NowMs(), deadline);
 	if (psx_) return psx_->Poll(deadline);
+	MisterSdBackend* backend = disk_.get();
+	if (pce_disc_) backend = pce_disc_.get();
 	bool served = true;
 	Error error;
 	for (int request = 0; error.ok() && served && request < 4; ++request)
-		error = disk_ ? MisterSdServe(shell_, wide_, *disk_, &served, deadline) : ServeSave(&served, deadline);
+		error = backend ? MisterSdServe(shell_, wide_, *backend, &served, deadline) : ServeSave(&served, deadline);
 	return error;
 }
 
@@ -1060,7 +1171,9 @@ void De25MisterShellCoreDriver::RunSd()
 			// takes bytes: only a core that stopped answering takes a second.
 			const Error error = PollSd(shell_.NowMs() + 1000);
 			if (!error.ok()) {
-				EmitDiagnostic(kDiagnosticLayerFpga, psx_ ? "mister_psx.cd" : disk_ ? "mister_shell.disk" : "mister_shell.save", "error",
+				const char* source = megacd_ ? "mister_megacd.cd" : psx_ ? "mister_psx.cd" :
+					pce_disc_ ? "mister_pce.cd" : disk_ ? "mister_shell.disk" : "mister_shell.save";
+				EmitDiagnostic(kDiagnosticLayerFpga, source, "error",
 					{DiagnosticString("message", error.message)});
 				poll_sd_.store(false);
 				return;
@@ -1081,6 +1194,10 @@ void De25MisterShellCoreDriver::BeginSession()
 	chosen_.fill(0);
 	config_.clear();
 	joystick_.clear();
+	std::atomic_store(&pad_actions_, std::shared_ptr<const PadActions>{});
+	pause_ = {};
+	pause_held_.fill(false);
+	paused_ = 0;
 	uart_line_.clear();
 	uart_skip_ = false;
 	if (display_) display_->BeginSession();
@@ -1091,6 +1208,8 @@ Error De25MisterShellCoreDriver::SendStatus(bool reset, int trigger, std::uint64
 	std::vector<std::uint16_t> words{0x1e};
 	words.insert(words.end(), status_.begin(), status_.end());
 	if (reset) words[1] |= 1;
+	// Bit 0 is the core's reset, also when its own menu pulses it.
+	if (reset || trigger == 0) paused_ = 0;
 	if (trigger >= 0) words[1 + unsigned(trigger) / 16] |= std::uint16_t(1u << (unsigned(trigger) % 16));
 	return shell_.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
@@ -1205,7 +1324,8 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	SetAudioRunning(false);
-	shell_seen_ = identified_ = wide_ = false;
+	shell_seen_ = identified_ = wide_ = analog_ = false;
+	sticks_.fill({});
 	config_.clear();
 	keyboard_.Reset();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
@@ -1222,7 +1342,9 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}, true};
 	config_ = MisterConfigString(response);
-	joystick_ = MisterJoystickMap(config_);
+	SetJoystickMap();
+	analog_ = std::any_of(context.descriptor->interfaces.begin(), context.descriptor->interfaces.end(),
+		[](const auto& interface) { return interface.id == kGamepadAnalogInterfaceID && interface.major == 1; });
 	if (MisterCoreName(config_).empty())
 		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
 	error = Status(true, deadline);
@@ -1235,6 +1357,7 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	SetAudioRunning(false);
+	paused_ = 0;
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
 }
@@ -1259,19 +1382,103 @@ Error De25MisterShellCoreDriver::SetController(std::uint8_t port, std::uint16_t 
 	if (!identified_) return Unidentified();
 	if (port >= kMisterShellPorts || (buttons & ~kControllerButtonMask) != 0 || keypad != 0)
 		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	// A snapshot without sticks leaves them at rest.
+	return SendPad(port, buttons, ControllerAxes{}, deadline);
+}
+
+Error De25MisterShellCoreDriver::SetAnalogController(std::uint8_t port, std::uint16_t buttons,
+	const ControllerAxes& axes, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!analog_) return {ErrorCode::unsupported_interface, "the core declares no fes.gamepad.analog", "input"};
+	if (port >= kMisterShellPorts || std::any_of(axes.begin(), axes.end(),
+			[](std::int16_t axis) { return axis < -kControllerAxisMaximum; }))
+		return {ErrorCode::invalid_request, "invalid controller snapshot", "input"};
+	return SendPad(port, buttons, axes, deadline);
+}
+
+Error De25MisterShellCoreDriver::SendPad(std::uint8_t port, std::uint32_t buttons, const ControllerAxes& axes,
+	std::uint64_t deadline)
+{
 	// A pad cannot hold opposite directions, and some games misbehave on them.
-	constexpr std::uint16_t across = kMisterShellPadLeft | kMisterShellPadRight,
+	constexpr std::uint32_t across = kMisterShellPadLeft | kMisterShellPadRight,
 		along = kMisterShellPadUp | kMisterShellPadDown;
-	if ((buttons & across) == across) buttons &= std::uint16_t(~across);
-	if ((buttons & along) == along) buttons &= std::uint16_t(~along);
+	if ((buttons & across) == across) buttons &= ~across;
+	if ((buttons & along) == along) buttons &= ~along;
+	// The right stick as four controls: past half way counts as pushed.
+	constexpr std::int16_t pushed = kControllerAxisMaximum / 2;
+	if (axes[3] <= -pushed) buttons |= kMisterShellPadRightStickUp;
+	if (axes[2] >= pushed) buttons |= kMisterShellPadRightStickRight;
+	if (axes[3] >= pushed) buttons |= kMisterShellPadRightStickDown;
+	if (axes[2] <= -pushed) buttons |= kMisterShellPadRightStickLeft;
 	std::uint32_t joystick = 0;
 	for (const auto& entry : joystick_)
 		if (buttons & entry.first) joystick |= entry.second;
 	// UIO_JOYSTICK0 and UIO_JOYSTICK1: the low word, then the high word.
 	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
 		std::uint16_t(joystick >> 16)}, nullptr, deadline);
+	if (pause_.second && error.ok()) {
+		// The core sees the two pads' buttons as one, and acts on the press.
+		const bool held = pause_held_[0] || pause_held_[1];
+		pause_held_[port] = (joystick & pause_.second) != 0;
+		if (!held && pause_held_[port]) paused_ = paused_ ? 0 : pause_.first;
+	}
+	if (analog_ && error.ok()) {
+		// UIO_ASTICK and UIO_ASTICK_2: the port, then Y in the high byte and X in
+		// the low one, each -127..127 with right and down positive.
+		auto word = [](std::int8_t x, std::int8_t y) {
+			return std::uint16_t(std::uint16_t(std::uint8_t(y)) << 8 | std::uint8_t(x));
+		};
+		constexpr int step = (kControllerAxisMaximum + 1) / 127;
+		std::int8_t x = std::int8_t(axes[0] / step), y = std::int8_t(axes[1] / step);
+		// The N64's stick moves in an octagon, which its games expect.
+		if (CaseEqual(MisterCoreName(config_), "N64")) MisterN64Stick(axes[0], axes[1], &x, &y);
+		const std::uint16_t left = word(x, y), right = word(std::int8_t(axes[2] / step), std::int8_t(axes[3] / step));
+		Sticks& sent = sticks_[port];
+		if (!sent.known || sent.left != left)
+			error = shell_.Exchange(kUserIoTarget, {0x1a, port, left}, nullptr, deadline);
+		if (error.ok() && (!sent.known || sent.right != right))
+			error = shell_.Exchange(kUserIoTarget, {0x3d, port, right}, nullptr, deadline);
+		// A failed exchange leaves the core's sticks unknown: the next snapshot sends both.
+		sent = {error.ok(), left, right};
+	}
 	if (!error.ok()) error.phase = "input";
 	return error;
+}
+
+void De25MisterShellCoreDriver::SetJoystickMap(const std::string& names, const std::string& defaults)
+{
+	joystick_ = MisterJoystickMap(config_, names, defaults);
+	const auto labels = MisterButtonNames(config_, names);
+	PadActions actions;
+	for (const auto& entry : joystick_) {
+		for (const auto& button : kDigitalPadButtons) {
+			if (button.bit != entry.first) continue;
+			for (std::size_t i = 0; i < labels.size() && i < 28; ++i) {
+				if (entry.second != (1u << (4 + i))) continue;
+				auto label = labels[i].substr(0, 32);
+				if (label.empty() || !std::all_of(label.begin(), label.end(),
+							[](unsigned char ch){ return ch >= 32 && ch < 127; })) continue;
+				actions.emplace_back(button.name, label);
+			}
+		}
+	}
+	std::atomic_store(&pad_actions_, std::make_shared<const PadActions>(std::move(actions)));
+}
+
+PadActions De25MisterShellCoreDriver::GamepadActions() const
+{
+	const auto actions = std::atomic_load(&pad_actions_);
+	return actions ? *actions : PadActions{};
+}
+
+std::string De25MisterShellCoreDriver::PausedButton() const
+{
+	const std::uint32_t paused = paused_;
+	for (const auto& button : kDigitalPadButtons)
+		if (button.bit == paused) return button.name;
+	return {};
 }
 
 Error De25MisterShellCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t)
@@ -1409,6 +1616,8 @@ Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& byt
 	if (!error.ok()) return error;
 	MisterMountEntry drive;
 	if (Mounts(mask, &drive)) {
+		if (CaseEqual(MisterCoreName(config_), "PCE"))
+			return {ErrorCode::invalid_request, "PC Engine CD requires a bound disc and System Card", "request"};
 		if (ConvertedDisk(extension_))
 			return {ErrorCode::unsupported_interface, "this disk type needs a conversion FES does not have", "request"};
 		if (save && !save->empty() && save->size() != bytes.size() - boot.file_offset)
@@ -1425,8 +1634,8 @@ Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, st
 	std::uint64_t deadline)
 {
 	Error error = AdmitMedia(bytes, save, deadline);
+	if (error.ok()) error = RetireMedia(deadline);
 	if (!error.ok()) return error;
-	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	error = SendGame(bytes, save, deadline);
 	if (!error.ok()) {
@@ -1666,7 +1875,8 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	Error error = MisterArcadePlan(stream, &load);
 	if (!error.ok()) return error;
 	turn_ = load.turn;
-	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
+	SetJoystickMap(load.button_names, load.button_defaults);
+	pause_ = MisterPauseButton(config_, load.button_names, joystick_);
 	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
 	// these cores do not reset on a download themselves.
 	error = Status(true, deadline);
@@ -1682,6 +1892,105 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	if (error.ok() && save)
 		nvram_.reset(new ArcadeNvram{load.nvram_index, load.nvram_size, *save, shell_.NowMs()});
 	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadPceDisc(const std::vector<std::uint8_t>& card,
+	std::unique_ptr<MisterPceDisc> disc, std::uint64_t deadline)
+{
+	// Check the port before retiring a working disc. The original PCE shell
+	// offers S0,ISO and cannot interpret a mixed disc's table of contents.
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!identified_) return Unidentified();
+		if (!disc || card.size() != kPceCdBiosBytes)
+			return {ErrorCode::invalid_request, "invalid PC Engine CD launch", "request"};
+		std::uint16_t mask = 0;
+		const Error error = OsdMask(&mask, deadline);
+		if (!error.ok()) return error;
+		MisterFileEntry file;
+		MisterMountEntry drive;
+		if (!wide_ || !CaseEqual(MisterCoreName(config_), "PCE") ||
+			!MisterFirstFileEntry(config_, mask, &file, "pce") || file.slot || !TakesExtension(file.extensions, "pce") ||
+			!MisterMountFor(config_, mask, disc->extension(), &drive) || drive.slot)
+			return {ErrorCode::unsupported_interface, "PC Engine core lacks this CD drive", "request"};
+	}
+	Error error = RetireMedia(deadline);
+	if (!error.ok()) return error;
+	std::lock_guard<std::mutex> lock(mutex_);
+	file_sent_ = true;
+	// Keep the CPU in reset until both the System Card and drive are ready.
+	error = Status(true, deadline);
+	if (error.ok()) error = SendFile(0, card.data(), card.size(), deadline);
+	if (error.ok()) error = MisterSdMount(shell_, 0, disc->size(), true, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (!error.ok()) return error;
+	pce_disc_ = std::move(disc);
+	StartSd();
+	return {};
+}
+
+Error De25MisterShellCoreDriver::Load32XCartridge(const std::vector<std::uint8_t>& bytes,
+	const std::string& base_media_id, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!wide_ || shell_.minor() < 6 || !CaseEqual(MisterCoreName(config_), "MegaCD"))
+		return {ErrorCode::unsupported_interface, "32X needs a wide MegaCD core with file bursts", "request"};
+	if (file_sent_ || bytes.size() > kSega32XStreamBytes)
+		return {ErrorCode::invalid_request, "invalid 32X cartridge launch", "request"};
+	MisterBootLoad boot;
+	Error error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	if (boot.roms.size() != 3 || boot.roms[0].index != 6 || boot.roms[0].size != 2048 ||
+		boot.roms[1].index != 6 || boot.roms[1].size != 1024 ||
+		boot.roms[2].index != 6 || boot.roms[2].size != 256)
+		return {ErrorCode::invalid_request, "32X requires master, slave and vector ROMs", "request"};
+	const auto* game = bytes.data() + boot.file_offset;
+	const std::size_t size = bytes.size() - boot.file_offset;
+	if (size < 1024 || size > kSega32XCartBytes || size % 2 || std::memcmp(game + 0x100, "SEGA 32X", 8))
+		return {ErrorCode::invalid_request, "invalid 32X cartridge image", "request"};
+	Sha256 hash;
+	hash.Update(game, size);
+	if (Sha256Hex(hash.Final()) != base_media_id)
+		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+
+	// The cartridge selects ROM mode and clears the previous expansion.
+	// The adapter then accepts all three boot ROMs as one transfer in reset.
+	file_sent_ = true;
+	error = Status(true, deadline);
+	if (error.ok()) error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = SendFile(0x40, game, size, deadline);
+	if (error.ok()) error = SendFile(6, bytes.data() + boot.roms.front().offset, kSega32XBootBytes, deadline);
+	if (error.ok()) error = shell_.SetRun(true, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	return error;
+}
+
+Error De25MisterShellCoreDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t>& backup, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (!wide_ || shell_.minor() < 6 || !CaseEqual(MisterCoreName(config_), "MegaCD"))
+		return {ErrorCode::unsupported_interface, "Sega CD needs a wide MegaCD core with file bursts", "request"};
+	if (file_sent_ || !media || bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
+		return {ErrorCode::invalid_request, "invalid Sega CD launch", "request"};
+	// The CD drive and backup slot are bound to this session. A partial
+	// transfer must also start afresh, with the CPU still held in reset.
+	file_sent_ = true;
+	// The adapter only accepts file 6 under emu.RESET. Status bit 0
+	// resets the console but does not assert the shell's execution hold.
+	const bool expansion = !media->boot().empty();
+	auto drive = std::make_unique<MisterMegaCd>(shell_, std::move(media));
+	Error error = Status(true, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = drive->Mount(bios, backup, deadline);
+	if (error.ok() && expansion) error = shell_.SetRun(true, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (!error.ok()) return error;
+	megacd_ = std::move(drive);
+	StartSd();
+	return {};
 }
 
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
@@ -1709,6 +2018,19 @@ Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bi
 Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	if (megacd_) {
+		if (!bytes) return {ErrorCode::invalid_request, "missing Sega CD backup destination", "media_data"};
+		// Hold the backup request (bit 17) through all sixteen writes.
+		// Keep the previous save if any sector or the release fails.
+		std::vector<std::uint8_t> snapshot(kMegaCdBackupBytes);
+		Error error = SendStatus(false, 17, deadline);
+		if (error.ok()) error = MisterFixedBackup(shell_, true, false, snapshot, deadline);
+		const Error cleared = Status(false, deadline);
+		if (!error.ok()) return error;
+		if (!cleared.ok()) return cleared;
+		*bytes = std::move(snapshot);
+		return {};
+	}
 	if (psx_) return ReadPsxCard(bytes, deadline);
 	if (save_) return ReadCartridgeSave(bytes, deadline);
 	if (disk_ && !disk_->read_only()) return ReadDisk(bytes, deadline);

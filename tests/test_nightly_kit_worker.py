@@ -80,6 +80,11 @@ class NightlyKitWorkerTest(unittest.TestCase):
         switch = patch.object(worker.de25_pool, "SWITCH_FILE", self.home / "no-de25-hdmi-switch")
         switch.start()
         self.addCleanup(switch.stop)
+        # Until the fixture installs its own ledgers, discover the pool's
+        # test defaults even on a worker that hosts additional live kits.
+        ledgers = patch.object(worker.de25_pool, "DEFAULT_KIT_STATUS_DIR", self.home / "kit-status")
+        ledgers.start()
+        self.addCleanup(ledgers.stop)
         self._patch(worker, "fetch", side_effect=self.fetch)
         self._patch(worker, "candidate_arguments", side_effect=self.candidate_arguments)
         self._patch(worker.subprocess, "run", side_effect=self.subprocess_run)
@@ -146,7 +151,11 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(relative, "requests/" + self.binding)
         return worker.canonical({"request": self.request})
 
-    def candidate_arguments(self, prepared, provenance):
+    def candidate_arguments(self, prepared, provenance, **kwargs):
+        if self.request.get("native") is not None:
+            self.assertEqual(kwargs, {"native": self.request["native"]})
+        else:
+            self.assertEqual(kwargs, {})
         provenance.update({key: self.request[key] for key in
                            ("package_id", "prepared_sha256", "archive_sha256")})
 
@@ -407,6 +416,19 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
         self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
 
+    def test_de25_kit_library_newer_than_the_software_holds_the_cell(self):
+        _, error, _, ledger = self.run_real_pool('''#!/bin/bash
+mkdir -p "$5/out"
+echo "needs software: the kit games library is catalog schema 35; kit software from 36f84dec7b1a opens schema 33 at most" > "$5/out/needs-software.txt"
+echo NEEDSSOFTWARE > "$5/verdict"
+exit 3
+''')
+        self.assertIsInstance(error, worker.NeedsImage)
+        self.assertIn("catalog schema 35", str(error))
+        self.assertIn("kit CBL left unchanged", str(error))
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
+        self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
+
     def test_result_is_kept_when_the_farm_hangs_up(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.pc386")
         self.set_status("CBL", "## KIT D25 FREE")
@@ -662,7 +684,11 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.request["policy_main"] = "c" * 40
         self.reuse_at_revision(folder, build, "b" * 40)
         self.set_status("CBL", "## KIT D25 FREE")
-        raw, error, _, _ = self.invoke()
+        # Older frozen checkouts export a validator without the native keyword.
+        def legacy_validator(prepared, provenance=None, *, board=None):
+            return self.candidate_arguments(prepared, provenance)
+        with patch.object(worker, "candidate_arguments", side_effect=legacy_validator):
+            raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
         env = self.driver_envs[0]
         self.assertEqual((env["C_HEAD"], env["FES_NIGHTLY_SOFTWARE_HEAD"]), ("b" * 40, "c" * 40))
@@ -933,8 +959,8 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
 
     def test_de25_network_video_prefers_cbl_and_keeps_menu_on_hdmi(self):
         from unittest import mock
-        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
-        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        pcxt = nq.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcxt)["kits"], core=pcxt.core_id)
         self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
         with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "1"}):
             raw, error, _, _ = self.invoke()
@@ -947,24 +973,24 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.ramtest", "hil": {"video": True}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": True}}), "network")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "network")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": c64.core_id, "hil": {"video": "network"}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": pcxt.core_id, "hil": {"video": "network"}}), "network")
 
         # Also verify explicit hdmi / env opt-out and dynamic 3rd kit discovery.
-        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+        self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "hdmi"}}), "hdmi")
         with mock.patch.dict(os.environ, {"FES_DE25_NETWORK_VIDEO": "0"}):
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": True}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": True}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pc386", "hil": {"video": True}}), "hdmi")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "network"}}), "network")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "network"}}), "network")
 
     def test_de25_cpu_hdmi_cores_default_to_network_video(self):
         from unittest import mock
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FES_DE25_NETWORK_VIDEO", None)
-            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos", "fes.spectrum", "fes.atari-st"):
+            for core in ("fes.pc386", "fes.pcp5", "fes.c64", "fes.zx81", "fes.pcxt-dos"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "network")
             for core in ("fes.menu", "fes.ramtest"):
                 self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": core, "hil": {"video": True}}), "hdmi")
-            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.c64", "hil": {"video": "hdmi"}}), "hdmi")
+            self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcxt-dos", "hil": {"video": "hdmi"}}), "hdmi")
             self.assertEqual(worker.cell_video_mode({"board": "de25-nano", "core": "fes.pcp5", "hil": {"video": False}}), "none")
             self.assertEqual(worker.cell_video_mode({"board": "de10-nano", "core": "fes.pc386", "hil": {"video": True}}), "none")
         pcp5 = nq.recipes.recipe_for("fes.pcp5", board="de25-nano")
@@ -977,8 +1003,8 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
 
     def test_de25_dynamic_third_kit_runs_network_video(self):
         from unittest import mock
-        c64 = nq.recipes.recipe_for("fes.c64", board="de25-nano")
-        self.configure(board="de25-nano", kits=nq.hil_requirements(c64)["kits"], core=c64.core_id)
+        pcxt = nq.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(pcxt)["kits"], core=pcxt.core_id)
         (self.kit_status / "de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
         (self.kit_status / "de25-TRWU8CBL-STATUS.md").write_text("## KIT D25 IN USE — busy\n")
         (self.kit_status / "de25-TRWU8K03-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-k03\n")
@@ -990,7 +1016,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
 
     def test_a_joined_kit_takes_a_cell_before_the_capture_kit(self):
-        self.configure(board="de25-nano", kits=("DE25",), core="fes.c64")
+        self.configure(board="de25-nano", kits=("DE25",), core="fes.pcxt-dos")
         self.set_status("CBL", "## KIT D25 IN USE — busy")
         self.set_status("D25", "## KIT D25 FREE")
         (self.kit_status / "joined-de25-NET254461-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-461\n")

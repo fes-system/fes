@@ -49,6 +49,7 @@ type serverOptions struct {
 	input                   InputController
 	development             DevelopmentController
 	kitReboot               KitRebootController
+	kitShutdown             KitShutdownController
 	diagnostics             DiagnosticController
 	update                  *applianceupdate.Service
 }
@@ -228,7 +229,7 @@ func putContentHandler(controller ContentController) http.Handler {
 			writeContentError(w, r, badContentRequest("content upload requires application/octet-stream"))
 			return
 		}
-		if len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > protocol.MaxContentBytes {
+		if len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > protocol.MaxStreamContentBytes {
 			writeContentError(w, r, badContentRequest("content upload requires a valid Content-Length"))
 			return
 		}
@@ -238,7 +239,7 @@ func putContentHandler(controller ContentController) http.Handler {
 			return
 		}
 		setRequestContent(r, system, identity.SHA256, identity.Size, true)
-		r.Body = http.MaxBytesReader(w, r.Body, protocol.MaxContentBytes+1)
+		r.Body = http.MaxBytesReader(w, r.Body, protocol.MaxStreamContentBytes+1)
 		response, apiErr := controller.PutContent(r.Context(), system, identity, r.Body)
 		if apiErr != nil {
 			writeContentError(w, r, apiErr)

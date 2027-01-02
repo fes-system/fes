@@ -2,16 +2,13 @@ name: FES nightly regression
 # Every core's full simulation suite (and every other lane) on main, nightly,
 # except the simulations of over an hour (long-simulations.yml).
 # Pull requests run smoke sims for affected cores and pushes to main run none;
-# this is the only scheduled run of the full suite.
+# this is the only scheduled run of the full suite. The distribution
+# repository's nightly (fes-system/fes-distribution, ADR 0015) reads this
+# run's results at the fes commit it pins and qualifies the pinned cores.
 on:
   schedule:
     - cron: '17 1 * * *'
   workflow_dispatch:
-    inputs:
-      rebuild:
-        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81 de25-nano/mister.nes)
-        required: false
-        default: ''
 permissions:
   contents: read
 jobs:
@@ -23,130 +20,11 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
-  native-plan:
-    # Pinned native family repositories (config/cores.toml origin native, ADR
-    # 0013) run their own full simulations on their assembled trees. The plan
-    # reads each family's fes/core.toml at its pin; a failure here leaves the
-    # families out of the receipt, which holds their cells back.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - id: plan
-        run: |
-          set -euo pipefail
-          rows=$(python3 scripts/native_core.py simulations)
-          echo "matrix=$rows" >> "$GITHUB_OUTPUT"
-  native-simulation:
-    name: native-simulation (${{ matrix.simulation }}, ${{ matrix.target }})
-    # The pinned simulation compiler comes from the regression's
-    # simulation-tools job in this run.
-    needs: [regression, native-plan]
-    if: ${{ !cancelled() && needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix != '[]' }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include: ${{ fromJSON(needs.native-plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          # Assembly exports fes at the family's fes_ref from this history.
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: fes-simulation-compiler
-          path: ${{ runner.temp }}
-      - name: Restore the pinned simulation compiler
-        run: |
-          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/fes-verilator.tar.gz"
-          export VERILATOR_ROOT="$RUNNER_TEMP/fes-verilator/share/verilator"
-          echo "VERILATOR_ROOT=$VERILATOR_ROOT" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/fes-verilator/bin" >> "$GITHUB_PATH"
-          bash scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"
-      - name: Assemble the family at its pin
-        env:
-          FAMILY_REPO: ${{ matrix.repo }}
-          FAMILY_COMMIT: ${{ matrix.commit }}
-        run: python3 scripts/native_core.py assemble --repo "$FAMILY_REPO" --commit "$FAMILY_COMMIT" --output "$RUNNER_TEMP/assembled"
-      - name: Simulate
-        env:
-          TARGETS: ${{ matrix.target }}
-        run: make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS
-  qualification:
-    needs: [regression, native-plan, native-simulation]
-    if: >-
-      !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
-      needs.regression.outputs.producers_sha == github.sha
-    environment: pcxt-nightly-main
-    permissions:
-      contents: read
-      # Reads this run's fpga-simulation and main's long-simulation job results
-      # for the per-family receipt.
-      actions: read
-    runs-on: [self-hosted, linux, x64, "${{ vars.FES_QUALIFICATION_RUNNER || 'fes-build' }}"]
-    timeout-minutes: 1440
-    concurrency:
-      group: fes-nightly-core-qualification
-      cancel-in-progress: false
-    steps:
-      - name: Remove stale qualification checkout
-        # Sealed package outputs are read-only; make the stale tree writable first.
-        run: |
-          if [ -e qualification ]; then chmod -R u+w -- qualification; fi
-          rm -rf -- qualification
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-          path: qualification
-      - name: Qualify frozen main and publish release selections
-        working-directory: qualification
-        env:
-          PRODUCERS_SHA: ${{ needs.regression.outputs.producers_sha }}
-          GH_TOKEN: ${{ github.token }}
-          REBUILD: ${{ inputs.rebuild }}
-          NATIVE_MATRIX: ${{ needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]' }}
-          STORE: ${{ vars.FES_QUALIFICATION_STORE }}
-          CONFIG: ${{ vars.FES_QUALIFICATION_CONFIG }}
-          FES_CACHE_ROOT: ${{ vars.FES_QUALIFICATION_CACHE }}
-        run: |
-          set -eu
-          : "${STORE:?configure FES_QUALIFICATION_STORE}" "${CONFIG:?configure FES_QUALIFICATION_CONFIG}"
-          : "${FES_CACHE_ROOT:?configure the durable FES_QUALIFICATION_CACHE}"
-          receipt=$(mktemp "$RUNNER_TEMP/fes-full-sims-XXXXXXXX.json")
-          families=$(mktemp "$RUNNER_TEMP/fes-sim-families-XXXXXXXX.json")
-          native=$(mktemp "$RUNNER_TEMP/fes-native-sims-XXXXXXXX.json")
-          printf '%s\n' "$NATIVE_MATRIX" > "$native"
-          (while sleep 60; do echo "Core qualification still running at $(date -u +%FT%TZ) for $GITHUB_SHA"; done) &
-          heartbeat=$!
-          trap 'kill "$heartbeat" 2>/dev/null || true; wait "$heartbeat" 2>/dev/null || true; rm -f -- "$receipt" "$families" "$native"' EXIT
-          # Each cell needs only its own simulation families; one failing
-          # family holds back the cells that compile it, not every core.
-          python3 -m scripts.nightly_simulations --output "$families" --native-matrix "$native"
-          jq -n --arg main "$GITHUB_SHA" --arg producers "$PRODUCERS_SHA" \
-            --slurpfile families "$families" \
-            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
-            '{main:$main,producers_sha:$producers,families:$families[0],run_url:$url}' > "$receipt"
-          rebuild=()
-          for cell in $REBUILD; do
-            [[ "$cell" =~ ^de(10|25)-nano/(fes|mister)\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
-            rebuild+=(--rebuild "$cell")
-          done
-          python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt" "${rebuild[@]}"
   report:
     # Lander owns nightly triage: open or update one tracking issue on failure.
     # A cancelled run is not a regression, so it files nothing.
-    needs: [regression, native-plan, native-simulation, qualification]
-    if: ${{ always() && (needs.regression.result == 'failure' || needs.native-plan.result == 'failure' || needs.native-simulation.result == 'failure' || needs.qualification.result == 'failure') }}
+    needs: [regression]
+    if: ${{ always() && needs.regression.result == 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -160,7 +38,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
-          RESULT: regression=${{ needs.regression.result }} native-simulation=${{ needs.native-simulation.result }} qualification=${{ needs.qualification.result }}
+          RESULT: regression=${{ needs.regression.result }}
         run: |
           title='Nightly regression failing on main'
           since=$(gh api "repos/$GH_REPO/commits?sha=$SHA&since=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \

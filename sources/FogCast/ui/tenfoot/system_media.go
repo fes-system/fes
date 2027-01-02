@@ -54,7 +54,7 @@ func mediaCapabilityLabel(cap protocol.CoreMediaCapability) string {
 
 func mediaCapabilitySlotLabel(cap protocol.CoreMediaCapability) string {
 	if cap.Role == protocol.FloppyRole {
-		label := "floppy " + protocol.PcFloppyDriveName(mediaCapUnit(cap), cap.MaxBytes == protocol.AdfBytes)
+		label := "floppy " + protocol.PcFloppyDriveName(mediaCapUnit(cap), cap.FloppyDisks())
 		if len(cap.Extensions) > 0 {
 			label += " · " + strings.Join(cap.Extensions, " / ")
 		}
@@ -63,7 +63,19 @@ func mediaCapabilitySlotLabel(cap protocol.CoreMediaCapability) string {
 	return mediaCapabilityLabel(cap)
 }
 
+// setupMediaText names the files that fit cap, for a refusal.
+func setupMediaText(cap protocol.CoreMediaCapability) string {
+	text := mediaCapabilitySlotLabel(cap)
+	if cap.Role == protocol.FloppyRole && cap.FloppyDisks() == protocol.AmigaDisks {
+		return fmt.Sprintf("%s: an IPF file, or an ADF of %d bytes", text, protocol.AdfBytes)
+	}
+	return fmt.Sprintf("%s of %d–%d bytes", text, cap.MinBytes, cap.MaxBytes)
+}
+
 func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) bool {
+	if cap.Role == protocol.FloppyRole && cap.Unit != nil {
+		return protocol.AdmitPcFloppyFile(*cap.Unit, name, size, cap.FloppyDisks())
+	}
 	if size < cap.MinBytes || size > cap.MaxBytes {
 		return false
 	}
@@ -72,9 +84,6 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 	}
 	if cap.Role == protocol.FloppyRole {
 		if _, ok := protocol.PcFloppyFormatFor(size); !ok {
-			return false
-		}
-		if cap.Unit != nil && !protocol.PcFloppyDriveReads(*cap.Unit, size, cap.MaxBytes == protocol.AdfBytes) {
 			return false
 		}
 	}
@@ -94,6 +103,7 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 }
 
 func (a *App) openSetupMediaFile(ctx context.Context, manager *storage.Manager, path, role string) (io.ReadCloser, int64, string, error) {
+	a.setImportStatus(ctx, "Copying "+filepath.Base(path)+"…")
 	if role == protocol.HardDiskRole {
 		return openHardDiskPickerFile(ctx, manager, a.client, path)
 	}
@@ -103,7 +113,16 @@ func (a *App) openSetupMediaFile(ctx context.Context, manager *storage.Manager, 
 	return openPickerFile(ctx, manager, a.client, path, storage.MaxFileBytes)
 }
 
-func (a *App) importSetupMedia(ctx context.Context, role string, size int64, content io.Reader) (hostclient.CoreMedia, error) {
+// importSetupMedia sends a file to the host's library and shows on the setup
+// page how far it is.
+func (a *App) importSetupMedia(ctx context.Context, role, name string, size int64, content io.Reader) (hostclient.CoreMedia, error) {
+	content = &importProgress{Reader: content, size: size, show: func(percent int64) {
+		status := fmt.Sprintf("Copying %d%%: %s", percent, name)
+		if percent == 100 {
+			status = "Checking " + name + "…"
+		}
+		a.setImportStatus(ctx, status)
+	}}
 	if role == protocol.HardDiskRole {
 		return a.client.ImportHardDiskMedia(ctx, size, content)
 	}
@@ -111,6 +130,42 @@ func (a *App) importSetupMedia(ctx context.Context, role string, size int64, con
 		return a.client.ImportCdMedia(ctx, size, content)
 	}
 	return a.client.ImportCoreMedia(ctx, size, content)
+}
+
+// importedMediaStatus is the setup page's line after an import: done, or why
+// the hard disk in the file can't start.
+func importedMediaStatus(media hostclient.CoreMedia, name, done string) string {
+	if media.GeometryError == "" {
+		return done
+	}
+	return name + " is kept, but it can't start as it is: " + media.GeometryError + "."
+}
+
+// setImportStatus changes the setup page's status line, unless the page was
+// closed, which ends ctx.
+func (a *App) setImportStatus(ctx context.Context, status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() == nil {
+		a.coreLibrary.Status = status
+	}
+}
+
+// importProgress calls show each time the percentage read of size changes.
+type importProgress struct {
+	io.Reader
+	size, done, shown int64
+	show              func(percent int64)
+}
+
+func (r *importProgress) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.done += int64(n)
+	if percent := min(r.done, r.size) * 100 / max(r.size, 1); percent != r.shown {
+		r.shown = percent
+		r.show(percent)
+	}
+	return n, err
 }
 
 func (a *App) openSystemMediaLocked(action rooms.Action) {
@@ -175,7 +230,7 @@ func (a *App) openSystemMediaModeLocked(action rooms.Action, addDisk bool) {
 			slotsByUnit[m.Unit] = m
 		}
 		if addDisk {
-			if !hasTarget || (target.Role != protocol.DiskRole && target.Role != protocol.CassetteRole) {
+			if !hasTarget || !holdsDiskSet(target.Role) {
 				return fmt.Errorf("Choose this game's first disk or tape before adding another.")
 			}
 			if len(target.More)+1 >= maxSetDisks {
@@ -328,16 +383,19 @@ func (a *App) importSystemMediaLocked(path string) {
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
-	// A file named as one disk of a set brings the rest of its folder's set.
+	var media hostclient.CoreMedia
+	var picked string
 	var members []FirmwarePickerRow
-	if role == protocol.DiskRole || role == protocol.CassetteRole {
-		members = diskSetMembers(s.Files, path)
+	if holdsDiskSet(role) {
+		members = pickedDiskSet(s.Files, path)
 	}
 	if members != nil {
-		a.coreLibraryAsyncDisksLocked(len(members), func(ctx context.Context) error {
-			disks, err := a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
+		var disks []importedDisk
+		a.coreLibraryAsyncDisksLocked(diskSetBudget(members), func(ctx context.Context) error {
+			var err error
+			disks, err = a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
 				if !admitSetupMedia(capability, name, size) {
-					return fmt.Errorf("choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
+					return fmt.Errorf("choose %s", setupMediaText(capability))
 				}
 				return nil
 			})
@@ -352,7 +410,9 @@ func (a *App) importSystemMediaLocked(path string) {
 		}, func() {
 			a.systemMediaSavedLocked(entry)
 			w := setWord(role)
-			s.Status = fmt.Sprintf("All %d %ss of the set saved; %s 1 goes in at the next start. Back returns to the room.", len(members), w, w)
+			if len(disks) > 1 {
+				s.Status = fmt.Sprintf("All %d %ss of the set saved; %s 1 goes in at the next start. Back returns to the room.", len(disks), w, w)
+			}
 		})
 		return
 	}
@@ -363,9 +423,10 @@ func (a *App) importSystemMediaLocked(path string) {
 		}
 		defer f.Close()
 		if !admitSetupMedia(capability, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
+			return fmt.Errorf("Choose %s", setupMediaText(capability))
 		}
-		media, err := a.importSetupMedia(ctx, role, size, f)
+		picked = name
+		media, err = a.importSetupMedia(ctx, role, name, size, f)
 		if err != nil {
 			return err
 		}
@@ -374,7 +435,7 @@ func (a *App) importSystemMediaLocked(path string) {
 			return err
 		}
 		if ((role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) && protocol.MediaExtension(name) != "") || capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
-			((role == protocol.DiskRole || role == protocol.CassetteRole) && protocol.AdmitLiveMediaName(name)) {
+			(holdsDiskSet(role) && protocol.AdmitLiveMediaName(name)) {
 			// The filename is display text, and a disk set's Next disk needs
 			// it to put this disk back. A MiSTer core takes the file's type
 			// from it. Older hosts may not expose the route,
@@ -382,5 +443,8 @@ func (a *App) importSystemMediaLocked(path string) {
 			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
 		return nil
-	}, func() { a.systemMediaSavedLocked(entry) })
+	}, func() {
+		a.systemMediaSavedLocked(entry)
+		s.Status = importedMediaStatus(media, picked, s.Status)
+	})
 }

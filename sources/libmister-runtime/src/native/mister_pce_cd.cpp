@@ -76,6 +76,86 @@ void SetMsf(unsigned lba, std::uint8_t* out)
 
 }
 
+Error MisterPceDisc::Open(const std::string& path, std::uint32_t size, const std::string& digest,
+	bool raw, Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* card,
+	std::unique_ptr<MisterPceDisc>* output)
+{
+	std::unique_ptr<MisterPceDisc> disc(new MisterPceDisc);
+	if (raw) {
+		const Error error = RawCdFile::Open("FESPCD2", kPceCdBiosBytes, path, size,
+			digest, clock, deadline, card, &disc->raw_, nullptr, true);
+		if (!error.ok()) return error;
+		if (!disc->raw_ || std::none_of(disc->raw_->tracks().begin(), disc->raw_->tracks().end(),
+			[](const CdTrack& track) { return track.data; }))
+			return {ErrorCode::invalid_request, "PC Engine CD requires a raw disc with a data track", "request"};
+	} else {
+		const Error error = PceIsoFile::Open(path, size, digest, clock, deadline, card, &disc->iso_);
+		if (!error.ok()) return error;
+	}
+	*output = std::move(disc);
+	return {};
+}
+
+namespace {
+constexpr std::uint32_t kBlockBytes = 512;
+constexpr std::uint32_t kSectorStride = 4096;
+}
+
+std::uint32_t MisterPceDisc::size() const
+{
+	return raw_ ? kBlockBytes + raw_->sectors() * kSectorStride : iso_->size();
+}
+
+Error MisterPceDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+{
+	const Error invalid{ErrorCode::io_failed, "invalid PC Engine CD block request", "transport"};
+	const std::uint64_t offset = std::uint64_t(lba) * kBlockBytes;
+	if (slot || block != kBlockBytes || data->empty() || data->size() % kBlockBytes ||
+		offset >= size() || data->size() > size() - offset) return invalid;
+	if (iso_) return iso_->Read(offset, data->data(), data->size());
+
+	// The ISO bridge requests one or more complete SD blocks under one ACK.
+	// Keep each raw payload within its stride, even for an audio prefetch
+	// that crosses onto a data track. Never expose the sync bytes or ECC.
+	std::fill(data->begin(), data->end(), 0);
+	const auto& tracks = raw_->tracks();
+	if (!lba) {
+		if (data->size() != kBlockBytes) return invalid;
+		auto word = [&](std::size_t index, std::uint32_t value) {
+			for (unsigned b = 0; b < 4; ++b) (*data)[4 * index + b] = std::uint8_t(value >> (8 * b));
+		};
+		word(0, std::uint32_t(tracks.size()) << 24 | raw_->sectors());
+		// Track starts remain in words 1..99. Each track records its
+		// number of extra transitions, packed in order from word 100.
+		const auto& positions = raw_->positions();
+		std::size_t next = 0;
+		for (std::size_t i = 0; i < tracks.size(); ++i) {
+			const auto first = next;
+			while (next < positions.size() && positions[next].track == i + 1) {
+				const auto& point = positions[next];
+				word(100 + next, point.sector | (std::uint32_t(point.index) << 24) |
+					(point.emphasis ? 0x80000000u : 0));
+				++next;
+			}
+			word(i + 1, tracks[i].start | (tracks[i].data ? 0x80000000u : 0) |
+				(std::uint32_t(next - first) << 24));
+		}
+		return {};
+	}
+	const std::uint32_t sector = (offset - kBlockBytes) / kSectorStride;
+	const std::size_t at = (offset - kBlockBytes) % kSectorStride;
+	if (data->size() > kSectorStride - at) return invalid;
+	// RawCdFile guarantees a first pregap at zero and increasing starts.
+	const auto next = std::upper_bound(tracks.begin(), tracks.end(), sector,
+		[](std::uint32_t address, const CdTrack& track) { return address < track.pregap; });
+	const auto& track = *(next - 1);
+	const std::size_t bytes = track.data ? kPceCdSectorBytes : kRawSectorBytes;
+	if (sector < track.start || at >= bytes) return {};
+	if (!raw_->Read(sector, data->data(), std::min(bytes - at, data->size()), at + (track.data ? 16 : 0)))
+		return {ErrorCode::io_failed, "PC Engine CD sector unavailable", "transport"};
+	return {};
+}
+
 bool HasPceCdHeader(const std::vector<std::uint8_t>& media)
 {
 	return media.size() >= kHeader.size() &&

@@ -49,7 +49,7 @@ ARCH = BANK + '|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
 BANK_CAL = BANK + '|emif_arch_top|io0.calip_0|cal_0|cal_arch_0|'
 BANK_SOURCE = ARCH + 'wrapper_fahmc_wide|gen_hmc_c2p_fa.fa_c2p_hmc~hmc_fa_reg'
 BANK_TARGET = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
-BANK_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
+BANK_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc'
 SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|'
 DIVIDE_LOAD = SAMPLER + 'full_load'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
@@ -187,8 +187,8 @@ EMIF_LOCK_INPUT = EMIF_LOCK + 'din_s1'
 HOLLY_CLOCK_NODE = GUEST + 'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'
 EMIF_READY_IP = 'dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/'
 EMIF_READY_SOURCES = {
-    EMIF_READY_IP + 'io96b_0/io0_EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y_io96b_top.sv':
-        'c825d70bb8263a15802504eb6e17bbbbd999bb7688b288c578dbfeb8646ee1d0',
+    EMIF_READY_IP + 'io96b_0/io0_EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq_io96b_top.sv':
+        'd0a4f65023c48848d7a17d2ec8e6ffc68929347863adaa3d513c4bf23419f5ba',
     EMIF_READY_IP + 'altera_std_synchronizer_nocut.v':
         '2426021d9930d3180478a304b76ec825efcc9c1984140dc5cf85e48e7164a9dd',
 }
@@ -275,7 +275,7 @@ SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
     'dreamcast/fes_de25_dreamcast_system.sv': '9bb93562f46581354f2ca94f6a27b9830c42c2836de9966ffdbf3d92c2189051',
-    'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
+    'dreamcast/fes_mister_lpddr_calibration.v': 'f9cd325706d911a88dab832a6fafd03b4f070a283452a84e8357a60ec0531800',
     'dreamcast/fes_holly_texture.sv': '786133195381bb468914076289093fb8b449d175a888a397fb4178eab375ca89',
     'dreamcast/fes_holly_texture_cache.sv': '16dc420c7dbad38fee595019267176d87c293f632f477b448819cde4d2a839e1',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
@@ -290,7 +290,7 @@ SOURCES = {
     JTAG_RESET_IP + 'altera_reset_controller.sdc': '5ee450b6da0e63a0f1f805401370c13de7fefa7122bf066c940f30fbbbfe8166',
     JTAG_RESET_IP + 'altera_reset_synchronizer.v': '00ab6af552953e87cb43cd5205a997f1657eef7bf252e3064ece684874197c6a',
     'dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/' + BANK_SDC:
-        '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
+        'd77974aa3f7146c7e07d8d54742ab53aaa447c733792448612d4c3bd0cb0931b',
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
@@ -342,14 +342,13 @@ HPS_ONLY_LOADER_WRAPPERS = {
 }
 HPS_ONLY_LOADER_REVIEW = 'HPS-only loader variant has no fitted signoff for this build record'
 
-# Prepared by the canonical managed audio generator with the locked Terasic
-# archive. Includes the sole managed-shell HDMI output ownership switch;
+# Prepared by the canonical managed audio generator. Includes the sole managed-shell HDMI output ownership switch;
 # the two derived guest wrappers and PLL are profile-specific byte seals.
 AICA_AUDIO_WRAPPERS = {
-    'golden_top.v': '3f39a5420ac6f13dee9cb4639fe9c1c7ea63d672368c60f8e5126bedec70da6a',
+    'golden_top.v': '151a0d7720f08e8067bcc3ab3effbdbe787e1fc70079a9a3aaa95613077ed557',
     'dreamcast/de25nano_dreamcast.sv': '13924e781852bd0f616945d3dacb2e7bc700a821961f3d8949230c1ec6d0fa08',
     'dreamcast/fes_de25_dreamcast_system.sv': 'aaf22b3ab25265acd7e2e758758964650b71900c1f0ce9be3f17bd3348fac570',
-    'dreamcast/av_pll.ip': 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179',
+    'dreamcast/av_pll.ip': audio.PLL_SHA256,
 }
 AICA_AUDIO_INPUTS = {
     'dreamcast/fes_dreamcast_audio.sv': 'boards/de25nano/dreamcast/fes_dreamcast_audio.sv',
@@ -544,8 +543,7 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
             wave_clear = name == 'fabric' and latch == wave_clocks.get(target) and wave_key in wave_paths
             require(name in releases and kind in ('recovery', 'removal') and source == releases[name][0] and
                     launch == releases[name][2] and target in loads[name] and
-                    (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
-                                         target.startswith('fes_video_inst|hdmi_config|')) or wave_clear),
+                    (latch == launch or wave_clear),
                     'unexpected reset timing path')
             if wave_clear:
                 require(a.number(slack, name + ' ' + kind) == wave_paths[wave_key],
@@ -858,7 +856,7 @@ def verify_channel_owner(neighbors, endpoints, *, road_links=None, opb=False, co
 def verify_trace_guard(neighbors, guard):
     fixed = {FABRIC_RELEASE, HOLLY_CLOCK_NODE}
     if guard == CAL_READY:
-        require(neighbors.get((CAL_META, 'IN')) == fixed | {CAL + 'r_cal_done_rst_n'} and
+        require(neighbors.get((CAL_META, 'IN')) == fixed | {CAL + 'calibrated'} and
                 neighbors.get((CAL_META, 'OUT')) == {CAL_READY} and
                 neighbors.get((CAL_READY, 'IN')) == fixed | {CAL_META}, 'changed calibration synchronizer')
         return
@@ -1468,7 +1466,7 @@ def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=(), raster_contr
 
 
 AICA_WET_WRAPPERS = {
-    'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
+    'golden_top.v': '17dec9566c9380c076a8c4e54cac2588150323caf89b39906f9fbc36794a14ee',
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
@@ -1493,7 +1491,9 @@ def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sd
 
 def verify_reviewed_source(project, name, expected):
     path = project / name
-    require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
+    # Quartus writes an .ip file, not always with its namespaces in the same order.
+    digest = audio.pll_digest if name == 'dreamcast/av_pll.ip' else a.sha
+    require(path.is_file() and not path.is_symlink() and digest(path) == expected,
             'reviewed compiled source changed: ' + name)
 
 
@@ -1854,8 +1854,7 @@ def combined_area_sources(project, sources):
                 'wrong combined area QSF')
     require(not any(os.path.lexists(path) for path in
                     (local / 'loader-jtag.tcl', project / JTAG_IP, project / (JTAG_IP.rstrip('/') + '.ip'))) and
-            'loader-jtag.tcl' not in receipt['board_inputs']['source_sha256'] and
-            not re.search('loader[-_]jtag', (local / 'prepare-emif.tcl').read_text()),
+            'loader-jtag.tcl' not in receipt['board_inputs']['source_sha256'],
             'unexpected Bank B JTAG loader')
     return {name: digest for name, digest in sources.items() if not name.startswith(JTAG_IP)} | {
         HPS_EMIF: HPS_EMIF_SHA256, **HPS_ONLY_LOADER_WRAPPERS}

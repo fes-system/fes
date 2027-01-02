@@ -959,6 +959,39 @@ func TestProtocol2AcceptsAMisterShellPortThatLoadsFiles(t *testing.T) {
 	}
 }
 
+// A port may name one slot for each kind of file it takes, as ColecoVision
+// does for its own cartridges and an SG-1000's. They share the one stream.
+func TestProtocol2AcceptsAMisterShellPortWithTwoSlots(t *testing.T) {
+	r := misterShellResponse(t)
+	d := &r.ActivePackage.Descriptor
+	d.Format = 6
+	d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: "fes.media.blob", Major: 1, Required: true},
+		corepackage.Interface{ID: "fes.media.blob-stream", Major: 1, Required: true})
+	slot := func(id, extension string, index, maximum int64) corepackage.MediaSlotDescriptor {
+		return corepackage.MediaSlotDescriptor{ID: id, Kind: "cartridge", Transport: "mister-ioctl", TargetIndex: index,
+			Extensions: []string{extension}, MinBytes: 1, MaxBytes: maximum}
+	}
+	d.Media = &corepackage.MediaDeclaration{Slots: []corepackage.MediaSlotDescriptor{
+		slot("cartridge", ".col", 1, 1<<20), slot("sg1000_cartridge", ".sg", 2, 48<<10)}}
+	d.Firmware = &corepackage.FirmwareDeclaration{Slots: []corepackage.FirmwareSlotDescriptor{{ID: "coleco_bios", Required: true,
+		Delivery: "mister-ioctl", WhenExtensions: []string{".col"},
+		Files: []corepackage.FirmwareFileDescriptor{{Role: "bios", Sizes: []int64{8192}}}}}}
+	supported := []Protocol2Interface{{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1}, {ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		{ID: "fes.fabric.video.display-plane", Major: 1}, {ID: "fes.media.blob", Major: 1}, {ID: "fes.media.blob-stream", Major: 1},
+		{ID: "fes.video.fixed-720p60", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	r.Capabilities.ABIs = []Protocol2ABI{{ID: "fes.mister-shell", Major: 1, Interfaces: supported}}
+	r.Capabilities.ActiveInterfaces = append([]Protocol2Interface(nil), supported...)
+	r.Capabilities.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(),
+		MinBytes: 1, MaxBytes: uint32(protocol.MaxMediaStreamBytes), ChunkBytes: 512}
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
+		t.Fatalf("port with two slots rejected: %v", err)
+	}
+	d.Media.Slots[1].Transport = "removable"
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err == nil {
+		t.Fatal("a slot outside the stream was accepted")
+	}
+}
+
 func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
 	idle := currentDE25Fixture(t, fixtureLines(t, "protocol-v2-de25-idle.jsonl")[0]) + "\n"
 	const failure = `"error":{"code":"io_failed","phase":"transport","message":"private","expected":"dreamcast_memory_ok","observed":"dreamcast_memory_fault"}`
@@ -987,5 +1020,29 @@ func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
 		if strings.TrimSpace(request) != `{"protocol":2,"operation":"status"}` {
 			t.Fatalf("observation attempted mutation %q", request)
 		}
+	}
+}
+
+func TestProtocol2PublishesPadActionsForLoadedPackage(t *testing.T) {
+	line := responseLine(t, misterShellResponse(t))
+	for _, bad := range []string{`null`, `{"x":"jump","x":"fire"}`, `{"a":null}`, `{"x":"new\nline"}`, `{"foo":"cheat"}`, `{"x":"` + strings.Repeat("x", 33) + `"}`} {
+		resp := strings.Replace(line, `"capabilities":{`, `"capabilities":{"pad_actions":`+bad+`,`, 1)
+		if _, err := decodeProtocol2Response([]byte(resp)); err == nil {
+			t.Fatalf("invalid button actions accepted: %s", bad)
+		}
+	}
+	line = strings.Replace(line, `"capabilities":{`, `"capabilities":{"pad_actions":{"x":"light punch","start":"start"},`, 1)
+	r, err := decodeProtocol2Response([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := activationFromProtocol2(r.ActivePackage.PackageID, r.ActivePackage.Descriptor, r)
+	pkg := corePackageStatus(a)
+	if pkg.PadActions["x"] != "light punch" {
+		t.Fatalf("session lost actions: %v", pkg.PadActions)
+	}
+	pkg.PadActions["x"] = "mutated"
+	if a.PadActions["x"] != "light punch" {
+		t.Fatal("status shared the loaded package map")
 	}
 }

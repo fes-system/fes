@@ -136,12 +136,23 @@ def _wait_for_tickets(qdir: Path, count: int, procs: list[subprocess.Popen[str]]
 
 class De25PoolQueueTests(unittest.TestCase):
     def setUp(self) -> None:
-        env = patch.dict(os.environ, {}, clear=False)
-        env.start()
+        # Queue waiters import de25_pool in a fresh process. Keep their kit
+        # inventory and helper local too. kits() supplies its own fake kssh.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="fes-pool-test-")))
+        _make_boards(root)
+        self.enterContext(patch.dict(os.environ, {
+            "DE25_KIT_STATUS_DIR": str(root),
+            "DE25_LOCKS_DIR": str(root / "locks"),
+            "DE25_BASELINES_DIR": str(root / "baselines"),
+            "DE25_QUEUE_DIR": str(root / "queue"),
+            "DE25_CONDITIONS_DIR": str(root / "conditions"),
+            "DE25_SERIAL_BY_ID_DIR": str(root / "by-id"),
+            "DE25_KSSH": str(root / "no-kssh"),
+        }))
+        os.environ.pop("DE25_RUN_DIR", None)
         os.environ.pop("DE25_HDMI_SWITCH", None)
         os.environ.pop("DE25_NO_CAPTURE_KITS", None)
         os.environ.pop("DE25_CAPTURE_KITS", None)
-        self.addCleanup(env.stop)
         switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
         switch.start()
         self.addCleanup(switch.stop)
@@ -195,6 +206,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
     def test_waiting_job_starts_when_the_hold_ends(self) -> None:
         with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, _):
+            self.enterContext(patch.dict(os.environ, {"DE25_KEEP_OUT_SECONDS": "0.2"}))
             timer = threading.Timer(0.5, (root / "CBL/dev-mode.json").write_text, ['{"enabled":true,"hold":false}'])
             timer.start()
             self.addCleanup(timer.join)
@@ -203,6 +215,34 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertEqual(status, 0, errors)
             self.assertGreaterEqual(time.monotonic() - started, 0.4)
             self.assertEqual(errors.count("not taking jobs"), 1)
+
+    def test_waiting_jobs_ask_a_held_kit_once_a_minute_together(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, boards):
+            board, ask = boards["TRWU8CBL"], pool._ask_keep_out
+            with patch.object(pool, "_ask_keep_out", side_effect=ask) as asked:
+                for _ in range(2):
+                    status, errors = self.run_pool(root, only="CBL", wait=True, wait_timeout=0.3, poll_seconds=0.02)
+                    self.assertEqual(status, 124)
+                    self.assertIn("held by the person at the kit", errors)
+                    pool._KEEP_OUT_SEEN.clear()
+                self.assertEqual(asked.call_count, 1)
+                note = board["status"].with_name("de25-TRWU8CBL-KEEP-OUT.txt")
+                os.utime(note, (time.time() - 61,) * 2)
+                self.assertEqual(pool._keep_out(board), "held by the person at the kit")
+                self.assertEqual(asked.call_count, 2)
+                # A job that does not wait asks for itself, and a yes is never kept.
+                (root / "CBL/dev-mode.json").write_text('{"enabled":true,"hold":false}')
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 0)
+                self.assertFalse(note.exists())
+                (root / "CBL/dev-mode.json").write_text('{"enabled":true,"hold":true}')
+                self.assertEqual(pool._keep_out(board), "held by the person at the kit")
+
+    def test_menu_that_is_down_is_asked_every_time(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            (root / "CBL/run/software").mkdir(parents=True)
+            self.assertEqual(pool._keep_out(boards["TRWU8CBL"]), pool.MENU_DOWN)
+            (root / "CBL/run/software/launcher-ready.json").write_text("{}")
+            self.assertEqual(pool._keep_out(boards["TRWU8CBL"]), "")
 
     def test_kit_outside_developer_mode_takes_no_job(self) -> None:
         for mode in ('{"enabled":false,"hold":false}', "{broken", "[]"):
@@ -1135,9 +1175,6 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_489_powerboat_callers_pass_and_validate_explicit_run_dir(self) -> None:
         import subprocess
         scripts_dir = Path(__file__).resolve().parents[1] / "scripts/powerboat"
-        baseline_auto = (scripts_dir / "de25-baseline-auto.sh").read_text(encoding="utf-8")
-        self.assertIn('env DE25_RUN_DIR="$run" /bin/bash "$Q/hil-de25-core.sh"', baseline_auto)
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = root / "run"
@@ -1361,6 +1398,173 @@ class De25PoolQueueTests(unittest.TestCase):
                 ])
                 self.assertEqual(rc, 0)
                 self.assertEqual(picked.read_text(), "TRWU8CBL:network")
+
+    def test_live_serial_console_detection_and_routing(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-serial-") as tmp:
+            root = Path(tmp)
+            sdir, ldir, bdir, qdir, by_id = (
+                root / "status", root / "locks", root / "base", root / "queue", root / "by-id"
+            )
+            for d in (sdir, ldir, bdir, qdir, by_id):
+                d.mkdir()
+            for serial in ("TRWU8J8G", "TRWU8CBL"):
+                (sdir / f"de25-{serial}-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            (sdir / "joined-de25-NET254461-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+            # Only J8G has a local USB-serial symlink; CBL's USB is attached elsewhere.
+            (by_id / "usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0").write_text("")
+            (by_id / "usb-TERASIC_DE25-Nano_NET254461-if02-port0").write_text("")
+
+            env = {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_QUEUE_DIR": str(qdir),
+                "DE25_SERIAL_BY_ID_DIR": str(by_id),
+            }
+            with patch.dict(os.environ, env):
+                os.environ.pop("DE25_SERIAL_KITS", None)
+                os.environ.pop("DE25_NO_SERIAL_KITS", None)
+
+                self.assertTrue(pool.has_serial_console("TRWU8J8G"))
+                self.assertFalse(pool.has_serial_console("TRWU8CBL"))
+                self.assertFalse(pool.has_serial_console("NET254461"))
+                self.assertIn("serial", pool.board_capabilities("TRWU8J8G"))
+                self.assertNotIn("serial", pool.board_capabilities("TRWU8CBL"))
+                self.assertNotIn("serial", pool.board_capabilities("NET254461"))
+
+                # Non-serial jobs still route to CBL (and joined kits with --joined-kits).
+                self.assertEqual(pool.choose_board(False, ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
+                self.assertEqual(pool.choose_board("network", ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G"), "TRWU8CBL")
+                self.assertIn(
+                    "NET254461",
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=False),
+                )
+
+                # Serial jobs skip CBL and joined kits, routing to J8G.
+                self.assertEqual(
+                    pool.choose_board(False, ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G", needs_serial=True),
+                    "TRWU8J8G",
+                )
+                self.assertNotIn(
+                    "NET254461",
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=True),
+                )
+                self.assertIsNone(
+                    pool.choose_board(False, ("TRWU8CBL",), "TRWU8J8G", needs_serial=True)
+                )
+                note = pool.refusal(False, ("TRWU8CBL",), "TRWU8J8G", needs_serial=True)
+                self.assertIn("CBL", note)
+                self.assertIn("J8G", note)
+                self.assertIn("USB-serial", note)
+
+                # --kit CBL --needs-serial refuses with exit 4 naming the missing path.
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    rc_refuse = pool.main([
+                        "--needs-video", "no", "--needs-serial", "--kit", "CBL",
+                        "--run", "--", sys.executable, "-c", "pass",
+                    ])
+                self.assertEqual(rc_refuse, 4)
+                self.assertIn("no local USB-serial console", err.getvalue())
+
+                # Running with --needs-serial without --kit selects J8G and exports DE25_NEEDS_SERIAL=1.
+                picked = root / "picked.txt"
+                rc_run = pool.main([
+                    "--needs-video", "no", "--needs-serial", "--joined-kits", "--run", "--",
+                    sys.executable, "-c",
+                    f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + ':' + os.environ['DE25_NEEDS_SERIAL'])",
+                ])
+                self.assertEqual(rc_run, 0)
+                self.assertEqual(picked.read_text(), "TRWU8J8G:1")
+
+                # When both J8G and CBL have USB-serial, non-capture kit (CBL) is preferred.
+                (by_id / "usb-TERASIC_DE25-Nano_TRWU8CBL-if02-port0").write_text("")
+                self.assertEqual(
+                    pool.choose_board(False, ("TRWU8J8G", "TRWU8CBL"), "TRWU8J8G", needs_serial=True),
+                    "TRWU8CBL",
+                )
+
+                # DE25_NO_SERIAL_KITS and DE25_SERIAL_KITS env overrides take precedence.
+                with patch.dict(os.environ, {"DE25_NO_SERIAL_KITS": "CBL"}):
+                    self.assertFalse(pool.has_serial_console("TRWU8CBL"))
+                    self.assertTrue(pool.has_serial_console("TRWU8J8G"))
+                with patch.dict(os.environ, {"DE25_SERIAL_KITS": "CBL", "DE25_NO_SERIAL_KITS": "CBL"}):
+                    self.assertTrue(pool.has_serial_console("TRWU8CBL"))
+                    self.assertFalse(pool.has_serial_console("TRWU8J8G"))
+
+                # Earlier FIFO ticket with needs_serial reserves J8G only, not CBL.
+                tickets = [{"id": "001", "needs_video": False, "needs_serial": True, "only": None, "joined_kits": False}]
+                with patch.dict(os.environ, {"DE25_NO_SERIAL_KITS": "CBL"}):
+                    self.assertTrue(pool._board_reserved_by_earlier("TRWU8J8G", "002", tickets, "TRWU8J8G"))
+                    self.assertFalse(pool._board_reserved_by_earlier("TRWU8CBL", "002", tickets, "TRWU8J8G"))
+
+    def test_joined_kit_with_verified_usb_serial_binding_serves_needs_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdir, ldir, bdir, by_id = root / "status", root / "locks", root / "base", root / "by-id"
+            for d in (sdir, ldir, bdir, by_id):
+                d.mkdir(parents=True)
+            (sdir / "de25-TRWU8J8G-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            (sdir / "joined-de25-NETDDEE96-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            (sdir / "joined-de25-NET254461-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            j8g_uart = by_id / "usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0"
+            e96_uart = by_id / "usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0"
+            j8g_uart.write_text("")
+            e96_uart.write_text("")
+            (bdir / "current-restore-de25-NETDDEE96.json").write_text(json.dumps({
+                "serial": "NETDDEE96",
+                "usb_serial": "TRWJP4P7",
+                "uart_dev": str(e96_uart),
+                "joined": {"mac": "02:00:00:dd:ee:96"},
+            }))
+            (bdir / "current-restore-de25-NET254461.json").write_text(json.dumps({
+                "serial": "NET254461",
+                "joined": {"mac": "02:00:00:25:44:61"},
+            }))
+
+            env = {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_SERIAL_BY_ID_DIR": str(by_id),
+                "DE25_HDMI_SWITCH": "TRWU8J8G",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                self.assertTrue(pool.has_serial_console("TRWU8J8G"))
+                self.assertTrue(pool.has_serial_console("NETDDEE96"))
+                self.assertFalse(pool.has_serial_console("NET254461"))
+                self.assertIn("serial", pool.board_capabilities("NETDDEE96"))
+                self.assertNotIn("serial", pool.board_capabilities("NET254461"))
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    ("NETDDEE96", "TRWU8J8G"),
+                )
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=False, needs_serial=True),
+                    ("TRWU8J8G",),
+                )
+                self.assertEqual(
+                    pool.choose_board(False, ("NETDDEE96", "TRWU8J8G"), "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    "NETDDEE96",
+                )
+                self.assertIn(sdir / "de25-TRWJP4P7-UART.lock", pool.discover_boards()["NETDDEE96"]["locks"])
+                picked = root / "picked-env"
+                with patch.object(pool, "_keep_out", return_value=""):
+                    rc = pool.main([
+                        "--needs-video", "no", "--needs-serial", "--joined-kits", "--quiet", "--run", "--",
+                        sys.executable, "-c",
+                        f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + '|' + os.environ.get('DE25_UART_DEV', ''))",
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(picked.read_text(), f"NETDDEE96|{e96_uart}")
+
+                # If the bound USB-serial symlink disappears, the joined kit loses serial capability.
+                e96_uart.unlink()
+                self.assertFalse(pool.has_serial_console("NETDDEE96"))
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    ("TRWU8J8G",),
+                )
 
 
 if __name__ == "__main__":

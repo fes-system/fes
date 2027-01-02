@@ -92,3 +92,56 @@ func TestRejectedTapeNeverContainsStorageOrReturnsPartialSelection(t *testing.T)
 		})
 	}
 }
+
+func TestMisterCartridgeAndN64FormatsAndTapeRequestCache(t *testing.T) {
+	body, request, _ := basic(t)
+	rom := bytes.Repeat([]byte{0x80, 0x37, 0x12, 0x40}, 8<<10) // 32 KiB (> 16 KiB legacy limit)
+	request.Tape = TapeRequest{
+		Path:   "GAMES/TEST.Z64",
+		Format: MisterCartridgeFormat,
+		SHA256: hash(rom),
+		Size:   int64(len(rom)),
+	}
+	if err := request.Tape.Validate(); err != nil {
+		t.Fatalf("MisterCartridgeFormat 32 KiB Validate: %v", err)
+	}
+	oversizeCart := request.Tape
+	oversizeCart.Size = (32 << 20) + 1
+	if err := oversizeCart.Validate(); err == nil {
+		t.Fatal("expected MisterCartridgeFormat >32 MiB to fail Validate")
+	}
+
+	n64Req := TapeRequest{
+		Path:   "GAMES/TEST.N64",
+		Format: MisterN64Format,
+		SHA256: hash(rom),
+		Size:   (32 << 20) + 4096,
+	}
+	if err := n64Req.Validate(); err != nil {
+		t.Fatalf("MisterN64Format >32 MiB Validate: %v", err)
+	}
+	oversizeN64 := n64Req
+	oversizeN64.Size = (64 << 20) + (8 << 10) + 1
+	if err := oversizeN64.Validate(); err == nil {
+		t.Fatal("expected MisterN64Format >64 MiB + 8 KiB to fail Validate")
+	}
+
+	l := lease()
+	files := fstest.MapFS{request.Path: &fstest.MapFile{Data: body}, request.Tape.Path: &fstest.MapFile{Data: rom}}
+	s, _ := open(t, files, l)
+	sel1, err := s.Retain(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Retain miss: %v", err)
+	}
+	if sel1.TapeFormat() != MisterCartridgeFormat || sel1.TapeRequest() != request.Tape || !bytes.Equal(sel1.Tape(), rom) {
+		t.Fatalf("sel1 tape mismatch: fmt=%q req=%+v len=%d", sel1.TapeFormat(), sel1.TapeRequest(), len(sel1.Tape()))
+	}
+	// Second Retain hits cache and must preserve TapeRequest().
+	sel2, err := s.Retain(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Retain hit: %v", err)
+	}
+	if sel2.TapeFormat() != MisterCartridgeFormat || sel2.TapeRequest() != request.Tape || !bytes.Equal(sel2.Tape(), rom) {
+		t.Fatalf("sel2 cached tape mismatch: fmt=%q req=%+v len=%d", sel2.TapeFormat(), sel2.TapeRequest(), len(sel2.Tape()))
+	}
+}

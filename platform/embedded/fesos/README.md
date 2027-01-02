@@ -12,9 +12,6 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 - **DE25 Dreamcast discs, video and controls** are covered in the
   [native launcher guide](nativefabric/README.md#dreamcast-on-de25).
 
-Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
-`make embedded`. Host `go test` runs need no opt-in and touch no hardware.
-
 The DE25 HDMI+PR shell can start the PC286 with a staged, per-game ATA disk.
 The guest stays held while the disk service prepares the saved or base boot
 sector and commits the disk, and the service is
@@ -66,7 +63,7 @@ Every `fpgaload` Tenfoot build, UART-only (`de25tenfootserial`) included, opens 
 ### Example: Tenfoot two-boot QEMU regression
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py tenfoot \
+python3 platform/embedded/fesos/run.py tenfoot \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-go-system
@@ -82,20 +79,23 @@ the saved safe area is on FAT32 and shown again after the second boot. Add
 ## Runtime admission of verified packages
 
 `run.py admission` connects retained archives to the software fabric lifecycle
-and checks pure-Go [runtimeadmission](runtimeadmission/README.md) against the
+and checks pure-Go [runtimeadmission](../../de25runtime/runtimeadmission/README.md) against the
 host C++14 oracle
 ([../runtime/admission_oracle.cpp](../runtime/admission_oracle.cpp)) built from
 `libmister-runtime`'s `OpenCorePackage` and `CheckCoreCompatibility`:
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py admission \
+python3 platform/embedded/fesos/run.py admission \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-runtime-admission
 
 FES_ADMISSION_FIXTURES="$PWD/out/native-runtime-admission/package-fixtures" \
+  GOWORK=off go -C platform/de25runtime test -race \
+  ./runtimeadmission ./fabricmodel
+FES_ADMISSION_FIXTURES="$PWD/out/native-runtime-admission/package-fixtures" \
   GOWORK=off go -C platform/embedded/fesos test -race \
-  ./runtimeadmission ./admissioncheck ./fabricmodel
+  ./admissioncheck
 ```
 
 ### Retained ROM linking and activation receipts
@@ -110,7 +110,7 @@ original receipt.
 ## Tenfoot Play and return through the model
 
 ```sh
-FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py play \
+python3 platform/embedded/fesos/run.py play \
   --compiler out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go \
   --qemu /path/to/qemu-system-aarch64 \
   --output out/native-tenfoot-play
@@ -152,9 +152,9 @@ HOST_GO` to derive content-bound ROM receipts and export `FIRMWARE.BIN`,
 
 | Area | Packages |
 | --- | --- |
-| Nano orchestrator & FPGA | [nativefabric](nativefabric/README.md), [computer](computer/README.md), [scanout](scanout/README.md), [sdm](sdm/README.md), [fpgairq](fpgairq/README.md) |
-| QEMU / host software model | [modelbackend](modelbackend/README.md), [fabricmodel](fabricmodel/README.md), [runtimeadmission](runtimeadmission/README.md) |
+| Nano orchestrator & FPGA | [nativefabric](nativefabric/README.md), [computer](../../de25runtime/computer/README.md), [scanout](scanout/README.md), [sdm](sdm/README.md), [fpgairq](fpgairq/README.md) |
+| QEMU / host software model | [modelbackend](modelbackend/README.md), [fabricmodel](../../de25runtime/fabricmodel/README.md), [runtimeadmission](../../de25runtime/runtimeadmission/README.md) |
 | Storage & packages | [packagestore](packagestore/README.md), [storagepolicy](storagepolicy/README.md), [osimage](osimage/README.md), [ota](ota/README.md), [fat](fat/README.md), [fatcheck](fatcheck/README.md), [block](block/README.md), [sdcontrol](sdcontrol/README.md), [sdhci](sdhci/README.md) |
 | Input & USB | [input](input/README.md), [usb](usb/README.md), [usbcontrol](usbcontrol/README.md), [dwc2](dwc2/README.md), [cmd/usbcheck](cmd/usbcheck/README.md) |
 | Networking | [network](network/README.md), [xgmac](xgmac/README.md), [maccontrol](maccontrol/README.md) |
-| Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |
+| Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](../../de25runtime/adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |

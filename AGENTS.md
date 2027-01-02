@@ -4,20 +4,26 @@
 
 Never rebase, force-push, or amend pushed commits on any PR branch or main. Update a PR branch by merging main into it. Don't push to a PR branch you weren't asked to work on.
 
+Running a core never needs a new SD card or OS image. Send its `.fcore` package over the network to a kit that is already running: [Run a core on a kit](docs/run-a-core.md). Don't build an image or write a card to try a core.
+
 GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Full rules: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
+Every Verilator build and simulation on a listed build host goes through the Verilator queue. For a pushed commit, dispatch with `python3 scripts/verilator_jobs.py remote --host auto -- ...` from `sources/misteross`. Use `verilator_jobs.py run` only for uncommitted bytes, a local tree, or a job that must stay on this host (`--stay` when the tree or outputs are local). Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat or the other listed hosts. `fes-hetzner` is preferred when it has Verilator and capacity; Verilator 5.032 is installed at `/usr/local/bin/verilator` there, and `pick` still skips a host that has no `verilator`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
+
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
+
+DE25 dual-OS parity ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md)): DE25 FesOS and DE25 Linux are co-equal first-class OS targets. Every new DE25 feature, core loader/runtime interface, or user flow must be implemented on both OSes (in the same PR, or paired with an explicit tracked parity PR/issue before closing the feature). Do not widen the gap between DE25 Linux and DE25 FesOS. Under [ADR 0019](docs/adr/0019-shared-go-de25-runtime-and-flows.md), new DE25 runtime loaders and Phase 2 flows should target shared pure-Go packages behind thin OS-driver/store interfaces rather than duplicating logic across C++ and Go.
 
 A core's locked nextpnr is only its last known good, not a required pin. If a newer nextpnr closes that core's timing, move the lock forward instead of changing RTL to fit the old version. Timing and seal checks still apply.
 
 ## Work folders and disk space
 
 1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
-2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged").
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged"). Job-run prune on the Quartus and Verilator hosts reads `expires:` as an ISO date (`YYYY-MM-DD`, kept through that UTC day) or an ISO datetime. `when:` is free text and is not an expiry. An `OWNER` file with no `expires:` is kept until the host owner age cap (default 7 days) and listed in the prune report.
 3. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
 4. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
 5. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
-6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it. The Quartus and Verilator run pruners are the exception for finished job directories under their `runs/` roots: an unowned finished run expires after the host unowned age (default 6 hours).
 7. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
 
 Example `OWNER` file:
@@ -59,7 +65,7 @@ Merge only when all of these hold:
 Merge authority: Lander may merge `lane:lander` PRs in every fes-system repository, nextpnr, yosys and mistral itself, only after the full gate passes, with `gh pr merge N --squash --match-head-commit <sha>` (`--merge` for a MiSTer fork's upstream sync PR), and sends Deano an FYI after each merge. Deano merges `lane:deano` PRs or tells Lander to. Other agents do not merge.
 
 ### Repositories
-Every fes-system repository has the `lane:lander`, `lane:deano` and `needs:design` labels and an `AGENTS.md` that points here and says what differs there. That file wins for its own repository.
+Every fes-system repository has GitHub issues switched on, the `lane:lander`, `lane:deano` and `needs:design` labels and an `AGENTS.md` that points here and says what differs there. That file wins for its own repository.
 
 | Repository | PR base | What differs |
 | --- | --- | --- |
@@ -71,10 +77,11 @@ Every fes-system repository has the `lane:lander`, `lane:deano` and `needs:desig
 
 Whoever creates a repository sets it up for Lander before its first PR:
 
-1. Create the labels:
+1. Switch issues on (GitHub creates a fork with them off) and create the labels:
 
    ```sh
    R=fes-system/<name>
+   gh repo edit $R --enable-issues
    gh label create lane:lander -R $R --force --color 1D76DB --description "Lander's team drives it to merge"
    gh label create lane:deano -R $R --force --color d380f5 --description "Deano and his side agents own this work."
    gh label create needs:design -R $R --force --color d93f0b --description "Requires a design change before merge."
@@ -82,6 +89,12 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 2. Add `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, on the branch PRs merge into. `make port-init` writes both for a MiSTer fork. For another repository, copy the ones from the closest repository above and correct the base branch, the checks and the kit-test rule.
 3. Add a row to the table above if it is a new kind of repository.
+
+Every repository's README and GitHub description say what it is today (Deano, 2 January 2027):
+
+- A PR that changes what a user or builder would read there updates the README in the same PR.
+- A fork's own README starts with what it is for, where it comes from and what we changed. In a MiSTer fork, `fes/README.md` has the full list with reasons. Keep upstream's text below.
+- The description names FES and, for a fork, its upstream: `gh repo edit <owner>/<name> --description "..."`. A cloud session can't change it, so it says what the description should be in its handoff.
 
 ### Review
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.
@@ -104,14 +117,14 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### HIL
 - Run pre-merge HIL in parallel with review. Use any free kit of the required type.
-- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit. DE10 paths run on any free DE10 kit (A or B). Do not name a kit: say what the job needs and let the queue pick ([when a kit may be named](docs/ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI capture go to J8G, the only DE25 kit that has it, by passing `--needs-video yes`, not `--kit J8G`. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
+- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit in the live pool ([kit capabilities](docs/ops/shared-kits-and-powerboat.md)). DE10 paths run on any free DE10 kit (A or B). Do not name a kit: say what the job needs and let the queue pick ([when a kit may be named](docs/ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI capture go to J8G, the only DE25 kit that has it, by passing `--needs-video yes`, not `--kit J8G`. Network frame capture works on any DE25 kit running the FES runtime (`--needs-video network`). Joined kits take only jobs that pass `--joined-kits`. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
 - Stop after 2 FAILs on the same head and fix instead.
 - Report HIL as started only once the kit is claimed in its status file (see Shared kits below) and the test bundle, image or core under test is loaded on it. A core-only run does not need a bundle install or reflash.
 - For a DE10 kit, restore exactly the baseline bundle and image named in its status file. For a DE25 kit, follow that kit's serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
 
 ### Kit HIL baseline tracking
 - The kit HIL baseline (shared host plus kit agent and software, recorded in `current.json` in Powerboat's hil-queue) tracks main. Do not pin it to an old host.
-- DE25 kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. Each kit has its own ledger, locks and restore baseline. J8G's promotion runner builds exact-main MENU and ZX81 with Quartus Pro 26.3, requires both exact-main smokes and verified restore, and updates J8G's record. The DE25 timer remains enabled only after a clean promotion. Recover a kit on its own serial-by-id console, as `docs/de25-kit-hil.md` describes.
+- DE25 kits in the live pool follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. The pool is the lab kits J8G and CBL, plus any kits that joined by themselves. Get the live list from `de25_pool.py` (no arguments or `--queue`), the files in Powerboat `~/kit-status/`, `kit_hold.py status`, or [Shared kits and Powerboat](docs/ops/shared-kits-and-powerboat.md). Each kit has its own ledger, locks and restore baseline. `de25_kit_update.py` moves the kits in its list, and their records, to the kit software of `main` once a day ([how](docs/ops/kit-provisioning.md#de25-test-kits-follow-main)). Recover a kit on its own serial console when that console is attached to this host, as `docs/de25-kit-hil.md` describes. A joined kit has a serial console only when `kit_join.py` has recorded a verified USB-serial binding and that device is present on this host.
 - Powerboat's `lander-baseline-promote.timer` checks every 15 minutes; `lander-baseline-nightly.timer` is the 02:30 Europe/Sofia backstop. Both start `lander-baseline-promote.service`, which runs `baseline-auto.py`. The [tracked poller and its adoption procedure](docs/kit-sharing.md#baseline-promoter-source-and-adoption) compare the complete range from the published baseline commit to `origin/main`, passing that baseline as `--since` to `post-merge-promote.sh`. Merging the tracked source does not install it; verify adoption on Powerboat before relying on this behavior. Let this automation handle main updates; do not run a manual promote after each qualifying merge. The promotion lock is non-blocking: if another run holds it, the timer records `AUTO_WAIT` and leaves the candidate for a later pass. A direct run without `--since` checks only the tip commit, so it does not catch up multiple unchecked commits. Kit add, flash, re-image, image update, promote and rollback steps are in [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 - Baseline promotion considers every non-documentation, non-test file under `sources/FogCast/`, `sources/libmister-runtime/`, `sources/mister-packages/`, `platform/` and `image/`, plus `Makefile`, `scripts/build.py`, `scripts/kit_software.py` and `scripts/environment.py`. ABI or capability changes, and any `abi_path` edit, select hil-queue `core+sw`; that classification does not decide whether to promote the baseline.
 - `promote-baseline.sh` builds from fetched main only. It smokes available kits and logs busy kits as `BUSY`; if neither kit is free, maintenance waits for Kit B's lock until it is `FREE`, then continues. It publishes `current.json` only after smoke and activation succeed and keeps the previous baseline. A failed candidate is latched and reported rather than retried automatically.
@@ -123,6 +136,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### Toolchains
 - Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set). For a pushed commit, dispatch with `quartus_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Burst still needs `--burst`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Every Verilator build and simulation on a listed build host takes a `verilator_jobs.py` lease. For a pushed commit, dispatch with `verilator_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Do not run raw unleased `verilator` or `V*` simulation binaries on Powerboat. Multi-target remote simulations still use `scripts/sim_jobs.py remote`, which runs each target under the Verilator lease when that checkout has the queue. Burst still needs `--burst`. Full rules: [docs/design/verilator-hosts.md](docs/design/verilator-hosts.md).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).
@@ -139,7 +153,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 
 ### Ops & Machines
-- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
+- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/Verilator/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-hetzner`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
 
 ## PR scope
 
@@ -152,7 +166,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ## Shared kits and Powerboat (READ FIRST)
 
-Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it; every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent, so do not pass `--kit` unless the test cannot give a valid result on another kit, and then write the reason in the PR or job notes. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Provisioning, flashing, re-imaging and baseline update: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
+Claim any kit in Powerboat `~/kit-status/` before touching it (`kitA-STATUS.md`, `kitB-STATUS.md`, lab DE25 files `de25-<SERIAL>-STATUS.md`, and joined DE25 files `joined-de25-<SERIAL>-STATUS.md`). The live DE25 pool is the lab kits J8G and CBL plus any kits that joined by themselves; get the current list from [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent, so do not pass `--kit` unless the test cannot give a valid result on another kit, and then write the reason in the PR or job notes. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Provisioning, flashing, re-imaging and baseline update: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 
 ## Start every task here
 
@@ -166,6 +180,8 @@ Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, 
    prose against the code and [current boundaries](docs/component-boundaries.md).
    Plans and dated validation records are context, not instructions
    ([documentation index](docs/README.md)).
+   A change that makes [What FES is today](docs/what-fes-is-today.md) wrong
+   (a core, a port, a repository, what is released) updates it in the same PR.
 
 ## Choose the owner
 
@@ -195,8 +211,9 @@ never infer persistence from a display name, package path or raw RBF.
   did not select.
 - Delete superseded code; don't keep it. When a replacement lands, remove the
   old path, its tests, build targets and docs in the same or the next PR. Don't
-  add compatibility shims, fallbacks or "kept for older kits" branches: both kits
-  are test kits and an SD reburn is pre-approved. Removal needs no special
+  add compatibility shims, fallbacks or "kept for older kits" branches: the
+  kits are test kits and an SD reburn is pre-approved for a change to the OS or boot
+  files (a core change [never needs one](docs/run-a-core.md)). Removal needs no special
   justification. Keeping legacy code does. The current list is tracked as
   archive DeanoC/fes#871. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.

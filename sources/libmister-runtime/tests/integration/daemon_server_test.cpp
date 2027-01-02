@@ -1634,12 +1634,29 @@ void TestCleanShutdownSignals()
    {
     mister::daemon::ShutdownSignals signals(true);assert(signals.error().ok()&&signals.enabled());
     Fixture fixture;fixture.Start();
+    auto& hardware = fixture.hardware;
+    auto& descriptor = hardware.core_info.descriptor;
+    hardware.core_info.declared_core = descriptor.core.id = hardware.core_result.observed_core = "org.custom-nds";
+    descriptor.target.platform = "de25_nano";
+    descriptor.target.programming_profile = "de25-linux-computer-v1";
+    descriptor.abi = {"fes.computer", 1, 0};
+    descriptor.interfaces = {{"fes.fabric.de25-nds-loader", 1, 0, true},
+        {"fes.capture.de25-native", 1, 0, false}};
+    assert(fixture.runtime.LoadNdsCore("/package", kPackageId,
+        {"/games/homebrew.nds", 512, "", "", "", "/data", "homebrew"}).ok());
+    assert(hardware.idle_calls == 1);
     mister::daemon::Controller controller(fixture.runtime,"signal-test");
     mister::daemon::Server server(path,controller);
     if(queued) assert(kill(getpid(),SIGTERM)==0);
     mister::daemon::ShutdownWatch watch(signals,server);assert(watch.start_error().ok());
     assert(write(ready[1],"r",1)==1);close(ready[1]);
     assert(server.Serve().ok());assert(watch.Stop().ok());
+    if (queued) hardware.idle_result.error = {mister::ErrorCode::save_failed, "DS backup test"};
+    const auto stopped = mister::daemon::StopNdsForShutdown(fixture.runtime);
+    assert(queued ? (stopped.code == mister::ErrorCode::idle_failed && stopped.message == "DS backup test") : stopped.ok());
+    assert(hardware.idle_calls == 2);
+    assert(mister::daemon::StopNdsForShutdown(fixture.runtime).ok());
+    assert(hardware.idle_calls == 2);
    }
    assert(access(path.c_str(),F_OK)!=0&&errno==ENOENT);
    _exit(0);

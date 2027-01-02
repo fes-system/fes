@@ -14,8 +14,9 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hiddengames"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -32,9 +33,10 @@ type nativeLocalCore struct {
 	Name       string   `json:"name"`
 	ABI        string   `json:"abi"`
 	Needs      string   `json:"needs"`
-	Launchable bool     `json:"launchable"`
-	Block      string   `json:"block,omitempty"`
-	Inputs     []string `json:"inputs,omitempty"`
+	Launchable   bool     `json:"launchable"`
+	Block        string   `json:"block,omitempty"`
+	Inputs       []string `json:"inputs,omitempty"`
+	FirmwareSize int64    `json:"firmware_size,omitempty"`
 }
 
 func defaultProgramLibrarySettings() hostclient.LibrarySettings {
@@ -197,6 +199,8 @@ type programGameFilter struct {
 	favoritesOnly bool
 	playedOnly    bool
 	byGame        bool
+	hiddenOn      string
+	showHidden    bool
 }
 
 func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
@@ -226,6 +230,8 @@ func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
 		favoritesOnly: queryParamTrue(values.Get("favorites_only")),
 		playedOnly:    queryParamTrue(values.Get("played_only")),
 		byGame:        strings.TrimSpace(values.Get("grouped")) == "game",
+		hiddenOn:      strings.TrimSpace(values.Get("hidden_on")),
+		showHidden:    queryParamTrue(values.Get("show_hidden")),
 	}
 	if f.collection == "" {
 		if f.favoritesOnly {
@@ -261,7 +267,6 @@ func (b *ProgramBackend) filterGamesLocked(f programGameFilter) []hostclient.Gam
 	}
 
 	out := make([]hostclient.Game, 0, len(b.entries))
-	seenGameKey := make(map[string]int)
 	for _, e := range b.entries {
 		kind := programEntryKind(e)
 		if effectiveKind != "" && kind != effectiveKind {
@@ -280,15 +285,25 @@ func (b *ProgramBackend) filterGamesLocked(f programGameFilter) []hostclient.Gam
 		if f.q != "" && !strings.Contains(strings.ToLower(e.Title), f.q) && !strings.Contains(strings.ToLower(e.System), f.q) {
 			continue
 		}
-		g := programEntryToGame(e, rank)
-		if f.byGame {
+		out = append(out, programEntryToGame(e, rank))
+	}
+	return groupAndSortGames(out, f, onlyRecent)
+}
+
+func groupAndSortGames(in []hostclient.Game, f programGameFilter, onlyRecent bool) []hostclient.Game {
+	out := in
+	if f.byGame {
+		grouped := make([]hostclient.Game, 0, len(in))
+		seenGameKey := make(map[string]int, len(in))
+		for _, g := range in {
 			if idx, ok := seenGameKey[g.GameKey]; ok {
-				out[idx].VariantCount++
+				grouped[idx].VariantCount++
 				continue
 			}
-			seenGameKey[g.GameKey] = len(out)
+			seenGameKey[g.GameKey] = len(grouped)
+			grouped = append(grouped, g)
 		}
-		out = append(out, g)
+		out = grouped
 	}
 
 	if onlyRecent && (!f.applySort || f.sortMode == "") {
@@ -392,8 +407,48 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 	letter := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("letter")))
 
 	b.viewMu.RLock()
-	all := b.filterGamesLocked(f)
+	filterForQuery := f
+	var entryByID map[string]ProgramEntry
+	var hides hiddengames.CoreHides
+	if f.hiddenOn != "" {
+		// Filter individual entries before grouping variants so a hidden
+		// representative never hides a visible alternate copy and VariantCount
+		// reflects only surviving entries.
+		onlyRecent := f.collection == "recents" || f.collection == "continue" || f.collection == "played"
+		if filterForQuery.coreEntryKind == "" && filterForQuery.byGame && !onlyRecent {
+			filterForQuery.coreEntryKind = "title"
+		}
+		filterForQuery.byGame = false
+		filterForQuery.applySort = false
+		entryByID = make(map[string]ProgramEntry, len(b.entries))
+		for _, e := range b.entries {
+			entryByID[e.ID] = e
+		}
+		hides = hiddengames.ForCore(f.hiddenOn, b.hiddenChoicesLocked(f.hiddenOn))
+	}
+	all := b.filterGamesLocked(filterForQuery)
 	b.viewMu.RUnlock()
+
+	var hiddenPtr *int
+	if f.hiddenOn != "" {
+		hiddenCount := 0
+		filtered := make([]hostclient.Game, 0, len(all))
+		for _, g := range all {
+			if e, ok := entryByID[g.ID]; ok {
+				if why := b.hiddenReasonForEntry(r.Context(), hides, e); why != "" {
+					hiddenCount++
+					if !f.showHidden {
+						continue
+					}
+					g.HiddenWhy = why
+				}
+			}
+			filtered = append(filtered, g)
+		}
+		onlyRecent := f.collection == "recents" || f.collection == "continue" || f.collection == "played"
+		all = groupAndSortGames(filtered, f, onlyRecent)
+		hiddenPtr = &hiddenCount
+	}
 
 	letterOffsets := make(map[string]int, 27)
 	for i, g := range all {
@@ -405,6 +460,11 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 	if letter != "" {
 		if idx, ok := letterOffsets[letter]; ok {
 			offset = idx
+		}
+	}
+	if around := strings.TrimSpace(r.URL.Query().Get("around")); around != "" {
+		if i := slices.IndexFunc(all, func(g hostclient.Game) bool { return g.ID == around }); i >= 0 {
+			offset = i / limit * limit
 		}
 	}
 	total := len(all)
@@ -421,6 +481,7 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 		Total:         total,
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
+		Hidden:        hiddenPtr,
 	})
 }
 
@@ -506,14 +567,41 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 			Ready:     true,
 		})
 	}
+	var biosSizes map[string][]int64
+	if len(b.biosSizes) > 0 {
+		biosSizes = make(map[string][]int64, len(b.biosSizes))
+		for k, v := range b.biosSizes {
+			biosSizes[k] = slices.Clone(v)
+		}
+	}
+	var missingBIOS []string
+	if len(b.missingBIOS) > 0 {
+		plays32X := slices.ContainsFunc(b.librarySettings.Libraries, func(root hostclient.LibraryRoot) bool {
+			return root.System == string(protocol.Sega32XPlatform)
+		})
+		missingBIOS = make([]string, 0, len(b.missingBIOS))
+		for _, coreID := range b.missingBIOS {
+			if plays32X && coreID == protocol.MisterMegaCDCore {
+				continue
+			}
+			missingBIOS = append(missingBIOS, coreID)
+		}
+	}
 	sessionWire := b.wire
 	b.viewMu.RUnlock()
-	return programResponse(r, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"machines":  []any{},
 		"computers": computers,
 		"packages":  []any{},
 		"session":   sessionWire,
-	})
+	}
+	if len(biosSizes) > 0 {
+		payload["bios_sizes"] = biosSizes
+	}
+	if len(missingBIOS) > 0 {
+		payload["missing_bios"] = missingBIOS
+	}
+	return programResponse(r, http.StatusOK, payload)
 }
 
 func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, error) {
@@ -533,13 +621,19 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 		}
 		seen[coreID] = struct{}{}
 		cores = append(cores, nativeLocalCore{
-			CoreID:     coreID,
-			PackageID:  e.Request.PackageID,
-			Name:       e.Title,
-			ABI:        "fes.computer",
-			Launchable: true,
-			Inputs:     []string{"keyboard", "gamepad"},
+			CoreID:       coreID,
+			PackageID:    e.Request.PackageID,
+			Name:         e.Title,
+			ABI:          "fes.computer",
+			Launchable:   true,
+			Inputs:       []string{"keyboard", "gamepad"},
+			FirmwareSize: b.firmwareSizes[coreID],
 		})
+	}
+	for _, c := range b.biosCores {
+		if _, exists := seen[c.CoreID]; !exists {
+			cores = append(cores, c)
+		}
 	}
 	b.viewMu.RUnlock()
 	return programResponse(r, http.StatusOK, map[string]any{"cores": cores})
@@ -593,9 +687,9 @@ func (b *ProgramBackend) handleLibrarySettings(r *http.Request) (*http.Response,
 	return programResponse(r, http.StatusOK, next)
 }
 
-// DefaultDE25CoreRecords returns built-in catalog metadata for the 7 DE25
-// standard cores so Tenfoot Rooms UI shows families, labels, makers and hints
-// even when FES/COREREC.JSN is not staged on the card.
+// DefaultDE25CoreRecords returns built-in catalog metadata for DE25
+// cores so Tenfoot Rooms UI shows families, labels, makers and hints
+// even when FES/COREINFO.JSN is not staged on the card.
 func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 	defs := []corecatalog.CoreV2{
 		{
@@ -707,6 +801,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 				FamilyLabel: "PC P5", Order: 175, Mark: "P5", Model: "P5",
 				Media: "Hard disk .img / floppy .img", Hint: "Choose a hard disk or floppy image",
 				Maker: "PC compatible", Year: "1993",
+			},
+		},
+		{
+			CoreID: "fes.dreamcast", Label: "Dreamcast", System: "dreamcast", FamilyID: "dreamcast",
+			CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative,
+			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseHeldBack,
+			Presentation: &corecatalog.PresentationV2{
+				FamilyLabel: "Dreamcast", Order: 185, Mark: "DC", Model: "Dreamcast",
+				Media: "GD-ROM", Drive: "GD-ROM", Hint: "Select a GDI or start with an empty drive",
+				Maker: "Sega", Year: "1998", Room: "example.core",
 			},
 		},
 		{

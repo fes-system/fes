@@ -39,9 +39,10 @@ var (
 // BridgeSpec is the private identity handed to a per-session bridge. It is
 // intentionally not serializable as part of the host API response.
 type BridgeSpec struct {
-	Session uint64
-	Token   []byte
-	Core    string
+	NDSTouch *protocol.RuntimeInputIdentity
+	Session  uint64
+	Token    []byte
+	Core     string
 }
 
 // BridgeHandle represents a bridge process owned by one remote-input session.
@@ -148,6 +149,8 @@ type RemoteInput struct {
 	matrix           joymatrix.Layout
 	controllerPorts  bool
 	keypadPorts      bool
+	sticks           bool
+	ndsGeneration    uint64
 	mouse            bool
 	colecoOutput     map[remoteinput.Code]bool
 	source           string
@@ -235,11 +238,15 @@ func (r *RemoteInput) AttachWithControllerPorts(ctx context.Context, core string
 // RemoteInputAttachment is what the host session established about the
 // active package's input interfaces.
 type RemoteInputAttachment struct {
+	NDSTouch protocol.RuntimeInputIdentity
 	Core     string
 	Keyboard bool // fes.keyboard 1.0 is active
 	Ports    bool
 	Keypad   bool
 	Mouse    bool
+	// Sticks: fes.gamepad.analog 1.0 is active, so the second stick, the
+	// triggers and the stick clicks have somewhere to go.
+	Sticks bool
 	// Matrix is the keyboard-matrix joystick the package declares; pad input
 	// is sent as its keys only with the keyboard active.
 	Matrix joymatrix.Layout
@@ -257,6 +264,13 @@ func (r *RemoteInput) attach(ctx context.Context, core string, keyboard, ports, 
 
 func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAttachment) error {
 	core, keyboard, ports, keypad, mouse := attachment.Core, attachment.Keyboard, attachment.Ports, attachment.Keypad, attachment.Mouse
+	var nds *protocol.RuntimeInputIdentity
+	if id := attachment.NDSTouch; id != (protocol.RuntimeInputIdentity{}) {
+		if id.Kind != protocol.RuntimeInputDescribed || id.Validate() != nil {
+			return ErrRemoteInputInvalid
+		}
+		nds = &id
+	}
 	if err := validateBridgeCore(core); err != nil {
 		return ErrRemoteInputInvalid
 	}
@@ -291,9 +305,11 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	r.matrix = attachment.Matrix
 	r.controllerPorts = ports
 	r.keypadPorts = keypad
+	r.sticks = attachment.Sticks
 	r.mouse = mouse
+	r.ndsGeneration = attachment.NDSTouch.Generation
 
-	bridge, err := r.starter.Start(ctx, BridgeSpec{Session: session, Token: append([]byte(nil), token...), Core: core})
+	bridge, err := r.starter.Start(ctx, BridgeSpec{Session: session, Token: append([]byte(nil), token...), Core: core, NDSTouch: nds})
 	if err != nil || bridge == nil {
 		r.failLocked("attach_failed")
 		return remoteInputStartError(err)
@@ -309,7 +325,7 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 		r.failLocked("attach_failed")
 		return ErrRemoteInputInvalid
 	}
-	if err := r.connectLocked(ctx); err != nil {
+	if err := r.connectInitialLocked(ctx); err != nil {
 		r.stopBridgeLocked(context.Background())
 		r.failLocked("attach_failed")
 		return remoteInputStartError(err)
@@ -318,6 +334,35 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	r.ready = true
 	r.startHeartbeatLocked()
 	return nil
+}
+
+// connectInitialLocked retries the initial input stream dial briefly on
+// transient ErrRemoteInputNoStream (for example right after a core load when
+// the target's listener is still draining stale connections). Ownership/lease
+// refusals and context cancellation return immediately without retrying.
+func (r *RemoteInput) connectInitialLocked(ctx context.Context) error {
+	const maxAttempts = 4
+	backoff := 150 * time.Millisecond
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		err := r.connectLocked(ctx)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !errors.Is(err, ErrRemoteInputNoStream) || attempt == maxAttempts {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return lastErr
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	return lastErr
 }
 
 // Detach closes the authenticated transport before stopping the bridge. The

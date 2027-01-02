@@ -190,13 +190,13 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertIn('test_image_assembly', modules)
         self.assertNotIn('test_media', modules)
         self.assertNotIn('test_kit_sdk', modules)
-        self.assertNotIn('test_atari_st_rendered_capture', modules)
+        self.assertNotIn('test_target_acceptance', modules)
 
     def test_package_and_runtime_consumers_keep_acceptance_regressions(self):
         for path in ('sources/FogCast/corepackage/admit.go',
                      'sources/FogCast/protocol/api.go',
                      'sources/libmister-runtime/src/runtime.cpp',
-                     'sources/misteross/cores/fes-atari-st/rtl/st.v'):
+                     'sources/misteross/cores/fes-pong/rtl/pong.v'):
             with self.subTest(path=path):
                 self.assertEqual(policy.select_groups([path]),
                                  {'policy', 'build', 'packages', 'acceptance'})
@@ -253,7 +253,7 @@ class ParentAffectedTests(unittest.TestCase):
                     self.assertEqual(groups, policy.select_groups([code]))
                     selected = policy.selected_modules(groups, [], paths)
                     self.assertTrue(policy.DOCUMENTATION_MODULES <= selected)
-                    self.assertNotIn('test_atari_st_rendered_capture', selected)
+                    self.assertNotIn('test_target_acceptance', selected)
         self.assertIsNone(policy.select_groups([ROOM, 'docs/guide.md', 'new-root/code']))
         self.assertIsNone(policy.select_groups([ROOM, 'docs/../unknown.md']))
 
@@ -266,13 +266,13 @@ class ParentAffectedTests(unittest.TestCase):
         paths = ['tests/test_receipt.py', 'docs/core-packages.md']
         modules = policy.selected_modules(policy.select_groups(paths), [], paths)
         suite = unittest.TestSuite([case(module) for module in policy.DOCUMENTATION_MODULES] +
-                                  [case('test_atari_st_rendered_capture', fail=True)])
+                                  [case('test_target_acceptance', fail=True)])
         kept, selected, omitted = parent_tests.filter_suite(suite, video=False, media=False, modules=modules)
         result = unittest.TestResult()
         kept.run(result)
         self.assertTrue(result.wasSuccessful())
         self.assertEqual(result.testsRun, len(policy.DOCUMENTATION_MODULES))
-        self.assertEqual(omitted, ['test_atari_st_rendered_capture.Case.test_case'])
+        self.assertEqual(omitted, ['test_target_acceptance.Case.test_case'])
 
     def test_documentation_modules_exist_and_belong_to_reviewed_groups(self):
         assigned = set().union(*policy.GROUPS.values())
@@ -424,7 +424,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_modes_and_groups_are_both_applied(self):
         suite = unittest.TestSuite([
-            case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests', fail=True),
             case('test_core_catalog'), case('test_media', fail=True)])
         kept, selected, omitted = parent_tests.filter_suite(
             suite, video=False, media=False, modules=policy.GROUPS['packages'])
@@ -436,7 +436,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_full_flag_restores_groups_and_extended_modes(self):
         suite = unittest.TestSuite([case('test_media'),
-            case('test_factory_video_parts', 'RealProducerEvidenceTests')])
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests')])
         with patch.object(parent_tests.unittest.defaultTestLoader, 'discover', return_value=suite), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             result = parent_tests.main(['--plan-only', '--full', '--video', 'false',
@@ -505,7 +505,7 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertEqual(policy.platform_modules([tamago]), policy.FESOS_GO_MODULES)
         self.assertLess(policy.FESOS_GO_MODULES, everything)
         for other in ('scripts/build.py', 'platform/embedded/nano/launcher.md',
-                      'sources/misteross/cores/fes-zx81/rtl/top.v', 'sources/FogCastOther/x.go',
+                      'sources/misteross/cores/fes-pcxt/rtl/top.v', 'sources/FogCastOther/x.go',
                       'sources/libmister-runtime/src/runtime.cpp'):
             with self.subTest(other=other):
                 self.assertEqual(policy.platform_modules([host_only, other]), everything)
@@ -558,8 +558,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_tenfoot_video_runs_publication_without_producer_evidence(self):
         suite = unittest.TestSuite([
-            case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
-            case('test_factory_video_parts', 'STProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests', fail=True),
             case('test_factory_video_parts', 'VideoIndexTests'),
             case('test_factory_video_publication', 'FactoryVideoPublicationTests')])
         def plan(paths):
@@ -573,12 +572,12 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertFalse(tenfoot['video_producer'])
         self.assertFalse(any('ProducerEvidence' in test for test in tenfoot['selected']))
         self.assertTrue(any('FactoryVideoPublicationTests' in test for test in tenfoot['selected']))
-        for producer in ('scripts/factory_video_parts.py', 'sources/misteross/scripts/video_parts.py',
-                         'sources/misteross/cores/fes-coleco/rtl/x.v', 'unknown-root/file'):
+        for producer in ('scripts/factory_video_parts.py', 'sources/misteross/scripts/coleco_expansion.py',
+                         'sources/misteross/cores/fes-common/rtl/fes_video_part_cart.v', 'unknown-root/file'):
             with self.subTest(producer=producer):
                 report = plan(['sources/FogCast/catalog/store.go', producer])
                 self.assertTrue(report['video_producer'])
-                self.assertTrue(any('RealProducerEvidenceTests' in test for test in report['selected']))
+                self.assertTrue(any('FixtureProducerEvidenceTests' in test for test in report['selected']))
 
     def test_malformed_path_payload_is_rejected(self):
         for payload in ('null', '{}', '[1]', 'broken'):

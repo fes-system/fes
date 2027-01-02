@@ -72,6 +72,12 @@ core_id = "fes.spectrum"
 board = "de25-nano"
 # ... same schema as config/core-recipes.toml
 
+# optional: a nextpnr row for a core whose DE10 producer is Quartus. Same
+# schema as an OSS [[recipes]] row. Only the nextpnr tools read it; packages
+# and images never select it.
+# [[advisory_recipes]]
+# core_id = "fes.spectrum"
+
 [simulations.spectrum]   # simulation family -> make targets per CI tier
 full = ["sim-fes-spectrum"]          # nightly and manual runs
 smoke = ["sim-fes-spectrum-smoke"]   # pull requests; optional, defaults to full
@@ -84,6 +90,72 @@ here; a family name it also declares itself is refused.
 The catalog spec rows (`config/catalog-v2/official.toml`), the port-style
 signoff and SDC tables, and the conformance rows stay in fes. The catalog
 describes what fes publishes, not how a core is built.
+
+For `fes.nds`, the DE25 computer uses FPGA LPDDR4 Bank B for guest
+memory. Its HPS window holds video and stereo capture buffers. Both
+ends of the window bridge use the 100 MHz peripheral clock. The DS
+family owns its project, constraints and placement advisory table.
+The [Bank B review](../sources/misteross/boards/de25nano/scanout/nds_bank.py)
+checks the generated EMIF constraints, reset release paths and calibration
+transfer on a copy of the fitted database. The shared producer also
+requires the FIFO, scanout, HDMI and stereo clock reviews on the same fit.
+It counts each failed rule once, including rules with both a display
+crossing and a memory or audio crossing. A compile-only run retains the
+raw findings and cannot qualify a package.
+
+The DS audio source shares the Bank B port reset. Its timed release
+destinations identify the live bits in the held stereo sample. With
+direct DAC output, bits 6–15 and 22–31 carry the two 10-bit channels.
+Selectable speaker attenuation can shift each channel right by six,
+so all 32 positions can carry data. Only the original reviewed pair
+of bus and mixer sources may use the narrower set. Check the staged
+bytes against both inventories and require all 32 bits on any change
+to either source. The fitted query follows every live bit to its matching
+PCM bit on the audio PLL. It checks setup, hold and data delay in
+each of four operating conditions, including
+the effective 10 ns maximum, 0 ns minimum and 10 ns data delay.
+The [scanout review](../sources/misteross/boards/de25nano/scanout/min_scanout_findings.py)
+requires the same width in the two-stage stereo crossing. A missing
+bit, a different combination of bits or a mismatch stops export.
+
+A family's [core settings](core-options.md) stay with its core, in
+`cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
+reads that file from the family repository at its pin.
+
+## `fes/firmware.toml`
+
+A family can offer a free ROM or starter disk to the
+[firmware catalog](bundled-firmware.md) from
+`cores/fes-<family>/fes/firmware.toml`. The optional file has one `[[firmware]]`
+table per ROM and one `[[disk]]` table per disk. Paths are from `sources/misteross`:
+
+```toml
+[[firmware]]
+id = "fes-open-zx81"
+name = "FES Open ZX81 and ZX80 ROMs"
+version = "1.0"
+core_id = "fes.zx81"           # one of the family's cores
+rom_id = "machine-rom"         # the ROM input of its package
+file = "zx81-family-openrom.bin"
+size = 12288
+builder = "scripts/build_zx81_openrom.py"   # writes the whole image to --image <file>
+sources = ["cores/fes-zx81/openrom", "scripts/z80asm.py"]   # a folder means its .asm and .inc files
+licence = "GPL-2.0-or-later"
+licence_name = "GNU General Public License v2 or later"
+licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]    # joined into LICENSE.txt
+notice = "An original ROM written for FES."
+```
+
+A `[[disk]]` table has the same fields as a `[[firmware]]` table except that it
+has no `rom_id`. Its builder writes the complete disk bytes to the `--image`
+path. List non-assembly source files, such as a BASIC listing, explicitly in
+`sources`; a directory entry includes only its `.asm` and `.inc` files. The
+catalog manifest records `kind = "disk"` and the licence and source records.
+
+`scripts/nightly_catalog.py` builds each declared object in the family's
+assembled tree when the catalog spec lists `generated-firmware/<id>`. The published source list names
+the family's files in the family's repository at the pin, and the other files
+in fes at `fes_ref`.
 
 ## Assembly
 
@@ -113,9 +185,13 @@ commit without them gives back the same `sources/misteross` tree.
 Families share parts through fes, never through each other's repositories
 (Deano, 2026-12-25).
 
-- A part with one user stays in that family. When a second family needs it, it
-  moves to `cores/fes-common/rtl/<part>`, with its tests in
-  `cores/fes-common/sim/<part>`, and the first family deletes its copy.
+- A new general-purpose CPU or other standard chip, one that shipped in several
+  machines, starts in `cores/fes-common/rtl/<part>`, with its tests in
+  `cores/fes-common/sim/<part>`. It does not wait for a second user (Deano,
+  2026-12-26).
+- A part made for one machine, such as a custom chip, stays in that family. If a
+  second family needs it, it moves to those two folders and the first family
+  deletes its copy.
 - A shared chip keeps the pins and the behaviour of the real part. Clock
   enables, address decoding and board timing go in a small wrapper in each
   core. A part is not forked for one machine.
@@ -129,6 +205,16 @@ Families share parts through fes, never through each other's repositories
   part's own tests in the fes PR. It reaches a pinned family when that family
   moves `fes_ref`, and that PR's CI checks it.
 - MiSTer ports keep the CPUs of their upstream.
+
+The DE25's three-port HPS DDR window is board code, so it is in
+`boards/de25nano/shared-rtl` (`fes_de25_hps_window.v`, its arbiter and its
+unpacker), and `boards/de25nano/machine/window_guard.py` derives its guard. The
+CD drive unit and the sound record that use it are `pc386_atapi_media.sv` and
+`pc386_native_pcm.sv`, still in `cores/fes-pc386/rtl`: their paths are part of the
+DE10 pc386's build ID, and a new ID can make its fit miss timing. They move when
+the PC family does. A family whose HDMI+PR persona
+loads `retarget_window_guard` from `boards/de25nano/pc386/derive.py` loads it from
+`window_guard.py` in the change that moves its `fes_ref` past this one.
 
 The first part moved under this rule is the
 [68000](../sources/misteross/cores/fes-common/rtl/m68000/README.md), which was
@@ -209,72 +295,80 @@ PR in the family repository, and that PR's CI is the check that the family
 still works on the newer fes. The fes nightly runs each pinned family's full
 simulations at its pin (see Farm cells).
 
-## Preparation in fes, before the Spectrum repository exists
+The `nds` simulation also needs ARM bare-metal binutils for the guest
+programs, SDL2 development headers for the runner, Tcl for the component
+checks and Yosys for the memory assertions. Packed multidimensional
+arrays require Yosys 0.39 or newer. Both simulation jobs use Debian 13
+for `nds` only. Family CI caches its Verilator build separately for that
+image. Nightly keeps the regression's Verilator artifact. Families
+needing this setup must call a workflow release that includes it and
+set `tools_ref` to that same release.
 
-Each step is its own fes PR:
+## The Spectrum pilot
 
-1. **Make cores/fes-spectrum self-contained.** Today the family leans on
-   files outside its own directories:
-   - `cores/fes-zx81/expansions/zonx_ay.v` (another family; move it to
-     `cores/fes-common`)
-   - `boards/de25nano/shared-rtl/fes_spectrum_core.v` and
-     `fes_spectrum_firmware_rom.v` (move them under `boards/de25nano/spectrum/`)
-   - the HDMI PR persona files `hdmi_pr_shell/persona_spectrum_*`,
-     `spectrum_pr_tape_store.v` and `producers/hdmi_pr_personas/persona_spectrum.py`.
-     Personas move with their family (Deano, 2026-12-19): they live in
-     `boards/de25nano/<family>/hdmi_pr_persona/`, the family's `fes/core.toml`
-     names each module in `hdmi_pr_personas`, and the shell build reads that
-     list. A family in its own repository compiles its persona alone, against
-     a released shell, and fes composes the persona package into the bundle
-     ([how](de25-pr-shell-personas.md#build-one-persona-against-a-released-shell)).
-     Shell-provided helpers the personas share
-     (`fes_pr_computer_mailbox.v`, `fes_pr_firmware_upload.v`) stay in
-     `hdmi_pr_shell/`.
-2. **Split the Makefile.** The Spectrum section of `sources/misteross/Makefile`
-   moves to `cores/fes-spectrum/core.mk`, which the Makefile includes.
-   Behaviour does not change.
-3. **Move the recipes and simulations into a family file in-tree.** Spectrum's
-   rows in `config/core-recipes.toml` and its entries in
-   `scripts/ci_simulations.py` are read from
-   `sources/misteross/cores/fes-spectrum/fes/core.toml`, which has the same
-   schema as above minus `fes_ref`. The registry names each in-tree family
-   file in its top-level `families` list, so a producer under the read audit
-   reads named files and never lists directories
-   (`sources/misteross/scripts/core_family.py`).
-4. **Assembly tool and native rows.** `scripts/native_core.py` (done),
-   then `config/cores.toml` accepts `origin = "native"` and the farm builds
-   native cells. Tests use a throwaway local repository.
-5. **Gate (Deano):** create `fes-system/fes-spectrum` from a filtered history,
-   pin it, and delete the in-tree copy in the same PR.
+The Spectrum was the first family to move. Its files were first made
+self-contained inside fes (shared parts to `cores/fes-common`, its DE25
+RTL and HDMI+PR persona under `boards/de25nano/spectrum/`, its Makefile
+section in `core.mk`, its recipes and simulations in an in-tree
+`fes/core.toml`), then
+[fes-spectrum](https://github.com/fes-system/fes-spectrum) was cut from
+fes's filtered history and the in-tree copy deleted. Its persona is built
+in the assembled family tree against a released shell
+([how](de25-pr-shell-personas.md#build-one-persona-against-a-released-shell)).
 
 Host code stays in fes: the `spectrumtapes`, `spectrumsnapshots` and
 `spectrumdisks` FogCast packages and their commands, and the FesOS
 `computer` support. These sit behind declared services, as ADR 0013 decision
 4 requires.
 
+## The Atari ST
+
+The Atari ST followed the same steps into
+[fes-atari-st](https://github.com/fes-system/fes-atari-st). Two things were new:
+
+- **A factory video part.** Its recipe has a `[recipes.video_part]` table that
+  names the part's producer and an adapter module, so
+  `scripts/factory_video_parts.py` checks the part without importing the core.
+- **Verilator waivers.** A family keeps its own in
+  `cores/fes-<family>/sim/verilator-5054.vlt`; `verilator_waivers.lint_config()`
+  adds that file to fes's.
+
+The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
+fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
+the runtime descriptors.
+
+Its `tests/test_atari_st_video_parts.py` still imports `video_boundary_fixture`
+and `add_boundary_route_throughs` from fes's `tests/test_video_parts_build.py`,
+which left with our own ColecoVision core. Copy the two helpers into the family
+repository in the change that moves its `fes_ref` past that removal.
+
+## The ZX81
+
+The ZX81 family (ZX81, ZX80, TS1000 and TS1500) followed into
+[fes-zx81](https://github.com/fes-system/fes-zx81). New with it:
+
+- **Open ROMs.** The family declares the free ROM it ships in
+  [`fes/firmware.toml`](#fesfirmwaretoml).
+- **Advisory nextpnr rows.** `advisory_recipes` in `fes/core.toml` replaced a
+  shared fes file.
+- **The DE25 client proof** no longer needs a real core: fes runs it on the
+  [reference computer](../sources/misteross/boards/de25nano/reference-computer/README.md).
+
+The Z80, the AY sound engine, the Z80 assembler and the socket experiments
+(`893`, `904` to `907`) stay in fes. Host code stays too: the tape format, the
+catalog rows and the runtime descriptors.
+
 ## Contributor how-to
 
-No native family repository is pinned in `config/cores.toml` yet.
-`scripts/native_core.py simulations` prints `[]` on current `main`.
-Spectrum is the in-tree family: `config/core-recipes.toml` lists
-`sources/misteross/cores/fes-spectrum/fes/core.toml` under `families`.
-That file has no `fes_ref`. A family repository must pin `fes_ref`;
+An in-tree family is one that `config/core-recipes.toml` lists in `families`
+(none at the moment). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word
 ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). Set it up for
-Lander first ([Repositories](../AGENTS.md#repositories)). The PR
-that pins the repository deletes the in-tree copy.
-
-### Work in the in-tree Spectrum family
-
-Edit files under the Spectrum roots named above. Recipes and
-simulations stay in `fes/core.toml`. The HDMI+PR persona module stays
-at `boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py`.
-Catalog rows stay in `config/catalog-v2/official.toml`. After a change,
-run the family's smoke target (`sim-fes-spectrum-smoke`) and its Python
-tests. The farm rebuilds Spectrum from the in-tree recipes until a pin
-lands.
+Lander first ([Repositories](../AGENTS.md#repositories)). The fes PR
+that deletes the in-tree copy lands before the family's `fes_ref` moves past
+it, because assembly refuses a family whose files fes still has.
 
 ### Assemble a family repository
 
@@ -290,6 +384,13 @@ python3 scripts/native_core.py assemble \
 `--fes` defaults to this repository and must contain the family's
 `fes_ref`. `--output` must be absent or empty. Assembly writes
 `native-core-assembly.json` at the top of the output.
+
+`core_dev.py prepare` in an assembled tree builds a package only if the tree
+is that one commit unchanged, its origin is
+`https://github.com/fes-system/fes-<family>`, and the core's recipe is a row
+of the family's `fes/core.toml`. It runs the scripts of `fes_ref`, not of the
+fes commit the distribution pins. A recipe's `producer_options` go to the
+producer's `_require_clean_source` and `create_build_record` as keywords.
 
 Plan that repository's CI jobs, and the nightly matrix for whatever
 `config/cores.toml` currently pins:

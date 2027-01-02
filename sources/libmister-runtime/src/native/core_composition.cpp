@@ -11,6 +11,7 @@
 
 namespace mister { namespace native { namespace {
 constexpr std::uint64_t MaximumPayload = 32 * 1024 * 1024;
+constexpr const char* kVideoSocketID = "fes.fabric.video.raster-rgb888";
 Error Invalid(const std::string& message) {
 	return {ErrorCode::invalid_package, message, "admission"};
 }
@@ -87,19 +88,6 @@ bool ClosedDirectory(int fd) {
 class ManifestReader {
 public:
 	explicit ManifestReader(const std::string& bytes): bytes_(bytes) {}
-	bool HasBoundaryPatch() const {return bytes_.find("{\"boundary_patch\":")==0;}
-	bool ColecoBoundaryPatch() {
-		if (!Take("{\"boundary_patch\":{\"bits\":[")) return false;
-		const std::array<const char*,2> coordinates={{
-			",\"x\":3332,\"y\":803}",
-			",\"x\":3333,\"y\":802}",
-		}};
-		for (std::size_t i=0;i<coordinates.size();++i) {
-			if (i && !Take(",")) return false;
-			if (!Take("{\"value\":") || !(Take("0") || Take("1")) || !Take(coordinates[i])) return false;
-		}
-		return Take("],\"contract\":\"fes.coleco.response-boundary/4\"}");
-	}
 	bool Text(const std::string& key, std::string* value) {
 		if (!Key(key) || !Take("\"")) return false;
 		const auto end=bytes_.find('"', offset_);
@@ -175,7 +163,7 @@ Error OpenSlotComposition(const std::vector<std::string>& roots,
 		const bool multi=interface.id==kApple2ExpansionBusID ||
 			interface.id==kC64ExpansionBusID || interface.id==kSpectrumExpansionBusID ||
 			interface.id==kAtariStExpansionBusID;
-		if (interface.id!="fes.expansion.zx81-bus" && interface.id!="fes.expansion.coleco-bus" && !multi)
+		if (interface.id!="fes.expansion.zx81-bus" && !multi)
 			continue;
 		if (bus_id || !multi || interface.major!=1 || interface.minor!=0 || interface.required)
 			return Invalid("base package has an unsupported or ambiguous expansion bus");
@@ -236,8 +224,7 @@ Error OpenSlotComposition(const std::vector<std::string>& roots,
 		ManifestReader reader(expansion.manifest_bytes);
 		std::string cart_hash,device,map,recipe,revision,build,package,shell,slot;
 		std::uint64_t size=0,format=0,index=0,major=0,minor=0;
-		if (reader.HasBoundaryPatch() ||
-			!reader.Text("cart_sha256",&cart_hash) || !reader.Number("cart_size",&size) ||
+		if (!reader.Text("cart_sha256",&cart_hash) || !reader.Number("cart_size",&size) ||
 			!reader.Text("device",&device) || !reader.Number("format",&format) || !reader.Text("map",&map) ||
 			!reader.Text("recipe_sha256",&recipe) || !reader.Text("revision",&revision) ||
 			!reader.Text("shell_build_id",&build) || !reader.Text("shell_package_id",&package) ||
@@ -269,35 +256,23 @@ Error OpenPartsComposition(const std::vector<std::string>& roots,
 	OpenedCoreComposition* output) {
 	const auto& descriptor = base.descriptor;
 	// The shell is picked by the CPU bus it declares, never by its core id.
-	bool st = false;
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == kAtariStExpansionBusID) st = descriptor.format == 3;
-	bool video = false, native_pixels = false, cpu = false;
-	unsigned video_count = 0, cpu_count = 0;
+	unsigned video_count = 0, bus_count = 0;
+	bool optional = true;
 	for (const auto& interface : descriptor.interfaces) {
-		if (interface.id == "fes.fabric.video.raster-rgb888" ||
-			interface.id == "fes.fabric.video.native-pixels") {
-			++video_count;
-			video = !interface.required && interface.major == 1 && interface.minor == 0;
-			native_pixels = interface.id == "fes.fabric.video.native-pixels";
-		}
-		if (interface.id == (st ? "fes.expansion.atari-st-bus" : "fes.expansion.coleco-bus")) {
-			++cpu_count;
-			cpu = !interface.required && interface.major == (st ? 1u : 2u) && interface.minor == 0;
-		}
+		const bool video = interface.id == kVideoSocketID, bus = interface.id == kAtariStExpansionBusID;
+		if (!video && !bus) continue;
+		video_count += video;
+		bus_count += bus;
+		optional &= !interface.required && interface.major == 1 && interface.minor == 0;
 	}
-	if ((!st && !ColecoVideoShell(descriptor)) || (st && native_pixels) ||
-		descriptor.abi.id != (st ? "fes.computer" : "fes.application") || descriptor.abi.major != 1 ||
-		(st ? descriptor.abi.minor > generated::FesComputerExtendedAbiMinor : descriptor.abi.minor != 0) ||
-		!video || !cpu || video_count != 1 || cpu_count != 1)
+	if (descriptor.format != 3 || descriptor.abi.id != "fes.computer" || descriptor.abi.major != 1 ||
+		descriptor.abi.minor > generated::FesComputerExtendedAbiMinor ||
+		!optional || video_count != 1 || bus_count != 1)
 		return Invalid("parts require the declared closed video shell");
-	const char* video_slot = native_pixels ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888";
-	const char* video_map = st ? "fes.atari-st-video.socket/1" : native_pixels ? "fes.coleco-native-video.socket/1" : "fes.coleco-video.socket/1";
-	const char* layout = st ? "fes.atari-st-video.parts/1" : native_pixels ? "fes.coleco-native-video.parts/1" : "fes.coleco-video.parts/1";
 	const auto& info = request.composition;
 	if (!request.expansion_path.empty() || !request.expansions.empty() ||
 		!info.expansion_id.empty() || !info.expansions.empty() ||
-		info.layout != layout || !Hex(info.id, 64) ||
+		info.layout != "fes.atari-st-video.parts/1" || !Hex(info.id, 64) ||
 		!Hex(info.package_id, 64) || !Hex(info.shell_sha256, 64) ||
 		!Hex(info.payload_sha256, 64) || info.package_id != base.package_id ||
 		info.shell_sha256 != descriptor.payload.sha256 || info.payload_size < 40408 ||
@@ -325,21 +300,21 @@ Error OpenPartsComposition(const std::vector<std::string>& roots,
 		std::string hash, device, map, recipe, revision, build, package, shell, slot;
 		std::uint64_t size = 0, format = 0, major = 0, minor = 0, index = 0;
 		const bool is_video = part.role == "video";
-		if (reader.HasBoundaryPatch() || !reader.Text("cart_sha256", &hash) ||
+		if (!reader.Text("cart_sha256", &hash) ||
 			!reader.Number("cart_size", &size) || !reader.Text("device", &device) ||
 			!reader.Number("format", &format) || !reader.Text("map", &map) ||
 			!reader.Text("recipe_sha256", &recipe) || !reader.Text("revision", &revision) ||
 			!reader.Text("shell_build_id", &build) || !reader.Text("shell_package_id", &package) ||
 			!reader.Text("shell_sha256", &shell) || !reader.Text("slot", &slot) ||
-			(st && !is_video && !reader.Number("slot_index", &index)) ||
+			(!is_video && !reader.Number("slot_index", &index)) ||
 			!reader.Number("slot_major", &major) || !reader.Number("slot_minor", &minor) ||
 			!reader.End())
 			return Invalid("parts manifest must use canonical JSON");
 		if (!Hex(hash, 64) || !Hex(recipe, 64) || !Hex(revision, 40) || !Hex(build, 32) ||
 			format != 1 || device != "5CSEBA6U23I7" || descriptor.target.device != device ||
-			slot != (is_video ? video_slot : st ? "fes.expansion.atari-st-bus" : "fes.expansion.coleco-bus") ||
-			map != (is_video ? video_map : st ? "fes.atari-st-bus.socket/1" : "fes.coleco-bus.socket/2") ||
-			major != (is_video || st ? 1u : 2u) || (st && !is_video && index != 1) || minor != 0 || size < 40408 ||
+			slot != (is_video ? kVideoSocketID : kAtariStExpansionBusID) ||
+			map != (is_video ? "fes.atari-st-video.socket/1" : kAtariStExpansionMapID) ||
+			major != 1 || (!is_video && index != 1) || minor != 0 || size < 40408 ||
 			size != asset.cart.size() || package != base.package_id ||
 			build != descriptor.build.id || shell != descriptor.payload.sha256 ||
 			Hash(std::string("fes-expansion-v1\0", 17) + asset.manifest_bytes) != part.part_id)
@@ -382,26 +357,21 @@ Error OpenCoreComposition(const std::vector<std::string>& roots,
 	if (base.descriptor.format==5) return Invalid("static base requires separate base/persona composition");
 	if (!request.parts.empty() || !request.composition.parts.empty())
 		return OpenPartsComposition(roots,base,request,output);
-	for (const auto& interface : base.descriptor.interfaces)
-		if (interface.id=="fes.fabric.video.native-pixels")
-			return Invalid("native video shell requires a video parts composition");
 	if (!request.expansions.empty() || !request.composition.expansions.empty())
 		return OpenSlotComposition(roots,base,request,output);
 	const auto& descriptor=base.descriptor;
 	std::string socket;
 	std::uint16_t socket_major=0;
 	for (const auto& interface : descriptor.interfaces) {
-		if (interface.id!="fes.expansion.zx81-bus" && interface.id!="fes.expansion.coleco-bus") continue;
+		if (interface.id!="fes.expansion.zx81-bus") continue;
 		if (!socket.empty() || interface.minor!=0 || interface.required ||
 			!(interface.major==1 || interface.major==2))
 			return Invalid("base package has an unsupported or ambiguous expansion bus");
 		socket=interface.id;
 		socket_major=interface.major;
 	}
-	std::string abi = socket=="fes.expansion.coleco-bus" ? "fes.application" : "fes.simple-computer";
 	// Installed ZX81 packages stay on fes.simple-computer. The current shell is fes.computer.
-	if (socket=="fes.expansion.zx81-bus" && descriptor.abi.id=="fes.computer") abi="fes.computer";
-	if (socket.empty() || descriptor.abi.id!=abi || descriptor.abi.major!=1 ||
+	if (socket.empty() || (descriptor.abi.id!="fes.computer" && descriptor.abi.id!="fes.simple-computer") || descriptor.abi.major!=1 ||
 		(descriptor.abi.id=="fes.computer" ? descriptor.abi.minor>generated::FesComputerExtendedAbiMinor : descriptor.abi.minor!=0))
 		return Invalid("base package does not declare a matching optional expansion bus");
 	const auto& info=request.composition;
@@ -417,9 +387,6 @@ Error OpenCoreComposition(const std::vector<std::string>& roots,
 	Error error=OpenExpansion(roots,request.expansion_path,&expansion);
 	if (!error.ok()) return error;
 	ManifestReader reader(expansion.manifest_bytes);
-	if (reader.HasBoundaryPatch() &&
-		(socket!="fes.expansion.coleco-bus" || !reader.ColecoBoundaryPatch()))
-		return Invalid("expansion manifest must use canonical JSON");
 	std::string cart_hash,device,map,recipe,revision,build,package,shell,slot;
 	std::uint64_t size=0,format=0,major=0,minor=0;
 	if (!reader.Text("cart_sha256",&cart_hash) || !reader.Number("cart_size",&size) ||
@@ -431,11 +398,8 @@ Error OpenCoreComposition(const std::vector<std::string>& roots,
 		return Invalid("expansion manifest must use canonical JSON");
 	if (!Hex(cart_hash,64) || !Hex(recipe,64) || !Hex(revision,40) || !Hex(build,32) ||
 		format!=1 || device!="5CSEBA6U23I7" || descriptor.target.device!=device ||
-		!(slot==socket && ((slot=="fes.expansion.zx81-bus" && ((map=="fes.zx81-bus.socket/1" && major==1) ||
-				(map=="fes.zx81-bus.socket/2" && major==2))) ||
-			(slot=="fes.expansion.coleco-bus" && ((map=="fes.coleco-bus.socket/1" && major==1) ||
-				(map=="fes.coleco-bus.socket/2" && major==2))))) || minor!=0 ||
-		(major==2 && reader.HasBoundaryPatch()) ||
+		slot!=socket || !((map=="fes.zx81-bus.socket/1" && major==1) ||
+			(map=="fes.zx81-bus.socket/2" && major==2)) || minor!=0 ||
 		major!=socket_major ||
 		size<40408 || size!=expansion.cart.size() || package!=base.package_id ||
 		build!=descriptor.build.id || shell!=descriptor.payload.sha256)

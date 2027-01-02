@@ -1,6 +1,7 @@
 package hostapi_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -62,7 +63,7 @@ func TestGamesByGameWindowAndReleases(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := fogcast.Open(ctx, fogcast.Paths{Config: cfgPath, Index: indexPath, Staging: filepath.Join(dir, "staging")}, nil)
+	svc, err := fogcast.Open(ctx, fogcast.Paths{Config: cfgPath, Index: indexPath, Staging: filepath.Join(dir, "staging"), UserLibrary: filepath.Join(dir, "user.sqlite3")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +88,35 @@ func TestGamesByGameWindowAndReleases(t *testing.T) {
 	}
 	if len(releases) != 2 || releases[0].System != "gg" || releases[1].System != "megadrive" || releases[1].Region != "usa" || releases[1].VariantCount != 2 {
 		t.Fatalf("releases = %+v", releases)
+	}
+
+	// A game hidden on one core leaves that core's list and no other.
+	hidden := page.Games[0].ID
+	if err := client.SetHidden(ctx, hidden, "fes.megadrive", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		core          string
+		show          bool
+		total, hidden int
+	}{{"fes.megadrive", false, 3, 1}, {"fes.megadrive", true, 4, 1}, {"fes.gg", false, 4, 0}} {
+		got, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+			Query: hostclient.GameListQuery{Availability: "all", Limit: 24}, HiddenOn: c.core, ShowHidden: c.show,
+		})
+		if err != nil || got.Total != c.total || got.Hidden == nil || *got.Hidden != c.hidden {
+			t.Fatalf("%+v: window = %+v, %v", c, got, err)
+		}
+		for _, game := range got.Games {
+			if (game.HiddenWhy != "") != (c.show && game.ID == hidden) {
+				t.Fatalf("%+v: %s hidden because %q", c, game.ID, game.HiddenWhy)
+			}
+		}
+	}
+	if page.Hidden != nil {
+		t.Fatalf("a window for no core says %d are hidden", *page.Hidden)
+	}
+	if err := client.SetHidden(ctx, "nes-gone-000000000000", "fes.megadrive", true); err == nil {
+		t.Fatal("a game that isn't in the library was hidden")
 	}
 
 	for _, raw := range []string{"/api/v1/library/releases", "/api/v1/library/releases?game_key=a&game_key=b", "/api/v1/library/releases?game_key=a&x=1"} {
@@ -196,4 +226,139 @@ func TestGamesByGameWindowAndReleasesBareMachine(t *testing.T) {
 	if releases[0].LaunchEligible() != row.LaunchEligible() || !releases[0].LaunchEligible() {
 		t.Fatalf("release launchable = %v, window launchable = %v", releases[0].LaunchEligible(), row.LaunchEligible())
 	}
+}
+
+// A grouped release can be an archive even when its extracted sibling
+// is available. Exercise the real SQL ranking and detail enrichment.
+func TestNDSGroupedReleases(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "Games", "Nintendo DS")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := httptest.NewServer(http.NotFoundHandler())
+	defer target.Close()
+	paths := fogcast.Paths{
+		Config: filepath.Join(dir, "config.toml"), Index: filepath.Join(dir, "catalog.sqlite3"),
+		Staging: filepath.Join(dir, "staging"), UserLibrary: filepath.Join(dir, "user.sqlite3"),
+	}
+	cfg := fmt.Sprintf("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=true\naddress=%q\ntarget_id=%q\nagent='test'\n[[libraries]]\nid='cards'\nsystem='nds'\nroot=%q\n", target.URL, launcherID, root)
+	if err := os.WriteFile(paths.Config, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	bundle := zip.NewWriter(&archive)
+	entry, err := bundle.Create("Beacon (USA).nds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = entry.Write(make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	if err = bundle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "Beacon (USA).zip"), archive.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := fogcast.Open(ctx, paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if _, err := svc.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A user extracts cards alongside the already indexed archive. The
+	// normal folder watcher must publish the new editions.
+	for _, title := range []string{"Beacon (Europe)", "Beacon (Japan)", "Ribbons (USA)", "Ribbons (Europe)"} {
+		if err := os.WriteFile(filepath.Join(root, title+".nds"), make([]byte, 1024), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.ReconcileFolderWatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "NDS")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "Kites.NDS"), make([]byte, 1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := svc.SuggestLibraryFolders(ctx, protocol.NDSPlatform, []string{dir})
+	if err != nil || len(folders) != 2 || folders[0].Path != other || folders[0].GameCount != 1 ||
+		folders[0].AlreadyAdded || folders[1].Path != root || !folders[1].AlreadyAdded {
+		t.Errorf("DS suggestions = %+v, %v", folders, err)
+	}
+	srv := httptest.NewServer(hostapi.New(svc))
+	defer srv.Close()
+	client := hostclient.NewClient(srv.URL, srv.Client())
+	cardID := func(title string) string { return catalog.GameID(protocol.NDSPlatform, "cards", title+".nds", title) }
+	for _, tc := range []struct {
+		key, preferred string
+		cards          []string
+	}{
+		{"beacon", "zip", []string{cardID("Beacon (Europe)"), cardID("Beacon (Japan)")}},
+		{"ribbons", "raw", []string{cardID("Ribbons (USA)"), cardID("Ribbons (Europe)")}},
+	} {
+		groups, err := client.GameReleases(ctx, tc.key)
+		if err != nil || len(groups) != 1 || groups[0].Kind != tc.preferred || groups[0].Region != "usa" || groups[0].VariantCount < 2 {
+			t.Fatalf("preferred %s: %+v %v", tc.key, groups, err)
+		}
+		list, err := client.GameReleasesWithNDSCards(ctx, tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[string]int{}
+		for _, g := range list {
+			if g.LaunchEligible() || g.GameKey != tc.key || g.Region == "" {
+				t.Fatalf("unexpected edition %+v", g)
+			}
+			if g.CanSetUpNDS() {
+				counts[g.ID]++
+			}
+		}
+		for _, id := range tc.cards {
+			if counts[id] != 1 {
+				t.Errorf("%s missing or duplicated in %v", id, counts)
+			}
+		}
+		if len(counts) != len(tc.cards) {
+			t.Errorf("unexpected raw editions %v", counts)
+		}
+	}
+
+	// Home's Continue row publishes the grouped recent ID directly. Neither
+	// the preferred archive nor a different raw card owns this game's save.
+	handler, err := hostapi.NewLauncherHandler(hostapi.New(svc), distinctKitConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	paired := pairedExpansionClient(server, launcherToken, launcherID)
+	check := func(c *hostclient.Client, collection, region, title string, count int) {
+		t.Helper()
+		list, _, err := c.ListGames(ctx, hostclient.GameListQuery{Collection: collection, Region: region, Availability: "all", Limit: 6})
+		if err != nil || len(list) == 0 {
+			t.Fatalf("%s region %q: no recent cards, %v", collection, region, err)
+		}
+		g := list[0]
+		if g.ID != cardID(title) || g.VariantCount != count || !g.CanSetUpNDS() {
+			t.Errorf("%s region %q: got %s (%s) with %d variants, want %s with %d", collection, region, g.Title, g.Kind, g.VariantCount, title, count)
+		}
+	}
+	if err := svc.RecordPlay(ctx, cardID("Beacon (Japan)")); err != nil {
+		t.Fatal(err)
+	}
+	check(paired, "recents", "", "Beacon (Japan)", 3)
+	check(paired, "continue", "", "Beacon (Japan)", 3)
+	check(paired, "recents", "europe", "Beacon (Europe)", 1)
+	if err := svc.RecordPlay(ctx, cardID("Ribbons (Europe)")); err != nil {
+		t.Fatal(err)
+	}
+	check(paired, "recents", "", "Ribbons (Europe)", 2)
+	check(client, "recents", "", "Ribbons (USA)", 2)
 }

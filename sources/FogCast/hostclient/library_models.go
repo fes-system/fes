@@ -3,31 +3,35 @@ package hostclient
 import (
 	"fmt"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Game is one catalog row from GET /api/v1/games.
 type Game struct {
-	ID                 string `json:"id"`
-	Title              string `json:"title"`
-	System             string `json:"system"`
+	Kind               string      `json:"kind,omitempty"`
+	ID                 string      `json:"id"`
+	Title              string      `json:"title"`
+	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
+	ArcadeCore         string      `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
 	PackageID          string      `json:"package_id,omitempty"`
 	PackageUnavailable bool        `json:"package_unavailable,omitempty"`
 	Media              []SlotMedia `json:"media,omitempty"`
 	Cover              string      `json:"cover,omitempty"`
-	Genre        string     `json:"genre,omitempty"`
-	Year         string     `json:"year,omitempty"`
-	Region       string     `json:"region,omitempty"`
-	State        string     `json:"state"`
-	RootOnline   bool       `json:"root_online"`
-	Launchable   bool       `json:"launchable"`
-	ROMCached    *bool      `json:"rom_cached,omitempty"`
-	Favorite     bool       `json:"favorite,omitempty"`
-	PlayCount    int64      `json:"play_count,omitempty"`
-	LastPlayedAt int64      `json:"last_played_at,omitempty"`
-	Collections  []string   `json:"collections,omitempty"`
-	Series       string     `json:"series,omitempty"`
-	VariantCount int        `json:"variant_count,omitempty"`
+	Genre              string      `json:"genre,omitempty"`
+	Year               string      `json:"year,omitempty"`
+	Region             string      `json:"region,omitempty"`
+	State              string      `json:"state"`
+	RootOnline         bool        `json:"root_online"`
+	Launchable         bool        `json:"launchable"`
+	ROMCached          *bool       `json:"rom_cached,omitempty"`
+	Favorite           bool        `json:"favorite,omitempty"`
+	PlayCount          int64       `json:"play_count,omitempty"`
+	LastPlayedAt       int64       `json:"last_played_at,omitempty"`
+	Collections        []string    `json:"collections,omitempty"`
+	Series             string      `json:"series,omitempty"`
+	VariantCount       int         `json:"variant_count,omitempty"`
 	// GameKey names the game across systems; a ByGame window sets it.
 	GameKey  string `json:"game_key,omitempty"`
 	Variants []Game `json:"variants,omitempty"`
@@ -51,6 +55,11 @@ type Game struct {
 	// that is not ready blocks launch like an unready single expansion.
 	SlotExpansions []SlotExpansion `json:"slot_expansions,omitempty"`
 	FirmwareReady  bool            `json:"firmware_ready,omitempty"`
+	// FavoriteCopy says how it stands with a favourite's copy on the card:
+	// ready, copying, waiting, no_space or failed, "" for a game that gets
+	// none. Only a single game's row has it.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is Phase 2 Ready for this shell. Nil means the mesh
 	// ensure seam is off and LaunchBlock stays composition. A false
 	// pointer is Unavailable (or Checking while a slot is mid-pull).
@@ -63,6 +72,9 @@ type Game struct {
 	// and fail_closed are not Ready. Codes match meshplace.Outcome.
 	// They are not sofa copy.
 	Placement string `json:"placement,omitempty"`
+	// HiddenWhy says why the game doesn't work on the core a window asked
+	// about with HiddenOn; "" for a game that may work.
+	HiddenWhy string `json:"hidden_why,omitempty"`
 	// CoreEntryKind is set locally by a filtered query, not read from a row.
 	CoreEntryKind string `json:"-"`
 }
@@ -261,6 +273,7 @@ type CorePackage struct {
 	Name          string
 	Version       string
 	Compatibility string
+	Descriptor    corepackage.Descriptor
 }
 
 // CoreLibrary is the read-only core-entry and installed-package inventory.
@@ -284,15 +297,9 @@ type CoreAvailability struct {
 }
 
 type corePackageWire struct {
-	PackageID  string `json:"package_id"`
-	Descriptor struct {
-		Core struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		} `json:"core"`
-	} `json:"descriptor"`
-	Compatibility string `json:"compatibility"`
+	PackageID     string                 `json:"package_id"`
+	Descriptor    corepackage.Descriptor `json:"descriptor"`
+	Compatibility string                 `json:"compatibility"`
 }
 
 // Availability joins each selected core entry with its exact installed
@@ -522,8 +529,10 @@ type GameListQuery struct {
 	Cursor string
 	Limit  int
 	// Platforms keeps the games of any of these systems; none keeps all.
-	Platforms     []string
-	CoreIDs       []string
+	Platforms []string
+	CoreIDs   []string
+	// CoreSystems are systems whose folder games CoreIDs also keeps.
+	CoreSystems   []string
 	CoreEntryKind string
 	// HomeFamily is a room-local request for bounded machine and title reads.
 	HomeFamily     bool
@@ -548,14 +557,20 @@ type GamePage struct {
 
 // GameWindowQuery requests one random-access slice from GET /api/v1/games/window.
 type GameWindowQuery struct {
-	Query         GameListQuery
-	Offset        int
-	Letter        string
+	Query  GameListQuery
+	Offset int
+	Letter string
+	// Around asks for the page that holds this game ID, when it is listed.
+	Around        string
 	FavoritesOnly bool
 	PlayedOnly    bool
 	Grouped       bool
 	// ByGame groups one row per game across systems (grouped=game).
 	ByGame bool
+	// HiddenOn is a core ID: the games that don't work on it are left out,
+	// or with ShowHidden listed with HiddenWhy.
+	HiddenOn   string
+	ShowHidden bool
 }
 
 // GameWindowPage is one GET /api/v1/games/window response.
@@ -564,6 +579,16 @@ type GameWindowPage struct {
 	Total         int            `json:"total"`
 	Offset        int            `json:"offset"`
 	LetterOffsets map[string]int `json:"letter_offsets"`
+	ArcadeSets    []ArcadeSet    `json:"arcade_sets,omitempty"`
+	// Hidden counts the games that don't work on HiddenOn's core. It is nil
+	// from a host that can't hide games, such as FesOS.
+	Hidden *int `json:"hidden,omitempty"`
+}
+
+// ArcadeSet is a game the host knows by its MAME zip alone.
+type ArcadeSet struct {
+	Title string `json:"title"`
+	File  string `json:"file"`
 }
 
 // FacetValues is GET /api/v1/library/facets. The host does not return regions.
@@ -633,6 +658,9 @@ type LibrarySettingsPatch struct {
 	AddLibrary                *LibraryAddition      `json:"add_library,omitempty"`
 	ExpectedLibrariesRevision *string               `json:"expected_libraries_revision,omitempty"`
 	PrepareTarget             *string               `json:"prepare_target,omitempty"`
+	// ScanInBackground asks the host to answer once saved and scan the
+	// changed folders afterwards (follow LibraryScanStatus).
+	ScanInBackground bool `json:"scan_in_background,omitempty"`
 }
 
 func (p LibrarySettingsPatch) payload() (map[string]any, error) {
@@ -681,6 +709,9 @@ func (p LibrarySettingsPatch) payload() (map[string]any, error) {
 	}
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("settings patch is empty")
+	}
+	if p.ScanInBackground {
+		raw["scan_in_background"] = true
 	}
 	return raw, nil
 }

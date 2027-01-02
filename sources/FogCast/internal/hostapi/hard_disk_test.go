@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -41,9 +42,15 @@ func TestHardDiskImportAndGeometryRoutes(t *testing.T) {
 	if out.Code != http.StatusCreated || json.Unmarshal(out.Body.Bytes(), &value) != nil || s.imported != 33<<20 || value.Geometry == nil || value.Geometry.Heads != 16 {
 		t.Fatalf("import %d %s", out.Code, out.Body)
 	}
-	// The general import keeps its 32 MiB bound; the hard-disk route keeps whole sectors.
-	if out := mediaRequest(handler, "POST", "/api/v1/core-media", image, "application/octet-stream"); out.Code != 400 {
-		t.Fatalf("general import above 32 MiB: %d", out.Code)
+	// The general import keeps its MaxStreamContentBytes bound; the hard-disk route keeps whole sectors.
+	oversized := httptest.NewRequest("POST", "/api/v1/core-media", nil)
+	oversized.Host = "127.0.0.1"
+	oversized.Header.Set("Content-Type", "application/octet-stream")
+	oversized.ContentLength = catalog.MaxCoreMediaBytes + 1
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, oversized)
+	if rec.Code != 400 {
+		t.Fatalf("general import above MaxCoreMediaBytes: %d", rec.Code)
 	}
 	if out := mediaRequest(handler, "POST", "/api/v1/core-media/hard-disk", image[:1<<20+1], "application/octet-stream"); out.Code != 400 {
 		t.Fatalf("partial sector: %d", out.Code)

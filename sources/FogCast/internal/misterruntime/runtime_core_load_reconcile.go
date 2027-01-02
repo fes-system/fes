@@ -2,6 +2,7 @@ package misterruntime
 
 import (
 	"context"
+	"maps"
 	"reflect"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
@@ -18,6 +19,7 @@ func activationFromProtocol2(packageID string, descriptor corepackage.Descriptor
 	activation := CoreActivation{PackageID: packageID, Descriptor: descriptor, PersistenceMode: "volatile",
 		MediaStream:      response.Capabilities.MediaStream,
 		MediaUnits:       cloneMediaUnits(response.Capabilities.MediaUnits),
+		PadActions:       maps.Clone(response.Capabilities.PadActions),
 		ActiveInterfaces: append([]Protocol2Interface(nil), response.Capabilities.ActiveInterfaces...)}
 	if response.ActivePackage != nil {
 		activation.StaticComposition = cloneStaticComposition(response.ActivePackage.StaticComposition)
@@ -85,8 +87,17 @@ func (r *Runtime) observeLostCoreLoad(ctx context.Context, control protocol2Stat
 			}
 			continue
 		}
+		nds := protocol.DeclaresNDS(staged.Descriptor)
+		if nds && !equalOptionalString(before.RuntimeInstance, response.RuntimeInstance) {
+			return CoreActivation{}, coreLoadRecovery
+		}
 		if sameProtocol2RuntimeState(before, response) {
 			return CoreActivation{}, coreLoadPreserved
+		}
+		// A DS status does not identify the loaded card. A new generation
+		// alone cannot confirm which game acquired the backup.
+		if nds {
+			return CoreActivation{}, coreLoadRecovery
 		}
 		if response.State == "running_development" && response.ActivePackage != nil &&
 			response.ActivePackage.PackageID == staged.PackageID && reflect.DeepEqual(response.ActivePackage.Descriptor, staged.Descriptor) && reflect.DeepEqual(response.ActivePackage.StaticComposition, staged.StaticComposition) && reflect.DeepEqual(response.ActivePackage.Composition, staged.Composition) && reflect.DeepEqual(response.ActivePackage.SlotComposition, staged.SlotComposition) && reflect.DeepEqual(response.ActivePackage.PartsComposition, staged.PartsComposition) && reflect.DeepEqual(response.ActivePackage.ROMLink, staged.ROMLink) && reflect.DeepEqual(response.ActivePackage.ROMLinks, staged.ROMLinks) && response.Generation != nil &&

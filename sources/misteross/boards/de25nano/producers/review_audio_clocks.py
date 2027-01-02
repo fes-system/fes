@@ -21,6 +21,7 @@ from scripts.fes_build_common import BuildError
 HERE = Path(__file__).resolve().parents[3]
 TCL = HERE / 'boards/de25nano/scanout/audio_clocks.tcl'
 MASTER = 'fes_audio_inst|clock|iopll_0_outclk0'
+NDS_MASTER = 'fes_audio_pll|iopll_0_outclk0'
 # A machine with its own PLL on CLOCK1_50: output 1 is the audio master, at
 # the frequency its staged IP names (the shared PLL's x 188/15 /51).
 MACHINE_MASTER = 'fes_machine_pll|machine_pll_outclk1'
@@ -64,14 +65,19 @@ def machine_master_mhz(inputs):
     return inputs['standard_zx81']['machine_pll']['parameters']['gui_output_clock_frequency1']
 
 
-def observations(directory, *, machine_pll=False, master_mhz=None):
+def master_argument(machine_pll, nds):
+    require(not (machine_pll and nds), 'conflicting audio PLL selection')
+    return [MACHINE_MASTER] if machine_pll else [NDS_MASTER] if nds else []
+
+
+def observations(directory, *, machine_pll=False, master_mhz=None, nds=False):
     """Check report coverage and compute conditional, rather than PCB, budgets.
 
     A machine PLL's master period is that of the frequency its IP names
     (`master_mhz`), to the report's resolution.
     """
     require(machine_pll == (master_mhz is not None), 'machine PLL master frequency differs from its policy')
-    master = MACHINE_MASTER if machine_pll else MASTER
+    master, = master_argument(machine_pll, nds) or [MASTER]
     clocks = {}
     for row in csv.DictReader((Path(directory) / 'clocks.tsv').read_text().splitlines(), delimiter='\t'):
         require(set(row) == {'clock', 'period_ns', 'waveform', 'edges', 'master'}, 'clock columns changed')
@@ -126,11 +132,12 @@ def observations(directory, *, machine_pll=False, master_mhz=None):
             'fitted_corner_count': len(CORNERS), 'fitted_path_count': len(paths)}
 
 
-def stock_audio(project, archive, *, machine_pll=None):
+def stock_audio(project, archive, *, machine_pll=None, nds=False):
     """The vendor's audio pins and the PLL behind them.
 
     `machine_pll` is the staged machine PLL's recorded SHA-256 for a machine
     that replaces the stock audio PLL; the pins and voltages stay the vendor's.
+    The DS keeps the stock wiring, with the audio PLL that ip/ip_files.tcl makes.
     """
     require(async_inputs.sha(archive) == vendor_reference.ARCHIVE_SHA256, 'vendor archive changed')
     with zipfile.ZipFile(archive) as package:
@@ -147,7 +154,14 @@ def stock_audio(project, archive, *, machine_pll=None):
         original = package.read(name)
     qsf = {' '.join(line.split()) for line in (project / 'golden_top.qsf').read_text().splitlines()}
     stock = 'set_global_assignment -name IP_FILE fes_mailbox/av_pll.ip'
-    if machine_pll is None:
+    if nds:
+        from boards.de25nano.dreamcast import audio
+        require(machine_pll is None, 'conflicting audio PLL selection')
+        selected = 'fes_mailbox/av_pll.ip'
+        # By canonical XML: Quartus sometimes swaps two namespace declarations.
+        require(audio.pll_digest(project / selected) == audio.PLL_SHA256, 'compiled audio PLL differs')
+        require(stock in qsf, 'project does not select the audio PLL')
+    elif machine_pll is None:
         old = b'<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>'
         require(original.count(old) == 2, 'stock PLL device substitutions changed')
         derived = original.replace(old, b'<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>')
@@ -172,7 +186,7 @@ def stock_audio(project, archive, *, machine_pll=None):
     require(fitted == {name: {'pin': pin, 'io_standard': '3.3-V LVCMOS'}
                        for name, pin in PINS.items()}, 'fitted audio pin/voltage differs')
     return {'pins': fitted, 'vendor_archive_sha256': async_inputs.sha(archive),
-            ('derived_pll_sha256' if machine_pll is None else 'machine_pll_sha256'):
+            ('made_pll_sha256' if nds else 'derived_pll_sha256' if machine_pll is None else 'machine_pll_sha256'):
                 async_inputs.sha(project / selected)}
 
 
@@ -186,9 +200,10 @@ def collect_selected(selected, output, quartus_sta, archive):
     candidate = selected.parent
     record = json.loads((candidate / 'build-inputs.json').read_text())
     machine_pll = machine(record)
+    nds = vendor_reference.nds_audio(record)
     require(record['parameters'].get('standard_core') is True and
             record['parameters'].get('expansion_socket') is False and
-            (machine_pll or standard_ram(record['parameters'])),
+            (machine_pll or nds or standard_ram(record['parameters'])),
             'requires a standard machine-PLL base' if machine_pll else 'requires the standard stock-RAM base')
     before = async_inputs.bindings(selected)
     original_project = selected / 'combined/hps/project'
@@ -211,15 +226,15 @@ def collect_selected(selected, output, quartus_sta, archive):
     require(async_inputs.bindings(copied) == before, 'private copy differs from fitted inputs')
     project = copied / 'combined/hps/project'
     stock = stock_audio(project, archive,
-        machine_pll=inputs['standard_zx81']['machine_pll']['sha256'] if machine_pll else None)
+        machine_pll=inputs['standard_zx81']['machine_pll']['sha256'] if machine_pll else None, nds=nds)
     reference = vendor_reference.collect(selected, output / 'vendor-reference', archive)
     reports = output / 'reports'
     reports.mkdir()
     command = [str(tool), '-t', str(script), str(project), str(reports),
-               *([MACHINE_MASTER] if machine_pll else [])]
+               *master_argument(machine_pll, nds)]
     with (output / 'quartus-sta.log').open('wb') as stream:
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=240)
-    result = observations(reports, machine_pll=machine_pll,
+    result = observations(reports, machine_pll=machine_pll, nds=nds,
                           master_mhz=machine_master_mhz(inputs) if machine_pll else None)
     require(async_inputs.bindings(selected) == before and identities == {
             str(p): async_inputs.sha(p) for p in (tool, script, Path(__file__).resolve())},

@@ -57,6 +57,12 @@ func (i SessionCoreInterface) IsKeyboardHID() bool {
 	return (i.ID == "fes.keyboard.hid" || i.ID == "fes.keyboard.events") && i.Major == 1 && i.Minor == 0
 }
 
+// IsGamepadAnalog reports the exact fes.gamepad.analog 1.0 interface: the core
+// takes a pad's sticks as sticks, with L2, R2, L3 and R3.
+func (i SessionCoreInterface) IsGamepadAnalog() bool {
+	return i.ID == protocol.GamepadAnalogInterfaceID && i.Major == 1 && i.Minor == 0
+}
+
 // SessionCoreABI is the versioned ABI object on a session core_package.
 type SessionCoreABI struct {
 	ID    string `json:"id"`
@@ -74,6 +80,8 @@ type SessionCorePackage struct {
 	MediaUnits      []protocol.MediaUnitStatus `json:"media_units,omitempty"`
 	PersistenceMode string                     `json:"persistence_mode,omitempty"`
 	Composition     *SessionComposition        `json:"composition,omitempty"`
+	// The Stop deadline depends on the active native package profile.
+	ProgrammingProfile string `json:"programming_profile,omitempty"`
 	// ExpansionSocket is "empty" when the kit staged and its runtime echoed no
 	// composition for the rear socket on this load. Absent means not reported, not empty.
 	ExpansionSocket   string                       `json:"expansion_socket,omitempty"`
@@ -81,8 +89,10 @@ type SessionCorePackage struct {
 	StaticComposition *expansion.StaticComposition `json:"static_composition,omitempty"`
 	Generation        uint64                       `json:"generation"`
 	Gamepad           bool                         `json:"gamepad"`
-	ABI               SessionCoreABI               `json:"abi"`
-	ActiveInterfaces  []SessionCoreInterface       `json:"active_interfaces"`
+	// PadActions names the loaded core’s actions by logical gamepad control.
+	PadActions       map[string]string      `json:"pad_actions,omitempty"`
+	ABI              SessionCoreABI         `json:"abi"`
+	ActiveInterfaces []SessionCoreInterface `json:"active_interfaces"`
 	// ROMLink is the single ROM linked into this load, such as a cartridge.
 	ROMLink *SessionROMLink `json:"rom_link,omitempty"`
 	// ROMLinks are the two sources of a format-4 load: BIOS, then cartridge.
@@ -118,6 +128,14 @@ type SessionComposition struct {
 	ExpansionID string `json:"expansion_id"`
 }
 
+// MountedMedium is the native launcher's top-level media observation. It is
+// presentation only. Only CorePackage.MediaUnits can grant live media actions.
+type MountedMedium struct {
+	Unit    uint8  `json:"unit"`
+	Mounted bool   `json:"mounted"`
+	Format  string `json:"format"`
+}
+
 // SessionResult is the common host response for session reads and mutations.
 type SessionResult struct {
 	NoticeCode              protocol.ErrorCode
@@ -128,10 +146,12 @@ type SessionResult struct {
 	State                   string
 	GameID                  string
 	System                  string
+	MediaSystem             protocol.System
 	Execution               string
 	Media                   string
 	MediaName               string
 	MediaNames              map[uint8]string
+	MountedMedia            []MountedMedium
 	MediaEjected            bool
 	Progress                *SessionProgress
 	Input                   *SessionInput
@@ -239,10 +259,12 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		NoticeCode              protocol.ErrorCode             `json:"notice_code"`
 		GameID                  *string                        `json:"game_id"`
 		System                  *string                        `json:"system"`
+		MediaSystem             protocol.System                `json:"media_system"`
 		Execution               string                         `json:"execution"`
 		Media                   string                         `json:"media"`
 		MediaName               string                         `json:"media_name"`
 		MediaNames              map[uint8]string               `json:"media_names"`
+		MountedMedia            []MountedMedium                `json:"media_units"`
 		MediaEjected            bool                           `json:"media_ejected"`
 		Progress                *SessionProgress               `json:"progress"`
 		Input                   *SessionInput                  `json:"input"`
@@ -276,9 +298,16 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	if wire.System != nil {
 		result.System = strings.TrimSpace(*wire.System)
 	}
+	switch wire.MediaSystem {
+	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform, protocol.PceCDPlatform:
+		result.MediaSystem = wire.MediaSystem
+	default:
+		return SessionResult{}, errors.New("invalid session media_system")
+	}
 	result.Execution = strings.TrimSpace(wire.Execution)
 	result.Media = strings.TrimSpace(wire.Media)
 	result.MediaName = wire.MediaName
+	result.MountedMedia = wire.MountedMedia
 	if len(wire.MediaNames) > 0 {
 		result.MediaNames = wire.MediaNames
 	}
@@ -371,7 +400,9 @@ func validSessionState(state string) bool {
 type HTTPStatusError struct {
 	StatusCode int
 	Code       string
-	text       string
+	// Message is the host's own words, without "host API 400 CODE: ".
+	Message string
+	text    string
 }
 
 func (e *HTTPStatusError) Error() string { return e.text }
@@ -388,6 +419,7 @@ func APIStatusError(status int, body []byte) error {
 		return &HTTPStatusError{
 			StatusCode: status,
 			Code:       wire.Error.Code,
+			Message:    wire.Error.Message,
 			text:       fmt.Sprintf("host API %d %s: %s", status, wire.Error.Code, wire.Error.Message),
 		}
 	}

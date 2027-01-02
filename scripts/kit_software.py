@@ -57,6 +57,24 @@ def run(args, **kwargs):
     return subprocess.check_output([str(x) for x in args], text=True, **kwargs).strip()
 
 
+def commit_time(revision, env=None):
+    """When revision was committed, as RFC 3339 UTC, or None if this checkout lacks it."""
+    result = subprocess.run(
+        ['git', '-C', str(ROOT), 'show', '--no-patch', '--date=format-local:%Y-%m-%dT%H:%M:%SZ',
+         '--format=%cd', '--end-of-options', revision + '^{commit}'],
+        env=dict(os.environ if env is None else env, TZ='UTC0'), text=True, capture_output=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def record_revision(directory, revision, env=None):
+    """Record the FogCast source for image/scripts/kit-software.py to put in a bundle's provenance."""
+    (directory / 'kit-software.revision').write_text(revision + '\n')
+    committed = directory / 'kit-software.committed'
+    committed.unlink(missing_ok=True)
+    if value := commit_time(revision, env):
+        committed.write_text(value + '\n')
+
+
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -89,7 +107,7 @@ def build_go(snapshot, version, revision, env, board='de10-nano', *, fogcast_sou
         run(['go', 'build', '-buildvcs=false', '-trimpath', '-ldflags', flags,
              '-o', destination / filename, './cmd/' + command], cwd=fogcast,
             env=target_env)
-    (destination / 'kit-software.revision').write_text(revision + '\n')
+    record_revision(destination, revision, env)
     goroot = Path(run(['go', 'env', 'GOROOT'], cwd=fogcast, env=env))
     return {'version': run(['go', 'version'], cwd=fogcast, env=env),
             'go_sha256': sha(goroot / 'bin/go'),
@@ -270,8 +288,42 @@ def prepare_kernel_module(root, snapshot, env):
     return kernel
 
 
+def prepare_de25_coherent_module(root, snapshot, cache, env):
+    """Stage the DE25 managed kernel source/config/symvers for fes_de25_coherent.ko."""
+    kdir = Path(cache) / 'kernel'
+    meta_path = kdir / 'kernel-build.json'
+    kconfig = kdir / 'kernel.config'
+    symvers = kdir / 'vmlinux.symvers'
+    if not (meta_path.is_file() and kconfig.is_file() and symvers.is_file()):
+        return None
+    meta = json.loads(meta_path.read_text())
+    revision = meta.get('kernel', {}).get('revision', '')
+    release = meta.get('release', '')
+    if not re.fullmatch('[0-9a-f]{40}', revision) or not re.fullmatch('[0-9A-Za-z.+-]+', release):
+        raise ValueError('invalid DE25 kernel metadata in kernel-build.json')
+    shared = env.get('FES_DE25_KERNEL_GIT_CACHE', '/data/fes-out/cache/de25-linux-kernel.git')
+    bare = Path(shared)
+    if not bare.exists():
+        raise ValueError('DE25 kernel git cache missing: ' + str(bare))
+    source = snapshot / 'image/build/software/de25-kernel-source'
+    source.mkdir(parents=True, exist_ok=True)
+    archive = snapshot / 'image/build/software/de25-kernel.tar'
+    run(['git', '-C', bare, 'archive', '--format=tar', '--output', archive, revision], env=env)
+    run(['tar', '-xf', archive, '-C', source, '--no-same-owner'], env=env)
+    archive.unlink()
+    patch = snapshot / 'image/kernel/de25-platform/permanent-suppliers.patch'
+    if patch.is_file():
+        run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-d', source, '-i', patch], env=env)
+    meta_out = snapshot / 'image/build/software/de25-kernel-meta'
+    meta_out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(kconfig, meta_out / 'kernel.config')
+    shutil.copyfile(symvers, meta_out / 'vmlinux.symvers')
+    return {'kernel_revision': revision, 'kernel_release': release,
+            'kernel_config_sha256': sha(kconfig), 'vmlinux_symvers_sha256': sha(symvers)}
+
+
 def runtime_script(revision, driver, board='de10-nano', sdk_sha=None, *, base_factory=True,
-                   de25_static_expansion=False):
+                   de25_static_expansion=False, coherent_driver=None):
     # Interpolated values are validated identities; all paths are fixed inside
     # the private snapshot. The selected board never comes from the environment.
     variables = runtime_make_variables(board, de25_static_expansion)
@@ -294,6 +346,18 @@ printf '%s  %s\\n' ''' + sdk_sha + ''' /work/build/software/aarch64-sdk.tar.gz |
 tar -xzf /work/build/software/aarch64-sdk.tar.gz --strip-components=1 -C /work/build/software/sdk/host
 prefix=/work/build/software/sdk/host/bin/aarch64-buildroot-linux-gnu
 '''
+        if coherent_driver is not None:
+            rel = coherent_driver.get('kernel_release', '')
+            if not re.fullmatch('[0-9A-Za-z.+-]+', rel):
+                raise ValueError('invalid DE25 coherent driver kernel release')
+            setup += (
+                '# fes_de25_coherent.ko builds before SDK relocation; see build-fes-de25-coherent.sh.\n'
+                '/work/scripts/build-fes-de25-coherent.sh /work/build/software/de25-kernel-source '
+                '/work/build/software/de25-kernel-meta/kernel.config '
+                '/work/build/software/de25-kernel-meta/vmlinux.symvers '
+                '/work/build/software/fes-de25-coherent-build '
+                '/work/build/software/fes-de25-coherent "$prefix-" /work/build/software/sdk/host ' + rel + '\n'
+            )
         board_identity = "debugfs -R 'dump /etc/fes-board /work/build/software/base/etc/fes-board' /work/build/software/base.img\n"
     else:
         raise ValueError('unsupported software board')
@@ -319,7 +383,7 @@ debugfs -R 'rdump /etc/fes /work/build/software/base/etc' /work/build/software/b
 
 def build_runtime(snapshot, cache, revision, env, driver, board='de10-nano', *,
                   runtime_source=None, base_factory=True,
-                  de25_static_expansion=False):
+                  de25_static_expansion=False, coherent_driver=None):
     variables = runtime_make_variables(board, de25_static_expansion)
     image = snapshot / 'image'
     work = image / 'build/software'
@@ -387,7 +451,8 @@ def build_runtime(snapshot, cache, revision, env, driver, board='de10-nano', *,
                                                builder_id, container_env['TARGET_IMAGE_OUTPUT_VOLUME']),
                 env=container_env)
         script = runtime_script(revision, driver, board, sdk_sha, base_factory=base_factory,
-                                de25_static_expansion=de25_static_expansion)
+                                de25_static_expansion=de25_static_expansion,
+                                coherent_driver=coherent_driver)
         if selected:
             # Mount only this invocation's initialized private workspace.
             run([container_env['TARGET_IMAGE_CONTAINER_RUNTIME'], 'run', '--rm',
@@ -486,8 +551,11 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
             raise ValueError('base image changed while copying')
         go_version = build_go(snapshot, version, revision, env, board)
         driver = prepare_kernel_module(root, snapshot, env) if board == 'de10-nano' else None
+        coherent_driver = (prepare_de25_coherent_module(root, snapshot, cache, env)
+                           if board == 'de25-nano' else None)
         toolchain = build_runtime(snapshot, cache, revision, env, driver, board,
-                                  de25_static_expansion=de25_static_expansion)
+                                  de25_static_expansion=de25_static_expansion,
+                                  coherent_driver=coherent_driver)
         fogcast = snapshot / 'sources/FogCast'
         payload = Path(scratch) / 'payload'
         (payload / 'bin').mkdir(parents=True)
@@ -505,6 +573,15 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
         # kit's /usr/share/fogcast/firmware is the host's bundled_dir.
         firmware = [{'id': m['id'], 'sha256': m['sha256'], 'size': m['size']} for m in
                     bundled_firmware.stage(payload / 'share/fogcast/firmware', shared_cache_root() / 'firmware')]
+        if coherent_driver is not None:
+            coh = payload / 'share/fes-de25-coherent'
+            shutil.copytree(image / 'build/software/fes-de25-coherent', coh)
+            coherent_driver['version'] = (coh / 'version').read_text().strip()
+            if not re.fullmatch('[0-9a-f]{16}', coherent_driver['version']) or sorted(p.name for p in coh.iterdir()) != ['fes_de25_coherent.ko', 'version']:
+                raise ValueError('fes_de25_coherent build produced an unexpected driver')
+            for path in coh.iterdir():
+                path.chmod(0o444)
+            coherent_driver['sha256'] = sha(coh / 'fes_de25_coherent.ko')
         if driver is not None:
             # DE10 loads its release's driver; DE25 uses the built-in owner.
             window = payload / 'share/fes-window'
@@ -535,6 +612,7 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
                    'base_factory_manifest_sha256': sha(image / 'build/software/base/usr/share/fes/software/manifest.json'),
                    'toolchain': toolchain, 'go_toolchain': go_version,
                    **({'window_driver': driver} if driver is not None else {}),
+                   **({'coherent_driver': coherent_driver} if coherent_driver is not None else {}),
                    'bundled_firmware': firmware,
                    'workflow_sha256': workflow_sha, 'bundle': result,
                    'artifacts': {'bundle.tar': {'sha256': sha(candidate / 'bundle.tar'),

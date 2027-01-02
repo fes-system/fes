@@ -10,26 +10,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// colecoKitSession is a running Coleco native shell: controller and keypad
+// cartridgeKitSession is a running machine with a linked cartridge: controller and keypad
 // ports, the session plane and one linked 16 KiB cartridge.
-func colecoKitSession() hostclient.SessionResult {
+func cartridgeKitSession() hostclient.SessionResult {
 	s := hardwareBoundSession()
-	s.GameID = "fpga-coleco"
-	s.System = string(protocol.SystemColecoVision)
+	s.GameID = "fpga-example"
+	s.System = "example"
 	s.Input = &hostclient.SessionInput{State: "attached", Ready: true}
-	s.CorePackage.CoreID = colecoCoreID
+	s.CorePackage.CoreID = "fes.example-console"
 	s.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.application", Major: 1}
 	s.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{
 		{ID: "fes.gamepad.ports", Major: 1}, {ID: "fes.keypad.ports", Major: 1},
@@ -38,34 +36,23 @@ func colecoKitSession() hostclient.SessionResult {
 	return s
 }
 
-// colecoBIOSKitSession is the format-4 Coleco shell: its BIOS and a 16 KiB
+// biosCartridgeKitSession is its format-4 shell: its BIOS and a 16 KiB
 // cartridge are both linked, and only the cartridge is swapped.
-func colecoBIOSKitSession() hostclient.SessionResult {
-	s := colecoKitSession()
+func biosCartridgeKitSession() hostclient.SessionResult {
+	s := cartridgeKitSession()
 	s.CorePackage.ROMLink = nil
 	s.CorePackage.ROMLinks = &hostclient.SessionROMLinks{Sources: []hostclient.SessionROMSource{
-		{ID: "coleco-bios", Role: "firmware", SourceSize: 8192},
-		{ID: "coleco-cart", Role: "cartridge", SourceSize: 16384}}}
-	composition := expansion.PartsComposition{
-		PackageID: s.CorePackage.PackageID, Layout: expansion.ColecoNativeVideoLayout,
-		Parts:       []expansion.PartSelection{{Role: "video", PartID: strings.Repeat("b", 64)}},
-		ShellSHA256: strings.Repeat("c", 64), PayloadSHA256: strings.Repeat("d", 64), PayloadSize: 40408,
-	}
-	var err error
-	composition.ID, err = expansion.PartsCompositionID(composition.PackageID, composition.Layout, composition.Parts, composition.PayloadSHA256)
-	if err != nil {
-		panic(err)
-	}
-	s.CorePackage.PartsComposition = &composition
+		{ID: "console-bios", Role: "firmware", SourceSize: 8192},
+		{ID: "console-cart", Role: "cartridge", SourceSize: 16384}}}
 	return s
 }
 
-// Guide/Search over a running Coleco opens the cartridge picker while Home/F12
-// retains the Coleco Arcade title room. Choosing a cartridge imports it and
+// Guide/Search over a machine with a linked cartridge opens the cartridge
+// picker. Choosing a cartridge imports it and
 // relaunches the title through the session-bound cartridge call.
 func TestKitCartridgeMachineSwapsCartridgeOverPlay(t *testing.T) {
 	for name, session := range map[string]func() hostclient.SessionResult{
-		"cartridge": colecoKitSession, "bios-and-cartridge": colecoBIOSKitSession} {
+		"cartridge": cartridgeKitSession, "bios-and-cartridge": biosCartridgeKitSession} {
 		for _, replyFirst := range []bool{false, true} {
 			order := "release-before-reply"
 			if replyFirst {
@@ -126,28 +113,16 @@ func testCartridgeSwapOverPlay(t *testing.T, session func() hostclient.SessionRe
 	t.Cleanup(releaseReply)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() gfx.clear("#101820") end`),
 	}), "")
 	app.mu.Lock()
 	app.session = prior
-	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "coleco", Root: dir}}
+	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "example", Root: dir}}
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
 	app.HandleCommand(CmdSearch, time.Now())
 	waitFor(t, app, "cartridge selector over play", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && !s.GPUParked && s.TapePicker.Open && s.Status == "Choose a cartridge for the running machine."
 	})
-	app.mu.Lock()
-	var gotCompositionID, gotLayout string
-	if app.session.CorePackage != nil && app.session.CorePackage.PartsComposition != nil {
-		gotCompositionID = app.session.CorePackage.PartsComposition.ID
-		gotLayout = app.session.CorePackage.PartsComposition.Layout
-	}
-	app.mu.Unlock()
-	if expected := prior.CorePackage.PartsComposition; expected != nil &&
-		(gotCompositionID != expected.ID || gotLayout != expansion.ColecoNativeVideoLayout) {
-		t.Fatalf("format-4 video-part identity was lost from the display response: id=%q layout=%q", gotCompositionID, gotLayout)
-	}
 	for _, row := range app.Snapshot().TapePicker.Rows {
 		if row.Kind == tapePickerKindEject {
 			t.Fatal("a linked cartridge offered eject")
@@ -211,8 +186,8 @@ func testCartridgeSwapOverPlay(t *testing.T, session func() hostclient.SessionRe
 	}
 }
 
-func TestKitColecoGuidePickerBackReturnsToPlay(t *testing.T) {
-	prior := colecoBIOSKitSession()
+func TestKitCartridgeGuidePickerBackReturnsToPlay(t *testing.T) {
+	prior := biosCartridgeKitSession()
 	running := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}
 	var mu sync.Mutex
 	var displays []protocol.SessionDisplay
@@ -236,7 +211,6 @@ func TestKitColecoGuidePickerBackReturnsToPlay(t *testing.T) {
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() error("Guide must not open the Coleco room") end`),
 	}), "")
 	app.mu.Lock()
 	app.session = prior
@@ -244,22 +218,22 @@ func TestKitColecoGuidePickerBackReturnsToPlay(t *testing.T) {
 	app.mu.Unlock()
 
 	guide := sessionGuideCommand(app.Snapshot().Session)
-	if guide != CmdSearch {
-		t.Fatalf("Coleco Guide command = %v, want cartridge picker", guide)
-	}
 	app.HandleCommand(guide, time.Now())
-	snap := waitFor(t, app, "Coleco Guide cartridge picker", func(s Snapshot) bool {
+	choosePlayMenuRow(t, app, playMenuMedia)
+	snap := waitFor(t, app, "cartridge Guide cartridge picker", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 	})
-	if !snap.Session.MediaSelector || snap.Session.LoadTape || snap.Room.DuringPlay || snap.Room.ID == colecoArcadeRoomID {
-		t.Fatalf("Coleco picker opened under a room or used live-media state: session=%+v room=%+v", snap.Session, snap.Room)
+	if !snap.Session.OverPlay || snap.Session.LoadTape || snap.Room.Open {
+		t.Fatalf("cartridge picker opened under a room or used live-media state: session=%+v room=%+v", snap.Session, snap.Room)
 	}
 	app.HandleCommand(CmdBack, time.Now())
-	returned := waitFor(t, app, "Coleco Guide picker return to play", func(s Snapshot) bool {
+	waitFor(t, app, "the menu under the picker", func(s Snapshot) bool { return s.PlayMenu.Open })
+	app.HandleCommand(CmdBack, time.Now())
+	returned := waitFor(t, app, "cartridge Guide picker return to play", func(s Snapshot) bool {
 		return s.Session.State == "active" && !s.Session.ControlsOpen && !s.TapePicker.Open && s.GPUParked
 	})
-	if returned.Room.DuringPlay || returned.Session.MediaSelector {
-		t.Fatalf("Coleco session controls stayed open after Back: session=%+v room=%+v", returned.Session, returned.Room)
+	if returned.Room.DuringPlay {
+		t.Fatalf("cartridge session controls stayed open after Back: session=%+v room=%+v", returned.Session, returned.Room)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -268,10 +242,10 @@ func TestKitColecoGuidePickerBackReturnsToPlay(t *testing.T) {
 	}
 }
 
-func TestColecoGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
+func TestCartridgeGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 	for _, mode := range []string{"session display busy", "missing client"} {
 		t.Run(mode, func(t *testing.T) {
-			prior := colecoBIOSKitSession()
+			prior := biosCartridgeKitSession()
 			running := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/v1/session/display" {
@@ -310,7 +284,7 @@ func TestColecoGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 				// exercise the picker entry itself against a concurrent caller.
 				app.openTapePickerLocked()
 			}
-			if app.roomDuringPlay || app.mediaControlsDirect || app.tapePickerOpen || app.sessionDisplayEpoch != epoch {
+			if app.roomDuringPlay || app.tapePickerOpen || app.sessionDisplayEpoch != epoch {
 				app.mu.Unlock()
 				t.Fatal("Guide left direct controls set without opening the picker")
 			}
@@ -325,7 +299,7 @@ func TestColecoGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 			snap := waitFor(t, app, "Guide retry opens cartridge picker", func(s Snapshot) bool {
 				return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 			})
-			if !snap.Session.MediaSelector || snap.Room.DuringPlay {
+			if !snap.Session.OverPlay || snap.Room.Open {
 				t.Fatalf("Guide retry opened the wrong controls: session=%+v room=%+v", snap.Session, snap.Room)
 			}
 		})
@@ -339,7 +313,7 @@ func TestKeypadMachineKeepsSelect(t *testing.T) {
 	t.Cleanup(app.Stop)
 	app.SetKitLocal(&fakeLocalCores{}, &fakePadFeed{})
 	app.mu.Lock()
-	app.session = colecoKitSession()
+	app.session = cartridgeKitSession()
 	select_ := remoteinput.Event{Player: 1, Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: remoteinput.ButtonSelect}
 	press, release := select_, select_
 	press.Action, release.Action = remoteinput.ActionPress, remoteinput.ActionRelease
@@ -351,7 +325,7 @@ func TestKeypadMachineKeepsSelect(t *testing.T) {
 	if len(down) != 1 || down[0] != press || len(up) != 1 || up[0] != release || opened {
 		t.Fatalf("Select did not reach the keypad machine: down=%v up=%v opened=%v", down, up, opened)
 	}
-	if snap := app.Snapshot(); !snap.Session.KeypadSelect {
-		t.Fatal("snapshot lost the keypad Select")
+	if snap := app.Snapshot(); !snap.Session.MenuGuide {
+		t.Fatal("the hint does not name Guide on a keypad machine")
 	}
 }

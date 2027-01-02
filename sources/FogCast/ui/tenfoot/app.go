@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/storage"
@@ -104,10 +105,13 @@ type workResult struct {
 
 // App owns catalog, focus, async covers, and host launch. SDL stays out.
 type App struct {
+	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
-	driveRootsGen           int
-	driveSettings           driveSettingsState
+	// gamesMounts names the mounts of network shares and USB games drives, by path.
+	gamesMounts   map[string]string
+	driveRootsGen int
+	driveSettings driveSettingsState
 
 	coreLibrary coreLibraryState
 	client      *Client
@@ -130,6 +134,8 @@ type App struct {
 	affinity                affinityTracker
 	// padPrompts holds each attached pad's hint glyphs by input ID.
 	padPrompts map[int]PadPrompts
+	// lostPadPrompts is the glyphs in use when the last pad detached.
+	lostPadPrompts PadPrompts
 	// pads is the kit's attached pads by input ID, and padDown the physical
 	// buttons each is holding.
 	pads    map[int]PadInfo
@@ -137,8 +143,11 @@ type App struct {
 	// padProfiles is the saved profiles by GUID, read on first use.
 	// padProfilesUnread is a preferences file that could not be read, so a
 	// save would lose what it holds.
-	padProfiles          map[string]inputmap.Profile
-	padProfilesUnread    bool
+	padProfiles       map[string]inputmap.Profile
+	padProfilesUnread bool
+	// padPlayers is the player chosen for a pad by PadInfo.ID, read with
+	// padProfiles.
+	padPlayers           map[string]int
 	padProfileGen        uint64
 	padStateGen          uint64 // room.pads() changes: attach, leave, press, release, save
 	controllers          controllersState
@@ -165,6 +174,17 @@ type App struct {
 	kitSoftwareLoading  bool
 	kitSoftwareBusy     bool
 	kitSoftwareErr      string
+	// kitSoftwareLine and osImageLine are those rows' updates as last put on
+	// the status line. The Updated flags say this launcher started on newer
+	// FES software or a newer system image than the one before it;
+	// runningSoftware and runningImage name what it runs on.
+	kitSoftwareLine                    string
+	osImageLine                        string
+	kitSoftwareUpdated, osImageUpdated bool
+	// systemUpdateGen counts finished installs of either, so an answer asked
+	// for before one does not undo what it left.
+	systemUpdateGen               int
+	runningSoftware, runningImage string
 	// osImage and the fields beside it back the Settings row for the OS
 	// image from the catalog and the idle rule that applies it.
 	osImage          OSImageService
@@ -194,6 +214,7 @@ type App struct {
 	settingsOpen              bool
 	settingsScopeChanged      bool
 	settingsIndex             int
+	settingsScopeFocus        bool
 	settingsGen               int
 	settingsWriteGen          int
 	settingsPatchSeq          int
@@ -209,40 +230,46 @@ type App struct {
 	settingsTargetsDirty      bool
 	settingsDraftLibraries    []hostclient.LibraryRoot
 	settingsLibrariesDirty    bool
-	settingsFoldersFromRoom   bool
+	settingsFromRoom          bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
-	settingsSuggestions       []hostclient.LibraryFolderSuggestion
 	settingsScan              hostclient.LibraryScanStatus
 	settingsScanReqSeq        uint64
 	settingsScanAppliedSeq    uint64
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
-	settingsFamilyOSKSystem   string
-	settingsRegionIndex       int
-	settingsOSKKind           settingsOSKKind
-	settingsOSKIndex          int
-	settingsOSKIsAdd          bool
-	settingsOSKField          shared.TextField
-	hostSettings              hostclient.LibrarySettings
-	attractPrefEnabled        bool
-	attractForcedOff          bool
-	hold                      HoldGate
-	session                   hostclient.SessionResult
-	playingSetupSession       hostclient.SessionResult
-	playingSetupCoreID        string
-	playingSetupPending       bool
-	playingSetupRequest       uint64
-	playingSetupCancel        context.CancelFunc
-	playingSetupRoom          *rooms.Instance
-	sessionTitle              string
-	resolvedSessionTitle      string
-	resolvedSessionGameID     string
-	sessionTitlePending       bool
-	sessionTitleRequest       uint64
-	sessionTitleNext          time.Time
+	settingsPlaces            settingsPlacesState
+	background                backgroundWork
+	settingsFolderSystems     []string // Settings › Games folders shows these systems alone
+	gamesPlacesSystems        []string // the same, while the games screen is open from there
+	gamesPlacesFromRoom       bool
+	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
+	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
+	// settingsFolderOpen is the games folder whose choices (Change folder,
+	// System, Remove) show under it in Settings › Games folders: its index
+	// plus one, 0 for none. gamesPlacesReplace is the folder the games
+	// screen is picking a new place for (Change folder), or nil.
+	settingsFolderOpen    int
+	gamesPlacesReplace    *hostclient.LibraryRoot
+	gamesPlacesPick       string // "bios" while that screen is Settings › Firmware's BIOS folder picker
+	settingsRegionIndex   int
+	settingsOSKKind       settingsOSKKind
+	settingsOSKIndex      int
+	settingsOSKIsAdd      bool
+	settingsOSKField      shared.TextField
+	hostSettings          hostclient.LibrarySettings
+	attractPrefEnabled    bool
+	attractForcedOff      bool
+	hold                  HoldGate
+	session               hostclient.SessionResult
+	sessionTitle          string
+	resolvedSessionTitle  string
+	resolvedSessionGameID string
+	sessionTitlePending   bool
+	sessionTitleRequest   uint64
+	sessionTitleNext      time.Time
 	// retainedIdleLease is set when this shell's Soft-stop kept an idle kit
 	// grant, and when a kit Select+Start release failed while that grant may
 	// still be renewing. A later active or relaunched play does not clear it:
@@ -321,22 +348,24 @@ type App struct {
 	allCores         bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
-	coreInfo            *coreinfo.Store
-	room                *rooms.Instance
-	roomBudget          rooms.Budget
-	roomStack           []*rooms.Instance
-	roomFrame           rooms.Frame
-	roomErr             string
-	roomStartup         roomStartup
-	homeRecovery        homeRecovery
-	roomWasParked       bool
-	roomDuringPlay      bool
-	mediaControlsDirect bool
-	roomSessionNotice   string
-	// roomWaitAck is a Confirm received while the selected destination was
-	// still Checking. It is shown, never queued, and clears once the
-	// destination is no longer Checking.
-	roomWaitAck bool
+	coreInfo          *coreinfo.Store
+	room              *rooms.Instance
+	roomBudget        rooms.Budget
+	roomStack         []*rooms.Instance
+	roomFrame         rooms.Frame
+	roomErr           string
+	roomStartup       roomStartup
+	homeRecovery      homeRecovery
+	roomWasParked     bool
+	roomDuringPlay    bool
+	playMenu          playMenuState
+	roomSessionNotice string
+	padGuideOpen      bool
+	padGuideID        int
+	// roomAnswer and roomHeld are the last press on the room: what the
+	// launcher said back, and a Confirm waiting for its item to be checked.
+	roomAnswer roomAnswer
+	roomHeld   heldConfirm
 	// frameTrace records frame timings on the kit display loop (nil elsewhere).
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
@@ -345,6 +374,12 @@ type App struct {
 	menuDisplay              *gfx.MenuDisplay
 	nativeSessionDisplay     bool
 	nativeSessionPicture     func() image.Rectangle
+	runningMachineModel      func(string, string, uint64) (uint16, bool)
+	programming              programmingMode
+	guestKeyboard            GuestKeyboard
+	guestKeyTap              func(context.Context, string, uint64, uint8, uint8) error
+	guestKeyCancel           context.CancelFunc
+	guestKeyWait             <-chan struct{}
 	sessionDisplayBusy       bool
 	sessionDisplayNonHandoff bool
 	sessionDisplay           protocol.SessionDisplay
@@ -414,30 +449,38 @@ type App struct {
 	playHIDPending           int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
+	ndsSetup                 *ndsSetup
 	roomChoiceOpen           bool
 	roomChoiceIndex          int
 	roomChoice               []hostclient.Game
 	roomPicks                map[string]string
 	firmwarePickerOpen       bool
-	firmwareCard             firmwareCardState
-	firmwareCardSeen         map[string]bool
-	setup                    setupState  // first-run setup (setup.go)
-	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
-	firmwarePickerAtRoots    bool
-	firmwarePickerBusy       bool
-	firmwarePickerIndex      int
-	firmwarePickerGen        int
-	firmwarePickerPath       string
-	firmwarePickerStatus     string
-	firmwarePickerRows       []FirmwarePickerRow
-	firmwarePickerGame       hostclient.Game
-	tapePickerOpen           bool
-	tapePickerAtSlots        bool
-	tapePickerAtRoots        bool
-	tapePickerBusy           bool
-	tapePickerOpenedDirect   bool
-	// diskChangeBusy is a core screen Next disk in flight.
-	diskChangeBusy     bool
+	// pickerLibrariesAt is when a file picker last read the host's games
+	// folders (refreshPickerLibrariesLocked).
+	pickerLibrariesAt      time.Time
+	firmwareCard           firmwareCardState
+	firmwareCardSeen       map[string]bool
+	setup                  setupState  // first-run setup (setup.go)
+	setupPairingBusy       atomic.Bool // a setup Bluetooth pairing call runs
+	firmwarePickerAtRoots  bool
+	firmwarePickerBusy     bool
+	firmwarePickerIndex    int
+	firmwarePickerGen      int
+	firmwarePickerPath     string
+	firmwarePickerStatus   string
+	firmwarePickerRows     []FirmwarePickerRow
+	firmwarePickerGame     hostclient.Game
+	tapePickerOpen         bool
+	tapePickerAtSlots      bool
+	tapePickerAtRoots      bool
+	tapePickerBusy         bool
+	tapePickerOpenedDirect bool
+	// diskChangeBusy is a Next disk in flight, from the core screen or Shift+F12.
+	diskChangeBusy bool
+	// diskNotice is what Shift+F12 did, shown over the machine picture until
+	// diskNoticeUntil.
+	diskNotice         string
+	diskNoticeUntil    time.Time
 	tapePickerUnit     uint8
 	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
@@ -492,6 +535,9 @@ type App struct {
 	attractClosed      bool
 	attractMediaCancel context.CancelFunc
 
+	nds                *ndsPreview
+	lastNDSCapture     ndsCapture
+	ndsUnfocused       bool
 	previewGen         int
 	previewCancel      context.CancelFunc
 	previewLive        bool
@@ -508,6 +554,8 @@ type App struct {
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
+	// powerAction is the restart or shutdown under way, "" for none.
+	powerAction        string
 	kitV2InputDisabled bool
 	// SDL cannot obtain authoritative held-key state per physical keyboard.
 	// This gates only the kit-local delegated HID keyboard route.
@@ -532,6 +580,7 @@ type App struct {
 	nativePadDeviceBlocked            map[localhid.DeviceID]bool
 	nativePadMappingFenced            bool
 	nativeGuestSnapshotAllowed        bool
+	nativeGuestSnapshotDeclined       bool // this generation has no usable keyboard; pads and mice keep the connection
 	nativeGuestBeginRequest           *localhid.Request
 	nativeKeyboardGeneration          uint64
 	nativeKeyboardGenerationExhausted bool
@@ -541,6 +590,7 @@ type App struct {
 	nativeUIActionNext                uint64
 	nativeUIActions                   map[uint64]nativeKeyboardUIAction
 	kitHostPreparing                  bool
+	kitHostPrepare                    PrepareSnapshot // what kitHostPreparing prepares
 	hostLaunchPending                 func()
 	hostPresentsPaused                bool
 	hostAwaitStatus                   bool
@@ -564,7 +614,7 @@ type App struct {
 	localInstalled                    map[string]string // core id -> selected package id
 	localCartridges                   map[string]string // core id -> package, for cores that boot one cartridge
 	localInstalledAt                  time.Time         // when localInstalled was read
-	localNeeds                        map[string]string // core id -> kit inventory needs (firmware, media, ...)
+	localUses                         localCoreUses     // what installed cores use, for Settings rows only some need
 	localInstallGen                   uint64
 	localInstallCancel                context.CancelFunc
 
@@ -584,6 +634,9 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// biosFiles is the inventory from the Linux host or the local FesOS card.
+	biosFiles  biosFilesState
+	nativeBIOS NativeBIOSStore
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool
@@ -592,12 +645,18 @@ type App struct {
 	updatesErr              string
 	updatesGen              int
 	updatesBulkBusy         bool
+	updatesFollowedAt       time.Time
+	updateRun               updateRun
 	catalogSourceDraftLabel string
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// bluetoothPairing is set while a pairing window opened in Settings runs.
+	bluetoothPairing *bluetoothPairRun
 	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
 	padPorts PlayerPortController
+	// padPortCount is how many players padPorts can assign.
+	padPortCount int
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string
@@ -853,15 +912,15 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 }
 
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release, and a core
-// with no entry is held back. An app with no catalog store (no preferences
+// core: its recorded catalog entry puts it in a planned release, or says it is
+// installed. A core with no entry is held back. An app with no catalog store (no preferences
 // directory, or a TamaGo card staged with no core records) cannot know, so it
 // lists every core.
 func (a *App) coreReleased(coreID string) bool {
 	if a.coreInfo == nil {
 		return true
 	}
-	return a.coreInfo.Released(coreID)
+	return a.coreInfo.Listed(coreID)
 }
 
 // SetCoreRecords gives an app with no catalog client (TamaGo) the verified
@@ -953,10 +1012,15 @@ func (a *App) Stop() {
 	}
 	a.mu.Lock()
 	a.displayShuttingDown = true
+	keyDone := a.guestKeyWait
+	a.closeGuestKeyboardLocked()
 	done := a.stopWait
 	displayDone := a.sessionDisplayWait
 	outboundDone := a.displayOutboundWait
 	a.mu.Unlock()
+	if keyDone != nil {
+		<-keyDone
+	}
 	if done != nil {
 		<-done
 	}

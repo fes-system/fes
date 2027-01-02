@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_cartridge.hpp"
+#include "native/mister_sd.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
@@ -306,42 +307,7 @@ CoreDriverResult MisterCartridgeDriver::Start(const CoreDriverContext&, std::uin
 Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
 {
 	const bool wide = cartridge_ != MisterCartridge::nes;
-	const unsigned words_per_sector = wide ? 256 : 512;
-	for (unsigned sector = 0; sector < image.size() / 512; ++sector) {
-		std::vector<std::uint16_t> status;
-		Error error;
-		do {
-			error = spi_.Exchange(kUserIoTarget, {0x16, 0, 0, 0}, &status, deadline);
-			if (!error.ok()) return error;
-			if (status.size() != 4 || !(status[0] & 0x8000))
-				return {ErrorCode::io_failed, "invalid cartridge backup status"};
-		} while (!(status[0] & 3));
-		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
-			return {ErrorCode::io_failed, "unexpected cartridge backup sector"};
-
-		std::vector<std::uint16_t> words(1 + words_per_sector), reply;
-		words[0] = load ? 0x17 : 0x18;
-		const unsigned base = sector * 512;
-		if (load) {
-			for (unsigned w = 0; w < words_per_sector; ++w) {
-				const auto offset = base + (wide ? 2 * w : w);
-				words[w + 1] = image[offset];
-				if (wide) words[w + 1] |= std::uint16_t(image[offset + 1]) << 8;
-			}
-		}
-		error = spi_.Exchange(kUserIoTarget, words, load ? nullptr : &reply, deadline);
-		if (!error.ok()) return error;
-		if (!load) {
-			if (reply.size() != words.size())
-				return {ErrorCode::io_failed, "incomplete cartridge backup sector"};
-			for (unsigned w = 0; w < words_per_sector; ++w) {
-				const auto offset = base + (wide ? 2 * w : w);
-				image[offset] = reply[w + 1];
-				if (wide) image[offset + 1] = reply[w + 1] >> 8;
-			}
-		}
-	}
-	return {};
+	return MisterFixedBackup(spi_, wide, load, image, deadline);
 }
 
 Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
@@ -467,27 +433,11 @@ Error MisterCartridgeDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,
 	if (transfer_failed_ || cartridge_loaded_ || !clock_ || !media ||
 		bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
 		return {ErrorCode::invalid_request, "invalid Sega CD launch"};
-	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 0}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e52, 0x4f4d}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
-	for (std::size_t offset = 0; error.ok() && offset < bios.size(); offset += 4096) {
-		std::vector<std::uint16_t> words(1 + 2048);
-		words[0] = 0x54;
-		for (std::size_t i = 0; i < 2048; ++i)
-			words[1 + i] = bios[offset + 2 * i] | (std::uint16_t(bios[offset + 2 * i + 1]) << 8);
-		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
-	}
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 5}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1d, kMegaCdBackupBytes, 0, 0, 0}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
-	if (error.ok()) error = TransferBackup(true, backup, deadline);
+	auto drive = std::make_unique<MisterMegaCd>(spi_, std::move(media));
+	auto error = drive->Mount(bios, backup, deadline);
 	if (error.ok()) error = Status(false, deadline);
 	if (error.ok()) {
-		megacd_disc_.reset(new MisterMegaCd(spi_, std::move(media)));
+		megacd_disc_ = std::move(drive);
 		error = StartDisc();
 	}
 	cartridge_loaded_ = backup_mounted_ = error.ok();

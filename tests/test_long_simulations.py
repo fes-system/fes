@@ -36,13 +36,9 @@ class LongSimulationTest(unittest.TestCase):
         return {row['simulation'] for row in plan(before, after, self.root)}
 
     def test_a_push_plans_only_the_simulations_whose_inputs_changed(self):
-        zx81 = self.commit('sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv')
-        self.assertEqual(plan(self.base, zx81, self.root),
-                         [dict(simulation='zx81-openrom', target=target)
-                          for target in ('sim-fes-zx81-openrom', 'sim-fes-zx80-openrom')])
+        other = self.commit('sources/misteross/cores/fes-pong/rtl/top.v')
         pcxt = self.commit('sources/misteross/cores/fes-pcxt/rtl/pcxt_cpu.sv')
-        self.assertEqual(self.names(zx81, pcxt), {'pcxt-com'})
-        self.assertEqual(self.names(self.base, pcxt), set(LONG_SIMULATIONS))
+        self.assertEqual(plan(other, pcxt, self.root), [dict(simulation='pcxt-com', target='sim-fes-pcxt-com')])
 
     def test_a_workflow_change_or_an_unknown_base_plans_them_all(self):
         head = self.commit('.github/workflows/long-simulations.yml')
@@ -56,7 +52,6 @@ class LongSimulationTest(unittest.TestCase):
         self.assertFalse(unchanged('pcxt-com', notes, other, self.root))  # Not in its history.
         changed = self.commit('sources/misteross/cores/fes-pcxt/sim/dos_tb.cpp')
         self.assertFalse(unchanged('pcxt-com', notes, changed, self.root))
-        self.assertTrue(unchanged('zx81-openrom', notes, changed, self.root))
 
     def test_paths_exist_and_cover_what_the_pcxt_machine_compiles(self):
         for simulation in LONG_SIMULATIONS.values():
@@ -68,8 +63,7 @@ class LongSimulationTest(unittest.TestCase):
 
     def test_paths_cover_the_compiler_and_every_script_the_simulations_import(self):
         scripts = ROOT / 'sources/misteross/scripts'
-        for name, todo in (('pcxt-com', ['sim_fes_pcxt_dos']),
-                           ('zx81-openrom', ['build_zx81_openrom', 'verilator_waivers'])):
+        for name, todo in (('pcxt-com', ['sim_fes_pcxt_dos']),):
             paths, seen = LONG_SIMULATIONS[name].paths, set()
             self.assertIn('scripts/ci_verilator.sh', paths)
             while todo:

@@ -14,7 +14,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -224,9 +224,11 @@ func (p *programService) hdmiPrShellStartLocked(
 
 	p.prShellLoadingPkgID = bundle.PackageID
 	p.prShellLoadingBuildID = bundle.ControlBuildID
+	p.prShellLoadingCoherent = bundle.HasCoherentArena
 	defer func() {
 		p.prShellLoadingPkgID = ""
 		p.prShellLoadingBuildID = ""
+		p.prShellLoadingCoherent = false
 	}()
 
 	if err := session.Start(ctx, bundle); err != nil {
@@ -308,8 +310,6 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
 	}
-	p.resetSessionDisplayState()
-
 	st, err := session.SwitchPersonaWithMedia(ctx, req.Persona, requiresWindow, firmware, media)
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
@@ -344,6 +344,11 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	}
 	gen := p.prShellGen
 	p.viewMu.Unlock()
+	// A refused switch leaves the previous generation and its input focus
+	// intact. Tenfoot will present the next frame to the restored worker.
+	if changed {
+		p.resetSessionDisplayState()
+	}
 	if err != nil {
 		if nowRunning && !changed && prevRunning && prevCpuHdmi {
 			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
@@ -369,8 +374,6 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 	if stopErr := p.stopCpuHdmi(ctx); stopErr != nil {
 		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: stopErr.Error(), Phase: "display"}
 	}
-	p.resetSessionDisplayState()
-
 	st, err := session.StopToIdle(ctx)
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
@@ -395,6 +398,9 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 		p.prShellGen++
 	}
 	p.viewMu.Unlock()
+	if changed {
+		p.resetSessionDisplayState()
+	}
 	if err != nil {
 		if nowRunning && !changed && prevCpuHdmi {
 			_ = p.startPRShellCpuHdmiLocked(ctx, prevCfg)
@@ -544,7 +550,11 @@ func (p *programService) programPRShellStatic(ctx context.Context, shell []byte,
 	}
 	bridges := &FirmwareBridges{cpu: cpu}
 	opened := source.Bridges
-	for _, mask := range []uint32{2, 8} {
+	dataMask := uint32(8)
+	if p.prShellLoadingCoherent {
+		dataMask = 12
+	}
+	for _, mask := range []uint32{2, dataMask} {
 		next, err := bridges.OpenBridges(BridgeOpenRequest{Before: opened, Mask: mask})
 		if err != nil {
 			return 0, 0, err
@@ -553,7 +563,7 @@ func (p *programService) programPRShellStatic(ctx context.Context, shell []byte,
 		want.Generation++
 		want.ResetMask &^= mask
 		want.NeverEnabled = false
-		if mask == 8 {
+		if mask == 8 || mask == 12 {
 			want.MastersContained = false
 		}
 		if next != want {
@@ -760,9 +770,9 @@ func (s *ProgramService) PRShellNeutralizeInput(ctx context.Context) error {
 	})
 }
 
-// PRShellStopToIdle transitions an active non-idle PR-shell persona back to idle.
-func (s *ProgramService) PRShellStopToIdle(ctx context.Context) error {
-	p, _, err := s.begin(ctx)
+// Recheck after pausing input, with persona switches now excluded.
+func (s *ProgramService) stopPRShellPlay(ctx context.Context, play programPlay) error {
+	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -770,11 +780,11 @@ func (s *ProgramService) PRShellStopToIdle(ctx context.Context) error {
 	p.prShellBusy.Store(true)
 	defer p.prShellBusy.Store(false)
 	p.viewMu.Lock()
-	active := p.prShellActive && p.prShellRunning
+	active := p.prShellActive && p.prShellRunning && play == prShellPlay(view.Owner, p.prShellPackageID, p.prShellGen)
 	sess := p.prShellSession
 	p.viewMu.Unlock()
 	if !active || sess == nil {
-		return nil
+		return ErrProgramSession
 	}
 	_, apiErr := p.hdmiPrShellStopToIdleLocked(ctx, sess)
 	if apiErr != nil {

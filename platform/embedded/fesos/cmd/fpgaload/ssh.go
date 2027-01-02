@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -19,28 +20,31 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
+	"github.com/fes-system/fes/platform/embedded/fesos/smbclient"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
@@ -76,6 +80,7 @@ type programShellRuntime struct {
 	frameCapture *shell.FrameCapture
 	directFrame  func() (*image.RGBA, string)
 	backend      *nativefabric.ProgramBackend
+	sshMgr       *sshd.Manager
 	sshRunning   bool
 	sshAddr      string
 }
@@ -154,6 +159,33 @@ func (r *programShellRuntime) captureFrame(ctx context.Context) (*image.RGBA, st
 	return fc.Capture(ctx)
 }
 
+func (r *programShellRuntime) setSSHManager(m *sshd.Manager) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.sshMgr = m
+	r.mu.Unlock()
+}
+
+// applySSH makes SSH follow the login just saved; nil means it was removed.
+// The rescue shell runs no SSH, so there the change waits for the next start.
+func (r *programShellRuntime) applySSH(prov *sshd.Provisioning) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	m := r.sshMgr
+	r.mu.RUnlock()
+	if m == nil {
+		return nil
+	}
+	if err := m.Apply(prov); err != nil {
+		return fmt.Errorf("saved, but SSH did not start: %w", err)
+	}
+	return nil
+}
+
 func (r *programShellRuntime) setSSHRunning(running bool, addr string) {
 	if r == nil {
 		return
@@ -220,6 +252,8 @@ type programShellDeps struct {
 	serialPlatform *nativefabric.ProgramSerialPlatform
 	runtime        *programShellRuntime
 	devMode        *programDevModeController
+	smbClient      *smbclient.Manager
+	storageHandler nativefabric.ProgramStorageHandler
 }
 
 type programDevModeController struct {
@@ -228,7 +262,6 @@ type programDevModeController struct {
 	service *nativefabric.ProgramService
 	lease   *sdcontrol.Session
 	cached  storagepolicy.DevModeSettings
-	sshMgr  *programSSHManager
 }
 
 func newProgramDevModeController(
@@ -245,15 +278,6 @@ func newProgramDevModeController(
 	}
 }
 
-func (c *programDevModeController) SetSSHManager(m *programSSHManager) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	c.sshMgr = m
-	c.mu.Unlock()
-}
-
 func (c *programDevModeController) Get(context.Context) (storagepolicy.DevModeSettings, error) {
 	if c == nil {
 		return storagepolicy.DevModeSettings{}, errors.New("developer mode unavailable")
@@ -268,14 +292,12 @@ func (c *programDevModeController) Set(ctx context.Context, enabled, hold bool) 
 	if c == nil || c.vol == nil {
 		return storagepolicy.DevModeSettings{}, errors.New("read-only storage")
 	}
-	c.mu.Lock()
-	before := c.cached
-	mgr := c.sshMgr
 	next := storagepolicy.DevModeSettings{Enabled: enabled, Hold: hold}
 	if _, err := storagepolicy.EncodeDevMode(next); err != nil {
-		c.mu.Unlock()
 		return storagepolicy.DevModeSettings{}, err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var saved storagepolicy.DevModeSettings
 	err := runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
 		var wErr error
@@ -283,21 +305,14 @@ func (c *programDevModeController) Set(ctx context.Context, enabled, hold bool) 
 		return wErr
 	})
 	if err != nil {
-		c.mu.Unlock()
 		return storagepolicy.DevModeSettings{}, err
 	}
 	c.cached = saved
-	c.mu.Unlock()
-	if before.Enabled != saved.Enabled && mgr != nil {
-		if syncErr := mgr.Sync(saved.Enabled); syncErr != nil {
-			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", syncErr)
-		}
-	}
 	return saved, nil
 }
 
 // loadProgramSSHProvisioning reads optional FES/SSH.JSON while SD storage is open.
-// A missing file disables SSH silently. Parse errors are value-free.
+// A missing file leaves SSH off silently. Parse errors are value-free.
 func loadProgramSSHProvisioning(vol fs.FS) (*sshd.Provisioning, error) {
 	if vol == nil {
 		return nil, nil
@@ -455,12 +470,13 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			ExtraStatFS:    extraStatFS,
 			ProtectedRoots: []string{nativefabric.FESData3MountPrefix},
 		})
+		var mounts []shell.DynamicMount
 		if deps.runtime != nil {
 			var usbFSMu sync.Mutex
 			var cachedUSBVol *fat.Volume
 			var cachedUSBRO bool
 			var cachedUSBFS shell.FS
-			vfs = shell.NewMountFS(vfs, shell.DynamicMount{
+			mounts = append(mounts, shell.DynamicMount{
 				Name: "usb0",
 				Resolve: func() shell.FS {
 					mgr := deps.runtime.getUSBStorage()
@@ -499,6 +515,18 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 					return cachedUSBFS
 				},
 			})
+		}
+		if deps.smbClient != nil {
+			smbMgr := deps.smbClient
+			mounts = append(mounts, shell.DynamicMount{
+				Name: "smb0",
+				Resolve: func() shell.FS {
+					return smbMgr.MountedFS()
+				},
+			})
+		}
+		if len(mounts) > 0 {
+			vfs = shell.NewMountFS(vfs, mounts...)
 		}
 	}
 
@@ -1046,7 +1074,8 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			if programWritableVol == nil {
 				return errors.New("read-only storage")
 			}
-			return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+			var saved sshd.Provisioning
+			if err := runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 				var cfg sshd.Provisioning
 				if existing, err := loadProgramSSHProvisioning(programWritableVol); err == nil && existing != nil {
 					cfg = *existing
@@ -1058,8 +1087,14 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				if err != nil {
 					return err
 				}
+				if saved, err = sshd.ParseProvisioning(raw); err != nil {
+					return err
+				}
 				return writeShellFATFile(rCtx, sshd.ProvisioningPath, raw)
-			})
+			}); err != nil {
+				return err
+			}
+			return deps.runtime.applySSH(&saved)
 		}
 		sshOps = &shell.SSHOps{
 			Status: func(sCtx context.Context) (shell.SSHConfigSummary, error) {
@@ -1067,12 +1102,6 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				out := shell.SSHConfigSummary{
 					Running:    running,
 					ListenAddr: addr,
-				}
-				if deps.devMode != nil {
-					if dm, dmErr := deps.devMode.Get(sCtx); dmErr == nil {
-						out.DevMode = dm.Enabled
-						out.DevModeKnown = true
-					}
 				}
 				err := runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
 					prov, loadErr := loadProgramSSHProvisioning(rootVol)
@@ -1114,12 +1143,15 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				if programWritableVol == nil {
 					return errors.New("read-only storage")
 				}
-				return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				if err := runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 					if err := programWritableVol.RemoveFile(rCtx, sshd.ProvisioningPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 						return err
 					}
 					return programWritableVol.Flush()
-				})
+				}); err != nil {
+					return err
+				}
+				return deps.runtime.applySSH(nil)
 			},
 		}
 	}
@@ -1345,6 +1377,226 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	var storageOps *shell.StorageOps
+	if deps.storageHandler != nil {
+		sh := deps.storageHandler
+		cleaner, hasCleaner := sh.(nativefabric.ProgramUnusedMediaCleaner)
+		mapStorage := func(st hostclient.LibraryStorage) shell.StorageSummary {
+			out := shell.StorageSummary{
+				DiskTotalBytes: uint64(max(st.DiskTotalBytes, 0)),
+				DiskFreeBytes:  uint64(max(st.DiskFreeBytes, 0)),
+				CleanupAvail:   hasCleaner,
+				UnusedObjects:  st.UnusedObjects,
+				UnusedBytes:    st.UnusedBytes,
+			}
+			if dp := st.DataPartition; dp != nil {
+				out.Available = dp.Available
+				out.Action = dp.Action
+				out.CanExpand = dp.CanExpand
+				out.Reason = dp.Reason
+				if out.Reason == "" {
+					out.Reason = dp.BlockedReason
+				}
+				out.PartitionIndex = dp.PartitionIndex
+				out.CurrentBytes = dp.CurrentBytes
+				out.TargetBytes = dp.TargetBytes
+				out.DiskBytes = dp.DiskBytes
+				out.ExpandableBytes = dp.ExpandableBytes
+				if out.DiskTotalBytes == 0 {
+					out.DiskTotalBytes = dp.DiskTotalBytes
+				}
+				if out.DiskFreeBytes == 0 {
+					out.DiskFreeBytes = dp.DiskFreeBytes
+				}
+			}
+			return out
+		}
+		storageOps = &shell.StorageOps{
+			Status: func(ctx context.Context) (shell.StorageSummary, error) {
+				st, err := sh.StorageStatus(ctx)
+				if err != nil {
+					return shell.StorageSummary{}, err
+				}
+				return mapStorage(st), nil
+			},
+			Expand: func(ctx context.Context) (shell.StorageExpandResult, error) {
+				if deps.service != nil && deps.service.Status().State != nativefabric.ProgramReady {
+					return shell.StorageExpandResult{}, errors.New("stop the active core before expanding FESDATA3")
+				}
+				if deps.service != nil {
+					rel := deps.service.BeginBulkTransfer()
+					defer rel()
+				}
+				res, err := sh.ExpandDataPartition(ctx)
+				if err != nil {
+					return shell.StorageExpandResult{}, err
+				}
+				return shell.StorageExpandResult{
+					Action:  res.Action,
+					Storage: mapStorage(res.Storage),
+				}, nil
+			},
+		}
+		if hasCleaner {
+			storageOps.Cleanup = func(ctx context.Context) (shell.StorageCleanupResult, error) {
+				if deps.service != nil && deps.service.Status().State != nativefabric.ProgramReady {
+					return shell.StorageCleanupResult{}, errors.New("stop the active core before cleaning staged temp files")
+				}
+				res, err := cleaner.RemoveUnusedMedia(ctx)
+				if err != nil {
+					return shell.StorageCleanupResult{}, err
+				}
+				return shell.StorageCleanupResult{
+					DeletedObjects: res.DeletedObjects,
+					DeletedBytes:   res.DeletedBytes,
+					Storage:        mapStorage(res.Storage),
+				}, nil
+			}
+		}
+	}
+
+	var smbOps *shell.SMBOps
+	if deps.smbClient != nil {
+		smbMgr := deps.smbClient
+		savedSummary := func(ctx context.Context) (*shell.SMBSavedConfig, *smbclient.ShareConfig, error) {
+			if rootVol == nil {
+				return nil, nil, nil
+			}
+			var cfg smbclient.ShareConfig
+			var ok bool
+			err := runWithShellStorage(ctx, deps.service, deps.lease, func(context.Context) error {
+				var lErr error
+				cfg, ok, lErr = smbclient.LoadConfig(rootVol)
+				return lErr
+			})
+			if err != nil || !ok {
+				return nil, nil, err
+			}
+			sum := &shell.SMBSavedConfig{
+				Share:       cfg.Share,
+				Username:    cfg.Username,
+				Domain:      cfg.Domain,
+				HasPassword: cfg.Password != "",
+				ReadOnly:    cfg.ReadOnly,
+				AutoMount:   cfg.AutoMount,
+			}
+			return sum, &cfg, nil
+		}
+		toShellSMBStatus := func(st smbclient.Status, saved *shell.SMBSavedConfig) shell.SMBStatus {
+			return shell.SMBStatus{
+				Mounted:     st.Mounted,
+				MountPath:   "/smb0",
+				Share:       st.Share,
+				Username:    st.Username,
+				Domain:      st.Domain,
+				HasPassword: st.HasPassword,
+				ReadOnly:    st.ReadOnly,
+				LastError:   st.LastError,
+				Saved:       saved,
+			}
+		}
+		saveSMBCfg := func(sCtx context.Context, cfg smbclient.ShareConfig) (shell.SMBSavedConfig, error) {
+			if programWritableVol == nil {
+				return shell.SMBSavedConfig{}, errors.New("read-only storage")
+			}
+			norm, err := smbclient.ValidateConfig(cfg)
+			if err != nil {
+				return shell.SMBSavedConfig{}, err
+			}
+			raw, err := smbclient.EncodeConfig(norm)
+			if err != nil {
+				return shell.SMBSavedConfig{}, err
+			}
+			if err := runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				return writeShellFATFile(rCtx, smbclient.ConfigPath, raw)
+			}); err != nil {
+				return shell.SMBSavedConfig{}, err
+			}
+			return shell.SMBSavedConfig{
+				Share:       norm.Share,
+				Username:    norm.Username,
+				Domain:      norm.Domain,
+				HasPassword: norm.Password != "",
+				ReadOnly:    norm.ReadOnly,
+				AutoMount:   norm.AutoMount,
+			}, nil
+		}
+		smbOps = &shell.SMBOps{
+			Status: func(sCtx context.Context) (shell.SMBStatus, error) {
+				saved, _, err := savedSummary(sCtx)
+				st := toShellSMBStatus(smbMgr.Status(), saved)
+				if err != nil && st.LastError == "" {
+					st.LastError = err.Error()
+				}
+				return st, nil
+			},
+			Mount: func(sCtx context.Context, req shell.SMBMountRequest) (shell.SMBStatus, error) {
+				var cfg smbclient.ShareConfig
+				if req.Share == "" {
+					_, savedCfg, err := savedSummary(sCtx)
+					if err != nil {
+						return shell.SMBStatus{}, err
+					}
+					if savedCfg == nil {
+						return shell.SMBStatus{}, errors.New("no saved share in FES/SMB.JSON")
+					}
+					cfg = *savedCfg
+					if req.ReadOnly {
+						cfg.ReadOnly = true
+					}
+				} else {
+					cfg = smbclient.ShareConfig{
+						Share:     req.Share,
+						Username:  req.Username,
+						Password:  req.Password,
+						Domain:    req.Domain,
+						ReadOnly:  req.ReadOnly,
+						AutoMount: req.AutoMount,
+					}
+				}
+				st, err := smbMgr.Mount(sCtx, cfg)
+				if err != nil {
+					return shell.SMBStatus{}, err
+				}
+				var saved *shell.SMBSavedConfig
+				if req.Save && req.Share != "" {
+					s, saveErr := saveSMBCfg(sCtx, cfg)
+					if saveErr != nil {
+						return toShellSMBStatus(st, nil), saveErr
+					}
+					saved = &s
+				} else {
+					saved, _, _ = savedSummary(sCtx)
+				}
+				return toShellSMBStatus(st, saved), nil
+			},
+			Unmount: func(context.Context) error {
+				return smbMgr.Unmount()
+			},
+			Save: func(sCtx context.Context, req shell.SMBMountRequest) (shell.SMBSavedConfig, error) {
+				return saveSMBCfg(sCtx, smbclient.ShareConfig{
+					Share:     req.Share,
+					Username:  req.Username,
+					Password:  req.Password,
+					Domain:    req.Domain,
+					ReadOnly:  req.ReadOnly,
+					AutoMount: req.AutoMount,
+				})
+			},
+			Clear: func(sCtx context.Context) error {
+				if programWritableVol == nil {
+					return errors.New("read-only storage")
+				}
+				return runWithShellStorage(sCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					if err := programWritableVol.RemoveFile(rCtx, smbclient.ConfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+					return programWritableVol.Flush()
+				})
+			},
+		}
+	}
+
 	var captureScreen func(context.Context) (*image.RGBA, string, error)
 	if deps.runtime != nil {
 		captureScreen = deps.runtime.captureFrame
@@ -1385,6 +1637,8 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			},
 			NetConfig:     netCfgOps,
 			NetDiag:       netDiagOps,
+			SMB:           smbOps,
+			Storage:       storageOps,
 			Boot:          bootOps,
 			FSCheck:       fsCheckOps,
 			CaptureScreen: captureScreen,
@@ -1450,7 +1704,105 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 	}, vfs
 }
 
-func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ bool) {
+func buildProgramContentMaintenance(deps programShellDeps, vfs shell.FS) *contentpage.Maintenance {
+	m := &contentpage.Maintenance{
+		Screenshot: func(ctx context.Context) ([]byte, error) {
+			if deps.runtime == nil {
+				return nil, errors.New("screenshot capture unavailable")
+			}
+			img, _, err := deps.runtime.captureFrame(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if deps.service != nil {
+				release := deps.service.BeginBulkTransfer()
+				defer release()
+			}
+			var buf bytes.Buffer
+			enc := png.Encoder{CompressionLevel: png.BestSpeed}
+			if err := enc.Encode(&buf, img); err != nil {
+				return nil, err
+			}
+			return buf.Bytes(), nil
+		},
+		Dmesg: func(n int) string {
+			ring := serial.ConsoleLog()
+			if ring == nil {
+				return ""
+			}
+			snap := ring.Snapshot(0, serial.ConsoleLogRingSize)
+			if len(snap.Data) == 0 {
+				return ""
+			}
+			lines := bytes.Split(snap.Data, []byte{'\n'})
+			if len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
+				lines = lines[:len(lines)-1]
+			}
+			if n > 0 && len(lines) > n {
+				lines = lines[len(lines)-n:]
+			}
+			var out bytes.Buffer
+			for _, ln := range lines {
+				out.Write(bytes.TrimSuffix(ln, []byte{'\r'}))
+				out.WriteByte('\n')
+			}
+			return out.String()
+		},
+	}
+	if vfs != nil {
+		m.Backup = func(ctx context.Context) ([]byte, string, error) {
+			if deps.service != nil {
+				release := deps.service.BeginBulkTransfer()
+				defer release()
+			}
+			now, ok := de25nano.WallTime()
+			if !ok {
+				now = time.Time{}
+			}
+			res, err := shell.BuildBackupArchive(ctx, vfs, now)
+			if err != nil {
+				return nil, "", err
+			}
+			name := "fes-backup.zip"
+			if !now.IsZero() {
+				name = fmt.Sprintf("fes-backup-%s.zip", now.UTC().Format("20060102-150405"))
+			}
+			return res.ZipBytes, name, nil
+		}
+		if vfs.Writable() {
+			m.Restore = func(ctx context.Context, zipBytes []byte, dryRun bool) (contentpage.RestoreSummary, error) {
+				if deps.service != nil {
+					release := deps.service.BeginBulkTransfer()
+					defer release()
+				}
+				syncFn := func(context.Context) error {
+					return vfs.Flush()
+				}
+				res, err := shell.RestoreBackupArchive(ctx, vfs, zipBytes, dryRun, syncFn)
+				if err != nil {
+					return contentpage.RestoreSummary{}, err
+				}
+				files := make([]contentpage.RestoreFileSummary, len(res.Files))
+				for i, f := range res.Files {
+					files[i] = contentpage.RestoreFileSummary{
+						Path:   f.Path,
+						Size:   f.Size,
+						SHA256: f.SHA256,
+					}
+				}
+				return contentpage.RestoreSummary{
+					DryRun:     res.DryRun,
+					Created:    res.Created,
+					TotalBytes: res.TotalBytes,
+					Files:      files,
+				}, nil
+			}
+		}
+	}
+	return m
+}
+
+func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ bool) shell.FS {
 	cfg, vfs := buildProgramShellConfig(
 		deps,
 		"local",
@@ -1479,12 +1831,13 @@ func startProgramLocalShell(app *tenfoot.App, deps programShellDeps, uartIRQ boo
 		app.SetLocalShell(func(shellCtx context.Context, rw io.ReadWriter) int {
 			return shell.NewSession(cfg).RunInteractive(shellCtx, rw, true)
 		})
-		app.SetDesktopServices(buildDesktopServices(cfg, vfs))
+		app.SetDesktopServices(buildDesktopServices(cfg, vfs, deps.smbClient))
 	}
 	fmt.Printf("FES_NATIVE_LOCAL_SHELL_READY trigger=ctrl-] writable=%t\n", vfs != nil && vfs.Writable())
+	return vfs
 }
 
-func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopServices {
+func buildDesktopServices(cfg shell.Config, vfs shell.FS, smbMgr *smbclient.Manager) tenfoot.DesktopServices {
 	svc := tenfoot.DesktopServices{
 		Exec: func(ctx context.Context, cmdLine string) (string, int) {
 			var out, errBuf bytes.Buffer
@@ -1608,16 +1961,7 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopService
 		if err != nil {
 			return err
 		}
-		data, err := vfs.ReadFile(sRel)
-		if err != nil {
-			return err
-		}
-		if dir := path.Dir(dRel); dir != "." && dir != "" {
-			if err := vfs.MkdirAll(ctx, dir); err != nil {
-				return err
-			}
-		}
-		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
+		if _, err := shell.CopyTree(ctx, vfs, sRel, dRel, shell.DefaultMaxWriteBytes, true); err != nil {
 			return err
 		}
 		return vfs.Flush()
@@ -1632,6 +1976,9 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopService
 			out = append(out, st.Mount)
 		}
 		return out
+	}
+	svc.SMBMounted = func() bool {
+		return smbMgr != nil && smbMgr.Status().Mounted
 	}
 	return svc
 }
@@ -1664,94 +2011,15 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 	return true
 }
 
-type programSSHManager struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	deps    programShellDeps
-	prov    *sshd.Provisioning
-	stop    func()
-	running bool
-}
-
-func newProgramSSHManager(ctx context.Context, prov *sshd.Provisioning, deps programShellDeps) *programSSHManager {
-	return &programSSHManager{
-		ctx:  ctx,
-		deps: deps,
-		prov: prov,
-	}
-}
-
-func (m *programSSHManager) Sync(enabled bool) error {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !enabled {
-		if m.running {
-			if m.stop != nil {
-				m.stop()
-				m.stop = nil
-			}
-			m.running = false
-			fmt.Println("FES_NATIVE_SSH_STOPPED reason=dev-mode-off")
-			return nil
-		}
-		if m.prov != nil {
-			fmt.Println("FES_NATIVE_SSH_DISABLED reason=dev-mode-off")
-		}
-		return nil
-	}
-	if m.running {
-		return nil
-	}
-	if m.prov == nil && programVolume != nil {
-		var reloaded *sshd.Provisioning
-		_ = runWithShellStorage(m.ctx, m.deps.service, m.deps.lease, func(context.Context) error {
-			p, err := loadProgramSSHProvisioning(programVolume)
-			if err != nil {
-				fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err)
-				return nil
-			}
-			reloaded = p
-			return nil
-		})
-		m.prov = reloaded
-	}
-	if m.prov == nil {
-		return nil
-	}
-	stopFn, err := startProgramSSH(m.ctx, m.prov, m.deps)
-	if err != nil {
-		return err
-	}
-	if running, _ := m.deps.runtime.sshStatus(); running {
-		m.stop = stopFn
-		m.running = true
-	}
-	return nil
-}
-
-func (m *programSSHManager) Stop() {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stop != nil {
-		m.stop()
-		m.stop = nil
-	}
-	m.running = false
-}
-
+// startProgramSSH returns a nil stop function without an error when this board
+// cannot run SSH now.
 func startProgramSSH(
 	ctx context.Context,
-	prov *sshd.Provisioning,
+	prov sshd.Provisioning,
 	deps programShellDeps,
 ) (func(), error) {
-	if prov == nil || deps.iface == nil {
-		return func() {}, nil
+	if deps.iface == nil {
+		return nil, nil
 	}
 
 	shellCfg, vfs := buildProgramShellConfig(
@@ -1775,12 +2043,12 @@ func startProgramSSH(
 	if err != nil {
 		if errors.Is(err, sshd.ErrHardwareEntropyRequired) {
 			fmt.Println("FES_NATIVE_SSH_UNAVAILABLE reason=hardware-entropy-unavailable")
-			return func() {}, nil
+			return nil, nil
 		}
-		return func() {}, err
+		return nil, err
 	}
 	if err := srv.Start(ctx, deps.iface); err != nil {
-		return func() {}, err
+		return nil, err
 	}
 	deps.runtime.setSSHRunning(true, srv.Addr())
 	fmt.Printf("FES_NATIVE_SSH_READY addr=%s writable=%t entropy=%s fp=%s\n",

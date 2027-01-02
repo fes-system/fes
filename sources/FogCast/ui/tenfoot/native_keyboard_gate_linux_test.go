@@ -61,6 +61,7 @@ func TestNativeShutdownCanConfirmAfterDisplayContextCancellation(t *testing.T) {
 type gateBoundaryFake struct {
 	gen               uint64
 	permit            bool
+	declined          bool
 	faults            []nativeKeyboardFault
 	edges             []nativeRawEdge
 	repeats           []uint16
@@ -80,6 +81,11 @@ func (f *gateBoundaryFake) requestNativeKeyboardQuarantine(x nativeKeyboardFault
 	f.gen++
 }
 func (f *gateBoundaryFake) nativeKeyboardSnapshotPermit() (uint64, bool) { return f.gen, f.permit }
+func (f *gateBoundaryFake) declineNativeKeyboardSnapshot(gen uint64) {
+	if gen == f.gen {
+		f.permit, f.declined = false, true
+	}
+}
 func (f *gateBoundaryFake) publishNativeKeyboardBoundary(gen uint64, b nativeRawBoundary) error {
 	if gen != f.gen || !f.permit {
 		return errors.New("stale permit")
@@ -291,8 +297,8 @@ func TestNativeGateUIOnlySnapshotArmsFirstPressAndSuppressesHeldKeys(t *testing.
 	}
 }
 
-func TestNativeGateUIOnlySnapshotFailsClosedOnHybridAndUncertainIOCTL(t *testing.T) {
-	for _, hybrid := range []bool{true, false} {
+func TestNativeGateUIOnlySnapshotFailsClosedOnReservedKeyAndUncertainIOCTL(t *testing.T) {
+	for _, reserved := range []bool{true, false} {
 		g, f := newGate()
 		f.uiSnapshotAllowed = true
 		in := &nativeInput{fd: 10, kind: InputKeyboard, pending: snapshotTestEvent(1, 42, 0)}
@@ -301,18 +307,18 @@ func TestNativeGateUIOnlySnapshotFailsClosedOnHybridAndUncertainIOCTL(t *testing
 		}
 		reads := 0
 		g.snapshotUI(func(int) ([]byte, error) {
-			if hybrid {
-				return gateCaps(42, 272), nil
+			if reserved {
+				return gateCaps(0, 42), nil
 			}
 			return gateCaps(42), nil
 		}, func(int) ([]byte, error) { reads++; return nil, errors.New("ioctl failed") }, func(*nativeInput, []uint16) { t.Fatal("failed snapshot reconciled as known") }, func(in *nativeInput) { reconcileNativeKeyboardUI(in, []*nativeInput{in}, nil, false, func(Command) {}) })
 		if len(f.uiSnapshots) != 0 || in.localKeyboardUI == nil || !in.localKeyboardUI.unknown {
 			t.Fatal("failed UI snapshot was treated as known")
 		}
-		if hybrid && reads != 0 {
-			t.Fatal("hybrid reached state ioctl")
+		if reserved && reads != 0 {
+			t.Fatal("reserved key reached state ioctl")
 		}
-		if !hybrid {
+		if !reserved {
 			if reads != 1 || !g.sources[gateID(1)].uncertain || len(in.pending) != 0 {
 				t.Fatal("uncertain ioctl retained stale key events")
 			}
@@ -552,7 +558,7 @@ func TestNativeGateSnapshotsOnlyForDirtyOrNewPermittedGeneration(t *testing.T) {
 	}
 }
 
-func TestNativeGateRejectsHybridBeforeAnyStateIOCTL(t *testing.T) {
+func TestNativeGateRejectsReservedKeyBeforeAnyStateIOCTL(t *testing.T) {
 	g, f := newGate()
 	f.permit = true
 	_ = g.add(gateID(1), &nativeInput{fd: 10, kind: InputKeyboard})
@@ -560,13 +566,13 @@ func TestNativeGateRejectsHybridBeforeAnyStateIOCTL(t *testing.T) {
 	reads := 0
 	caps := func(fd int) ([]byte, error) {
 		if fd == 11 {
-			return gateCaps(30, 272), nil
+			return gateCaps(0, 30), nil
 		}
 		return gateCaps(30), nil
 	}
 	_, err := g.snapshot(caps, func(int) ([]byte, error) { reads++; return gateCaps(30), nil }, func(*nativeInput, []uint16) {}, func(*nativeInput) {})
 	if err == nil || reads != 0 || len(f.published) != 0 || !g.dirty {
-		t.Fatalf("hybrid err %v reads %d", err, reads)
+		t.Fatalf("reserved key err %v reads %d", err, reads)
 	}
 }
 

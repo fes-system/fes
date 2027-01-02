@@ -21,8 +21,10 @@ func PcFloppyBinding(prior SessionResult, unit uint8) (protocol.MediaUnitBinding
 }
 
 // InsertPcFloppyForSession puts a library floppy in A: or B:. A writable disk
-// comes back bound to its saved record; a write-protected one to none.
-func (c *Client) InsertPcFloppyForSession(ctx context.Context, prior SessionResult, unit uint8, gameID, baseID string, writeProtected bool) (SessionResult, error) {
+// comes back bound to its saved record; a write-protected one to none. name is
+// the disk's file name, which the session then shows for the drive; it may be
+// empty.
+func (c *Client) InsertPcFloppyForSession(ctx context.Context, prior SessionResult, unit uint8, gameID, baseID, name string, writeProtected bool) (SessionResult, error) {
 	b, err := PcFloppyBinding(prior, unit)
 	if err != nil {
 		return SessionResult{}, err
@@ -35,7 +37,8 @@ func (c *Client) InsertPcFloppyForSession(ctx context.Context, prior SessionResu
 		GameID         string `json:"game_id"`
 		BaseID         string `json:"base_media_id"`
 		WriteProtected bool   `json:"write_protected,omitempty"`
-	}{gameID, baseID, writeProtected})
+		Name           string `json:"media_name,omitempty"`
+	}{gameID, baseID, writeProtected, name})
 	after, err := c.postDisk(ctx, "/api/v1/session/disk/insert", prior, b, payload)
 	if err != nil {
 		return after, err

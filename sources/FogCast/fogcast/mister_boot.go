@@ -88,6 +88,20 @@ func misterTypedMedia(descriptor corepackage.Descriptor, launch []*coreEntryMedi
 	if descriptor.ABI.ID != "fes.mister-shell" {
 		return false
 	}
+	// The separate PC Engine disc library supplies the drive's transport
+	// extension even when the package only advertises cartridge slots.
+	if de25PCE(descriptor) && slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
+		return media != nil && media.stream && protocol.PceDiscExtension(media.extension)
+	}) {
+		return true
+	}
+	// The Mega-CD runtime uses the cartridge extension to choose the
+	// cartridge bus before it opens a drive or binds the disc backup.
+	if descriptor.Core.ID == protocol.MisterMegaCDCore && slices.ContainsFunc(launch, func(m *coreEntryMedia) bool {
+		return m != nil && m.stream && m.extension == "32x"
+	}) {
+		return true
+	}
 	if descriptor.Format == 6 && descriptor.Media != nil {
 		return slices.ContainsFunc(launch, func(media *coreEntryMedia) bool {
 			if media == nil || !media.stream || media.extension == "" {
@@ -122,7 +136,7 @@ func requireMediaExtension(ctx context.Context, client serviceClient) error {
 		}
 	}
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "admission",
-		Message: "the kit software cannot load this file type; update the kit software"}
+		Message: "the FES software cannot load this file type; update the FES software"}
 }
 
 const misterBootMagic = "FESBOOT1"
@@ -145,48 +159,76 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	if media == nil || !media.stream || descriptor.ABI.ID != "fes.mister-shell" {
 		return media, nil
 	}
-	var header bytes.Buffer
-	var roms [][]byte
+	prefix, err := misterBootPrefix(descriptor, files, media.extension)
+	if err != nil {
+		return nil, err
+	}
+	if hasSNESChipSlots(descriptor) {
+		chip, whole, err := snesChipPrefix(descriptor, files, media.ReadCloser, media.size)
+		if err != nil {
+			return nil, err
+		}
+		prefix = chip
+		read := *media
+		read.ReadCloser = prefixedReadCloser{Reader: whole, Closer: media.ReadCloser}
+		media = &read
+	}
+	if len(prefix) == 0 {
+		return media, nil
+	}
+	if media.size > protocol.MaxMediaStreamBytes || int64(len(prefix)) > protocol.MaxMisterBootOverheadBytes {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			Message: fmt.Sprintf("%s media (%d bytes) or boot ROM prefix (%d bytes) exceeds stream limits", descriptor.Core.ID, media.size, len(prefix))}
+	}
+	return prependMisterBoot(media, prefix), nil
+}
+
+func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string, extension string) ([]byte, error) {
+	var roms []resolvedBootFile
 	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if slot.Delivery != "mister-ioctl" || !slotMatchesExtension(slot, media.extension) {
+		if slot.Delivery != "mister-ioctl" || !slotMatchesExtension(slot, extension) {
 			continue
 		}
 		path := files[slot.ID]
 		if path == "" {
 			if slot.Required {
-				return nil, protocol.FirmwareAdmissionError("configure firmware.mister." + slot.ID + " for " + descriptor.Core.ID)
+				return nil, missingMisterBootROM(descriptor, slot)
 			}
 			continue
 		}
 		resolved, err := readMisterFirmwareSlot(path, slot)
 		if err != nil {
 			return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-				Message: fmt.Sprintf("firmware.mister.%s is invalid: %v", slot.ID, err), Cause: err}
+				Message: fmt.Sprintf("the %s boot ROM (%s) is invalid: %v", descriptor.Core.ID, slot.ID, err), Cause: err}
 		}
-		for _, item := range resolved {
-			roms = append(roms, item.data)
-			_ = binary.Write(&header, binary.LittleEndian, [2]uint32{item.index, uint32(len(item.data))})
-		}
+		roms = append(roms, resolved...)
 	}
 	if len(roms) == 0 {
-		return media, nil
+		return nil, nil
 	}
 	const maxMisterBootROMs = 4
 	if len(roms) > maxMisterBootROMs {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: fmt.Sprintf("%s resolved %d boot ROM files; FESBOOT1 accepts at most %d", descriptor.Core.ID, len(roms), maxMisterBootROMs)}
 	}
-	prefix := append([]byte(misterBootMagic), binary.LittleEndian.AppendUint32(nil, uint32(len(roms)))...)
-	prefix = append(prefix, header.Bytes()...)
-	for _, data := range roms {
-		prefix = append(prefix, data...)
+	return encodeMisterBootPrefix(roms), nil
+}
+
+func encodeMisterBootPrefix(roms []resolvedBootFile) []byte {
+	prefix := binary.LittleEndian.AppendUint32([]byte(misterBootMagic), uint32(len(roms)))
+	for _, rom := range roms {
+		prefix = binary.LittleEndian.AppendUint32(prefix, rom.index)
+		prefix = binary.LittleEndian.AppendUint32(prefix, uint32(len(rom.data)))
 	}
-	if media.size > protocol.MaxMediaStreamBytes || int64(len(prefix)) > protocol.MaxMisterBootOverheadBytes {
-		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: fmt.Sprintf("%s media (%d bytes) or boot ROM prefix (%d bytes) exceeds stream limits", descriptor.Core.ID, media.size, len(prefix))}
+	for _, rom := range roms {
+		prefix = append(prefix, rom.data...)
 	}
+	return prefix
+}
+
+func prependMisterBoot(media *coreEntryMedia, prefix []byte) *coreEntryMedia {
 	return &coreEntryMedia{ReadCloser: prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), media.ReadCloser), Closer: media.ReadCloser},
-		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}, nil
+		mediaID: media.mediaID, size: int64(len(prefix)) + media.size, stream: true, extension: media.extension, unit: media.unit}
 }
 
 type resolvedBootFile struct {

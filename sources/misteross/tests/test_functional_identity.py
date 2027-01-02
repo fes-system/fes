@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import build_fes_coleco_oss as coleco
+from scripts import build_fes_pong
 from scripts.export_core_package import MAX_BUILD_RECORD_SIZE, PackageExportError, build_identity
 from scripts.input_identity import input_role
 from scripts.functional_execution import _gpu_machine_files, execution_environment, execution_digest
@@ -17,65 +17,15 @@ from scripts.search_placer_qor import route_after_synth, SearchError
 from tests.producer_fixture import de10_copy_ignore
 
 
-class FunctionalColecoTests(unittest.TestCase):
-    def test_real_producer_closure_and_invalidation(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = Path(__file__).resolve().parents[1]
-            shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in ("scripts", "cores/fes-coleco", "cores/fes-common", "toolchains"):
-                source_path = source / relative
-                # The private-lock directory is absent once the last dedicated lock is deleted.
-                if source_path.is_dir():
-                    shutil.copytree(source_path, root / relative,
-                                    ignore=shutil.ignore_patterns("__pycache__"))
-            def git(*args):
-                return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
-            git("init", "-q")
-            git("config", "user.name", "Test")
-            git("config", "user.email", "test@example.invalid")
-            git("add", ".")
-            git("commit", "-qm", "source")
-            execution = {"gpu_device": 0, "version": 1, "environment": {"LANG": "C"}}
-            def record():
-                return coleco.create_build_record(root, "https://example.invalid/source", git("rev-parse", "HEAD"),
-                    {"yosys": "test"}, identity_version=2, execution=execution)
-            before = record()
-            self.assertLessEqual(len(before), MAX_BUILD_RECORD_SIZE)
-            (root / "README.md").write_text("Unrelated docs")
-            git("add", "README.md")
-            git("commit", "-qm", "docs")
-            after = record()
-            self.assertNotEqual(json.loads(before)["revision"], json.loads(after)["revision"])
-            self.assertEqual(build_identity(before), build_identity(after))
-            (root / "apps/ui").mkdir(parents=True)
-            (root / "apps/ui/view.js").write_text("// unrelated UI change\n")
-            git("add", "apps")
-            git("commit", "-qm", "UI")
-            self.assertEqual(build_identity(before), build_identity(record()))
-            for relative in ("scripts/fes_build_common.py", "cores/fes-common/rtl/fes_application_gp.v",
-                             "cores/fes-coleco/rtl/top.v", "cores/fes-coleco/clocks-oss.sdc",
-                             "cores/fes-coleco/toolchain.lock"):
-                with self.subTest(relative=relative):
-                    path = root / relative
-                    original = path.read_bytes()
-                    path.write_bytes(original + b"\n")
-                    after = record()
-                    if input_role(relative) == 'design':
-                        self.assertNotEqual(build_identity(before), build_identity(after))
-                    else:
-                        self.assertEqual(build_identity(before), build_identity(after))
-                        self.assertNotEqual(json.loads(before)['identities']['record'], json.loads(after)['identities']['record'])
-                    path.write_bytes(original)
-            execution["gpu_device"] = 1
-            self.assertEqual(build_identity(before), build_identity(record()))
-            (root / "scripts/untracked_helper.py").write_text("unexpected")
-            with self.assertRaisesRegex(PackageExportError, "untracked"):
-                record()
+class ModuleRootIdentityTests(unittest.TestCase):
+    """A core family runs this over its own producer."""
+    # Producer -> inputs of its own that must move its build identity.
+    producers = {
+        build_fes_pong: ("cores/fes-common/rtl/fes_video_720p.v", "cores/fes-pong/toolchain.lock"),
+    }
 
     def test_all_producers_support_real_module_root_without_relabeling(self):
-        from scripts import build_fes_pong, build_fes_zx81_oss, build_fes_sms_oss, build_fes_sg1000_oss
-        producers = (build_fes_pong, build_fes_zx81_oss, coleco, build_fes_sms_oss, build_fes_sg1000_oss)
+        producers = self.producers
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = Path(__file__).resolve().parents[1]
@@ -85,9 +35,6 @@ class FunctionalColecoTests(unittest.TestCase):
                 if source_path.is_dir():
                     shutil.copytree(source_path, root / relative, ignore=de10_copy_ignore(source))
             shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in build_fes_zx81_oss.PARENT_CONFIG:
-                (root / relative).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source.parents[1] / relative, root / relative)
             def git(*args):
                 return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
             git("init", "-q")
@@ -105,6 +52,9 @@ class FunctionalColecoTests(unittest.TestCase):
                 path = root / name
                 if path.exists():
                     path.rename(module / name)
+            (root / "config").mkdir()
+            for path in (source.parents[1] / "config").glob("*recipes.toml"):
+                shutil.copy2(path, root / "config" / path.name)
             git("add", "-A")
             git("commit", "-qm", "import")
             (root / "unrelated-user-work").write_text("preserve")
@@ -118,18 +68,7 @@ class FunctionalColecoTests(unittest.TestCase):
                     self.assertEqual(json.loads(record)["source_path"], "sources/misteross")
                     self.assertEqual(build_identity(old[producer]), build_identity(record))
                     self.assertEqual(producer._require_clean_source(module), (repository, revision))
-                    if producer is build_fes_sms_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
-                                     "cores/fes-sms/toolchain.lock")
-                    elif producer is build_fes_sg1000_oss:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
-                                     "cores/fes-sg1000/toolchain.lock")
-                    elif producer is coleco:
-                        relatives = ("scripts/fes_build_common.py", "cores/fes-common/rtl/tv80/tv80_core.v",
-                                     "cores/fes-coleco/toolchain.lock")
-                    else:
-                        relatives = ("scripts/fes_build_common.py",)
-                    for relative in relatives:
+                    for relative in ("scripts/fes_build_common.py", *producers[producer]):
                         path = module / relative
                         original = path.read_bytes()
                         try:
@@ -144,6 +83,62 @@ class FunctionalColecoTests(unittest.TestCase):
                         finally:
                             path.write_bytes(original)
 
+
+class FunctionalPongTests(unittest.TestCase):
+    def test_real_producer_closure_and_invalidation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = Path(__file__).resolve().parents[1]
+            shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
+            for relative in ("scripts", "boards/de10nano", "cores/fes-pong", "cores/pong", "cores/fes-common", "toolchains"):
+                source_path = source / relative
+                # The private-lock directory is absent once the last dedicated lock is deleted.
+                if source_path.is_dir():
+                    shutil.copytree(source_path, root / relative,
+                                    ignore=shutil.ignore_patterns("__pycache__"))
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("add", ".")
+            git("commit", "-qm", "source")
+            execution = {"gpu_device": 0, "version": 1, "environment": {"LANG": "C"}}
+            def record():
+                return build_fes_pong.create_build_record(root, "https://example.invalid/source", git("rev-parse", "HEAD"),
+                    {"yosys": "test"}, identity_version=2, execution=execution)
+            before = record()
+            self.assertLessEqual(len(before), MAX_BUILD_RECORD_SIZE)
+            (root / "README.md").write_text("Unrelated docs")
+            git("add", "README.md")
+            git("commit", "-qm", "docs")
+            after = record()
+            self.assertNotEqual(json.loads(before)["revision"], json.loads(after)["revision"])
+            self.assertEqual(build_identity(before), build_identity(after))
+            (root / "apps/ui").mkdir(parents=True)
+            (root / "apps/ui/view.js").write_text("// unrelated UI change\n")
+            git("add", "apps")
+            git("commit", "-qm", "UI")
+            self.assertEqual(build_identity(before), build_identity(record()))
+            for relative in ("scripts/fes_build_common.py", "cores/fes-common/rtl/fes_video_720p.v",
+                             "cores/fes-pong/rtl/top.v", "cores/fes-pong/constraints.qsf",
+                             "cores/fes-pong/toolchain.lock"):
+                with self.subTest(relative=relative):
+                    path = root / relative
+                    original = path.read_bytes()
+                    path.write_bytes(original + b"\n")
+                    after = record()
+                    if input_role(relative) == 'design':
+                        self.assertNotEqual(build_identity(before), build_identity(after))
+                    else:
+                        self.assertEqual(build_identity(before), build_identity(after))
+                        self.assertNotEqual(json.loads(before)['identities']['record'], json.loads(after)['identities']['record'])
+                    path.write_bytes(original)
+            execution["gpu_device"] = 1
+            self.assertEqual(build_identity(before), build_identity(record()))
+            (root / "scripts/untracked_helper.py").write_text("unexpected")
+            with self.assertRaisesRegex(PackageExportError, "untracked"):
+                record()
 
     def test_execution_hashes_compiler_abc_and_required_support_bytes(self):
         from scripts.functional_execution import execution_inputs, _REQUIRED_YOSYS_SUPPORT

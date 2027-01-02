@@ -36,7 +36,7 @@ func (a *App) nativeKeyboardGuestShortcutLocked(code uint16) bool {
 	if code != 102 || a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock || a.tapePickerOpen || a.firmwarePickerOpen || a.roomDuringPlay {
 		return false
 	}
-	return a.playingHardwareRoomAvailableLocked() || a.colecoSessionLocked() || a.nativeUIRaw.ctrlHeld()
+	return a.playMenuAvailableLocked() || a.nativeUIRaw.ctrlHeld()
 }
 
 // nativeKeyboardBindingLocked observes the current App projection, never a
@@ -121,7 +121,7 @@ func (a *App) nativeKeyboardPermitAfterRecoveryLocked(expected nativeGuestBindin
 		generation, serial := a.nativeGuest.lastGeneration, a.nativeGuest.serial
 		a.nativeGuest = nativeGuestLifecycle{lastGeneration: generation, serial: serial}
 	}
-	a.nativeGuestSnapshotAllowed = true
+	a.nativeGuestSnapshotAllowed, a.nativeGuestSnapshotDeclined = true, false
 	return nil
 }
 
@@ -260,6 +260,14 @@ func (a *App) nativeKeyboardSnapshotPermit() (uint64, bool) {
 		}
 	}
 	return a.nativeKeyboardGeneration, a.delegatedV2Active && !a.nativeKeyboardGenerationExhausted && a.nativeGuestSnapshotAllowed && a.nativeGuest.phase == nativeGuestIdle
+}
+
+func (a *App) declineNativeKeyboardSnapshot(gen uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if gen == a.nativeKeyboardGeneration && a.nativeGuestSnapshotAllowed {
+		a.nativeGuestSnapshotAllowed, a.nativeGuestSnapshotDeclined = false, true
+	}
 }
 
 func (a *App) publishNativeKeyboardBoundary(gen uint64, b nativeRawBoundary) error {

@@ -32,6 +32,10 @@ type Manager struct {
 	connectGeneration    uint64
 	connectKind          controllers.Kind
 	connectName          string
+	connectIsKeyboard    bool
+	activePasskey        uint32
+	activePasskeyAddr    BDAddr
+	activePasskeySet     bool
 	inquiryActive        bool
 	inquiryRetryPending  bool
 	inquiryRetryAt       time.Time
@@ -45,14 +49,29 @@ type Manager struct {
 	pairingAccepted      [maxConnections]BDAddr
 	pairingAcceptedGen   [maxConnections]uint64
 	pairingAcceptedKind  [maxConnections]controllers.Kind
+	pairingAcceptedIsKbd [maxConnections]bool
 	pairingAcceptedUsed  [maxConnections]bool
 
-	OnChannelOpen  func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
-	OnChannelClose func(handle uint16, addr BDAddr, psm uint16)
-	OnDisconnect   func(handle uint16, addr BDAddr)
-	OnNameResolved func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
-	OnHIDControl   func(handle uint16, payload []byte)
-	OnHIDInterrupt func(handle uint16, payload []byte)
+	leScanActive      bool
+	leConnecting      bool
+	leConnectAddr     BDAddr
+	leConnectAddrType uint8
+	leConnectName     string
+	leConnectKind     controllers.Kind
+	leConnectGen      uint64
+	leAdvCache        [16]leAdvCacheEntry
+	leAdvCacheNext    int
+	gameplayActive    bool
+
+	OnChannelOpen         func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
+	OnChannelClose        func(handle uint16, addr BDAddr, psm uint16)
+	OnDisconnect          func(handle uint16, addr BDAddr)
+	OnNameResolved        func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
+	OnHIDControl          func(handle uint16, payload []byte)
+	OnHIDInterrupt        func(handle uint16, payload []byte)
+	OnHOGPReady           func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
+	OnHOGPReport          func(handle uint16, reportID uint8, reportKind HOGPReportKind, report []byte)
+	OnPasskeyNotification func(addr BDAddr, passkey uint32)
 	// Optional bounded control-plane trace sink (never called on ACL input path).
 	OnTrace func(string)
 }
@@ -69,8 +88,22 @@ func NewManager(tr *hci.Transport, bonds *BondStore, now func() time.Time) (*Man
 		now = time.Now
 	}
 	m := &Manager{tr: tr, bonds: bonds, now: now}
+	if tr.LESupported() && bonds.HasLEBonds() {
+		m.syncLEScan()
+	}
 	m.syncTransportPolling()
 	return m, nil
+}
+
+// SetGameplayActive updates gameplay radio policy so LE scanning stops during
+// active gameplay and resumes passively for bonded LE devices in menu/idle.
+func (m *Manager) SetGameplayActive(active bool) {
+	if m == nil {
+		return
+	}
+	m.gameplayActive = active
+	m.syncLEScan()
+	m.syncTransportPolling()
 }
 
 func (m *Manager) syncTransportPolling() {
@@ -78,7 +111,7 @@ func (m *Manager) syncTransportPolling() {
 		return
 	}
 	hasConn := false
-	evBusy := m.pairingActive || m.connecting || m.inquiryActive || m.cancelInquiryPending || m.cancelConnPending
+	evBusy := m.pairingActive || m.connecting || m.inquiryActive || m.cancelInquiryPending || m.cancelConnPending || m.leScanActive || m.leConnecting
 	for i := range m.conns {
 		c := &m.conns[i]
 		if !c.active {
@@ -117,6 +150,26 @@ func (m *Manager) PairingRemaining() time.Duration {
 		return 0
 	}
 	return rem
+}
+
+// ActivePasskey returns the current 6-digit SSP passkey to display for a
+// pairing keyboard, if one has been notified.
+func (m *Manager) ActivePasskey() (BDAddr, uint32, bool) {
+	if m == nil || !m.pairingActive || !m.activePasskeySet {
+		return BDAddr{}, 0, false
+	}
+	return m.activePasskeyAddr, m.activePasskey, true
+}
+
+func (m *Manager) clearPasskey(addr BDAddr, all bool) {
+	if !m.activePasskeySet {
+		return
+	}
+	if all || m.activePasskeyAddr == addr {
+		m.activePasskeySet = false
+		m.activePasskey = 0
+		m.activePasskeyAddr = BDAddr{}
+	}
 }
 
 // SetPairingMode opens or closes a bounded SSP pairing window. Outside pairing
@@ -196,23 +249,44 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 			m.pairingAccepted[i] = BDAddr{}
 			m.pairingAcceptedGen[i] = 0
 			m.pairingAcceptedKind[i] = controllers.KindUnknown
+			m.pairingAcceptedIsKbd[i] = false
 		}
+		m.clearPasskey(BDAddr{}, true)
 		m.pairingActive = true
 		m.pairingUntil = m.now().Add(duration)
 		m.inquiryRetryPending = false
 		m.inquiryRetryAt = time.Time{}
 		m.cancelInquiryPending = false
+		m.leAdvCache = [16]leAdvCacheEntry{}
+		m.leAdvCacheNext = 0
+		m.syncLEScan()
 		m.tracef("l2cap: pairing_start gen=%d duration=%v", m.pairingGeneration, duration)
 		return nil
 	}
 	wasPairing := m.pairingActive
 	m.pairingActive = false
 	m.pairingUntil = time.Time{}
+	if m.leConnecting {
+		m.leConnecting = false
+		m.leConnectAddr = BDAddr{}
+		m.leConnectAddrType = 0
+		m.leConnectName = ""
+		m.leConnectKind = controllers.KindUnknown
+		m.leConnectGen = 0
+		if m.tr.LESupported() {
+			_ = m.tr.LECreateConnectionCancel()
+		}
+	}
+	m.leAdvCache = [16]leAdvCacheEntry{}
+	m.leAdvCacheNext = 0
+	m.syncLEScan()
 	m.connecting = false
 	m.connectAddr = BDAddr{}
 	m.connectGeneration = 0
 	m.connectKind = controllers.KindUnknown
 	m.connectName = ""
+	m.connectIsKeyboard = false
+	m.clearPasskey(BDAddr{}, true)
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
 	m.cancelRetries = 0
@@ -263,11 +337,12 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 	return firstErr
 }
 
-func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind) {
+func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind, isKeyboard bool) {
 	for i := range m.pairingAcceptedUsed {
 		if m.pairingAcceptedUsed[i] && m.pairingAccepted[i] == addr {
 			m.pairingAcceptedGen[i] = m.pairingGeneration
 			m.pairingAcceptedKind[i] = kind
+			m.pairingAcceptedIsKbd[i] = isKeyboard
 			return
 		}
 	}
@@ -277,24 +352,27 @@ func (m *Manager) recordPairingAccepted(addr BDAddr, kind controllers.Kind) {
 			m.pairingAccepted[i] = addr
 			m.pairingAcceptedGen[i] = m.pairingGeneration
 			m.pairingAcceptedKind[i] = kind
+			m.pairingAcceptedIsKbd[i] = isKeyboard
 			return
 		}
 	}
 }
 
-func (m *Manager) consumePairingAccepted(addr BDAddr) (uint64, controllers.Kind, bool) {
+func (m *Manager) consumePairingAccepted(addr BDAddr) (uint64, controllers.Kind, bool, bool) {
 	for i := range m.pairingAcceptedUsed {
 		if m.pairingAcceptedUsed[i] && m.pairingAccepted[i] == addr {
 			generation := m.pairingAcceptedGen[i]
 			kind := m.pairingAcceptedKind[i]
+			isKbd := m.pairingAcceptedIsKbd[i]
 			m.pairingAcceptedUsed[i] = false
 			m.pairingAccepted[i] = BDAddr{}
 			m.pairingAcceptedGen[i] = 0
 			m.pairingAcceptedKind[i] = controllers.KindUnknown
-			return generation, kind, true
+			m.pairingAcceptedIsKbd[i] = false
+			return generation, kind, isKbd, true
 		}
 	}
-	return 0, controllers.KindUnknown, false
+	return 0, controllers.KindUnknown, false, false
 }
 
 const (
@@ -449,6 +527,20 @@ func (m *Manager) DisconnectAddr(addr BDAddr) (bool, error) {
 			m.cancelConnPending = false
 			m.cancelConnAddr = BDAddr{}
 			m.cancelRetries = 0
+		}
+	}
+	if m.leConnecting && m.leConnectAddr == addr {
+		matched = true
+		m.leConnecting = false
+		m.leConnectAddr = BDAddr{}
+		m.leConnectAddrType = 0
+		m.leConnectName = ""
+		m.leConnectKind = controllers.KindUnknown
+		m.leConnectGen = 0
+		if m.tr.LESupported() {
+			if err := m.tr.LECreateConnectionCancel(); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	if conn := m.findConnByAddr(addr); conn != nil {

@@ -23,8 +23,9 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/kitdev"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -246,6 +247,9 @@ func (a *App) configureCatalogService(opts Options) {
 				}
 			}
 			var firstErr error
+			if a.coreInfo != nil {
+				firstErr = a.coreInfo.Uninstalled(coreID)
+			}
 			for _, pkgID := range pkgIDs {
 				err := a.client.RemoveTargetCorePackage(ctx, pkgID)
 				if err == nil {
@@ -306,34 +310,20 @@ func (a *App) configureCatalogService(opts Options) {
 		adapter.DetectFolders = func(ctx context.Context, system string, suggested []string, extensions []string) ([]rooms.CatalogFolderMatch, error) {
 			return a.detectSuggestedCoreFolders(ctx, system, suggested, extensions, searchOverrides)
 		}
+		if opts.KitHost {
+			adapter.DetectFolders = func(ctx context.Context, system string, _, _ []string) ([]rooms.CatalogFolderMatch, error) {
+				return a.placedCoreFolders(ctx, system)
+			}
+		}
 		adapter.AddFolder = func(ctx context.Context, system, path string) error {
 			return a.addSuggestedCoreFolder(ctx, system, path)
 		}
 	}
 
 	a.SetCatalogService(adapter)
-	backfillCtx, stopBackfill := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
+	stopBackfill := func() {}
 	if a.coreInfo != nil {
-		// Record entries for cores installed before entries were kept, so
-		// release scope is right without first opening the catalog room.
-		// A kit host's inventory is set up after this, and either listing
-		// can fail while the target starts, so retry until it answers.
-		kitHost := opts.KitHost
-		go func() {
-			defer stopBackfill()
-			for {
-				installed, platform, err := a.installedCoresForCoreInfo(backfillCtx, adapter, kitHost)
-				if err == nil {
-					adapter.RecordInstalledCores(backfillCtx, installed, platform)
-					return
-				}
-				select {
-				case <-backfillCtx.Done():
-					return
-				case <-time.After(coreInfoBackfillRetry):
-				}
-			}
-		}()
+		stopBackfill = a.startCoreInfoBackfill(adapter, opts.KitHost)
 	}
 	sourcesSvc := &catalogSourcesAdapter{
 		mgr:         mgr,
@@ -353,6 +343,7 @@ func (a *App) configureCatalogService(opts Options) {
 		go updater.followChannel(kitSoftwareCtx)
 		a.mu.Lock()
 		a.kitSoftware = updater
+		a.noteRunningReleaseLocked(os.Getenv("FES_SOFTWARE_BUNDLE_ID"), os.Getenv("FES_SOFTWARE_BASE_IDENTITY"))
 		a.mu.Unlock()
 	}
 	stopOSImage := func() {}
@@ -363,11 +354,19 @@ func (a *App) configureCatalogService(opts Options) {
 		go follower.followChannel(osImageCtx)
 		a.SetOSImageService(follower)
 	}
+	stopContentSystems := func() {}
+	if a.managedKitSoftware && hc != nil {
+		// The games page offers only the systems the installed cores play.
+		var contentCtx context.Context
+		contentCtx, stopContentSystems = context.WithCancel(context.Background())
+		go a.followContentPageSystems(contentCtx, hc)
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
 		stopKitSoftware()
 		stopOSImage()
+		stopContentSystems()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
@@ -509,6 +508,29 @@ func (c *catalogSourcesAdapter) persistLocked() error {
 	return saveCatalogSources(c.sourcesPath, c.mgr.Sources())
 }
 
+// placedCoreFolders is a system's folders in the games places. The host
+// knows them already, so no disk or share is read for it. One that is not in
+// the library is one the player took out.
+func (a *App) placedCoreFolders(ctx context.Context, system string) ([]rooms.CatalogFolderMatch, error) {
+	places, err := a.client.GamesPlaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []rooms.CatalogFolderMatch
+	for _, place := range places.Places {
+		for _, match := range place.Systems {
+			if match.System != system || match.Files == 0 {
+				continue
+			}
+			path := filepath.Join(place.Path, filepath.FromSlash(match.Path))
+			out = append(out, rooms.CatalogFolderMatch{Path: path, Label: settingsFolderPlace(path), System: system,
+				GameCount: match.Files, AlreadyAdded: match.RootID != ""})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].GameCount > out[j].GameCount })
+	return out, nil
+}
+
 func (a *App) detectSuggestedCoreFolders(ctx context.Context, system string, suggested []string, extensions []string, searchOverrides []string) ([]rooms.CatalogFolderMatch, error) {
 	if a == nil || a.client == nil || a.client.paired {
 		return nil, nil
@@ -595,6 +617,8 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 			System: system,
 			Root:   cleanPath,
 		},
+		// Answer once saved: the scan of a big share takes minutes.
+		ScanInBackground: true,
 	})
 	if err != nil {
 		return err
@@ -701,7 +725,15 @@ func isDefaultOfficialSource(s corecatalog.Source) bool {
 	return true
 }
 
+// loadCatalogSources reads the saved sources. The built-in sources are always
+// there: the file holds only whether each is on.
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {
+	experimental := corecatalog.ExperimentalSource()
+	sources, err := loadOtherCatalogSources(path, defaultChannel, &experimental)
+	return append(sources, experimental), err
+}
+
+func loadOtherCatalogSources(path, defaultChannel string, experimental *corecatalog.Source) ([]corecatalog.Source, error) {
 	chFallback := normalizeUpdateChannel(defaultChannel)
 	official := corecatalog.DefaultOfficialSource(chFallback)
 	if strings.TrimSpace(path) == "" {
@@ -723,6 +755,10 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 	parsed := make([]corecatalog.Source, 0, len(entries))
 	for _, entry := range entries {
 		entryID := strings.TrimSpace(entry.ID)
+		if entryID == corecatalog.ExperimentalSourceID {
+			experimental.Enabled = entry.Enabled
+			continue
+		}
 		if entryID == corecatalog.OfficialSourceID || entry.Official {
 			if strings.TrimSpace(entry.BaseURL) == "" && strings.TrimSpace(entry.PublicKeyHex) == "" && len(entry.ChannelURLs) == 0 {
 				official.Enabled = entry.Enabled
@@ -773,6 +809,10 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 				Official: true,
 				Enabled:  s.Enabled,
 			})
+			continue
+		}
+		if s.ID == corecatalog.ExperimentalSourceID {
+			entries = append(entries, catalogSourceFileEntry{ID: s.ID, Enabled: s.Enabled})
 			continue
 		}
 		entries = append(entries, catalogSourceFileEntry{
@@ -828,6 +868,36 @@ const (
 	coreInfoBackfillRetry   = 5 * time.Second
 )
 
+// startCoreInfoBackfill records, in the background, entries for cores
+// installed before entries were kept, so release scope is right without first
+// opening the catalog room. A kit host's inventory is set up after this, and
+// either listing can fail while the target starts, so it retries until it
+// answers. The returned stop waits for the last write.
+func (a *App) startCoreInfoBackfill(adapter *catalogmanager.RoomsAdapter, kitHost bool) (stop func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		for {
+			installed, platform, err := a.installedCoresForCoreInfo(ctx, adapter, kitHost)
+			if err == nil {
+				adapter.RecordInstalledCores(ctx, installed, platform)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(coreInfoBackfillRetry):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // installedCoresForCoreInfo lists installed cores (core id to package id)
 // and the target platform. A kit host reads its own inventory and leaves the
 // platform empty, so entries are matched by package id; a paired launcher
@@ -873,6 +943,9 @@ const (
 	quietRecheck = time.Minute
 )
 
+// poolUpdates is replaced in tests.
+var poolUpdates = kitdev.PoolUpdates
+
 type launcherKitSoftware struct {
 	updater catalogmanager.SoftwareUpdater
 	// tried holds the entries this launcher already installed on its own.
@@ -893,6 +966,7 @@ func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftw
 		RunningVersion: offer.RunningVersion,
 		Automatic:      offer.Automatic,
 		Reason:         offer.Reason,
+		Outcome:        offer.Outcome,
 	}, nil
 }
 
@@ -946,6 +1020,9 @@ func (l *launcherKitSoftware) followChannel(ctx context.Context) {
 }
 
 func (l *launcherKitSoftware) checkOnce(ctx context.Context) {
+	if poolUpdates() {
+		return
+	}
 	offer, err := l.updater.Offer(ctx, true)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: kit software check: %v\n", err)

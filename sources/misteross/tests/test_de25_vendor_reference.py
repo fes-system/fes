@@ -1,6 +1,5 @@
 """Vendor-profile drift controls; synthetic project files are not FPGA evidence."""
 import json
-import hashlib
 import shutil
 from pathlib import Path
 import tempfile
@@ -47,16 +46,9 @@ class VendorReferenceTests(unittest.TestCase):
         (self.project / 'fes_mailbox/board.v').write_text(
             'sys_pll video_clock (.refclk(CLOCK0_50), .outclk_0(pixel_clk));\n'
             'assign HDMI_TX_CLK = pixel_clk;\n')
-        lut = '\n'.join(f"{n}: LUT_DATA <= 16'h{value};" for n, value in
-                        enumerate(self.expected['transmitter_lut']))
-        (self.project / 'fes_mailbox/fes_de25_scanout_hdmi_config.v').write_text(lut)
-        controller = self.project / 'fes_mailbox/fes_de25_scanout_i2c_controller.v'
-        controller.write_text('synthetic controller fixture; never compiled\n')
-        # Keep the public fixture metadata-only. Vendor source remains in the
-        # resource ZIP; this unit fixture exercises drift checks independently.
-        self.expected['derived_hdmi_sha256'] = {
-            name: hashlib.sha256((self.project / 'fes_mailbox' / name).read_bytes()).hexdigest()
-            for name in self.expected['derived_hdmi_sha256']}
+        config = reference.HDMI_CONFIG.read_bytes()
+        (self.project / 'fes_mailbox' / reference.HDMI_CONFIG.name).write_bytes(config)
+        self.expected['hdmi_config_sha256'] = reference.sha(config)
 
     def validate(self, core='fes.menu'):
         return reference.validate_project(self.project, self.expected, core)
@@ -164,8 +156,9 @@ class VendorReferenceTests(unittest.TestCase):
         path = self.project / 'fes_mailbox/fes_de25_scanout_hdmi_config.v'
         original = path.read_text()
         for text in [original.replace("16'hba60", "16'hba20"),
-                     '\n'.join(original.splitlines()[1:]),
-                     original + '\n0: LUT_DATA <= 16\'h0000;']:
+                     original.replace("        6'd0:  setting = 16'h96f6;", ''),
+                     original.replace("6'd1: ", "6'd2: "),
+                     original + "\n6'd0: setting = 16'h0000;"]:
             self.assertNotEqual(text, original)
             path.write_text(text)
             with self.assertRaises(reference.BuildError):
@@ -209,13 +202,10 @@ class VendorReferenceTests(unittest.TestCase):
         project = self.project / 'fes_mailbox'
         config = project / audio.HDMI_CONFIG
         original = config.read_bytes()
-        files = {name: (project / name).read_bytes() for name in self.expected['derived_hdmi_sha256']}
         members = {name: b'locked test member' for name in reference.MEMBERS}
         with mock.patch.object(reference, 'MEMBERS', {n: reference.sha(x) for n, x in members.items()}), \
                 mock.patch.object(reference, 'pins', return_value=self.expected['pins']), \
-                mock.patch.object(reference.display, 'retarget_pll', return_value=(b'pll', None)), \
-                mock.patch.object(reference.display, 'pll_parameters', return_value=self.expected['pll_parameters']), \
-                mock.patch.object(reference.hdmi_inputs, 'derive', return_value=(files.copy(), {})):
+                mock.patch.object(reference.display, 'expected_pll', return_value=self.expected['pll_parameters']):
             silent = reference.profile(members)
             stereo = reference.profile(members, stereo=audio)
         self.assertNotIn('transmitter_audio', silent)
@@ -232,29 +222,18 @@ class VendorReferenceTests(unittest.TestCase):
                          stereo['transmitter_audio'])
         with self.assertRaises(reference.BuildError):
             self.validate('fes.dreamcast')
-        with self.assertRaisesRegex(reference.BuildError, 'differs from the checked vendor derivation'):
+        with self.assertRaisesRegex(reference.BuildError, 'differs from the checked source'):
             config.write_bytes(config.read_bytes() + b'\n// unreviewed circuit source change\n')
             reference.validate_project(self.project, stereo, 'fes.dreamcast')
 
     def test_stereo_collect_verify_round_trip_with_real_files(self):
-        # Build a synthetic resource ZIP whose HDL matches the real derivation
-        # input shapes. Replace only the test trust anchors, not any verifier,
-        # parser, derivation, or filesystem operation under test.
+        # Build a synthetic resource ZIP. Replace only the test trust anchors,
+        # not any verifier, parser, or filesystem operation under test.
         stock_lut = self.expected['transmitter_lut']
-        original_lut = [*stock_lut[1:16], stock_lut[0], *stock_lut[16:]]
-        config_source = ('module I2C_HDMI_Config (I2C_SDAT);\n'
-                         'inout I2C_SDAT;\n'
-                         'I2C_Controller u0 (.I2C_SDAT(I2C_SDAT));\n'
-                         'mI2C_GO <= 1; mSetup_ST <= 1;\n'
-                         'case(mSetup_ST)\nendcase\n' +
-                         ''.join(f"{n}: LUT_DATA <= 16'h{val};\n"
-                                 for n, val in enumerate(original_lut)) + 'endmodule\n').encode()
-        controller_source = (b'module I2C_Controller (I2C_SDAT);\ninout I2C_SDAT;\n'
-                             b'assign I2C_SDAT = 1\'bz;\nACK1 = I2C_SDAT;\n'
-                             b'ACK2 = I2C_SDAT;\nACK3 = I2C_SDAT;\nendmodule\n')
         qsf = (self.project / 'golden_top.qsf').read_bytes()
         stock_device = b'<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>'
-        params = dict(self.expected['pll_parameters'], system_info_device_component='A5EB013BB23BE4SR1')
+        own = {key: before for key, (before, _) in reference.display.OWN_PLL_SETTINGS.items()}
+        params = {key: value for key, value in {**self.expected['pll_parameters'], **own}.items() if value is not None}
         pll = (b'<component xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2014" '
                b'xmlns:a="http://www.altera.com/XMLSchema/IPXact2014/extensions">'
                b'<a:altera_module_parameters><ipxact:parameters>' +
@@ -264,9 +243,7 @@ class VendorReferenceTests(unittest.TestCase):
         self.assertEqual(pll.count(stock_device), 2)
         members = {'Demonstration/FPGA/Golden_top/golden_top.qsf': qsf,
                    reference.PREFIX + 'golden_top.qsf': qsf,
-                   reference.PREFIX + 'sys_pll.ip': pll,
-                   reference.PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v': config_source,
-                   reference.PREFIX + 'HDMI_I2C/I2C_Controller.v': controller_source}
+                   reference.PREFIX + 'sys_pll.ip': pll}
         archive = self.project / 'vendor.zip'
         with zipfile.ZipFile(archive, 'w') as package:
             for name, data in members.items():
@@ -281,10 +258,7 @@ class VendorReferenceTests(unittest.TestCase):
                 shutil.copytree(src, tree / name)
             else:
                 shutil.copyfile(src, tree / name)
-        (tree / 'fes_combined/sys_pll.ip').write_bytes(reference.display.retarget_pll(pll)[0])
-        files, _ = reference.hdmi_inputs.derive(config_source, controller_source)
-        for name, data in files.items():
-            (tree / 'fes_mailbox' / name).write_bytes(data)
+        self.assertEqual(reference.display.expected_pll(pll), self.expected['pll_parameters'])
 
         parameters = {'core_id': 'fes.dreamcast', 'hdmi_output_policy': reference.POLICY,
                       'programming_profile': 'de25-linux-dreamcast-v1',
@@ -331,7 +305,7 @@ class VendorReferenceTests(unittest.TestCase):
                 finally:
                     path.write_bytes(original)
 
-            rejects(config, stereo + b'\n// unreviewed fabric edit\n', 'checked vendor derivation')
+            rejects(config, stereo + b'\n// unreviewed fabric edit\n', 'checked source')
             rejects(config, stock, 'transmitter values')
             rejects(record_path, json.dumps({**record, 'parameters': {
                 **parameters, 'dreamcast_audio': 'wrong-audio-policy'}}).encode(),
@@ -343,11 +317,38 @@ class VendorReferenceTests(unittest.TestCase):
                     'differs from captured source')
             rejects(stereo_receipt / 'receipt.json', json.dumps({**result, 'hardware_acceptance': True}).encode(),
                     'reference or fitted artifact changed')
-            archive_member = reference.PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v'
-            rejects(stereo_receipt / 'vendor' / archive_member, config_source + b'\n',
+            archive_member = reference.PREFIX + 'sys_pll.ip'
+            rejects(stereo_receipt / 'vendor' / archive_member, pll + b'\n',
                     'differ from the locked resource')
             self.assertEqual(reference.verify(root, stereo_receipt), result)
 
+            ds = dict(core_id='fes.nds', model='nds', programming_profile='de25-linux-computer-v1',
+                      standard_core=True, minimal_scanout=True, expansion_socket=False,
+                      hps_initialization='HPS FIRST', hdmi_output_policy=reference.POLICY,
+                      machine_clock_hz=100000000, system_clock_hz=100000000, audio_clock_requested_hz=12288000,
+                      audio_clock_reference_policy=reference.NDS_AUDIO_POLICY)
+            nds = {**record, 'recipe': reference.NDS_RECIPE, 'parameters': ds}
+            record_path.write_text(json.dumps(nds))
+            ds_receipt = self.project / 'ds-review'
+            with mock.patch.object(reference, 'native_family_computer', return_value=True):
+                checked = reference.collect(root, ds_receipt, archive)
+                self.assertEqual(reference.verify(root, ds_receipt), checked)
+                self.assertEqual(checked['transmitter_lut'], result['transmitter_lut'])
+                self.assertEqual(checked['transmitter_audio']['policy'], reference.NDS_AUDIO_POLICY)
+                with self.assertRaises(reference.BuildError):
+                    reference.verify(root, stereo_receipt)
+                config.write_bytes(stock)
+                with self.assertRaisesRegex(reference.BuildError, 'transmitter values'):
+                    reference.verify(root, ds_receipt)
+                config.write_bytes(stereo)
+                for changed in ({'recipe': record['recipe']}, {'source_inputs': {derivation: '0' * 64}},
+                                *({'parameters': {**ds, key: value}} for key, value in (
+                                    ('core_id', 'fes.menu'), ('model', 'other'), ('standard_core', 1),
+                                    ('machine_clock_hz', 50000000), ('dreamcast_audio', audio.POLICY),
+                                    ('audio_clock_reference_policy', audio.POLICY)))):
+                    record_path.write_text(json.dumps({**nds, **changed}))
+                    with self.subTest(change=changed), self.assertRaises(reference.BuildError):
+                        reference.verify(root, ds_receipt)
             del parameters['dreamcast_audio']
             record_path.write_text(json.dumps(record))
             config.write_bytes(stock)

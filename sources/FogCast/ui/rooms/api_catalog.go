@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -19,10 +20,16 @@ type CatalogSourceItem struct {
 }
 
 type CatalogCoreItem struct {
-	SourceID    string
-	CoreID      string
-	System      string
-	FamilyID    string
+	SourceID string
+	CoreID   string
+	System   string
+	// Extensions are the file types the entry lists. With System they say
+	// which systems' games the core plays (systems.Played).
+	Extensions []string
+	FamilyID   string
+	// FamilyLabel names the family of models the core belongs to ("Sinclair
+	// ZX81" for the TS1000 too); empty when the catalog names none.
+	FamilyLabel string
 	Label       string
 	Description string
 	CoreClass   string
@@ -54,6 +61,9 @@ type CatalogCoreItem struct {
 	// for it, installed with the core.
 	FirmwareFile string
 	Firmware     []CatalogFirmwareItem
+	// FirmwareOnKit says the kit already holds a system file for this core
+	// (from its kit software or the catalog), so the person brings none.
+	FirmwareOnKit bool
 }
 
 // CatalogFirmwareItem is one firmware image or disk the catalog serves for
@@ -65,7 +75,16 @@ type CatalogFirmwareItem struct {
 	Version     string
 	Licence     string
 	LicenceName string
+	// State is CatalogFirmwareHeld or CatalogFirmwareMissing after a refresh,
+	// or "" when what this FES holds isn't known.
+	State string
 }
+
+// States of a CatalogFirmwareItem.
+const (
+	CatalogFirmwareHeld    = "held"
+	CatalogFirmwareMissing = "missing"
+)
 
 // CatalogStarterGameItem is one free game the catalog offers for a system.
 type CatalogStarterGameItem struct {
@@ -374,12 +393,17 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("source_id", lua.LString(c.SourceID))
 		row.RawSetString("core_id", lua.LString(c.CoreID))
 		row.RawSetString("system", lua.LString(c.System))
+		row.RawSetString("systems", playedTable(L, c.System, c.Extensions))
 		row.RawSetString("family_id", lua.LString(c.FamilyID))
+		if c.FamilyLabel != "" {
+			row.RawSetString("family_label", lua.LString(c.FamilyLabel))
+		}
 		row.RawSetString("label", lua.LString(c.Label))
 		row.RawSetString("description", lua.LString(c.Description))
 		row.RawSetString("core_class", lua.LString(c.CoreClass))
 		row.RawSetString("system_group", lua.LString(c.SystemGroup))
 		row.RawSetString("origin", lua.LString(c.Origin))
+		row.RawSetString("origin_name", lua.LString(corecatalog.OriginName(corecatalog.CoreOrigin(c.Origin), c.UpstreamRepo, c.SourceRepo)))
 		row.RawSetString("standing", lua.LString(c.Standing))
 		row.RawSetString("version", lua.LString(c.Version))
 		row.RawSetString("license", lua.LString(c.License))
@@ -404,6 +428,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("update_available", lua.LBool(c.UpdateAvailable))
 		row.RawSetString("artifact_kind", lua.LString(c.ArtifactKind))
 		row.RawSetString("firmware_file", lua.LString(c.FirmwareFile))
+		row.RawSetString("firmware_on_kit", lua.LBool(c.FirmwareOnKit))
 		firmware := L.NewTable()
 		for _, fw := range c.Firmware {
 			item := L.NewTable()
@@ -413,6 +438,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 			item.RawSetString("version", lua.LString(fw.Version))
 			item.RawSetString("licence", lua.LString(fw.Licence))
 			item.RawSetString("licence_name", lua.LString(fw.LicenceName))
+			item.RawSetString("state", lua.LString(fw.State))
 			firmware.Append(item)
 		}
 		row.RawSetString("firmware", firmware)

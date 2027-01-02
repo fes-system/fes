@@ -16,10 +16,9 @@ module aica_wet_pcm (
     logic [15:0][8:0] controls;
     logic [3:0] lane, master_q;
     logic mono_q,dac_q;
-    logic signed [31:0] sum_l,sum_r,near_q;
-    logic signed [48:0] product_q;
-    logic signed [31:0] mul_input;
-    logic [3:0] mul_gain;
+    logic signed [31:0] sum_l,sum_r;
+    // Direct capture of product >>> 15 lets Quartus pack into 1 DSP block.
+    logic signed [31:0] product_q;
     function automatic logic signed [16:0] gain(input logic [3:0] value);
         case(value)
             0:return 0; 1:return 256; 2:return 362; 3:return 512;
@@ -29,47 +28,65 @@ module aica_wet_pcm (
             default:return 0;
         endcase
     endfunction
-    function automatic logic signed [15:0] clip(input logic signed [48:0] x);
-        if(x>49'sd32767) return 16'sh7fff;
-        if(x<-49'sd32768) return 16'sh8000;
-        return 16'(x);
-    endfunction
-    wire signed [32:0] mono_sum=33'(sum_l)+33'(sum_r);
-    wire signed [31:0] mono_mix=32'(mono_sum>>>1);
-    wire signed [31:0] q15=32'(product_q>>>15);
-    wire signed [48:0] mastered=product_q >>> (dac_q ? 17 : 15);
+    wire [2:0] sub = lane[2:0];
+    wire signed [15:0] q15 = product_q[15:0];
+    wire clip_ovf = dac_q ? (product_q[31:17] != {15{product_q[31]}})
+                          : (product_q[31:15] != {17{product_q[31]}});
+    wire signed [15:0] clipped = clip_ovf ? (product_q[31] ? 16'sh8000 : 16'sh7fff)
+                                          : $signed(dac_q ? product_q[17:2] : product_q[15:0]);
+    // While computing the panned value, add the direct value to its
+    // destination. The next cycle adds the panned result to the other.
+    wire update_left = controls[sub][4] == (state==PAN);
+    wire combine=state==MASTER_L || state==MASTER_R;
+    wire signed [31:0] operand_a=combine || update_left ? sum_l : sum_r;
+    wire signed [31:0] operand_b=combine ? sum_r : 32'(q15);
+    wire signed [32:0] total=33'(operand_a)+33'(operand_b);
+    wire signed [31:0] updated=total[31:0];
+    wire signed [31:0] mono_mix=total[32:1];
     assign ready=!reset && state==IDLE;
-    always_comb begin
-        mul_input=0;mul_gain=0;
-        case(state)
-            GAIN: begin mul_input=32'($signed(effects[lane]));mul_gain=controls[lane][8:5];end
-            PAN: begin mul_input=q15;mul_gain=4'd15-controls[lane][3:0];end
-            MASTER_L: begin mul_input=mono_q ? mono_mix : sum_l;mul_gain=master_q;end
-            MASTER_R: begin mul_input=mono_q ? mono_mix : sum_r;mul_gain=master_q;end
-            default: ;
-        endcase
-    end
+    wire signed [15:0] lo_src = (state == GAIN) ? $signed(effects[sub]) : q15;
+    wire signed [31:0] hi_src = mono_q ? mono_mix : (state == MASTER_R ? sum_r : sum_l);
+    wire signed [31:0] mul_input = combine ? hi_src : 32'(lo_src);
+    wire [3:0] mul_gain = combine ? master_q : (state == GAIN ? controls[sub][8:5] : ~controls[sub][3:0]);
+    /* verilator lint_off UNUSEDSIGNAL */
     (* multstyle = "dsp" *) wire signed [48:0] product=mul_input*gain(mul_gain);
+    /* verilator lint_on UNUSEDSIGNAL */
+    // 2x8 half-shift with 1-bit sload=(state==IDLE) select.
+    wire load_en = !reset && (state == IDLE) && start;
+    wire shift_en = (state == ADD) && (&sub);
+    wire lo_en = load_en || shift_en;
+    wire acc_en = !reset && (state == PAN || state == ADD);
+    wire sum_l_en = load_en || (acc_en && update_left);
+    wire sum_r_en = load_en || (acc_en && !update_left);
+    always_ff @(posedge clk) begin
+        if (sum_l_en) sum_l <= (state == IDLE) ? direct_l : updated;
+        if (sum_r_en) sum_r <= (state == IDLE) ? direct_r : updated;
+        if (load_en) begin
+            effects[15:8]  <= efreg[15:8];
+            controls[15:8] <= routes[15:8];
+        end
+        if (lo_en) begin
+            effects[7:0]  <= (state == IDLE) ? efreg[7:0]  : effects[15:8];
+            controls[7:0] <= (state == IDLE) ? routes[7:0] : controls[15:8];
+        end
+    end
     always_ff @(posedge clk) begin
         valid<=0;
         if(reset) begin state<=IDLE;left<=0;right<=0;end
         else case(state)
             IDLE: if(start) begin
-                sum_l<=direct_l;sum_r<=direct_r;effects<=efreg;controls<=routes;
                 master_q<=mvol;mono_q<=mono;dac_q<=dac18;lane<=0;
                 state<=GAIN;
             end
-            GAIN: begin product_q<=product;state<=PAN;end
-            PAN: begin near_q<=q15;product_q<=product;state<=ADD;end
+            GAIN: begin product_q<=product[46:15];state<=PAN;end
+            PAN: begin product_q<=product[46:15];state<=ADD;end
             ADD: begin
-                sum_l<=sum_l+(controls[lane][4] ? near_q : q15);
-                sum_r<=sum_r+(controls[lane][4] ? q15 : near_q);
                 if(&lane) state<=MASTER_L;
                 else begin lane<=lane+1'b1;state<=GAIN;end
             end
-            MASTER_L: begin product_q<=product;state<=MASTER_R;end
-            MASTER_R: begin left<=clip(mastered);product_q<=product;state<=CLIP_R;end
-            CLIP_R: begin right<=clip(mastered);valid<=1;state<=IDLE;end
+            MASTER_L: begin product_q<=product[46:15];state<=MASTER_R;end
+            MASTER_R: begin left<=clipped;product_q<=product[46:15];state<=CLIP_R;end
+            CLIP_R: begin right<=clipped;valid<=1;state<=IDLE;end
             default:state<=IDLE;
         endcase
     end

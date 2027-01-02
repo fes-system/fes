@@ -11,62 +11,33 @@ First-party source is GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ## What FES is today
 
-**DE25-Nano is the primary board.** Bare-metal FesOS is the intended primary
-DE25 OS ([ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)). DE25
-Linux remains the backup path for recovery and hardware validation until
-FesOS passes the OS-contract exit gate. FesOS image builds still require the
-remaining Makefile gate `FES_EXPERIMENTAL_DE25_EMBEDDED=1`; that flag is a
-build interlock, not a statement that FesOS is a side experiment.
+[What FES is today](docs/what-fes-is-today.md) is the maintained overview:
+every core and port, what each catalog has, and what is still in development.
+In short:
 
-**DE10-Nano remains supported.** Nightly qualification still builds and
-kit-tests DE10 cells. The parent `make` default is still the DE10
-`native-integration-dev` package-only image. DE10 is no longer the only
-supported board.
-
-Current pillars, verified against this tree:
-
-- **DE25 HDMI+PR shell personas.** `de25-hdmi-pr-shell-v1` keeps a persistent
-  HDMI static shell and hot-swaps core personas. The shell currently builds
-  idle/MENU, ZX81, 486SX/`fes.pc386`, Pong, RISC-V, Spectrum, C64, PC/XT,
-  Atari ST, Apple II, PC/286, SG-1000, Coleco and SMS. Linux runtime and
-  FesOS both drive persona switches. See the
-  [HDMI+PR shell](sources/misteross/boards/de25nano/hdmi_pr_shell/README.md).
-- **MiSTer ports on the DE25 MiSTer shell.** Ports are pinned forks
-  ([ADR 0011](docs/adr/0011-mister-ports-as-forks.md),
-  [config/cores.toml](config/cores.toml), [porter guide](docs/mister-ports.md)).
-  Main currently pins Template, NES, SNES and GBA. Runtime and FogCast also
-  launch PSX discs on that shell.
-- **Native cores moving to family repositories.** Spectrum already reads
-  recipes from its in-tree family file. [ADR 0013](docs/adr/0013-native-cores-in-family-repositories.md)
-  moves each family to `fes-system/fes-<family>`. [ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)
-  then makes fes a leaf and puts the ship list in a distribution repository.
-  See [native core repositories](docs/native-core-repos.md).
-- **Catalog, first-run setup, and firmware from the catalog.** The default
-  image carries the OS, kit software and MENU. Playable cores install from the
-  catalog. [ADR 0014](docs/adr/0014-firmware-from-the-catalog.md) moves free
-  firmware and disks onto catalog entries; kit software still stages the
-  current bundled set until every channel can read those entries.
-- **PCP5 and pc386 x86 cores.** `fes.pc386` is registered on DE10 (Quartus
-  Lite) and DE25 (Quartus Pro). `fes.pcp5` is a DE25 Quartus Pro recipe.
-  `fes.pc286` and `fes.pcxt-dos` are the rest of the PC family.
-- **FogCast.** Browser and Tenfoot UI, game library, host services and the
-  network-facing target agent. Tenfoot on the kit is the sole interactive UI
-  ([ADR 0003](docs/adr/0003-tenfoot-sole-interactive-ui.md)).
-
-DE25-Nano kits are interchangeable Quartus Pro 26.3 boards (J8G `TRWU8J8G`,
-CBL `TRWU8CBL`; see [DE25 kit HIL](docs/de25-kit-hil.md) and
-[DE25 Linux platform](docs/design/de25-linux-platform.md)). Registered DE25
-Quartus Pro recipes currently include `fes.menu`, the ZX81 family,
-`fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
-`fes.pc386` and `fes.pcp5`. Use the [recipe registry](config/core-recipes.toml)
-and the Spectrum [family file](sources/misteross/cores/fes-spectrum/fes/core.toml)
-for the exact set.
+- **DE25-Nano is the primary board** and the one for the bigger machines.
+  Bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes
+  ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md), superseding
+  [ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)).
+- **DE10-Nano is the lite option.** It stays supported, the nightly builds and
+  kit-tests its cores, and `make` still builds its image by default.
+- **Cores are native or MiSTer ports.** Native cores (`fes.*`) are moving to
+  `fes-system/fes-<family>` repositories; the newer machines and most of the
+  home computers are there ([how](docs/native-core-repos.md)). Ports (`mister.*`) are pinned forks on
+  the DE25 MiSTer shell ([porter guide](docs/mister-ports.md)).
+- **[fes-distribution](https://github.com/fes-system/fes-distribution) lists
+  what ships.** It holds the pins, catalog spec and nightly qualification
+  ([ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)).
+- **Playable cores come from the signed catalog.** An image has only the OS,
+  kit software and MENU.
+- **Tenfoot on the kit is the sole interactive UI**
+  ([ADR 0003](docs/adr/0003-tenfoot-sole-interactive-ui.md)). FogCast is the
+  library, host services and target agent behind it.
 
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
 the native Tenfoot SD card, or `make de25-dualboot-image` and
 `make verify-de25-dualboot-image` for the [Zero-QSPI dual-boot system](docs/de25-dualboot.md)
-fitting alongside Linux on one SD card. Those image targets still require
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1`. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
+fitting alongside Linux on one SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
 lists the matched boot, SDK, recovery and staging inputs.
 
 Agents: read [AGENTS.md](AGENTS.md), then the
@@ -83,6 +54,7 @@ Accepted decisions live in [docs/adr](docs/adr/README.md).
 
 - [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
+- [Run a core on a kit](docs/run-a-core.md): load a core over the network, with no SD card or image build.
 - [Bootable media](docs/bootable-media.md): build, provision and verify a flashable native image.
 - [Development](docs/development.md): worktrees, incremental builds and handoffs.
 
@@ -91,7 +63,7 @@ Accepted decisions live in [docs/adr](docs/adr/README.md).
 | Component | Responsibility |
 | --- | --- |
 | FES | Compatible revisions, integration checks, final system assembly and evidence |
-| [FogCast](sources/FogCast) | Browser/tenfoot UI, game library, host services and network-facing target agent |
+| [FogCast](sources/FogCast) | Tenfoot UI, game library, host services and network-facing target agent |
 | [libmister-runtime](sources/libmister-runtime) | Local daemon/library controlling FPGA, media, input and hardware lifecycle |
 | [misteross](sources/misteross) | FPGA development, compilation and exported FES package artifacts |
 | [mister-packages](sources/mister-packages) | Shared hardware/system definitions and generated C++/Go |
@@ -124,7 +96,7 @@ make host
 
 `make check` verifies clean selected modules, package YAML, every generated
 consumer and every shared fixture copy, and prints their counts. It needs Go,
-not Docker or Quartus. `make host` builds the Linux CLI and browser API server. Run `make doctor`
+not Docker or Quartus. `make host` builds the Linux CLI and API server. Run `make doctor`
 when preparing for container/image builds. See [getting started](docs/getting-started.md)
 for Git authentication and a minimal host configuration.
 Use [focused tests](docs/test-changed.md) during development. The full `make test`
@@ -166,21 +138,18 @@ make verify
 The default `native-integration-dev` builds a bootstrap image with the locked
 idle RBF and a closed package set containing only `fes.menu`, the display firmware
 needed by the kit UI. It does not build playable cores. Install `fes.pong`,
-`fes.zx81`, `fes.coleco` and other systems through the core catalog when wanted;
+`fes.zx81` and other systems through the core catalog when wanted;
 see [modular updates](docs/modular-updates.md) and [core packages](docs/core-packages.md).
 Software bundles update the agent, runtime and UI without rebuilding this OS.
 The image has no legacy bundle lane and still verifies the packages it actually selects. Core timing, video
 parts and firmware remain requirements of the individual core installation.
 
-The Coleco factory recipe selects its native 256×192 indexed-pixel shell and
-builds matching Direct and Scanlines parts, which own frame capture and 720p
-output. A separate sealed `core-video-parts/`
+The Atari ST builds matching Direct and Scanlines video parts. A separate sealed `core-video-parts/`
 tree retains the archives and exact-shell inventory; `fes-core-video-parts.json`
 binds that inventory in development and cold image receipts. The normal core
 catalog Install operation admits the published companions into the host library,
-so the household video preference applies to the next Play. Native shells
-require a matching video part; older raster shells retain their built-in
-Direct fallback.
+so the household video preference applies to the next Play. The
+Atari ST shell keeps a built-in Direct fallback.
 
 The normal package-only build uses the authenticated HIP/nextpnr producers, and
 the Quartus Lite producers for the ZX81 family, PC/XT (`fes.pcxt-dos`) and
@@ -210,7 +179,7 @@ with `IMAGE_PASSES=2`).
 
 ```text
 out/native-integration-dev/
-  fogcast-api                 Linux amd64 server with browser UI
+  fogcast-api                 Linux amd64 API server with a status page
   fogcast                     Linux amd64 CLI
   linux.img                   ARMv7 target root filesystem
   idle.rbf                     locked MiSTer idle RBF

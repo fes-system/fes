@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -103,21 +104,7 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 	var activation misterruntime.CoreActivation
 	var attempted bool
 	var apiErr *protocol.APIError
-	if len(composition) == 2 && composition[1] {
-		if libraryID != "" {
-			parts, ok := c.runtime.(libraryPartsCoreRuntime)
-			if !ok {
-				return c.Status(), &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
-			}
-			activation, attempted, apiErr = parts.LoadLibraryPartsCoreOwned(parent, observation, c.operationContext, size, content, libraryID)
-		} else {
-			parts, ok := c.runtime.(partsCoreRuntime)
-			if !ok {
-				return c.Status(), &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
-			}
-			activation, attempted, apiErr = parts.LoadPartsCoreOwned(parent, observation, c.operationContext, size, content)
-		}
-	} else if len(composition) == 1 && composition[0] {
+	if len(composition) == 1 && composition[0] {
 		composed, ok := c.runtime.(composedCoreRuntime)
 		if !ok {
 			return c.Status(), &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
@@ -195,7 +182,7 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 		ABI: protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID,
 			Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
 		BuildID: activation.Descriptor.Build.ID, ActiveInterfaces: interfaces,
-		Gamepad: activation.Gamepad, PersistenceMode: activation.PersistenceMode,
+		Gamepad: activation.Gamepad, PadActions: maps.Clone(activation.PadActions), PersistenceMode: activation.PersistenceMode,
 	}
 	identity := protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: activation.RuntimeInstance, PackageID: activation.PackageID, Generation: activation.Generation}
 	if identity.Validate() == nil {
@@ -286,7 +273,7 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	stopping.LastError = nil
 	c.set(stopping)
 	stopBudget := c.stopTimeout
-	if protocol.PersistentMediaBound(current.CorePackage) {
+	if protocol.SaveOnStop(current.CorePackage) {
 		stopBudget = max(stopBudget, 135*time.Second)
 	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile ||
 		protocol.MisterShellActive(current.CorePackage) {
@@ -412,7 +399,17 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 // PrepareKitReboot validates idle state and reboot readiness under the exclusive
 // transition lock, returning a finish function to invoke after flushing 202 Accepted.
 func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
-	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_reboot"})
+	return c.prepareKitPower(ctx, "reboot", c.kitRebootPrepare, c.kitRebootRun)
+}
+
+// PrepareKitShutdown is PrepareKitReboot for a shutdown that leaves the kit
+// halted until its power is switched off and on.
+func (c *Coordinator) PrepareKitShutdown(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	return c.prepareKitPower(ctx, "shutdown", c.kitShutdownPrepare, c.kitShutdownRun)
+}
+
+func (c *Coordinator) prepareKitPower(ctx context.Context, action string, prepare, run func(context.Context) error) (func(context.Context) error, *protocol.APIError) {
+	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_" + action})
 	if !c.beginContext(ctx) {
 		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
 	}
@@ -420,19 +417,19 @@ func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Contex
 	release := func() { releaseOnce.Do(c.end) }
 	if ctx != nil && ctx.Err() != nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot request was canceled"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " request was canceled"}
 	}
 	if c.Status().State != protocol.StateIdle {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit reboot requires an idle kit"}
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit " + action + " requires an idle kit"}
 	}
-	if c.kitRebootPrepare == nil || c.kitRebootRun == nil {
+	if prepare == nil || run == nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " is unavailable"}
 	}
-	if err := c.kitRebootPrepare(ctx); err != nil {
+	if err := prepare(ctx); err != nil {
 		release()
-		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit " + action + " is unavailable"}
 	}
 	var finishOnce sync.Once
 	var finishErr error
@@ -443,11 +440,11 @@ func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Contex
 				release()
 				return
 			}
-			if finishErr = c.kitRebootRun(finishCtx); finishErr != nil {
+			if finishErr = run(finishCtx); finishErr != nil {
 				release()
 				return
 			}
-			// A successful reboot request retains the transition until process death.
+			// A successful request retains the transition until process death.
 		})
 		return finishErr
 	}
@@ -479,6 +476,7 @@ func cloneStatus(status protocol.Status) protocol.Status {
 	copy.LastError = cloneAPIError(status.LastError)
 	if status.CorePackage != nil {
 		packageCopy := *status.CorePackage
+		packageCopy.PadActions = maps.Clone(status.CorePackage.PadActions)
 		if status.CorePackage.StaticComposition != nil {
 			staticCopy := *status.CorePackage.StaticComposition
 			packageCopy.StaticComposition = &staticCopy

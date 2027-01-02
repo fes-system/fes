@@ -92,7 +92,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		return protocol.DevelopmentMediaRequestError()
 	}
 	if b.Stream {
-		if size < 1 || size > b.StreamTransportLimit() || body == nil {
+		if size < 1 || size > b.StreamTransportLimit() || (body == nil && !b.Staged) {
 			return protocol.DevelopmentMediaRequestError()
 		}
 	} else {
@@ -137,46 +137,39 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	if b.Stream && !streamOK {
 		return unsupportedOperationError()
 	}
-	stageRoot := os.TempDir()
-	if b.Stream && size > protocol.MaxMediaStreamBytes {
-		if r.discStaging == nil {
-			return unavailableError()
+	var path string
+	if b.Staged {
+		held, ok := r.stagedDisc(b.BaseMediaID)
+		if !ok || held != size {
+			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "game disc is not staged on the kit", Phase: "admission"}
 		}
-		var err error
-		stageRoot, err = r.discStaging(ctx)
-		if err != nil {
-			return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "disc staging needs mounted FESDATA3 storage", Phase: "admission", Cause: err}
-		}
-		if err := os.MkdirAll(stageRoot, 0700); err != nil {
-			return unavailableError()
-		}
-	}
-	root, err := filepath.Abs(stageRoot)
-	if err != nil {
-		return unavailableError()
-	}
-	dir, err := os.MkdirTemp(root, "fogcast-development-media-")
-	if err != nil {
-		return unavailableError()
-	}
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			var cause error = err
-			if apiErr != nil {
-				cause = errors.Join(apiErr, err)
+		path = r.diskImagePath(b.BaseMediaID)
+		defer func() {
+			// The copy was checked when it was made, so a launch does not read
+			// it all again. One that the runtime refuses because it changed on
+			// the card goes, so the next launch makes a new one.
+			if apiErr != nil && apiErr.Code == protocol.CodeBadRequest && !stagedImageMatches(path, b.BaseMediaID) {
+				r.removeDiskImage(b.BaseMediaID)
 			}
-			apiErr = &protocol.APIError{Code: protocol.CodeInternal, Message: "development media staging cleanup failed", Phase: "recovery", Cause: cause}
+		}()
+	} else {
+		dir, err := r.developmentMediaDir(ctx, b.Stream && size > protocol.MaxMediaStreamBytes)
+		if err != nil {
+			return err
 		}
-	}()
-	path := filepath.Join(dir, "media.bin")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return unavailableError()
-	}
-	writeErr := stageMediaStream(ctx, file, body, size)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil || ctx.Err() != nil {
-		return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "media staging failed", Phase: "admission", Cause: errors.Join(writeErr, closeErr, ctx.Err())}
+		defer func() {
+			if err := os.RemoveAll(dir); err != nil {
+				var cause error = err
+				if apiErr != nil {
+					cause = errors.Join(apiErr, err)
+				}
+				apiErr = &protocol.APIError{Code: protocol.CodeInternal, Message: "development media staging cleanup failed", Phase: "recovery", Cause: cause}
+			}
+		}()
+		path = filepath.Join(dir, "media.bin")
+		if err := writeDevelopmentMedia(ctx, path, body, size); err != nil {
+			return err
+		}
 	}
 	// Recheck after staging, immediately before the one local mutation.
 	before, err = control.Protocol2Status(ctx)
@@ -208,7 +201,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		operation = "load_media_stream"
 		if shell {
 			picks = r.optionPicks(coreID, b.GameID)
-			r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+			r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched, false)
 		}
 		response, err = streamControl.LoadMediaStream(ctx, path, b, uint32(size))
 	} else {
@@ -223,7 +216,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		// its pre-transfer option changes while that generation still owns
 		// the port. Never issue follow-up writes for an unconfirmed transfer.
 		if shell && b.Stream && previous != b.GameID && (switched || len(picks.game) != 0) {
-			r.applySavedCoreOptions(ctx, coreID, instance, b, r.optionPicks(coreID, previous), true)
+			r.applySavedCoreOptions(ctx, coreID, instance, b, r.optionPicks(coreID, previous), true, false)
 		}
 		return mapProtocol2Error(response.Error)
 	}
@@ -232,7 +225,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	}
 	if b.Stream && shell {
 		r.optionGame = coreOptionGame{instance: instance, packageID: b.PackageID, generation: b.Generation, gameID: b.GameID}
-		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched, true)
 	} else {
 		r.optionGame = coreOptionGame{}
 	}
@@ -247,6 +240,47 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 			}
 			break
 		}
+	}
+	return nil
+}
+
+// developmentMediaDir makes a private directory for one media transfer. A
+// disc needs the verified data storage, as it doesn't fit in memory.
+func (r *Runtime) developmentMediaDir(ctx context.Context, disc bool) (string, *protocol.APIError) {
+	stageRoot := os.TempDir()
+	if disc {
+		if r.discStaging == nil {
+			return "", unavailableError()
+		}
+		var err error
+		stageRoot, err = r.discStaging(ctx)
+		if err != nil {
+			return "", &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "disc staging needs mounted FESDATA3 storage", Phase: "admission", Cause: err}
+		}
+		if err := os.MkdirAll(stageRoot, 0700); err != nil {
+			return "", unavailableError()
+		}
+	}
+	root, err := filepath.Abs(stageRoot)
+	if err != nil {
+		return "", unavailableError()
+	}
+	dir, err := os.MkdirTemp(root, "fogcast-development-media-")
+	if err != nil {
+		return "", unavailableError()
+	}
+	return dir, nil
+}
+
+func writeDevelopmentMedia(ctx context.Context, path string, body io.Reader, size int64) *protocol.APIError {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return unavailableError()
+	}
+	writeErr := stageMediaStream(ctx, file, body, size)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil || ctx.Err() != nil {
+		return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "media staging failed", Phase: "admission", Cause: errors.Join(writeErr, closeErr, ctx.Err())}
 	}
 	return nil
 }

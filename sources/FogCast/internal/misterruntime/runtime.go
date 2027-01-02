@@ -3,6 +3,7 @@ package misterruntime
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,6 +39,8 @@ type Runtime struct {
 	coreOptionsRoot        string
 	optionGame             coreOptionGame // protected by computerMu
 	diskImageRoot          string
+	imageUseMu             sync.Mutex
+	imageUse               [diskImagesKept]string
 	soundFontRoot          string
 	discStaging            func(context.Context) (string, error)
 	recoveryReboot         func(context.Context) error
@@ -118,7 +121,7 @@ type protocol2CoreControl interface {
 }
 
 type protocol2ROMLinkMachineControl interface {
-	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
+	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity, *InitialMediaRequest) (Protocol2Response, error)
 }
 
 type protocol2ROMLinkControl interface {
@@ -130,7 +133,7 @@ type protocol2FirmwareControl interface {
 }
 
 type protocol2FirmwareDisksControl interface {
-	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest) (Protocol2Response, error)
+	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest, *cdImageRequest) (Protocol2Response, error)
 }
 
 type protocol2ROMLinksControl interface {
@@ -365,6 +368,7 @@ func corePackageStatus(activation CoreActivation) *protocol.CorePackageStatus {
 			activation.Descriptor.Core.ID, activation.Descriptor.Core.Description, interfaces),
 		Generation: activation.Generation, PersistenceMode: activation.PersistenceMode,
 		SlotComposition: cloneSlotComposition(activation.SlotComposition), ExpansionSocket: ExpansionSocketReceipt(activation), MediaUnits: cloneMediaUnits(activation.MediaUnits),
+		PadActions:  maps.Clone(activation.PadActions),
 		MediaStream: activation.MediaStream,
 		ABI:         protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID, Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
 		BuildID:     activation.Descriptor.Build.ID, ActiveInterfaces: interfaces, Gamepad: activation.Gamepad}

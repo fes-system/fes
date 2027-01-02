@@ -129,9 +129,13 @@ func (l *nativeKeyboardUIRawLedger) edge(id localhid.DeviceID, code uint16, down
 
 func (l *nativeKeyboardUIRawLedger) retire(id localhid.DeviceID) { delete(l.devices, id) }
 
-func (l *nativeKeyboardUIRawLedger) ctrlHeld() bool {
+func (l *nativeKeyboardUIRawLedger) ctrlHeld() bool { return l.held(29, 97) }
+
+func (l *nativeKeyboardUIRawLedger) shiftHeld() bool { return l.held(42, 54) }
+
+func (l *nativeKeyboardUIRawLedger) held(codes ...uint16) bool {
 	for _, d := range l.devices {
-		for _, code := range [...]uint16{29, 97} {
+		for _, code := range codes {
 			if d.down[code] && !d.suppressed[code] {
 				return true
 			}
@@ -228,6 +232,7 @@ func (a *App) requestNativeKeyboardQuarantineLocked(reason nativeKeyboardFault) 
 		a.nativePadFenceMappingLocked()
 	}
 	a.nativeGuestSnapshotAllowed = false
+	a.nativeGuestSnapshotDeclined = false
 	a.nativeGuest.invalidate()
 	a.nativeKeyboardQuarantined = true
 	a.nativeUIActions = nil

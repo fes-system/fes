@@ -76,14 +76,18 @@ type Action struct {
 	ExpectedPackageID string
 	ExpectedMediaID   string
 	GameID            string
+	Title             string // the chosen game's name (ActionCoreSettings)
 	InitialGameID     string
 	InitialCoreID     string
 	CoreID            string
 	RoomID            string
+	Place             string
 	Platform          string
 	CoreIDs           []string
+	Systems           []string
 	FamilyID          string
 	FamilyLabel       string
+	Model             protocol.KitHostModel // of a family core to start
 	FirstUse          bool
 	Collection        string
 	Layout            string
@@ -97,6 +101,14 @@ type Action struct {
 	HasMediaUnit bool
 }
 
+// The launcher's places, in top bar order (Action.Place).
+const (
+	PlaceGames    = "games"
+	PlaceSystems  = "systems"
+	PlaceCatalog  = "catalog"
+	PlaceSettings = "settings"
+)
+
 // ActionKind names a launcher request.
 type ActionKind uint8
 
@@ -108,6 +120,8 @@ const (
 	ActionOpenTape
 	ActionResumeSession
 	ActionHome
+	// ActionPlace opens one of the launcher's places (Place).
+	ActionPlace
 	ActionHardwareSetup
 	ActionHardwareTapes
 	ActionHardwareImportExpansion
@@ -129,4 +143,9 @@ const (
 	// ActionLaunchCore starts an installed kit core (PackageID) that no
 	// library entry names, such as an arcade core; FamilyLabel names it.
 	ActionLaunchCore
+	// ActionGamesFolders opens Settings › Games folders on Systems.
+	ActionGamesFolders
+	// ActionCoreSettings opens Settings › Core settings on CoreID, with GameID
+	// the title chosen on its page.
+	ActionCoreSettings
 )

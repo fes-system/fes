@@ -228,9 +228,9 @@ Today visual styling is split across two mechanisms that evolved separately:
    - Standard rooms (`fes-cores`, `core`, `console`, `catalog`, `computers`, `system`) read `room.theme.*` instead of hard-coded hex tables.
    - Built-in and downloadable themes (for example *Paper Light*, *Dark Lounge*, *CRT Amber*, *High Contrast*) live as small `.toml`/`.json` packs (or `.zip` packs with optional system icons) with **instant live apply and 10-second revert confirmation**.
 2. **Room = layout & experience (Lua + assets `.zip` pack).**
-   - Rooms are for distinct browsing experiences and tools: the default *Home*, *ZX81 Workshop*, *Homebrew Club*, *Coleco Arcade*, or community-authored alternate Home layouts.
+   - Rooms are for distinct browsing experiences and tools: the default *Home*, *ZX81 Workshop*, *Homebrew Club*, or community-authored alternate Home layouts.
    - By default, a room inherits the user's active global **Theme**.
-   - An authored set-piece room (such as *Coleco Arcade* or a themed *Homebrew Club* showcase) may declare `[theme]` overrides in `room.toml` when its artwork requires a fixed signature palette.
+   - An authored set-piece room (such as a themed *Homebrew Club* showcase) may declare `[theme]` overrides in `room.toml` when its artwork requires a fixed signature palette.
 
 **Where users find them:**
 
@@ -279,7 +279,7 @@ DE10-Nano uses a dual-core ARM Cortex-A9 with CPU-rastered Tenfoot frames. Handl
    - **Quick filter chips:** `All` · `Favorites` · `Played` · `Has Save` · `Folders` (preserves user subfolder structure such as `Homebrew`, `Japan`, `Translated`).
    - **Optional edition collapsing:** Collapse multi-region/revision filenames such as `Game (USA)` / `Game (Europe)` / `Game (Rev A)` into one catalog entry and reuse FES's existing **`Needs a choice`** picker ([`ux/README.md`](../ux/README.md#understand-readiness)) to choose a region/revision.
 3. **Smooth post-install onboarding:**
-   Immediately after installing a game core (for example `mister.gameboy`), FogCast checks connected USB/SD/SMB roots against `media_profile.suggested_folders` and [`internal/systems/table.go`](../../sources/FogCast/internal/systems/table.go) aliases (`games/Gameboy`, `games/gb`, `games/Genesis`, `games/SMS`) and prompts: *"Found 142 games in `games/Gameboy` — Scan now?"*
+   Immediately after installing a game core (for example `mister.gameboy`), FogCast checks connected USB/SD/SMB roots against `media_profile.suggested_folders` and [`systems/table.go`](../../sources/FogCast/systems/table.go) aliases (`games/Gameboy`, `games/gb`, `games/Genesis`, `games/SMS`) and prompts: *"Found 142 games in `games/Gameboy` — Scan now?"*
 4. **Lazy, pre-scaled cover thumbnails:**
    Titles render immediately with system-colored fallback cards. A bounded background worker fetches/downscales cover art to exact display size into `FESDATA3/catalog-cache` so full-resolution PNG decoding never stalls frame pacing or moves focus under the user.
 

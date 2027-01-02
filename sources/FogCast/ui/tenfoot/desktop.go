@@ -71,6 +71,7 @@ func (a *App) initDesktopLocked(now time.Time) {
 		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/"},
 		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3"},
 		{ID: "usb0", Label: "USB0:", Kind: "drive", Path: "/usb0"},
+		{ID: "smb0", Label: "SMB0:", Kind: "drive", Path: "/smb0"},
 		{ID: "shell", Label: "Shell", Kind: "shell"},
 		{ID: "prefs", Label: "Prefs", Kind: "prefs"},
 		{ID: "packages", Label: "Packages", Kind: "packages"},
@@ -131,7 +132,8 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-files-root", Label: "Files: FES:"},
 				{ID: "win-files-data3", Label: "Files: FESDATA3:"},
 				{ID: "win-files-usb0", Label: "Files: USB0:"},
-				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
+				{ID: "win-files-smb0", Label: "Files: SMB0:"},
+				{ID: "win-prefs", Label: "Prefs (Net/SMB/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
 				{ID: "win-hardware", Label: "Hardware (BT/HDMI/Audio/USB)"},
@@ -149,6 +151,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "tool-sync", Label: "Sync Storage", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-backup", Label: "Backup User Data", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
 				{ID: "tool-restore", Label: "Restore Backup...", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
+				{ID: "tool-bios", Label: "BIOS / Firmware Check", Disabled: a.desktopSvc.Exec == nil},
 				{Sep: true},
 				{ID: "tool-boot-linux", Label: "Boot -> Linux", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-reboot", Label: "Reboot Console", Disabled: a.desktopSvc.Exec == nil},
@@ -299,6 +302,9 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 	if kind == winShell || kind == winSystem || kind == winFSCheck || kind == winPrefs || kind == winPackages || kind == winHardware || kind == winAbout || kind == winEditor || kind == winImage {
 		if existing := a.findWindowByKindLocked(kind, arg); existing != nil {
 			a.bringToFrontLocked(existing.ID)
+			if kind == winSystem && arg != "" && existing.Tab != arg {
+				a.loadSystemTabLocked(existing.ID, arg)
+			}
 			return existing
 		}
 	}
@@ -351,15 +357,20 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			Status:   "Loading...",
 		}
 	case winSystem:
+		tab := "system"
+		switch arg {
+		case "storage", "bios", "network", "hardware", "boot":
+			tab = arg
+		}
 		w = &desktopWindow{
 			ID:    id,
 			Kind:  winSystem,
 			Title: "System & Diagnostics",
-			X:     210 + off,
+			X:     200 + off,
 			Y:     wbMenuBarH + 40 + off,
-			W:     minInt(760, sw-220),
+			W:     minInt(800, sw-200),
 			H:     minInt(470, sh-wbMenuBarH-64),
-			Tab:   "system",
+			Tab:   tab,
 		}
 	case winFSCheck:
 		w = &desktopWindow{
@@ -377,6 +388,10 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			},
 		}
 	case winPrefs:
+		tab := "network"
+		if arg == "smb" || arg == "ssh" || arg == "boot" || arg == "ntp" || arg == "network" {
+			tab = arg
+		}
 		w = &desktopWindow{
 			ID:    id,
 			Kind:  winPrefs,
@@ -385,7 +400,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			Y:     wbMenuBarH + 32 + off,
 			W:     minInt(780, sw-210),
 			H:     minInt(480, sh-wbMenuBarH-60),
-			Tab:   "network",
+			Tab:   tab,
 		}
 	case winPackages:
 		w = &desktopWindow{
@@ -452,7 +467,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			W:     460,
 			H:     270,
 			Output: []string{
-				"FesOS Workbench  (local on-kit desktop)",
+				"FesOS Workbench  (local desktop)",
 				"Early-era Amiga Workbench 2.0 inspired UI",
 				"",
 				"Mouse:    Click focus · Double-click open",
@@ -827,7 +842,9 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 	var cmds []string
 	switch tab {
 	case "storage":
-		cmds = []string{"df"}
+		cmds = []string{"df", "storage status"}
+	case "bios":
+		cmds = []string{"bios status"}
 	case "network":
 		cmds = []string{"net status", "ntp status"}
 	case "hardware":
@@ -950,7 +967,17 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 // defaultUSBGameCopyDest maps known FESDATA3 media extensions to a directory
 // scanned by nativefabric.fesData3SystemScans so copied USB games appear in
 // Tenfoot after `packages refresh`.
-func defaultUSBGameCopyDest(name string) (string, bool) {
+func defaultUSBGameCopyDest(src string) (string, bool) {
+	name := path.Base(src)
+	// Both machines use .tap. Respect C64 folders on the source drive
+	// without guessing the encoding or reading a file on the UI thread.
+	if strings.EqualFold(path.Ext(name), ".tap") {
+		for _, part := range strings.Split(path.Dir(src), "/") {
+			if strings.EqualFold(part, "c64") || strings.EqualFold(part, "Commodore 64") || strings.EqualFold(part, "Commodore64") {
+				return "/fesdata3/games/c64/" + name, true
+			}
+		}
+	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".gdi":
 		return "/fesdata3/games/dc/" + name, true
@@ -1137,6 +1164,7 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		src := p.Path
 		copyFn := a.desktopSvc.CopyFile
 		execFn := a.desktopSvc.Exec
+		a.setDesktopToastLocked("Copying "+path.Base(src)+"...", now)
 		go func() {
 			ctx := context.Background()
 			err := copyFn(ctx, src, dst)
@@ -1258,6 +1286,20 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "sys-exec":
+		if p.ExecCmd == "" {
+			return
+		}
+		if val == "" {
+			a.runSystemExecLocked(p.WinID, p.ExecCmd, now)
+			return
+		}
+		qArgs, ok := shellQuoteTokens(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid command arguments", now)
+			return
+		}
+		a.runSystemExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
 	case "shell-cmd":
 		if val == "" {
 			return
@@ -1290,6 +1332,9 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 				return
 			case winHardware:
 				a.runHardwareExecLocked(w.ID, p.ExecCmd, now)
+				return
+			case winSystem:
+				a.runSystemExecLocked(w.ID, p.ExecCmd, now)
 				return
 			}
 		}
@@ -1329,7 +1374,7 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 		return
 	}
 	switch tab {
-	case "network", "ssh", "boot", "ntp":
+	case "network", "smb", "ssh", "boot", "ntp":
 		w.Tab = tab
 	default:
 		w.Tab = "network"
@@ -1349,6 +1394,10 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 		case "network":
 			outLines = append(outLines, "$ net status")
 			txt, _ := execFn(ctx, "net status")
+			outLines = append(outLines, splitCleanLines(txt)...)
+		case "smb":
+			outLines = append(outLines, "$ smb status")
+			txt, _ := execFn(ctx, "smb status")
 			outLines = append(outLines, splitCleanLines(txt)...)
 		case "ssh":
 			outLines = append(outLines, "$ ssh status")
@@ -1393,6 +1442,53 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 	})
 }
 
+func (a *App) openSMBDriveLocked(now time.Time) {
+	if a.desktopSvc.SMBMounted != nil {
+		if !a.desktopSvc.SMBMounted() {
+			pw := a.openDesktopWindowLocked(winPrefs, "smb")
+			if pw != nil && pw.Tab != "smb" {
+				a.loadPrefsTabLocked(pw.ID, "smb")
+			}
+			a.setDesktopToastLocked("Mount a NAS/SMB share first", now)
+			return
+		}
+		a.openDesktopWindowLocked(winFiles, "/smb0")
+		return
+	}
+	if a.desktopSvc.StatMounts != nil {
+		statFn := a.desktopSvc.StatMounts
+		desktopGen := a.console.gen
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			mounts := statFn(ctx)
+			cancel()
+			mounted := false
+			for _, m := range mounts {
+				if strings.HasPrefix(strings.TrimSpace(m), "/smb0") {
+					mounted = true
+					break
+				}
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if !a.console.open || a.console.gen != desktopGen {
+				return
+			}
+			if !mounted {
+				pw := a.openDesktopWindowLocked(winPrefs, "smb")
+				if pw != nil && pw.Tab != "smb" {
+					a.loadPrefsTabLocked(pw.ID, "smb")
+				}
+				a.setDesktopToastLocked("Mount a NAS/SMB share first", time.Now())
+				return
+			}
+			a.openDesktopWindowLocked(winFiles, "/smb0")
+		}()
+		return
+	}
+	a.openDesktopWindowLocked(winFiles, "/smb0")
+}
+
 func parseKVLine(text, key string) string {
 	for _, ln := range splitCleanLines(text) {
 		ln = strings.TrimSpace(ln)
@@ -1401,6 +1497,46 @@ func parseKVLine(text, key string) string {
 		}
 	}
 	return ""
+}
+
+func (a *App) runSystemExecLocked(winID int, cmd string, now time.Time) {
+	w, _ := a.findWindowLocked(winID)
+	if w == nil || w.Kind != winSystem {
+		return
+	}
+	if a.desktopSvc.Exec == nil {
+		w.ErrorMsg = "Shell command service unavailable."
+		return
+	}
+	execFn := a.desktopSvc.Exec
+	w.Status = "Running: " + cmd
+	w.Scroll = 0
+	a.runDesktopAsync(winID, func(ctx context.Context, desktopGen, gen uint64) {
+		txt, rc := execFn(ctx, cmd)
+		lines := append([]string{"$ " + cmd}, splitCleanLines(txt)...)
+		if strings.HasPrefix(cmd, "storage ") {
+			for _, refreshCmd := range []string{"df", "storage status"} {
+				rtxt, _ := execFn(ctx, refreshCmd)
+				lines = append(lines, "", "$ "+refreshCmd)
+				lines = append(lines, splitCleanLines(rtxt)...)
+			}
+		} else if strings.HasPrefix(cmd, "bios import") {
+			rtxt, _ := execFn(ctx, "bios status")
+			lines = append(lines, "", "$ bios status")
+			lines = append(lines, splitCleanLines(rtxt)...)
+		}
+		a.mu.Lock()
+		a.withWindowGenLocked(desktopGen, winID, gen, func(win *desktopWindow) {
+			win.Output = lines
+			win.Status = fmt.Sprintf("Done (rc=%d)", rc)
+			if rc == 0 {
+				a.setDesktopToastLocked("Completed: "+cmd, now)
+			} else {
+				win.ErrorMsg = firstNonEmptyLine(txt)
+			}
+		})
+		a.mu.Unlock()
+	})
 }
 
 func (a *App) runPrefsExecLocked(winID int, cmd string, now time.Time) {
@@ -1832,35 +1968,35 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 	for i, w := range d.windows {
 		active := i == len(d.windows)-1
 		ws := DesktopWindowSnapshot{
-			ID:         w.ID,
-			Kind:       w.Kind,
-			Title:      w.Title,
-			X:          w.X,
-			Y:          w.Y,
-			W:          w.W,
-			H:          w.H,
-			Active:     active,
-			Zoomed:     w.Zoomed,
-			Scroll:     w.Scroll,
-			Busy:       w.Busy,
-			Status:     w.Status,
-			ErrorMsg:   w.ErrorMsg,
-			Path:       w.Path,
-			Selected:   w.Selected,
-			SortBySize: w.SortBySize,
-			FilePath:   w.FilePath,
-			HexMode:    w.HexMode,
-			Binary:     w.Binary,
-			Truncated:  w.Truncated,
-			Modified:   w.Modified,
-			CursorLine: w.CursorLine,
-			CursorCol:  w.CursorCol,
-			HorizOff:   w.HorizOff,
-			Tab:        w.Tab,
-			CheckTag:   w.CheckTag,
-			Filter:     w.Filter,
-			FindMode:   w.FindMode,
-			Image:      w.Image,
+			ID:          w.ID,
+			Kind:        w.Kind,
+			Title:       w.Title,
+			X:           w.X,
+			Y:           w.Y,
+			W:           w.W,
+			H:           w.H,
+			Active:      active,
+			Zoomed:      w.Zoomed,
+			Scroll:      w.Scroll,
+			Busy:        w.Busy,
+			Status:      w.Status,
+			ErrorMsg:    w.ErrorMsg,
+			Path:        w.Path,
+			Selected:    w.Selected,
+			SortBySize:  w.SortBySize,
+			FilePath:    w.FilePath,
+			HexMode:     w.HexMode,
+			Binary:      w.Binary,
+			Truncated:   w.Truncated,
+			Modified:    w.Modified,
+			CursorLine:  w.CursorLine,
+			CursorCol:   w.CursorCol,
+			HorizOff:    w.HorizOff,
+			Tab:         w.Tab,
+			CheckTag:    w.CheckTag,
+			Filter:      w.Filter,
+			FindMode:    w.FindMode,
+			Image:       w.Image,
 			ImgW:        w.ImgW,
 			ImgH:        w.ImgH,
 			ImgNative:   w.ImgNative,

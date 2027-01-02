@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -66,7 +67,8 @@ func TestLibraryStorageAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if _, _, err := store.ImportCoreMedia(ctx, []byte("freshly picked")); err != nil {
+	fresh, _, err := store.ImportCoreMedia(ctx, []byte("freshly picked"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	handler := hostapi.New(service)
@@ -83,6 +85,12 @@ func TestLibraryStorageAPI(t *testing.T) {
 	// The fresh import is in its grace period; the catalog's own seed is not.
 	if usage.MediaObjects != 2 || usage.UnusedObjects != 1 || usage.DiskTotalBytes <= 0 || usage.DiskFreeBytes <= 0 || usage.CatalogBytes <= 0 {
 		t.Fatalf("usage: %+v", usage)
+	}
+	if w := call(http.MethodDelete, "/api/v1/library/storage/unused-media/"+fresh.MediaID); w.Code != http.StatusConflict {
+		t.Fatalf("DELETE in grace period: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(http.MethodDelete, "/api/v1/library/storage/unused-media/"+strings.Repeat("f", 64)); w.Code != http.StatusNotFound {
+		t.Fatalf("DELETE unknown: %d %s", w.Code, w.Body.String())
 	}
 	w = call(http.MethodPost, "/api/v1/library/storage/unused-media/cleanup")
 	var result fogcast.UnusedMediaCleanup
@@ -138,6 +146,7 @@ func TestLibraryStorageAPI(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/library/storage"},
 		{http.MethodPost, "/api/v1/library/storage/unused-media/cleanup"},
+		{http.MethodDelete, "/api/v1/library/storage/unused-media/" + fresh.MediaID},
 		{http.MethodPost, "/api/v1/library/storage/expand"},
 	} {
 		for name, handler := range map[string]http.Handler{"paired": paired, "source": source} {

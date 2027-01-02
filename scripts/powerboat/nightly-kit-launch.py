@@ -36,7 +36,12 @@ def run_snapshot(checkout, policy, binding):
     worker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker)
     sys.path[:] = [p for p in sys.path if p != str(REPO / "scripts")]
-    sys.stdout.buffer.write(worker.accept(binding))
+    try:
+        sys.stdout.buffer.write(worker.accept(binding))
+    except getattr(worker, "NeedsImage", ()) as error:
+        # The worker's own entry point is not run here, so give its answer for it.
+        print(error)
+        sys.exit(worker.NEEDS_IMAGE_EXIT)
 
 
 def checkout_distribution(path, commit):

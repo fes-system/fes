@@ -30,6 +30,12 @@ class CoreFamilyTest(unittest.TestCase):
                     ("family", good.replace('family = "demo"', 'family = "other"'), "belongs in"),
                     ("unlisted", good + '[[recipes]]\ncore_id = "fes.other"\n', "does not list"),
                     ("no recipe", good.replace('["fes.demo"]', '["fes.demo", "fes.demo2"]'), "have no recipe"),
+                    ("advisory board", good.replace('core_id = "fes.demo"\n', 'core_id = "fes.demo"\ntoolchain = "quartus"\n') +
+                     '[[advisory_recipes]]\ncore_id = "fes.demo"\nboard = "de25-nano"\n', "without a board"),
+                    ("advisory twice", good.replace('core_id = "fes.demo"\n', 'core_id = "fes.demo"\ntoolchain = "quartus"\n') +
+                     '[[advisory_recipes]]\ncore_id = "fes.demo"\n' * 2, "one for each core"),
+                    ("advisory without Quartus", good + '[[advisory_recipes]]\ncore_id = "fes.demo"\n',
+                     "need a DE10 Quartus recipe"),
                     ("tier", good.replace("full =", "nightly ="), "needs full")):
                 with self.subTest(name):
                     (Path(root) / listed).write_text(text)
@@ -39,6 +45,16 @@ class CoreFamilyTest(unittest.TestCase):
                 with self.subTest(families=families), self.assertRaises(core_family.FamilyError):
                     core_family.paths({"families": families}, root)
 
+
+    def test_advisory_rows_stay_out_of_the_recipes(self):
+        text = ('version = 1\nfamily = "demo"\ncores = ["fes.demo"]\n[simulations.demo]\nfull = ["sim-fes-demo"]\n'
+                '[[recipes]]\ncore_id = "fes.demo"\ntoolchain = "quartus"\n'
+                '[[advisory_recipes]]\ncore_id = "fes.demo"\ngpu_router = "HIP"\n')
+        with tempfile.TemporaryDirectory() as root:
+            registry = {"families": [self.write(root, "demo", text)]}
+            self.assertEqual(core_family.recipes(registry, root), [{"core_id": "fes.demo", "toolchain": "quartus"}])
+            self.assertEqual(core_family.advisory_recipes(registry, root),
+                             {"fes.demo": {"core_id": "fes.demo", "gpu_router": "HIP"}})
 
     def test_de25_table_names_the_family_producer_profile_and_bases(self):
         good = ('version = 1\nfamily = "demo"\ncores = ["fes.demo", "fes.demo2"]\n'

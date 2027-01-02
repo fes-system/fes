@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -71,7 +72,7 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 		GamesInGroup(context.Context, string, int) ([]catalog.Game, error)
 	})
 	for _, game := range games {
-		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+		if !matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) {
 			continue
 		}
 		if query.ByGame {
@@ -86,7 +87,7 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 			if err != nil {
 				return catalog.Page{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 			}
-			if picked, ok := preferredSurvivingDump(variants, query, coreEntryGameIDs); ok {
+			if picked, ok := recentEdition(ctx, game.ID, variants, query, coreEntryGameIDs); ok {
 				return catalog.Page{Games: []catalog.Game{picked}}, nil
 			}
 			continue
@@ -129,23 +130,38 @@ func (s *Service) matchingCoreEntryGameIDs(ctx context.Context, coreIDs []string
 	return gameIDs, nil
 }
 
-func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struct{}) bool {
+func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struct{}, coreSystems []protocol.System) bool {
 	if coreEntryGameIDs == nil {
+		return true
+	}
+	if slices.Contains(coreSystems, game.System) {
 		return true
 	}
 	_, ok := coreEntryGameIDs[game.ID]
 	return ok
 }
 
-func preferredSurvivingDump(games []catalog.Game, query catalog.Query, coreEntryGameIDs map[string]struct{}) (catalog.Game, bool) {
+func recentEdition(ctx context.Context, playedID string, games []catalog.Game, query catalog.Query, coreEntryGameIDs map[string]struct{}) (catalog.Game, bool) {
 	surviving := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
-		if matchesCoreEntryGameID(game, coreEntryGameIDs) && catalog.MatchesQueryFilters(game, query) {
+		if matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) && catalog.MatchesQueryFilters(game, query) {
 			surviving = append(surviving, game)
 		}
 	}
 	if len(surviving) == 0 {
 		return catalog.Game{}, false
+	}
+	// Paired Home opens Continue by ID. A preferred sibling can be a ZIP
+	// or a different DS card with its own save. Keep the played card only
+	// if it is still available and passed the same filters as its siblings.
+	if PairedTargetFromContext(ctx) != "" {
+		for _, g := range surviving {
+			if g.ID == playedID && g.System == protocol.NDSPlatform && g.Kind == catalog.SourceKindRaw &&
+				g.RootOnline && g.State == catalog.SourceStateAvailable {
+				g.VariantCount = len(surviving)
+				return g, true
+			}
+		}
 	}
 	return catalog.PreferredDump(surviving, query.PreferredRegions), true
 }
@@ -280,7 +296,7 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 	filtered := make([]catalog.Game, 0, len(games))
 	seenGroups := map[string]struct{}{}
 	for _, game := range games {
-		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+		if !matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) {
 			continue
 		}
 		if query.ByGame {
@@ -300,7 +316,7 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 			if err != nil {
 				return catalog.Page{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 			}
-			picked, ok := preferredSurvivingDump(variants, query, coreEntryGameIDs)
+			picked, ok := recentEdition(ctx, game.ID, variants, query, coreEntryGameIDs)
 			if !ok {
 				continue
 			}

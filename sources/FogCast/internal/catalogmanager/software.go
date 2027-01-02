@@ -64,15 +64,38 @@ type SoftwareOffer struct {
 	RunningID      string
 	RunningVersion string
 	PendingID      string
+	// Committed is when the source of a running factory release was committed,
+	// or zero for any other release and for one that does not record it.
+	Committed time.Time
 	// Automatic is true when installing Entry only moves the kit forward
-	// along its channel: the kit runs its base image's factory release, or an
-	// older release of the same channel. A release the kit already tried
+	// along its channel: the kit runs its base image's factory release and
+	// Entry is newer than it, or it runs an older release of the same channel. A release the kit already tried
 	// and recovered from, or that was cancelled, is never automatic.
 	Automatic bool
 	Reason    string
+	// Outcome is how an earlier switch to Entry ended when it did not stay:
+	// recovered, cancelled or empty.
+	Outcome string
 }
 
 const factoryVersionPrefix = "factory-"
+
+// factoryCommitted is when a factory release's source was committed. ok is
+// false for another release, or for one that does not record the time.
+func factoryCommitted(m software.Manifest) (time.Time, bool) {
+	if !strings.HasPrefix(m.Version, factoryVersionPrefix) {
+		return time.Time{}, false
+	}
+	return m.Committed()
+}
+
+// publishedBefore reports whether an entry was published no later than t.
+// Nothing is published before its source is committed, so an entry published
+// before a factory release was committed holds older source than it.
+func publishedBefore(publishedAt string, t time.Time) bool {
+	published, err := time.Parse(time.RFC3339, publishedAt)
+	return err == nil && !published.After(t)
+}
 
 // PlanKitSoftware compares the kit's selection with the official sources'
 // kit_software entries. Only official sources are considered: the supervisor
@@ -91,6 +114,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 			offer.BaseContract = release.Manifest.BaseContract
 			offer.Architecture = release.Manifest.Architecture
 			offer.RunningVersion = release.Manifest.Version
+			offer.Committed, _ = factoryCommitted(release.Manifest)
 		}
 	}
 	if offer.Board == "" {
@@ -125,7 +149,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		}
 	}
 	if newest < 0 {
-		offer.Reason = "no kit software published for this base image"
+		offer.Reason = "no FES software published for this base image"
 		return offer, nil
 	}
 	offer.Entry, offer.SourceID = entries[newest], sourceIDs[newest]
@@ -133,10 +157,14 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 	switch {
 	case offer.PendingID != "":
 		offer.State = SoftwarePending
-		offer.Reason = "switch pending until the kit is idle"
+		offer.Reason = "switch pending until your FES is idle"
 		return offer, nil
 	case offer.Entry.ID == running:
 		offer.State = SoftwareCurrent
+		return offer, nil
+	case !offer.Committed.IsZero() && publishedBefore(offer.Entry.PublishedAt, offer.Committed):
+		offer.State = SoftwareCurrent
+		offer.Reason = "the FES software on the card is newer than this channel's"
 		return offer, nil
 	}
 	offer.State = SoftwareAvailable
@@ -146,14 +174,20 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		}
 		switch receipt.Result {
 		case "recovered":
+			offer.Outcome = receipt.Result
 			offer.Reason = "this release failed its start check before; install it from Settings to retry"
 			return offer, nil
 		case "cancelled":
+			offer.Outcome = receipt.Result
 			offer.Reason = "a switch to this release was cancelled"
 			return offer, nil
 		}
 	}
 	if strings.HasPrefix(offer.RunningVersion, factoryVersionPrefix) {
+		if offer.Committed.IsZero() {
+			offer.Reason = "the age of the FES software on the card is unknown"
+			return offer, nil
+		}
 		offer.Automatic = true
 		return offer, nil
 	}
@@ -163,7 +197,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 			return offer, nil
 		}
 	}
-	offer.Reason = "the running kit software is not an older release of this channel"
+	offer.Reason = "the running FES software is not an older release of this channel"
 	return offer, nil
 }
 
@@ -226,7 +260,7 @@ func (m *Manager) EnqueueKitSoftware(offer SoftwareOffer, requester string) (Job
 	if !ok || !src.Official {
 		return JobSnapshot{}, fmt.Errorf("catalog manager: kit software source %q is not an official source", offer.SourceID)
 	}
-	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "Kit software "+entry.Version, func(ctx context.Context, id string) error {
+	return m.startJob(JobSoftware, offer.SourceID, entry.ID, "FES software "+entry.Version, func(ctx context.Context, id string) error {
 		tmpDir, releaseStage, err := m.acquireStagingDir(JobSoftware, offer.SourceID, entry.ID, entry.SHA256)
 		if err != nil {
 			return err
@@ -258,6 +292,14 @@ func (m *Manager) EnqueueKitSoftware(offer SoftwareOffer, requester string) (Job
 		if release.Manifest.BaseContract != offer.BaseContract || release.Manifest.Architecture != offer.Architecture {
 			m.markSoftwareUnusable(entry.ID)
 			return fmt.Errorf("kit software %s is built for another base image", entry.Version)
+		}
+		if requester == SoftwareRequesterAutomatic && !offer.Committed.IsZero() {
+			// A release can be published late, so its publication time alone
+			// does not prove it newer. One that does not record its commit
+			// time predates every factory release that does.
+			if committed, ok := release.Manifest.Committed(); !ok || !committed.After(offer.Committed) {
+				return fmt.Errorf("FES software %s is not newer than the one on the card", entry.Version)
+			}
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return err

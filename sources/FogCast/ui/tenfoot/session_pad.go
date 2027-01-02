@@ -13,8 +13,7 @@ func (a *App) coreOwnsPadInput() bool {
 }
 
 // sessionKeypadLocked is a running machine with keypad ports, such as the
-// Coleco. Its Select is the keypad * key, so Select stays with the machine.
-// Home/F12 opens the Coleco title room; Guide opens cartridge media controls.
+// ColecoVision. Its Select is the keypad * key, so Select stays with the machine.
 func (a *App) sessionKeypadLocked() bool {
 	p := a.session.CorePackage
 	if p == nil {
@@ -28,6 +27,28 @@ func (a *App) sessionKeypadLocked() bool {
 		}
 	}
 	return ports && keypad
+}
+
+// sessionTakesSticksLocked is a running machine that takes a pad with its
+// sticks (fes.gamepad.analog): the left stick is its stick and not its D-pad,
+// and the triggers, stick clicks and second stick reach it.
+func (a *App) sessionTakesSticksLocked() bool {
+	p := a.session.CorePackage
+	if p == nil {
+		return false
+	}
+	for _, i := range p.ActiveInterfaces {
+		if i.IsGamepadAnalog() {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) sessionTakesSticks() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessionTakesSticksLocked()
 }
 
 // sessionMenuOwnsPadInputLocked reports that launcher controls currently own
@@ -103,7 +124,7 @@ func (a *App) tickSetupHoldLocked(now time.Time) {
 			a.playHIDFailClosedLocked() || a.playPadSuppressed[padKey{uint8(player), remoteinput.ButtonSelect}] {
 			continue
 		}
-		a.openPlayingHardwareRoomLocked()
+		a.openPlayMenuLocked()
 	}
 }
 
@@ -116,6 +137,10 @@ func (a *App) tickSetupHoldLocked(now time.Time) {
 func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remoteinput.Event) {
 	if (!a.needsSessionDisplayLocked() && !(a.kitHost && a.localFeed != nil)) || a.session.State != "active" {
 		return false, nil
+	}
+	if remoteinput.SticksOnly(e) && !a.sessionTakesSticksLocked() {
+		// Nothing reads it: not this machine and no menu.
+		return true, nil
 	}
 	if a.playPadHeld == nil {
 		a.playPadHeld = make(map[padKey]remoteinput.Event)
@@ -196,7 +221,7 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 					if a.roomDuringPlay {
 						a.resumeRoomSessionLocked()
 					} else {
-						a.openPlayingHardwareRoomLocked()
+						a.openPlayMenuLocked()
 					}
 				}
 				if !down {
@@ -209,6 +234,11 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 	if a.playPadSuppressed[key] {
 		if !down {
 			delete(a.playPadSuppressed, key)
+			if e.Kind == remoteinput.KindAxis {
+				// A stick the machine heard pushed must hear it rest, or it
+				// stays pushed until the stick moves again.
+				return true, []remoteinput.Event{e}
+			}
 		}
 		return true, nil
 	}
@@ -225,7 +255,25 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 		// Start remains chord-only on the kit, never the menu's Quit.
 		return e.Code == remoteinput.ButtonStart, nil
 	}
+	if a.amigaMouseShoulderLocked(e) {
+		mask := uint8(1)
+		if e.Code == remoteinput.ButtonR {
+			mask = 2
+		}
+		a.playMouseButtonLocked(padMouseSource, mask, down)
+		return true, nil
+	}
 	return true, []remoteinput.Event{e}
+}
+
+// Physical kit mice use nonnegative evdev descriptors. Keeping the pad in
+// the same button union lets either device click while the other holds.
+const padMouseSource = -1
+
+func (a *App) amigaMouseShoulderLocked(e remoteinput.Event) bool {
+	return e.Player == 0 && e.Kind == remoteinput.KindButton &&
+		(e.Code == remoteinput.ButtonL || e.Code == remoteinput.ButtonR) &&
+		a.session.CoreMouse && desktopProfiles[a.machineArtLocked()].family == "amiga"
 }
 
 func (a *App) tickSessionPadLocked(now time.Time) {

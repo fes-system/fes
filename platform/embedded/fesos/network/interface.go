@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,11 +32,27 @@ type Interface struct {
 	receiverDone chan struct{}
 }
 
-func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, leaseAcquiredAt time.Time, hasLease bool, current *atomic.Pointer[Interface]) (*Interface, error) {
+const (
+	// The DE25 XGMAC RX ring has 32 descriptors. Keep the advertised receive
+	// window to half that ring so a burst upload leaves headroom for packet-loop
+	// scheduling and other traffic.
+	fesosTCPWindowSegments = 16
+	fesosTCPBufSize        = fesosTCPWindowSegments * (gnet.MTU - 40)
+	fesosTCPQueueLen       = 32
+)
+
+func interfaceLnetoConfig() *gnet.LnetoConfig {
 	cfg := gnet.DefaultLnetoStackConfig()
 	cfg.Hostname = "fes-native"
 	cfg.MaxActiveTCPPorts = 16
-	cfg.MaxListenerConns = 8
+	cfg.MaxListenerConns = 24
+	cfg.TCPBufferSize = fesosTCPBufSize
+	cfg.TCPQueueSize = fesosTCPQueueLen
+	return cfg
+}
+
+func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, leaseAcquiredAt time.Time, hasLease bool, current *atomic.Pointer[Interface]) (*Interface, error) {
+	cfg := interfaceLnetoConfig()
 	runCtx, stop := context.WithCancelCause(ctx)
 	iface := &Interface{config: c, device: nic, ctx: runCtx, stop: stop, current: current, receiverDone: make(chan struct{})}
 	iface.leaseState.init(lease, leaseAcquiredAt, hasLease)
@@ -68,7 +85,53 @@ func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, le
 	return iface, nil
 }
 
+// Address returns the configured IPv4 CIDR address string.
 func (i *Interface) Address() string { return i.config.Address }
+
+// DNSServers returns configured IPv4 DNS servers (DHCP lease DNS first, then static DNS).
+func (i *Interface) DNSServers() []netip.Addr {
+	if i == nil {
+		return nil
+	}
+	var raw []string
+	if lease, ok := i.Lease(); ok && len(lease.DNS) > 0 {
+		raw = lease.DNS
+	} else {
+		raw = i.getStaticDNS()
+	}
+	var out []netip.Addr
+	for _, s := range raw {
+		if addr, err := netip.ParseAddr(s); err == nil && addr.Is4() {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+// OpenUDP binds an IPv4 UDP socket on localPort (0 for ephemeral) over this
+// interface's active *Link. Binding succeeds even while the link is paused so
+// services set up during FPGA quiesce activate once Ethernet resumes.
+func (i *Interface) OpenUDP(localPort uint16) (*UDPConn, error) {
+	if i == nil || i.bridge == nil {
+		return nil, ErrControl
+	}
+	if err := i.Err(); err != nil {
+		return nil, err
+	}
+	return i.bridge.OpenUDP(localPort)
+}
+
+// ExchangeICMP sends an ICMPv4 Echo Request carrying payload to target and
+// waits for the matching Echo Reply payload over this interface's active *Link.
+func (i *Interface) ExchangeICMP(ctx context.Context, target netip.Addr, id, seq uint16, payload []byte) ([]byte, bool, error) {
+	if i == nil || i.bridge == nil {
+		return nil, false, ErrControl
+	}
+	if err := i.Err(); err != nil {
+		return nil, false, err
+	}
+	return i.bridge.ExchangeICMP(ctx, target, id, seq, payload)
+}
 
 // SetStaticDNS stores DNSv4 servers used by ResolveA when no DHCP lease DNS is present.
 func (i *Interface) SetStaticDNS(servers []string) {

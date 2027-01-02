@@ -4679,6 +4679,137 @@ func TestMultiHostServiceInFlightSplitsFinishesWithoutArmingNewSSPLIT(t *testing
 	}
 }
 
+func TestMultiHostServiceFastSkipsRootAndHubHotplug(t *testing.T) {
+	// Part A: hub hotplug is deferred while already-attached keyboard input continues.
+	sim := newMultiChannelSim(1024, 16)
+	hub := newSimHub(4, false)
+	kbd := newSimKeyboard()
+	sim.attachRoot(hub)
+	sim.attachHubPort(hub, 1, kbd)
+
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	var kbdAddr uint8
+	var kbdEP usb.EndpointDescriptor
+	for {
+		ev, ok := host.NextEvent()
+		if !ok {
+			break
+		}
+		if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x1234 {
+			kbdAddr = ev.Device.Address
+			iface, _ := ev.Device.Config.FindInterface(3, -1, -1)
+			kbdEP, _ = iface.FindEndpoint(usb.TransferInterrupt, true)
+		}
+	}
+	if kbdAddr == 0 {
+		t.Fatal("keyboard not enumerated during OpenMulti")
+	}
+	kbdPipe, err := host.OpenPipe(kbdAddr, kbdEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(kbd): %v", err)
+	}
+
+	// Attach a gamepad on hub port 2 and queue a keyboard report on port 1.
+	pad := newSimGamepad()
+	sim.attachHubPort(hub, 2, pad)
+	wantReport := []byte{0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00}
+	sim.mu.Lock()
+	kbd.inQueues[kbdEP.Number()] = append(kbd.inQueues[kbdEP.Number()], wantReport)
+	sim.mu.Unlock()
+
+	var buf [64]byte
+	gotReport := false
+	for range 8 {
+		sim.advance(20 * time.Millisecond)
+		if err := host.ServiceFast(); err != nil {
+			t.Fatalf("ServiceFast (hub): %v", err)
+		}
+		if n, err := kbdPipe.PollInto(buf[:]); err != nil {
+			t.Fatalf("kbd PollInto: %v", err)
+		} else if n > 0 {
+			if !bytes.Equal(buf[:n], wantReport) {
+				t.Fatalf("kbd report = %x, want %x", buf[:n], wantReport)
+			}
+			gotReport = true
+		}
+		if ev, ok := host.NextEvent(); ok {
+			t.Fatalf("ServiceFast unexpectedly emitted hub hotplug event: %+v", ev)
+		}
+	}
+	if !gotReport {
+		t.Fatal("ServiceFast did not deliver live keyboard report")
+	}
+
+	attachedHubPad := false
+	for range 8 {
+		sim.advance(20 * time.Millisecond)
+		if err := host.Service(); err != nil {
+			t.Fatalf("Service (hub): %v", err)
+		}
+		for {
+			ev, ok := host.NextEvent()
+			if !ok {
+				break
+			}
+			if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x054c {
+				attachedHubPad = true
+			}
+		}
+		if attachedHubPad {
+			break
+		}
+	}
+	if !attachedHubPad {
+		t.Fatal("Service() did not enumerate newly attached hub-port gamepad")
+	}
+
+	// Part B: root hotplug is skipped during ServiceFast and handled on Service.
+	rootSim := newMultiChannelSim(1024, 16)
+	rootHost, err := OpenMulti(rootSim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti (empty root): %v", err)
+	}
+	rootSim.attachRoot(newSimKeyboard())
+	for range 4 {
+		rootSim.advance(20 * time.Millisecond)
+		if err := rootHost.ServiceFast(); err != nil {
+			t.Fatalf("ServiceFast (root): %v", err)
+		}
+		if ev, ok := rootHost.NextEvent(); ok {
+			t.Fatalf("ServiceFast unexpectedly emitted root hotplug event: %+v", ev)
+		}
+	}
+	if got := len(rootHost.Devices()); got != 0 {
+		t.Fatalf("ServiceFast enumerated %d root devices, want 0", got)
+	}
+
+	attachedRootKbd := false
+	for range 8 {
+		rootSim.advance(20 * time.Millisecond)
+		if err := rootHost.Service(); err != nil {
+			t.Fatalf("Service (root): %v", err)
+		}
+		for {
+			ev, ok := rootHost.NextEvent()
+			if !ok {
+				break
+			}
+			if ev.Kind == usb.DeviceAttached && ev.Device.Descriptor.VendorID == 0x1234 {
+				attachedRootKbd = true
+			}
+		}
+		if attachedRootKbd {
+			break
+		}
+	}
+	if !attachedRootKbd {
+		t.Fatal("Service() did not enumerate newly attached root keyboard")
+	}
+}
+
 func TestMultiHostPeriodicCSPLITAllowsMicroframeWrapAround(t *testing.T) {
 	sim := newMultiChannelSim(1024, 16)
 	hub := newSimHub(4, false)

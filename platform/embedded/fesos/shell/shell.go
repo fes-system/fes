@@ -104,6 +104,8 @@ type Tools struct {
 	NetworkInfo   func() (NetworkStatus, bool)
 	NetConfig     *NetConfigOps
 	NetDiag       *NetDiagOps
+	SMB           *SMBOps
+	Storage       *StorageOps
 	Boot          *BootOps
 	FSCheck       *FSCheckOps
 	CaptureScreen func(ctx context.Context) (*image.RGBA, string, error)
@@ -298,7 +300,7 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "mv":
 		return s.cmdMV(ctx, rest, stderr)
 	case "cp":
-		return s.cmdCP(ctx, rest, stderr)
+		return s.cmdCP(ctx, rest, stdout, stderr)
 	case "write":
 		return s.cmdWrite(ctx, rest, stdin, stdout, stderr)
 	case "scp":
@@ -309,6 +311,12 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdStatus(stdout)
 	case "net":
 		return s.cmdNet(ctx, rest, stdout, stderr)
+	case "smb":
+		return s.cmdSMB(ctx, rest, stdout, stderr)
+	case "storage":
+		return s.cmdStorage(ctx, rest, stdout, stderr)
+	case "bios":
+		return s.cmdBIOS(ctx, rest, stdout, stderr)
 	case "ping":
 		return s.cmdPing(ctx, rest, stdout, stderr)
 	case "dns":
@@ -386,12 +394,15 @@ var builtinDocs = []builtinDoc{
 	{"mkdir", "mkdir [-p] <dir...>", "Create directory (writable storage)"},
 	{"rm", "rm [-r] <path...>", "Remove file or directory (writable storage)"},
 	{"mv", "mv <src> <dst>", "Rename or move file/directory (writable storage)"},
-	{"cp", "cp <src> <dst>", "Copy file (writable storage)"},
+	{"cp", "cp [-r] <src> <dst>", "Copy file or directory recursively (-r) (writable storage)"},
 	{"write", "write <path>", "Write stdin bytes to file (writable storage)"},
 	{"scp", "scp -t|-f [-r] [-p] <path>", "SCP file transfer handler"},
 	{"dmesg", "dmesg [-n lines]", "Show recent console log ring buffer"},
 	{"status", "status", "Show system diagnostics (alias: diag)"},
 	{"net", "net [status|dhcp|static ...]", "Show or configure wired network"},
+	{"smb", "smb [status|mount|unmount|save|clear]", "Mount or configure a NAS/SMB share at /smb0"},
+	{"storage", "storage [status|expand|cleanup]", "Inspect FESDATA3 partition, expand free SD space, or clean staged temp files"},
+	{"bios", "bios [status|verify|scan|import]", "Check, verify, scan, or import system BIOS/firmware from USB0:/SMB0:"},
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
@@ -400,8 +411,8 @@ var builtinDocs = []builtinDoc{
 	{"audio", "audio [status|test [left|right|both|sweep]]", "Inspect audio path or play L/R stereo test tone"},
 	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
 	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},
-	{"ssh", "ssh [status|enable|password|port|disable]", "Inspect or configure FES/SSH.JSON"},
-	{"devmode", "devmode [status|on|off|hold on|hold off]", "Inspect or toggle Developer Mode (live SSH)"},
+	{"ssh", "ssh [status|enable|password|port|disable]", "Show SSH or set its login (live)"},
+	{"devmode", "devmode [status|on|off|hold on|hold off]", "Inspect or toggle Developer Mode"},
 	{"boot", "boot [status|next|default|switch|rollback]", "Inspect, update, or roll back dual-boot"},
 	{"backup", "backup [list|<dest.zip>]", "List or back up user settings and saves"},
 	{"restore", "restore [-l] <archive.zip>", "Inspect or restore a user data backup"},
@@ -1157,61 +1168,49 @@ func (s *Session) cmdMV(ctx context.Context, args []string, stderr io.Writer) in
 	return 0
 }
 
-func (s *Session) cmdCP(ctx context.Context, args []string, stderr io.Writer) int {
+func (s *Session) cmdCP(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !s.requireWritable(stderr) {
 		return 1
 	}
-	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: cp <src> <dst>")
-		return 1
-	}
-	srcDisp, srcFS, err := ResolvePath(s.cwd, args[0])
-	if err != nil {
-		fmt.Fprintf(stderr, "cp: %v\n", err)
-		return 1
-	}
-	dstDisp, dstFS, err := ResolvePath(s.cwd, args[1])
-	if err != nil {
-		fmt.Fprintf(stderr, "cp: %v\n", err)
-		return 1
-	}
-	srcInfo, err := s.cfg.FS.Stat(srcFS)
-	if err != nil {
-		fmt.Fprintf(stderr, "cp: %s: %v\n", srcDisp, err)
-		return 1
-	}
-	if srcInfo.IsDir() {
-		fmt.Fprintf(stderr, "cp: %s: is a directory\n", srcDisp)
-		return 1
-	}
-	if srcInfo.Size() > s.maxWriteBytes() {
-		fmt.Fprintf(stderr, "cp: %s: %v\n", srcDisp, ErrTooLarge)
-		return 1
-	}
-	if info, statErr := s.cfg.FS.Stat(dstFS); statErr == nil && info.IsDir() {
-		base := path.Base(srcDisp)
-		if dstFS == "." {
-			dstFS = base
-		} else {
-			dstFS = path.Join(dstFS, base)
+	recursive := false
+	var pos []string
+	for _, arg := range args {
+		switch arg {
+		case "-r", "-R":
+			recursive = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintln(stderr, "usage: cp [-r] <src> <dst>")
+				return 1
+			}
+			pos = append(pos, arg)
 		}
 	}
-	data, err := s.cfg.FS.ReadFile(srcFS)
+	if len(pos) != 2 {
+		fmt.Fprintln(stderr, "usage: cp [-r] <src> <dst>")
+		return 1
+	}
+	srcDisp, srcFS, err := ResolvePath(s.cwd, pos[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "cp: %s: %v\n", srcDisp, err)
+		fmt.Fprintf(stderr, "cp: %v\n", err)
 		return 1
 	}
-	if int64(len(data)) > s.maxWriteBytes() {
-		fmt.Fprintf(stderr, "cp: %s: %v\n", srcDisp, ErrTooLarge)
+	dstDisp, dstFS, err := ResolvePath(s.cwd, pos[1])
+	if err != nil {
+		fmt.Fprintf(stderr, "cp: %v\n", err)
 		return 1
 	}
-	if err := s.cfg.FS.ReplaceFile(ctx, dstFS, data); err != nil {
-		fmt.Fprintf(stderr, "cp: %s: %v\n", dstDisp, err)
+	stats, err := CopyTree(ctx, s.cfg.FS, srcFS, dstFS, s.maxWriteBytes(), recursive)
+	if err != nil {
+		fmt.Fprintf(stderr, "cp: %s -> %s: %v\n", srcDisp, dstDisp, err)
 		return 1
 	}
 	if err := s.cfg.FS.Flush(); err != nil {
 		fmt.Fprintf(stderr, "cp: flush: %v\n", err)
 		return 1
+	}
+	if stats.Dirs > 0 {
+		fmt.Fprintf(stdout, "copied %d file(s), %d dir(s) (%s) to %s\n", stats.Files, stats.Dirs, formatBytes(uint64(max(stats.Bytes, 0))), dstDisp)
 	}
 	return 0
 }

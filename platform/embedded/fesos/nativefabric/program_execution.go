@@ -8,9 +8,12 @@ import (
 	"math"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -19,25 +22,28 @@ var ErrProgramExecution = errors.New("native program service: instruction-fetch 
 // emulation fidelity, video or permission to activate another package.
 // All fields are values; callers cannot mutate the service's saved evidence.
 type ProgramFetchObservation struct {
-	Scope            string                 `json:"scope"`
-	Owner            uint64                 `json:"owner"`
-	Generation       uint64                 `json:"generation"`
-	PackageID        string                 `json:"package_id"`
-	BuildID          string                 `json:"build_id"`
-	Before           computer.FetchActivity `json:"before"`
-	Held             computer.FetchActivity `json:"held"`
-	Running          computer.FetchActivity `json:"running"`
-	Delta            uint32                 `json:"delta"`
-	Polls            uint32                 `json:"polls"`
-	ElapsedNS        int64                  `json:"elapsed_ns"`
-	LimitNS          int64                  `json:"limit_ns"`
-	TapeBytes        uint32                 `json:"tape_bytes,omitempty"`
-	TapeElapsedNS    int64                  `json:"tape_elapsed_ns,omitempty"`
-	TapeLimitNS      int64                  `json:"tape_limit_ns,omitempty"`
-	DiskBytes        uint32                 `json:"disk_bytes,omitempty"`
-	DiskElapsedNS    int64                  `json:"disk_elapsed_ns,omitempty"`
-	DiskLimitNS      int64                  `json:"disk_limit_ns,omitempty"`
-	ControlElapsedNS int64                  `json:"control_elapsed_ns,omitempty"`
+	Scope             string                 `json:"scope"`
+	Owner             uint64                 `json:"owner"`
+	Generation        uint64                 `json:"generation"`
+	PackageID         string                 `json:"package_id"`
+	BuildID           string                 `json:"build_id"`
+	Before            computer.FetchActivity `json:"before"`
+	Held              computer.FetchActivity `json:"held"`
+	Running           computer.FetchActivity `json:"running"`
+	Delta             uint32                 `json:"delta"`
+	Polls             uint32                 `json:"polls"`
+	ElapsedNS         int64                  `json:"elapsed_ns"`
+	LimitNS           int64                  `json:"limit_ns"`
+	FirmwareBytes     uint32                 `json:"firmware_bytes,omitempty"`
+	FirmwareElapsedNS int64                  `json:"firmware_elapsed_ns,omitempty"`
+	FirmwareLimitNS   int64                  `json:"firmware_limit_ns,omitempty"`
+	TapeBytes         uint32                 `json:"tape_bytes,omitempty"`
+	TapeElapsedNS     int64                  `json:"tape_elapsed_ns,omitempty"`
+	TapeLimitNS       int64                  `json:"tape_limit_ns,omitempty"`
+	DiskBytes         uint32                 `json:"disk_bytes,omitempty"`
+	DiskElapsedNS     int64                  `json:"disk_elapsed_ns,omitempty"`
+	DiskLimitNS       int64                  `json:"disk_limit_ns,omitempty"`
+	ControlElapsedNS  int64                  `json:"control_elapsed_ns,omitempty"`
 }
 
 // FetchObservation returns saved evidence only for this running generation.
@@ -60,8 +66,8 @@ func (s *ProgramService) FetchObservation() (ProgramFetchObservation, bool) {
 }
 
 // Caller holds operation. The entire Hold/two samples/Run/progress sequence
-// shares the existing control-time limit, excluding separately bounded media
-// loading. ElapsedNS remains total wall time. Each individual IO retains live
+// shares the existing control-time limit, excluding separately bounded standard
+// ROM and media transfers. ElapsedNS remains total wall time. Each IO retains live
 // CSR/bridge/mapping guards. No uncertain command is replayed.
 func (p *programService) startExecution(ctx context.Context, view ProgramServiceStatus, controlDeadline time.Time) (ProgramFetchObservation, error) {
 	o := ProgramFetchObservation{Scope: "nano-computer-fetch-v1", Owner: view.Owner, Generation: view.Generation, PackageID: view.Identity.PackageID, BuildID: view.Identity.BuildID, LimitNS: int64(p.limits.Timeout)}
@@ -128,6 +134,10 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			o.DiskLimitNS = int64(budget)
 			o.LimitNS += o.DiskLimitNS
 		}
+		if program.media0Format == packagestore.C64DiskFormat || program.media1Format == packagestore.C64TapeFormat {
+			o.TapeBytes, o.DiskBytes = o.DiskBytes, o.TapeBytes
+			o.TapeLimitNS, o.DiskLimitNS = o.DiskLimitNS, o.TapeLimitNS
+		}
 	}
 	start := p.limits.Now()
 	last := start
@@ -136,9 +146,10 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			return err
 		}
 		now := p.limits.Now()
-		if now.Before(last) || o.DiskBytes != 0 && !now.Before(controlDeadline) ||
-			now.Sub(start)-time.Duration(o.TapeElapsedNS+o.DiskElapsedNS) >= p.limits.Timeout {
-			return fmt.Errorf("%w: elapsed=%s limit=%s", computer.ErrLimit, now.Sub(start), p.limits.Timeout)
+		control := now.Sub(start) - time.Duration(o.FirmwareElapsedNS+o.TapeElapsedNS+o.DiskElapsedNS)
+		if now.Before(last) || (o.DiskBytes != 0 || o.FirmwareBytes != 0) && !now.Before(controlDeadline) ||
+			control >= p.limits.Timeout {
+			return fmt.Errorf("%w: elapsed=%s control=%s limit=%s firmware=%s", computer.ErrLimit, now.Sub(start), control, p.limits.Timeout, time.Duration(o.FirmwareElapsedNS))
 		}
 		last = now
 		return nil
@@ -179,7 +190,27 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		}
 	}
 	if hasFirmware {
-		if err := run(func() error { return c.LoadInitialFirmware(ctx, program.firmware) }); err != nil {
+		if standard {
+			budget, err := computer.StandardFirmwareBudget(len(program.firmware), p.limits.Timeout)
+			if err != nil || int64(budget) > math.MaxInt64-o.LimitNS {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrArgument)
+			}
+			o.FirmwareBytes = uint32(len(program.firmware))
+			o.FirmwareLimitNS = int64(budget)
+			o.LimitNS += o.FirmwareLimitNS
+			if err := check(); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+			if err := c.LoadInitialStandardFirmware(ctx, program.firmware); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+			now := p.limits.Now()
+			if now.Before(last) || now.Sub(last) >= budget {
+				return ProgramFetchObservation{}, fmt.Errorf("%w: %w: firmware elapsed=%s limit=%s", ErrProgramExecution, computer.ErrLimit, now.Sub(last), budget)
+			}
+			o.FirmwareElapsedNS = int64(now.Sub(last))
+			last = now
+		} else if err := run(func() error { return c.LoadInitialFirmware(ctx, program.firmware) }); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 		if sample != nil {
@@ -249,11 +280,41 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if err := run(func() error { return c.Run(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	if p.model3Loader != nil {
+		saved := p.model3Saved
+		p.model3Saved = nil
+		if err := p.model3Loader.StartGuest(ctx, saved); err != nil {
+			p.model3Loader = nil
+			p.model3GameID = ""
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if p.ndsLoader != nil {
+		if err := p.ndsLoader.StartGuest(ctx); err != nil {
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		canAutoHDMI := p.cpuHdmiBackendOpen != nil ||
+			(p.loader != nil && p.loader.boot != nil && p.loader.boot.readerMemoryRegion != nil &&
+				p.computer != nil && p.computer.port != nil && p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0)
+		if canAutoHDMI {
+			cfg := cpuhdmi.DefaultConfig()
+			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
+			p.cpuHdmi.mu.Lock()
+			hdmiErr := p.startCpuHdmiLocked(ctx, view, false, cfg)
+			p.cpuHdmi.mu.Unlock()
+			if hdmiErr != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, hdmiErr)
+			}
+		}
+	}
 	if standard {
 		o.Polls = 1
 		o.ElapsedNS = int64(last.Sub(start))
-		if o.TapeBytes != 0 || o.DiskBytes != 0 {
-			o.ControlElapsedNS = o.ElapsedNS - o.TapeElapsedNS - o.DiskElapsedNS
+		if o.FirmwareBytes != 0 || o.TapeBytes != 0 || o.DiskBytes != 0 {
+			o.ControlElapsedNS = o.ElapsedNS - o.FirmwareElapsedNS - o.TapeElapsedNS - o.DiskElapsedNS
 		}
 		return o, nil
 	}
@@ -302,6 +363,12 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	p.misterLastAnalog = [4][4]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
@@ -316,8 +383,18 @@ func (p *programService) startMisterShellExecution(
 	}
 	if program != nil && len(program.tape) > 0 {
 		mediaStart := p.limits.Now()
-		if err := m.LoadMedia(ctx, program.tape); err != nil {
-			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		if program.identity.CoreID == protocol.MisterN64Core {
+			cartridge, parseErr := mistershell.ParseCartridgeLimit(program.tape, mistershell.N64MaximumBytes)
+			if parseErr != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, parseErr)
+			}
+			if _, err := m.LoadN64(ctx, cartridge, program.media0Ext, nil); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+		} else {
+			if err := m.LoadMedia(ctx, program.tape); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
 		}
 		now := p.limits.Now()
 		if now.Before(mediaStart) {
@@ -376,23 +453,65 @@ func (p *programService) startCoreV2Execution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {
+		if layout, ok := v2.PersistLayout(); ok {
+			saveKey := p.coreV2PersistSaveKey(program.identity.CoreID, layout)
+			if words, found, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, loadErr)
+			} else if found {
+				if err := v2.RestorePersist(ctx, words); err != nil {
+					return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+				}
+			}
+			p.dataLayout = layout
+			p.dataSaveKey = saveKey
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityRtcWallClock != 0 {
+		now := p.limits.Now()
+		if p.wallClockNow != nil {
+			now = p.wallClockNow()
+		}
+		if err := v2.SetWallClock(ctx, now); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if v2.Capabilities()&cg.FesCoreCapabilityStorageBlock != 0 && p.window != nil && p.launchOptions != nil && p.launchOptions.ATADisk != nil {
+		if _, err := v2.BlockInfo(ctx, 0); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
 	if program != nil && len(program.tape) > 0 {
+		payload := program.tape
+		if !p.skipPersistence && p.store != nil && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable != 0 {
+			if info, infoErr := v2.MediaInfo(ctx, 0); infoErr == nil && uint32(info.Flags)&cg.FesCoreMediaFlagWritableMask != 0 {
+				saveKey := p.coreV2MediaSaveKey(program.identity.CoreID, 0, program.media0BaseSHA)
+				if saved, found, loadErr := p.store.LoadSavedMedia(ctx, saveKey, packagestore.MaxSavedMediaBytes); loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+					return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, loadErr)
+				} else if found {
+					payload = saved
+				}
+			}
+		}
 		mediaStart := p.limits.Now()
-		if err := v2.InsertMedia(ctx, 0, program.tape, time.Time{}); err != nil {
+		if err := v2.InsertMedia(ctx, 0, payload, time.Time{}); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 		now := p.limits.Now()
 		if now.Before(mediaStart) {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
 		}
-		o.TapeBytes = uint32(len(program.tape))
+		o.TapeBytes = uint32(len(payload))
 		o.TapeElapsedNS = int64(now.Sub(mediaStart))
 		*last = now
 		p.viewMu.Lock()
 		p.mediaUnits[0] = programMediaUnitState{
 			mounted:    true,
-			bytes:      len(program.tape),
-			sha256:     sha256HexBytes(program.tape),
+			bytes:      len(payload),
+			sha256:     sha256HexBytes(payload),
 			baseSHA256: program.media0BaseSHA,
 		}
 		p.viewMu.Unlock()

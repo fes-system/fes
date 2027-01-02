@@ -7,10 +7,10 @@ import (
 	"errors"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
-	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -30,6 +30,7 @@ func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error 
 	}
 	_, err := p.poll(ctx, true)
 	if err != nil {
+		p.resetProgrammingKeys()
 		p.fault = err
 	}
 	return err
@@ -69,6 +70,7 @@ func (p *ProgramMultiInputPlatform) runGameplayFastPath(ctx context.Context) (te
 }
 
 func (p *ProgramMultiInputPlatform) handleInputFault(err error) (tenfoot.PlatformInput, error) {
+	p.resetProgrammingKeys()
 	p.fault = err
 	if p.session.Generation() != 0 && p.backend.service.Status().State == ProgramRunning {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -110,6 +112,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 	v := b.service.Status()
 	if v.State != ProgramReady && v.State != ProgramRunning {
+		p.resetProgrammingKeys()
 		return nil, nil
 	}
 	if b.service.PRShellBusy() {
@@ -120,6 +123,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	gameplay := v.State == ProgramRunning || prRunning
 	boundaryChanged := p.boundary != b.inputBoundary || p.mode != v.State || p.generation != v.Generation || p.prActive != prRunning || p.prGen != prGen
 	if boundaryChanged {
+		p.resetProgrammingKeys()
 		p.pending = nil
 		p.returnRequested = false
 		p.pendingTogglePairing = false
@@ -129,8 +133,10 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 		p.nativeControllers = false
 		p.misterShell = false
+		p.misterSticked = false
 		p.dreamcast = false
 		p.stick = [2]int8{}
+		p.misterSticks = [usbhub.MaxPlayerPorts][4]int8{}
 		p.nativeMouse = false
 		p.multiMedia = false
 		p.sessionDisplayCapable = false
@@ -162,6 +168,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 		}
 	}
+	var inputTarget *protocol.CorePackageStatus
 	if prRunning {
 		p.prActive = true
 		p.prGen = prGen
@@ -171,9 +178,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.nativeMouse = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityMouseRelative != 0
 		p.prUseKeyEvents = prABI == cg.FesComputerABIID && prCaps&cg.FesComputerCapabilityKeyboardEvents != 0
 		if prDesc, prPkgID, _, prStatusGen, prOK := b.service.prShellCoreStatus(); prOK {
-			p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildPRShellCorePackageStatus(prDesc, prPkgID, prStatusGen))
-		} else {
-			p.sessionDisplayCapable = false
+			inputTarget = buildPRShellCorePackageStatus(prDesc, prPkgID, prStatusGen)
 		}
 		if boundaryChanged {
 			if err := b.service.PRShellNeutralizeInput(ctx); err != nil {
@@ -202,18 +207,13 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 			boundNew = true
 		}
-		caps := b.service.Capabilities(b.session)
 		p.nativeControllers = b.service.GamepadCapable(b.session)
 		p.misterShell = b.service.IsMisterShell(b.session)
 		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
-		p.nativeMouse = caps&cg.FesComputerCapabilityMouseRelative != 0
-		p.multiMedia = b.c64Disks != nil || caps&(cg.FesComputerCapabilityMediaC64Disk|
-			cg.FesComputerCapabilityMediaAtariStFloppy|
-			cg.FesComputerCapabilityMediaSpectrumDisk|
-			cg.FesComputerCapabilityMediaPcxtFloppy|
-			cg.FesComputerCapabilityMediaPcFloppy|
-			cg.FesComputerCapabilityMediaAtaDisk) != 0
-		p.sessionDisplayCapable = protocol.SessionDisplayCapable(buildCorePackageStatus(b.service, v))
+		p.nativeMouse = b.service.PointerCapable(b.session)
+		p.multiMedia = b.c64Disks != nil || b.service.HasMultiMedia(b.session)
+		inputTarget = buildCorePackageStatus(b.service, v)
+		p.misterSticked = protocol.GamepadAnalog(inputTarget)
 		if boundNew || boundaryChanged {
 			if err := p.neutralizeControllerPorts(ctx); err != nil {
 				b.inputFault = err
@@ -225,6 +225,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			}
 		}
 	}
+	p.sessionDisplayCapable = protocol.SessionDisplayCapable(inputTarget)
 	p.mode, p.generation, p.boundary = v.State, v.Generation, b.inputBoundary
 
 	var serviceErr error
@@ -250,6 +251,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	var edgeBuf [28]usb.KeyEvent
 
 	focused := gameplay && (!p.prActive || p.sessionDisplayCapable) && b.service.SessionDisplayFocused()
+	if boundaryChanged || focused != p.overlayFocused {
+		for _, pad := range p.pads {
+			pad.selectSince = time.Time{}
+		}
+	}
 	if focused != p.overlayFocused {
 		if focused {
 			if err := p.neutralizeCore(ctx); err != nil {
@@ -277,7 +283,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	}
 
 	kbDrained := false
-	for n := 0; n < 8; n++ {
+	for n := 0; n < 16; n++ {
 		if gameplay && p.returnRequested {
 			break
 		}
@@ -304,6 +310,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.traceKeyboard(ctx, v, rep[:], p.kbArmed)
 		}
 		if gameplay && !p.overlayFocused {
+			p.backend.service.state.feedAppCoreKeyboard(rep)
 			next := p.coreKB
 			edgeCount, err := next.FeedInto(rep[:], edgeBuf[:])
 			if errors.Is(err, usb.ErrKeyboardRollover) {
@@ -347,7 +354,19 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					}
 					p.coreKB = next
 					mediaPickerRequested = true
-					events = append(events, input.Event{Key: "home"})
+					if p.cfg.App != nil {
+						p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
+						if edge.Usage == 0x45 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 && p.cfg.App.ToggleRunningProgramming() {
+							p.kbRows = [9]uint16{}
+							p.kbArmed = false
+							break
+						}
+					}
+					key := "home"
+					if edge.Usage == 0x45 && edge.Modifiers&0x22 != 0 {
+						key = "shift-f12"
+					}
+					events = append(events, input.Event{Key: key})
 					break
 				}
 			}
@@ -365,6 +384,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				return nil, err
 			}
 			p.kbRows = nextKBRows
+			if p.sessionDisplayCapable && guestKeyboardCapable(inputTarget) {
+				p.recordProgrammingKeys(inputTarget.PackageID, inputTarget.Generation, nextKBRows)
+			}
 			p.coreKB = next
 			continue
 		}
@@ -417,6 +439,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				continue
 			}
 			if ev, ok := input.USBKeyPress(edge); ok {
+				// RunPlatform exits on Quit before the app can stop the guest.
+				// The focused overlay still has a live session behind it.
+				if focused && tenfoot.CommandFromKey(ev.Key) == tenfoot.CmdQuit {
+					continue
+				}
 				if p.cfg.App != nil {
 					p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
 				}
@@ -438,7 +465,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 	usedQueuedPads := false
 	pollNow := time.Now()
 	var liveBuf [usbhub.MaxGamepadDevices]usbhub.GamepadPadState
-	for n := 0; n < 8; n++ {
+	for n := 0; n < 16; n++ {
 		if gameplay && p.returnRequested {
 			break
 		}
@@ -523,7 +550,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 
-		// ProgramReady menu gamepad handling.
+		// Launcher menu or focused gameplay overlay (including a PR persona).
 		if p.cfg.App != nil && upd.PadCount > 0 {
 			usedQueuedPads = true
 			p.processPadStates(upd.Pads[:upd.PadCount], pollNow)
@@ -535,7 +562,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			continue
 		}
 		if upd.HomePressed && !p.prevHome {
-			if v.State == ProgramRunning {
+			if gameplay {
 				events = append(events, input.Event{Key: "home"})
 			} else {
 				events = append(events, input.Event{Key: "o"})
@@ -599,6 +626,28 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				b.inputFault = errors.New("native input: menu event queue exhausted")
 				return nil, b.inputFault
 			}
+		}
+	}
+
+	// Only act once the whole pad queue has drained. A late release, Home
+	// or Select+Start in this poll must win over the hold.
+	if gameplay && p.sessionDisplayCapable && !p.overlayFocused && !p.returnRequested && p.padArmed && padDrained {
+		for _, pad := range p.pads {
+			if pad.selectSince.IsZero() || pollNow.Sub(pad.selectSince) < time.Second {
+				continue
+			}
+			if err := p.neutralizeCore(ctx); err != nil {
+				if isTransientPRShellInputErr(p.prActive, err) {
+					return events, nil
+				}
+				b.inputFault = err
+				return nil, err
+			}
+			p.padRows = [9]uint16{}
+			p.padArmed = false
+			pad.selectSince = time.Time{}
+			events = append(events, input.Event{Key: "home"})
+			break
 		}
 	}
 
@@ -679,6 +728,12 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			if isTransientPRShellInputErr(true, err) {
 				return events, nil
 			}
+			b.inputFault = err
+			return nil, err
+		}
+	}
+	if p.misterShell && !p.overlayFocused && !p.returnRequested && b.service.MisterKeyboardPending() {
+		if _, err := b.service.ServiceKeyboard(ctx, p.session); err != nil && !errors.Is(err, ErrProgramSession) && !errors.Is(err, ErrProgramBusy) {
 			b.inputFault = err
 			return nil, err
 		}

@@ -198,15 +198,15 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 
 			t.Run("setup-update", func(t *testing.T) {
 				st := SetupStatus{Network: "connected", Channel: "stable", Storage: "full", StorageText: "The data partition fills the card.",
-					KitSoftware: "available", KitSoftwareText: "Kit software 9 is ready to install.", OSImage: "current", OSImageText: "System image 3 is up to date.",
-					Cores: "current", CoresText: "Everything installed is up to date.", Next: "kit-software", NextLabel: "Update kit software"}
+					KitSoftware: "available", KitSoftwareText: "FES software 9 is ready to install.", OSImage: "current", OSImageText: "System image 3 is up to date.",
+					Cores: "current", CoresText: "Everything installed is up to date.", Next: "kit-software", NextLabel: "Update FES software"}
 				r := newRoom(t, examplePack(t, "example.setup-update"), Options{Width: 1280, Height: 720, Theme: th,
 					Setup: Setup{Step: 3, Steps: 6, ID: "update"}, SetupStatus: func() SetupStatus { return st }})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR KIT") })
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "LET'S UPDATE YOUR FES") })
 				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("update step text that does not read: %v", bad)
 				}
@@ -247,54 +247,28 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 			})
 
 			t.Run("setup-folders", func(t *testing.T) {
-				svc := &fakeFolderServices{
-					settings: hostclient.LibrarySettings{
-						Libraries: []hostclient.LibraryRoot{{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"}},
-					},
-					suggestions: []hostclient.LibraryFolderSuggestion{
-						{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 4},
-					},
-					scan: hostclient.LibraryScanStatus{Generation: 1},
+				svc := &fakeGamesPlaces{
+					shares:  hostclient.NetworkShares{Supported: true},
+					servers: []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+					drives:  []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true, Games: true}},
 				}
-				r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: 1280, Height: 720, Theme: th, Services: svc, Setup: Setup{Step: 5, Steps: 6, ID: "folders"}})
+				svc.settings = hostclient.LibrarySettings{Libraries: []hostclient.LibraryRoot{{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"}}}
+				svc.scan = hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 2, Unrecognised: 1}}}
+				r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: 1280, Height: 720, Theme: th, Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}})
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				configure := stepUntil(t, r, func(f Frame) bool {
-					return strings.Contains(frameText(f), "Suggested") && strings.Contains(frameText(f), "Set")
+				ways := stepUntil(t, r, func(f Frame) bool {
+					return strings.Contains(frameText(f), "NAS\n") && strings.Contains(frameText(f), "SANDISK\n")
 				})
-				if bad := textContrastFailures(configure, dimMinContrast); len(bad) > 0 {
-					t.Fatalf("setup-folders configure text that does not read: %v", bad)
+				if bad := textContrastFailures(ways, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-folders cards text that does not read: %v", bad)
 				}
-				svc.mu.Lock()
-				svc.scan = hostclient.LibraryScanStatus{
-					Generation: 2,
-					Running:    true,
-					Roots: []hostclient.LibraryScanRoot{
-						{System: "zx81", State: "scanning", Checked: 3},
-						{System: "spectrum", State: "done", Games: 4},
-					},
-				}
-				svc.mu.Unlock()
-				r.Input("select")
-				scanning := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCANNING YOUR FOLDERS") })
-				if bad := textContrastFailures(scanning, dimMinContrast); len(bad) > 0 {
-					t.Fatalf("setup-folders scanning text that does not read: %v", bad)
-				}
-				svc.mu.Lock()
-				svc.scan = hostclient.LibraryScanStatus{
-					Generation: 2,
-					Running:    false,
-					Roots: []hostclient.LibraryScanRoot{
-						{System: "zx81", State: "done", Games: 2},
-						{System: "spectrum", State: "done", Games: 4},
-					},
-				}
-				svc.mu.Unlock()
-				results := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS") })
-				if bad := textContrastFailures(results, dimMinContrast); len(bad) > 0 {
-					t.Fatalf("setup-folders results text that does not read: %v", bad)
+				r.Input("select") // Continue: what FES found
+				found := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "FES FOUND 2 GAMES") })
+				if bad := textContrastFailures(found, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-folders found text that does not read: %v", bad)
 				}
 			})
 

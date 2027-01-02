@@ -80,8 +80,20 @@ from `sources/misteross`, and pass `--fetch DIR` to copy `{run}/package` back.
 Use `run` only for uncommitted bytes, a manual `quartus_sh`, or a job that
 must stay on this host. `--burst` is required to use the paid `fes-gcp-burst`
 host ([Quartus hosts and the lease](design/quartus-hosts.md),
-[GCP burst host setup](gcp-burst-host.md)). Multi-target Verilator runs can
-overflow to the same burst host via `python3 scripts/sim_jobs.py remote --burst`.
+[GCP burst host setup](gcp-burst-host.md)).
+
+Verilator builds and simulations on a listed build host use the
+**Verilator lease** (`sources/misteross/scripts/verilator_jobs.py`). For a
+pushed commit, dispatch with
+`python3 scripts/verilator_jobs.py remote --host auto -- ...` from
+`sources/misteross`. Use `run` only for uncommitted bytes, a local tree, or a
+job that must stay on this host. Do not run raw unleased `verilator` or `V*`
+simulation binaries on Powerboat or the other listed hosts. Multi-target
+Verilator runs still use `python3 scripts/sim_jobs.py remote`, and can
+overflow to the same burst host with `--burst`
+([Verilator hosts and the lease](design/verilator-hosts.md)).
+`fes-hetzner` is preferred when it has Verilator and capacity; Verilator
+5.032 is installed at `/usr/local/bin/verilator` there.
 
 ## Isolate component work
 
@@ -156,7 +168,7 @@ heading. Preserve the observations and their provenance when updating a status.
 The default FES integration profile is `native-integration-dev`. It selects only
 `fes.menu` display firmware and the locked idle RBF; playable core builds do not
 run as part of this image. The clean, development, verification and media paths
-reuse the same closed package set. Install `fes.pong`, `fes.zx81`, `fes.coleco`
+reuse the same closed package set. Install `fes.pong`, `fes.zx81`
 and other systems independently through the [core catalog](core-packages.md).
 Individual packages use their core's registered producer: on DE10, Quartus Lite
 for the ZX81 family, `fes.pcxt-dos` and `fes.pc386`, and HIP/nextpnr otherwise;
@@ -218,12 +230,12 @@ The update manifest keeps its existing field set; build-pass evidence lives in
 `evidence.json`, bound to the verified image receipts. Source revisions identify
 provenance, not a requirement for matching host software.
 
-An optional core, currently Atari ST, can miss timing without failing
+An optional core (`optional = true` in its recipe) can miss timing without failing
 `make build` or `make dev`. The build prints a `WARNING:` block
 naming the core, the reason (`timing-not-met`, `build-failed`, or `skipped`),
 and any seeds and clock figures, then continues. `FES_SKIP_OPTIONAL_CORES=1`
-or `FES_SKIP_CORES=fes.atari-st` skips that producer before place-and-route,
-which is the fast path for an image of a pull request that does not change ST.
+or `FES_SKIP_CORES=<core id>` skips that producer before place-and-route,
+which is the fast path for an image of a pull request that does not change that core.
 `FES_REQUIRE_ALL_CORES=1` makes any optional miss fatal. Set it for a release
 or factory image that must contain every selected core, and on `make verify`
 when that image must be rejected if an optional core was left out. Verify
@@ -239,12 +251,9 @@ Verilator nor a development snapshot is substituted automatically. CI caches the
 installation by host architecture and bootstrap-script digest. One preparation
 job restores or builds it and shares the installation with the selected
 simulation jobs, so a cold cache does not compile Verilator separately for every
-core. Coleco's full simulation tier runs 24 jobs: seven unit/board scenarios in
-both default and OSS lanes, the CPU expansion probe, registered diagnostic
-through the socket, video-parts check and seven SGM cases. Its smoke tier runs
-5 jobs: unit, unit-OSS, board-graphics, diagnostic and integrated SGM. The
+core. PC/XT's full simulation tier runs 8 jobs. Its smoke tier runs 6 jobs. The
 [affected-check guide](test-changed.md#selection-and-coverage)
-describes CI job selection and the complete set of Coleco simulation cases. To reproduce it
+describes CI job selection. To reproduce it
 locally, install Git, a C++ compiler, Make, Autoconf, Bison, Flex, help2man and the
 Flex/zlib development libraries, then run:
 
@@ -252,6 +261,13 @@ Flex/zlib development libraries, then run:
 bash scripts/ci_verilator.sh "$PWD/out/tools/ci-verilator" "$PWD/out/work/ci-verilator"
 make -C sources/misteross VERILATOR="$PWD/out/tools/ci-verilator/bin/verilator" sim-fes-application
 ```
+
+On a listed build host, wrap that `make` in the Verilator queue:
+`python3 scripts/verilator_jobs.py run --stay -- make VERILATOR=... sim-fes-application`
+from `sources/misteross` for a local tree, or
+`python3 scripts/verilator_jobs.py remote --host auto -- make ...` for a
+pushed commit. CI runners and laptops are not listed hosts, so the lease is
+a no-op there.
 
 CI `parent-tests` (`software` partition) also uses this cached Verilator build
 instead of Ubuntu's apt package. When running local `misteross` or parent unit
@@ -354,8 +370,8 @@ For an image that selects supported playable packages, it checks every selected
 package's exact identity, verifies that it is installed and selected by exactly
 one matching host-library entry, launches each entry through the persistent
 session API, sends its core-specific input sequence, and stops back to idle.
-The full expanded package set retains all seven current Pong, ZX81, Coleco,
-SMS, SG-1000, C64 and Spectrum lanes. Missing or unexpected selection files
+The full expanded package set retains the Pong, ZX81,
+C64 and Spectrum lanes. Missing or unexpected selection files
 and selections that disagree with `inputs.json` are errors. `inputs.json` is
 required; older selection directories without it are rejected. The runner
 always stops an active session during cleanup. It does not infer video
@@ -365,7 +381,7 @@ Multiple library titles may select the same core and package. Select the exact
 game ID when that match is ambiguous, repeating the option for other cores:
 
 ```sh
-make target-acceptance TARGET_ACCEPTANCE_ARGS='--entry fes.coleco=GAME_ID --entry fes.zx81=OTHER_GAME_ID'
+make target-acceptance TARGET_ACCEPTANCE_ARGS='--entry fes.pong=GAME_ID --entry fes.zx81=OTHER_GAME_ID'
 ```
 
 Each supplied game ID must match the expected core and exact package from the
@@ -378,7 +394,6 @@ HDMI capture directory explicitly:
 ```sh
 make target-acceptance TARGET_ACCEPTANCE_ARGS='\\
   --media fes.zx81=/absolute/path/fes-zx81-load.p \\
-  --media fes.coleco=/absolute/path/fes-coleco-diagnostic.rom \\
   --capture-dir out/native-integration-dev/target-acceptance'
 ```
 
@@ -403,7 +418,6 @@ it can replace library-selected media for that diagnostic session. Its receipt
 records the uploaded file digest, not proof of immutable library-media selection.
 This lane does not establish selected-media acceptance. For persistent library
 selection, use the [data-driven media commands](core-packages.md#library-media).
-Fresh Coleco entries receive no implicit controller diagnostic.
 
 For a PC/XT keyboard kit run, check the private host configuration before
 claiming a kit, then check captures from before and after entering `DIR`:
@@ -449,8 +463,10 @@ for ordinary diagnostics; coordinate disruptive deployment, service replacement
 or reboot separately.
 
 Route DE25 package, runtime, board, image and FesOS changes to any DE25 kit
-using the [DE25 kit HIL guide](de25-kit-hil.md) and
-[kit provisioning](ops/kit-provisioning.md). Physical HDMI jobs default to J8G.
+in the live pool using the [DE25 kit HIL guide](de25-kit-hil.md) and
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Physical HDMI
+jobs default to J8G. Network frame capture works on any DE25 kit running
+the FES runtime.
 Route DE10 paths to any DE10 kit. DE25 remains Quartus Pro 26.3 only, running on either
 Powerboat or `fes-build-3090` under the shared
 [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).

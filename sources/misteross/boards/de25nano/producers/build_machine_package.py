@@ -94,13 +94,17 @@ class Machine:
                  model_core_ids=None, model_rom_ids=None, model_interfaces=None,
                  guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP',
                  programming_profile='de25-linux-computer-v1', source_notice=None,
-                 abi_definition=ABI, manifest_format=2, abi_id='fes.computer', abi_major=1, media=None):
+                 abi_definition=ABI, manifest_format=2, abi_id='fes.computer', abi_major=1, media=None,
+                 cpu=None, appcore_sources=(), appcore_include_dirs=()):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
         self.abi_definition = abi_definition
         self.manifest_format = manifest_format
         self.abi_id = abi_id
         self.abi_major = abi_major
         self.media = media
+        self.cpu = cpu
+        self.appcore_sources = tuple(appcore_sources)
+        self.appcore_include_dirs = tuple(appcore_include_dirs)
         # The kit's programming profile for every model: MiSTer ports use the shell's.
         self.programming_profile = programming_profile
         # Where the guest's RAM and media live: the board SDRAM, or the
@@ -176,6 +180,12 @@ class Machine:
                       'guest_memory': 'hps-window',
                       'window_contract': '%s %d.%d' % WINDOW_INTERFACE,
                       'window_bridge_reset_review_policy': bridge_reset.POLICY}
+            if self.core_id_for(model) == 'fes.nds':
+                from boards.de25nano.scanout import machine_findings, min_scanout_findings
+                memory.update(guest_memory='fpga-lpddr4-b',
+                              minimal_scanout_cdc_review_policy=min_scanout_findings.POLICY,
+                              signoff_findings_review_policy=machine_findings.POLICY,
+                              window_bridge_reset_review_policy=bridge_reset.NDS_POLICY)
         else:
             memory = {'f2sdram_master_profile': 'scanout-only',
                       'f2sdram_data_width': 256, 'guest_memory': self.guest_memory}
@@ -205,7 +215,10 @@ class Machine:
         if type(seed) is not int or not 1 <= seed <= 2 ** 31 - 1:
             raise BuildError(self.label + ' records a positive fitter seed')
         source_roots = SOURCE_ROOTS if self.abi_definition == ABI else sorted([*SOURCE_ROOTS, self.abi_definition])
-        roots, closure = common.captured_source_closure(root, source_roots, captured, self.recipe, REVIEW_INPUTS)
+        review_inputs = REVIEW_INPUTS
+        if self.core_id_for(model) == 'fes.nds':
+            review_inputs += ('boards/de25nano/scanout/nds_bank.py', 'boards/de25nano/scanout/nds_bank.tcl')
+        roots, closure = common.captured_source_closure(root, source_roots, captured, self.recipe, review_inputs)
         fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
             'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
             'recipe': self.recipe, 'recipe_sha256': sha(root / self.recipe), 'abi_definition': self.abi_definition,
@@ -219,6 +232,7 @@ class Machine:
                 'expansion_socket': False, **self.memory_parameters(root, spec, model),
                 'machine_clock_hz': spec.board.clocks(spec, model)[0], 'audio_clock_requested_hz': 12288000,
                 'minimal_scanout': True,
+                **({'coherent_arena': True} if spec.board.has_coherent_arena(spec) else {}),
                 **({} if spec.board.has_window(spec, model) else
                    {'standard_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE}),
                 'f2s_data_width': 0, 'scanout_master_data_width': 128,
@@ -227,7 +241,8 @@ class Machine:
                 'hdmi_output_policy': async_inputs.vendor_reference.POLICY,
                 'hdmi_video_timing_policy': async_inputs.video_outputs.POLICY,
                 'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
-                'audio_clock_reference_policy': audio_reference.MACHINE_POLICY,
+                'audio_clock_reference_policy': (audio_reference.NDS_AUDIO_POLICY if self.core_id_for(model) == 'fes.nds'
+                                                 else audio_reference.MACHINE_POLICY),
                 'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
                 'execution_sha256': execution_digest(execution)}}
         if execution.get('selection_only'):
@@ -303,7 +318,8 @@ class Machine:
         fields = json.loads(record)
         parameters = fields['parameters']
         board = ((FIRMWARE_UPLOAD, 1, 0),) if 'firmware_delivery' in parameters else ()
-        if parameters['guest_memory'] == 'hps-window':
+        if (parameters['guest_memory'] == 'hps-window' or
+                parameters.get('window_bridge_reset_review_policy') == bridge_reset.NDS_POLICY):
             board += (WINDOW_INTERFACE,)
         manifest_fields = {'format': self.manifest_format,
             'core': {'id': fields['parameters']['core_id'], 'name': self.name, 'version': self.version,
@@ -325,12 +341,28 @@ class Machine:
                 'toolchain': '; '.join(f'{name} {value}' for name, value in sorted(fields['tools'].items()))}}
         if self.manifest_format == 6 and self.media is not None:
             manifest_fields['media'] = self.media
+        if self.manifest_format == 6 and self.cpu is not None:
+            manifest_fields['cpu'] = json.loads(json.dumps(self.cpu))
         if self.source_notice is not None:
             manifest_fields['source'] = self._source_table(fields, root)
         return encode_manifest(manifest_fields)
 
-    def _build_manifest(self, record, payload, root):
+    def _build_manifest(self, record, payload, root, appcore_path=None):
         if type(self).manifest is Machine.manifest:
+            if appcore_path is not None and self.manifest_format == 6 and self.cpu is not None:
+                orig_cpu = self.cpu
+                try:
+                    cpu = json.loads(json.dumps(orig_cpu))
+                    data = Path(appcore_path).read_bytes()
+                    binary = dict(cpu.get('binary', {}))
+                    binary['file'] = 'appcore.elf'
+                    binary['size'] = len(data)
+                    binary['sha256'] = hashlib.sha256(data).hexdigest()
+                    cpu['binary'] = binary
+                    self.cpu = cpu
+                    return self.manifest(record, payload, root=root)
+                finally:
+                    self.cpu = orig_cpu
             return self.manifest(record, payload, root=root)
         return self.manifest(record, payload)
 
@@ -342,7 +374,8 @@ class Machine:
                           separators=(',', ':')).encode()
 
     def build(self, root=ROOT, *, quartus_root, vendor_archive, model=None, output=None, package_output=None,
-              compile_only=False, license_file=None, cache_root=None, gpu_router=None, seed=1, fes_bios=False):
+              compile_only=False, license_file=None, cache_root=None, gpu_router=None, seed=1, fes_bios=False,
+              appcore_elf=None):
         root = Path(root).resolve()
         if vendor_archive is None:
             raise BuildError(self.label + ' requires --vendor-archive or FES_DE25_VENDOR_ARCHIVE')
@@ -422,14 +455,28 @@ class Machine:
                 'hardware_acceptance': False, 'normal_kit_acceptance': False}, indent=2, sort_keys=True) + '\n')
             if compile_only:
                 return output
-            encoded = self._build_manifest(record, output / 'core.rbf', root)
+            appcore_path = None
+            if appcore_elf is not None:
+                appcore_path = output / 'appcore.elf'
+                shutil.copyfile(Path(appcore_elf), appcore_path)
+            elif self.appcore_sources:
+                from scripts.build_appcore_elf import build_appcore_elf
+                appcore_path = output / 'appcore.elf'
+                build_appcore_elf(
+                    [root / p for p in self.appcore_sources],
+                    appcore_path,
+                    include_dirs=[root / p for p in self.appcore_include_dirs],
+                )
+            encoded = self._build_manifest(record, output / 'core.rbf', root, appcore_path=appcore_path)
             (output / 'manifest.toml').write_bytes(encoded)
             if not uploads_firmware(spec):
-                return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'))
+                return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'),
+                                      appcore=appcore_path)
             (output / 'rom-map.json').write_bytes(self.rom_map(record, output / 'core.rbf'))
             return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'),
                                   rom_map=output / 'rom-map.json',
-                                  rom_id=self.rom_id_for(model), rom_role='firmware')
+                                  rom_id=self.rom_id_for(model), rom_role='firmware',
+                                  appcore=appcore_path)
 
     def main(self, description, argv=None):
         parser = argparse.ArgumentParser(description=description)
@@ -449,6 +496,8 @@ class Machine:
         parser.add_argument('--compile-only', action='store_true')
         parser.add_argument('--seed', type=int, default=1,
                             help='the fitter seed, recorded in the build record (default 1, the shipped seed)')
+        parser.add_argument('--appcore-elf', type=Path,
+                            help='prebuilt validated appcore.elf to package instead of compiling appcore_sources')
         if self.directory == 'pc386':
             parser.add_argument('--fes-bios', action='store_true',
                                 help='link the experimental GPLv3 FES AT and Super VGA ROM pair')
@@ -458,6 +507,7 @@ class Machine:
                              model=args.model, output=args.output, package_output=args.package_output,
                              compile_only=args.compile_only, license_file=args.license_file,
                              cache_root=args.cache_root, gpu_router=args.gpu_router, seed=args.seed,
-                             fes_bios=getattr(args, 'fes_bios', False)))
+                             fes_bios=getattr(args, 'fes_bios', False),
+                             appcore_elf=args.appcore_elf))
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, 'de25-' + self.directory + ': ' + str(error) + '\n')

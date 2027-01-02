@@ -10,9 +10,8 @@ import (
 
 // threadUsage is one OS thread's CPU time, context switches, page faults and
 // block reads: what one clock_gettime(CLOCK_THREAD_CPUTIME_ID) and one
-// getrusage(RUSAGE_THREAD) return. It is the only sample taken inside a
-// callback's elapsed window, two per callback, so the cost a callback pays
-// against its budget is those four syscalls. A difference of two samples
+// getrusage(RUSAGE_THREAD) return. Each callback takes two samples. Long-running
+// embedded callbacks also check the thread CPU clock. A difference of two samples
 // (since) covers the script run alone.
 type threadUsage struct {
 	cpu         time.Duration

@@ -58,6 +58,48 @@ class DiagnosticChecks(unittest.TestCase):
         self.args.phase = phase
         return json.loads(fb.run(self.args, self.serial, self.baseline).read_text())
 
+    def test_empty_games_tab_is_home_before_and_after_play(self):
+        self.caption = ('Hold kit\nGet More\nSYSTEMS\nSettings\n'
+                        'Play something and it appears here.\nSearch\nNo games here yet.\n'
+                        'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        for missing in ('Play something and it appears here.', 'No games here yet', 'SYSTEMS', 'Favourites'):
+            with self.subTest(missing=missing):
+                self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
+    def test_empty_games_tab_without_period_is_home_before_and_after_play(self):
+        # OCR can drop the trailing period on "No games here yet.".
+        self.caption = ('Hold kit\nGet More\nSYSTEMS\nSettings\n'
+                        'Play something and it appears here.\nSearch\nNo games here yet\n'
+                        'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
+    def test_empty_games_tab_setup_banner_is_home_before_and_after_play(self):
+        self.caption = ('Hold kit\nGet More\nSYSTEMS\nSettings\n'
+                        'Finish setup to tell FES where your games are.\nSearch\nNo games here yet\n'
+                        'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        for missing in ('Finish setup to tell FES where your games are', 'No games here yet', 'SYSTEMS', 'Favourites'):
+            with self.subTest(missing=missing):
+                self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
+    def test_systems_tab_is_home_before_and_after_play(self):
+        self.caption = ('Hold kit\nGet More\nFES\nGAMES\nSettings\n2\nPC COMPATIBLE\nComputers\n'
+                        'Consoles\n0\nHandhelds\n0\nArcade\n0\nNo games\nUtilities\n0\n'
+                        'Y Info\nB Back\nA Open\nLB/RB Tab')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        for missing in ('Get More', 'FES', 'Utilities', 'A Open', 'LB/RB Tab'):
+            with self.subTest(missing=missing):
+                self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
     def test_interleaved_diagnostics_use_independent_claims_and_live_reads(self):
         for phase in ('before', 'restore'):
             for serial in fb.KITS:

@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
@@ -26,6 +28,12 @@ type capturedFrame struct {
 	inProgress bool
 	writeLine  int
 	format     CaptureFormat
+	interlaced bool
+	fieldOdd   bool
+
+	// Where a direct frame lies.
+	pixels      uintptr
+	strideWords uint64
 }
 
 type captureProgress struct {
@@ -124,7 +132,25 @@ func readInProgressFormat(b Backend, slot int, token uint32) CaptureFormat {
 	return FormatBGRX8888
 }
 
-func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
+// captureRestarted reports that the capture numbers its frames from 1 again. A
+// core's reset does that, and clears the trailers. A slot's own number never
+// goes back otherwise. Seen holds each slot's last number.
+func captureRestarted(b Backend, seen *[CaptureSlotCount]uint32) bool {
+	restarted := false
+	for i := range seen {
+		seq := b.ReadTrailerWord(i, trailerSeqWord)
+		if seq == 0 || seq == seen[i] {
+			continue
+		}
+		if !isNewerSequence(seq, seen[i]) {
+			restarted = true
+		}
+		seen[i] = seq
+	}
+	return restarted
+}
+
+func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
 	var best capturedFrame
 	found := false
 	for i := 0; i < CaptureSlotCount; i++ {
@@ -143,26 +169,34 @@ func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresent
 		if !ok {
 			continue
 		}
-		w := int(dims & 0xFFFF)
-		h := int(dims >> 16)
+		if fmtVal == FormatDirect {
+			direct := capturedFrame{slotIndex: i, sequence: seq, format: fmtVal}
+			if readDirectFrame(b, mapping, i, &direct) {
+				best, found = direct, true
+			}
+			continue
+		}
+		w, h, interlaced, fieldOdd := ParseCaptureDims(dims)
 		if w <= 0 || w > smp.CpuHdmiMaxSrcWidth || h <= 0 || h > smp.CpuHdmiMaxSrcHeight {
 			continue
 		}
 		best = capturedFrame{
-			slotIndex: i,
-			sequence:  seq,
-			width:     w,
-			height:    h,
-			writeLine: h,
-			format:    fmtVal,
+			slotIndex:  i,
+			sequence:   seq,
+			width:      w,
+			height:     h,
+			writeLine:  h,
+			format:     fmtVal,
+			interlaced: interlaced,
+			fieldOdd:   fieldOdd,
 		}
 		found = true
 	}
 	return best, found
 }
 
-func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
-	if newest, ok := chooseNewestFrame(b, initial, lastPresented); ok {
+func chooseStripeCandidate(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
+	if newest, ok := chooseNewestFrame(b, mapping, initial, lastPresented); ok {
 		frame = newest
 		found = true
 	}
@@ -197,6 +231,10 @@ func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPre
 		if completed {
 			wl = prog.height
 		}
+		interlaced, fieldOdd := false, false
+		if completed {
+			_, _, interlaced, fieldOdd = ParseCaptureDims(b.ReadTrailerWord(i, trailerDimsWord))
+		}
 		frame = capturedFrame{
 			slotIndex:  i,
 			sequence:   prog.token,
@@ -205,6 +243,8 @@ func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPre
 			inProgress: !completed,
 			writeLine:  wl,
 			format:     fmtVal,
+			interlaced: interlaced,
+			fieldOdd:   fieldOdd,
 		}
 		found = true
 	}
@@ -246,8 +286,9 @@ func beamSafetyMargin(estV uint32, oyBegin, oyEnd int) int32 {
 // Worker drives continuous FPGA capture-to-HDMI scanout scaling with SMP
 // Cortex-A76 workers and optional premultiplied ARGB8888 UI overlay blending.
 type Worker struct {
-	pool    *smp.Pool
-	backend Backend
+	pool     *smp.Pool
+	slotSess *smp.SlotSession
+	backend  Backend
 
 	mu      sync.Mutex
 	status  Status
@@ -261,11 +302,30 @@ type Worker struct {
 	ovHasFrame bool
 	ovView     OverlayView
 	ovSeq      atomic.Uint64
+	gameTurn   uint8 // FESMRA1, protected by ovMu
 
 	capMu          sync.Mutex
 	rawWaiters     []chan frameCaptureResult
 	displayWaiters []chan frameCaptureResult
 	autoWaiters    []chan frameCaptureResult
+
+	ndsLayout atomic.Uint32
+	direct    atomic.Bool // the shown picture fills the screen
+}
+
+// Picture returns the active 1280x720 destination rectangle for the presented frame.
+func (w *Worker) Picture() image.Rectangle {
+	switch NDSLayout(w.ndsLayout.Load()) {
+	case NDSLayoutStacked:
+		return image.Rect(400, 0, 880, 720)
+	case NDSLayoutSideBySide:
+		return image.Rect(160, 180, 1120, 540)
+	default:
+		if w.direct.Load() {
+			return image.Rect(0, 0, OutWidth, OutHeight)
+		}
+		return image.Rect(PictureLeft, 0, PictureLeft+PictureWidth, PictureHeight)
+	}
 }
 
 // NewWorker creates a Worker in the idle state.
@@ -286,8 +346,47 @@ func NewWorker(pool *smp.Pool, backend Backend) *Worker {
 	}
 }
 
+// SetSlotSession binds the worker to an active App Core SlotSession (ADR 0020).
+// Call before Start (or while stopped).
+func (w *Worker) SetSlotSession(sess *smp.SlotSession) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.slotSess = sess
+	w.mu.Unlock()
+}
+
+// Check the capture trailer after the last read from the FPGA-owned slot.
+// Once pixels have been copied, the producer is free to reuse that slot.
+func (w *Worker) slotReused(frame capturedFrame, overlayOnlyRefresh bool) bool {
+	curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+	curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+	if curSeq == frame.sequence && fmtOK && curFmt == frame.format {
+		return false
+	}
+	if !overlayOnlyRefresh {
+		w.mu.Lock()
+		w.status.SlotRaces++
+		w.mu.Unlock()
+	}
+	return true
+}
+
+// SetArcadeTurn changes the game image only. Publish the layout and the
+// turn together so a running session never uses the previous game's mask.
+func (w *Worker) SetArcadeTurn(turn uint8) {
+	w.ovMu.Lock()
+	if w.gameTurn != turn {
+		w.gameTurn = turn
+		w.ovSeq.Add(1)
+	}
+	w.ovMu.Unlock()
+}
+
 // SetOverlay installs or clears the active 1280x720 premultiplied ARGB8888 UI
-// overlay snapshot. Safe to call before Start or while running.
+// overlay snapshot. Safe to call before Start or while running. Keep the
+// supplied pixel buffer immutable until the next SetOverlay returns.
 func (w *Worker) SetOverlay(view *OverlayView) {
 	w.ovMu.Lock()
 	if view == nil || view.Pixels == 0 {
@@ -338,6 +437,13 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 		return err
 	}
 
+	w.mu.Lock()
+	sess := w.slotSess
+	w.mu.Unlock()
+	if sess != nil && !sess.HasHDMIScanout() {
+		return smp.ErrHDMISlotDisabled
+	}
+
 	cfg = cfg.normalized()
 	mapping, err := w.backend.Open()
 	if err != nil {
@@ -354,12 +460,16 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 
 	scaler := NewScaler(w.pool)
+	scaler.SetSlotSession(sess)
+	deint := newDeinterlacer()
 	doneCh := make(chan struct{})
 
 	w.mu.Lock()
 	w.stopReq.Store(false)
 	w.running = true
 	w.doneCh = doneCh
+	w.ndsLayout.Store(uint32(cfg.NDSLayout))
+	w.direct.Store(false)
 	w.startAt = w.now()
 	w.status = Status{
 		State:              "running",
@@ -374,7 +484,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 	w.mu.Unlock()
 
-	go w.runLoop(cfg, mapping, initial, scaler, doneCh)
+	go w.runLoop(cfg, mapping, initial, scaler, deint, doneCh)
 	return nil
 }
 
@@ -403,36 +513,44 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, doneCh chan struct{}) {
+func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, deint *deinterlacer, doneCh chan struct{}) {
 	cropSupported := true
 	cropArmed := false
+	var ndsArranged []uint32
 	defer func() {
 		w.mu.Lock()
 		w.running = false
 		w.mu.Unlock()
+		w.ndsLayout.Store(uint32(NDSLayoutNone))
 		w.drainFrameWaiters(ErrCaptureStopped)
+		if ndsArranged != nil {
+			smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+		}
 		if cropArmed {
 			_ = w.backend.SetScanoutCrop(false)
 		}
 		_ = w.backend.SetPresenterSuppressed(false)
 		scaler.Close()
+		deint.Close()
 		w.backend.Close()
 		close(doneCh)
 	}()
 
 	var (
 		activeOverlay        *OverlayView
-		overlayCopy          OverlayView
-		overlayGenSeen       = ^uint64(0)
-		lastRenderedOvGen    = uint64(0)
+		overlayGenSeen              = ^uint64(0)
+		lastRenderedOvGen           = uint64(0)
 		pillarboxVersion     uint64 = 1
 		slotPillarboxVersion [ScanoutSlotCount]uint64
 		activeSlot           uint8
 		hasActiveSlot        bool
 		activeSlotCropped    bool
+		activeSlotDocked     bool
 		lastPresented        uint32
+		slotSequences        = initial
 		lastFrame            capturedFrame
 		hasLastFrame         bool
+		lastInterlaced       bool
 		framePalette         [256]uint32
 		lastFramePalette     [256]uint32
 		raster               rasterEstimator
@@ -491,13 +609,27 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.mu.Lock()
 			dispSeq := w.status.LastDisplayedSequence
 			w.mu.Unlock()
-			dispFrame, dispErr = captureDisplayFrameRGB24(mapping, activeSlot, activeSlotCropped, dispSeq)
+			dispFrame, dispErr = captureDisplayFrameRGB24(scaler, mapping, activeSlot, activeSlotCropped, dispSeq)
 			return dispFrame, dispErr
 		}
 
 		if len(rawBatch) > 0 || len(autoBatch) > 0 {
 			var rawFrame CapturedFrame
 			gotRaw := false
+			if hasLastFrame && hasActiveSlot && lastFrame.format == FormatDirect &&
+				activeOverlay == nil && lastRenderedOvGen == overlayGenSeen {
+				// The output is the core's picture, and the core can't change it
+				// during the copy.
+				if picture, err := scaler.copyPicture(mapping.ScanoutSlots[activeSlot], OutWidth); err == nil {
+					rawFrame, gotRaw = directFrameRGB24(picture, lastFrame.sequence), true
+				}
+			}
+			capture := func(frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
+				if frame.format == FormatDirect {
+					return captureDirectFrameRGB24(w.backend, scaler, frame)
+				}
+				return captureRawFrameRGB24(w.backend, scaler, mapping, frame, palette)
+			}
 			for attempt := 0; attempt < maxRawCaptureRetries && !gotRaw; attempt++ {
 				if hasLastFrame {
 					curSeq := w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerSeqWord)
@@ -507,7 +639,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 						if lastFrame.format == FormatIndex8 {
 							palPtr = &lastFramePalette
 						}
-						if cf, ok := captureRawFrameRGB24(w.backend, mapping, lastFrame, palPtr); ok {
+						if cf, ok := capture(lastFrame, palPtr); ok {
 							rawFrame = cf
 							gotRaw = true
 							break
@@ -515,8 +647,8 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 					}
 				}
 				var zeroInit [CaptureSlotCount]uint32
-				if newest, ok := chooseNewestFrame(w.backend, &zeroInit, 0); ok {
-					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil); ok {
+				if newest, ok := chooseNewestFrame(w.backend, &mapping, &zeroInit, 0); ok {
+					if cf, ok := capture(newest, nil); ok {
 						rawFrame = cf
 						gotRaw = true
 						break
@@ -525,7 +657,13 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			}
 			if gotRaw {
 				fulfillWaiters(rawBatch, rawFrame, nil)
-				fulfillWaiters(autoBatch, rawFrame, nil)
+				if len(autoBatch) > 0 {
+					autoFrame := rawFrame
+					if cfg.NDSLayout == NDSLayoutStacked && rawFrame.Width == 2*NDSWidth && rawFrame.Height == NDSHeight {
+						autoFrame = stackNDSPanelsRGB24(rawFrame)
+					}
+					fulfillWaiters(autoBatch, autoFrame, nil)
+				}
 			} else {
 				fulfillWaiters(rawBatch, CapturedFrame{}, errors.New("cpuhdmi: raw frame unavailable or raced"))
 				if len(autoBatch) > 0 {
@@ -545,13 +683,41 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 	}
 
+	var rotation uint8
+	var arcade arcadePicture
 	for !w.stopReq.Load() {
+		// In beam mode the stripe waits normally let FesOS service input
+		// and network requests. Rotation uses complete frames instead and
+		// can always have another frame ready, even after a slot race.
+		if rotation > 1 {
+			time.Sleep(pollDur)
+		}
 		latestOvSeq := w.ovSeq.Load()
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
+			rotation = w.gameTurn
+			portrait := rotation == 2 || rotation == 3
 			if w.ovVisible && w.ovHasFrame {
-				overlayCopy = w.ovView
-				activeOverlay = &overlayCopy
+				ov := w.ovView
+				if portrait {
+					ov.Picture = portraitPicture
+				}
+				if cfg.NDSLayout == NDSLayoutStacked {
+					ov.Picture = image.Rect(400, 0, 880, 720)
+				} else if cfg.NDSLayout == NDSLayoutSideBySide {
+					ov.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&ov)
+			} else if portrait {
+				activeOverlay = scaler.prepareOverlay(&OverlayView{Picture: portraitPicture})
+			} else if cfg.NDSLayout != NDSLayoutNone {
+				var maskView OverlayView
+				if cfg.NDSLayout == NDSLayoutStacked {
+					maskView.Picture = image.Rect(400, 0, 880, 720)
+				} else {
+					maskView.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&maskView)
 			} else {
 				activeOverlay = nil
 			}
@@ -560,12 +726,18 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			pillarboxVersion++
 		}
 
+		if captureRestarted(w.backend, &slotSequences) {
+			lastPresented = 0
+		}
+
 		var frame capturedFrame
 		var seenProgress, found bool
-		if cfg.Mode == ModeFrame {
-			frame, found = chooseNewestFrame(w.backend, &initial, lastPresented)
+		// Quarter turns need complete columns, not stripes that the core is writing.
+		wholeFrame := cfg.Mode == ModeFrame || rotation > 1
+		if wholeFrame {
+			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
 		} else {
-			frame, seenProgress, found = chooseStripeCandidate(w.backend, &initial, lastPresented)
+			frame, seenProgress, found = chooseStripeCandidate(w.backend, &mapping, &initial, lastPresented)
 		}
 
 		_ = raster.update(w.backend, nowNS())
@@ -590,6 +762,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		overlayOnlyRefresh := false
+		if found && frame.inProgress && (frame.interlaced || lastInterlaced || !hasLastFrame) {
+			// Interlace flags live in the committed dims word. Until a
+			// committed frame classifies the stream, and for every field
+			// of a 480i session, do not stripe a live field. Keep the
+			// newest committed field so a capture that has already
+			// started cannot hide the field that just finished.
+			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
+		}
 		if !found {
 			serviceFrameWaiters(hasActiveSlot)
 			overlayDirty := lastRenderedOvGen != overlayGenSeen
@@ -656,6 +836,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				activeSlot = blackSlot
 				hasActiveSlot = true
 				activeSlotCropped = useCrop
+				activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 				lastScanoutPoll = w.now()
 				if useCrop {
 					slotPillarboxVersion[blackSlot] = 0
@@ -676,13 +857,19 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		capSeenNS := nowNS()
-		useCrop, err := ensureCropArmed(activeOverlay == nil)
+		direct := frame.format == FormatDirect
+		w.direct.Store(direct)
+		useCrop, err := ensureCropArmed(activeOverlay == nil && cfg.NDSLayout == NDSLayoutNone && !direct)
 		if err != nil {
 			failureMessage = err.Error()
 			break
 		}
 
-		useBeamDirect := (cfg.Mode == ModeBeam) && !overlayOnlyRefresh && hasActiveSlot && raster.active && (useCrop == activeSlotCropped)
+		// Switch layouts and update the keyboard on a back slot. Normal
+		// surrounds retain their existing direct beam path.
+		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
+		useBeamDirect := cfg.Mode == ModeBeam && !wholeFrame && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
+			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
 		if useBeamDirect {
 			targetSlot = activeSlot
@@ -717,27 +904,134 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activePalette = &framePalette
 		}
 
-		if cfg.Mode == ModeFrame || overlayOnlyRefresh {
-			if err := scaler.ScaleBand(
-				mapping.CaptureSlots[frame.slotIndex], capStride,
-				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
-				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
-				0, PictureHeight, needPillarboxes, activeOverlay,
-			); err != nil {
+		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
+		scaleStride := capStride
+		scaleW := frame.width
+		scaleH := frame.height
+		scaleFmt := frame.format
+		scalePal := activePalette
+		if cfg.NDSLayout != NDSLayoutNone && frame.width == 2*NDSWidth && frame.height == NDSHeight && frame.format == FormatRGB565 {
+			panelW := NDSWidth
+			if cfg.NDSLayout == NDSLayoutSideBySide {
+				panelW = 2 * NDSWidth
+			}
+			panelH := 2 * NDSHeight
+			panelStride := uint64(panelW / 2)
+			needWords := int(panelStride) * panelH
+			if len(ndsArranged) != needWords {
+				if ndsArranged != nil {
+					smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+				}
+				ndsArranged = make([]uint32, needWords)
+				smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]), uintptr(needWords)*4)
+			} else if cfg.NDSLayout == NDSLayoutSideBySide {
+				clear(ndsArranged)
+			}
+			srcWords := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(scaleSrc))), int(capStride)*NDSHeight)
+			if cfg.NDSLayout == NDSLayoutStacked {
+				for y := 0; y < NDSHeight; y++ {
+					copy(ndsArranged[y*int(panelStride):(y+1)*int(panelStride)], srcWords[y*int(capStride):y*int(capStride)+int(panelStride)])
+					copy(ndsArranged[(y+NDSHeight)*int(panelStride):(y+NDSHeight+1)*int(panelStride)], srcWords[y*int(capStride)+int(panelStride):y*int(capStride)+2*int(panelStride)])
+				}
+			} else {
+				for y := 0; y < NDSHeight; y++ {
+					dstRow := (y + NDSHeight/2) * int(panelStride)
+					copy(ndsArranged[dstRow:dstRow+int(panelStride)], srcWords[y*int(capStride):y*int(capStride)+int(panelStride)])
+				}
+			}
+			scaleSrc = uintptr(unsafe.Pointer(&ndsArranged[0]))
+			scaleStride = panelStride
+			scaleW = panelW
+			scaleH = panelH
+			if activeOverlay == nil {
+				var maskView OverlayView
+				if cfg.NDSLayout == NDSLayoutStacked {
+					maskView.Picture = image.Rect(400, 0, 880, 720)
+				} else {
+					maskView.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&maskView)
+			}
+		} else if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
+			if overlayOnlyRefresh && deint.wovenH > 0 && deint.lastSeq == frame.sequence &&
+				deint.wovenW == frame.width {
+				scaleSrc = deint.wovenBase()
+				scaleStride = uint64(frame.width)
+				scaleH = deint.wovenH
+				scaleFmt = FormatBGRX8888
+				scalePal = nil
+				lastInterlaced = true
+			} else {
+				curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+				curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+				if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
+					w.mu.Lock()
+					w.status.SlotRaces++
+					w.mu.Unlock()
+					continue
+				}
+				if !decodeCaptureFieldBGRX(scaleSrc, frame.format, frame.width, frame.height, activePalette, deint.scratchField()) {
+					failureMessage = "cpuhdmi: interlaced field decode failed"
+					break
+				}
+				if w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
+					w.mu.Lock()
+					w.status.SlotRaces++
+					w.mu.Unlock()
+					continue
+				}
+				wovenH, ok := deint.Process(frame.sequence, frame.width, frame.height, frame.fieldOdd, deint.scratchField())
+				if !ok {
+					failureMessage = "cpuhdmi: interlaced field deinterlace failed"
+					break
+				}
+				scaleSrc = deint.wovenBase()
+				scaleStride = uint64(frame.width)
+				scaleH = wovenH
+				scaleFmt = FormatBGRX8888
+				scalePal = nil
+				lastInterlaced = true
+			}
+		} else {
+			deint.reset()
+			lastInterlaced = false
+		}
+
+		rotated := rotation > 1 && !direct
+		if rotated {
+			if !arcade.snapshot(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt) {
+				failureMessage = "cpuhdmi: invalid arcade capture"
+				break
+			}
+			if w.slotReused(frame, overlayOnlyRefresh) {
+				continue
+			}
+			if !arcade.orient(scaleW, scaleH, rotation, scaleFmt, scalePal) {
+				failureMessage = "cpuhdmi: invalid arcade picture"
+				break
+			}
+			scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal = arcade.source, arcade.stride, arcade.width, arcade.height, FormatBGRX8888, nil
+		}
+		if wholeFrame || overlayOnlyRefresh || frame.interlaced || direct {
+			var err error
+			if direct {
+				err = scaler.CopyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
+			} else {
+				err = scaler.ScaleBand(
+					scaleSrc, scaleStride,
+					scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
+					mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
+					0, PictureHeight, needPillarboxes, activeOverlay,
+				)
+			}
+			if err != nil {
 				failureMessage = err.Error()
 				break
 			}
 			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
 			w.backend.WriteFence()
 
-			curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
-			curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-			if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
-				if !overlayOnlyRefresh {
-					w.mu.Lock()
-					w.status.SlotRaces++
-					w.mu.Unlock()
-				}
+			if !rotated && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 
@@ -755,8 +1049,9 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activeSlot = targetSlot
 			hasActiveSlot = true
 			activeSlotCropped = useCrop
+			activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 			lastScanoutPoll = w.now()
-			if useCrop {
+			if useCrop || direct {
 				slotPillarboxVersion[targetSlot] = 0
 			} else {
 				slotPillarboxVersion[targetSlot] = pillarboxVersion
@@ -831,10 +1126,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 		stripes := int(cfg.Stripes)
 		var plan [16]stripeState
+		dstH := activeOverlay.picture().Dy()
 		for s := 0; s < stripes; s++ {
-			oy0 := (s * PictureHeight) / stripes
-			oy1 := ((s + 1) * PictureHeight) / stripes
-			sy0, sy1 := SourceRowsForBand(frame.height, cfg.Scale, cfg.CRT, oy0, oy1)
+			oy0 := (s * dstH) / stripes
+			oy1 := ((s + 1) * dstH) / stripes
+			sy0, sy1 := SourceRowsForBand(scaleH, dstH, cfg.Scale, cfg.CRT, oy0, oy1)
+			if s == stripes-1 && needPillarboxes {
+				oy1 = OutHeight // Include the dock in the final band of a dirty slot.
+			}
 			plan[s] = stripeState{oyBegin: oy0, oyEnd: oy1, syBegin: sy0, syEnd: sy1}
 		}
 
@@ -934,8 +1233,8 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			margin := beamSafetyMargin(estV, st.oyBegin, st.oyEnd)
 			sStart := nowNS()
 			if err := scaler.ScaleBand(
-				mapping.CaptureSlots[frame.slotIndex], capStride,
-				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
+				scaleSrc, scaleStride,
+				frame.width, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
 				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
 				st.oyBegin, st.oyEnd, needPillarboxes, activeOverlay,
 			); err != nil {
@@ -976,17 +1275,39 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			continue
 		}
 
-		// Wait for full commit before ending stripe/beam frame.
-		commitSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
-		commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-		if commitSeq != frame.sequence || !commitOK || commitFmt != frame.format {
+		// Wait for full commit before ending stripe/beam frame. Dims,
+		// including interlaced flags, are written with that commit.
+		for !w.stopReq.Load() {
+			commitSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+			commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+			if commitSeq == frame.sequence && commitOK && commitFmt == frame.format {
+				break
+			}
 			prog := readCaptureProgress(w.backend, frame.slotIndex)
 			if !prog.valid || prog.token != frame.sequence {
 				w.mu.Lock()
 				w.status.SlotRaces++
 				w.mu.Unlock()
-				continue
+				frameRaced = true
+				break
 			}
+			time.Sleep(spinDur)
+		}
+		if w.stopReq.Load() {
+			break
+		}
+		if frameRaced {
+			continue
+		}
+		_, _, committedInterlaced, committedFieldOdd := ParseCaptureDims(w.backend.ReadTrailerWord(frame.slotIndex, trailerDimsWord))
+		if committedInterlaced {
+			// A 240p stripe session can switch to 480i at the same field
+			// size. Drop the progressive stripe result and reconsider the
+			// committed field through the deinterlace path.
+			lastInterlaced = true
+			frame.interlaced = true
+			frame.fieldOdd = committedFieldOdd
+			continue
 		}
 
 		afterScaleNS := nowNS()
@@ -1007,6 +1328,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		activeSlot = targetSlot
 		hasActiveSlot = true
 		activeSlotCropped = useCrop
+		activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 		lastScanoutPoll = w.now()
 		if useCrop {
 			slotPillarboxVersion[targetSlot] = 0

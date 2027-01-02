@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -384,7 +384,7 @@ func (m *Manager) inventorySystem(system protocol.System, directory systemDirect
 			m.logExcluded(system, "invalid-type", info)
 			continue
 		}
-		if info.Size() < 1 || info.Size() > protocol.MaxContentBytes {
+		if info.Size() < 1 || info.Size() > protocol.MaxStreamContentBytes {
 			m.logExcluded(system, "invalid-size", info)
 			continue
 		}

@@ -335,6 +335,123 @@ void AppendDescriptor(BoundedOutput* output, const CoreDescriptor& descriptor)
 		}
 		output->Append("]}");
 	}
+	if (descriptor.has_cpu) {
+		output->Append(",\"cpu\":{\"abi\":");
+		AppendQuoted(output, descriptor.cpu.abi);
+		if (descriptor.cpu.has_slots) {
+			output->Append(",\"slots\":{");
+			bool first_slot = true;
+			auto emit_slot = [&](const char* name, bool present, const CoreCpuSlot& s) {
+				if (!present) return;
+				if (!first_slot) output->Append(',');
+				first_slot = false;
+				output->Append('"');
+				output->Append(name);
+				output->Append("\":{\"mode\":");
+				AppendQuoted(output, s.mode);
+				if (s.mode == "exclusive") {
+					output->Append(",\"routine\":");
+					AppendQuoted(output, s.routine);
+					if (!s.scanout_role.empty()) {
+						output->Append(",\"scanout_role\":");
+						AppendQuoted(output, s.scanout_role);
+					}
+				} else if (s.mode == "pipeline") {
+					output->Append(",\"routines\":[");
+					for (std::size_t k = 0; k < s.routines.size(); ++k) {
+						if (k != 0) output->Append(',');
+						AppendQuoted(output, s.routines[k]);
+					}
+					output->Append("]");
+					if (s.max_step_us != 0) {
+						output->Append(",\"max_step_us\":");
+						output->Append(std::to_string(s.max_step_us));
+					}
+				}
+				output->Append("}");
+			};
+			emit_slot("perf1", descriptor.cpu.slots.has_perf1, descriptor.cpu.slots.perf1);
+			emit_slot("perf0", descriptor.cpu.slots.has_perf0, descriptor.cpu.slots.perf0);
+			emit_slot("eff0", descriptor.cpu.slots.has_eff0, descriptor.cpu.slots.eff0);
+			output->Append("}");
+		}
+		if (descriptor.cpu.has_binary) {
+			const auto& b = descriptor.cpu.binary;
+			output->Append(",\"binary\":{\"file\":");
+			AppendQuoted(output, b.file);
+			output->Append(",\"size\":");
+			output->Append(std::to_string(b.size));
+			output->Append(",\"sha256\":");
+			AppendQuoted(output, b.sha256);
+			output->Append(",\"scratch_bytes\":");
+			output->Append(std::to_string(b.scratch_bytes));
+			output->Append(",\"shared_bytes\":");
+			output->Append(std::to_string(b.shared_bytes));
+			if (b.jit_bytes > 0) {
+				output->Append(",\"jit_bytes\":");
+				output->Append(std::to_string(b.jit_bytes));
+			}
+			if (!b.jit_exec_slots.empty()) {
+				output->Append(",\"jit_exec_slots\":[");
+				for (std::size_t k = 0; k < b.jit_exec_slots.size(); ++k) {
+					if (k != 0) output->Append(',');
+					AppendQuoted(output, b.jit_exec_slots[k]);
+				}
+				output->Append("]");
+			}
+			output->Append("}");
+		}
+		if (descriptor.cpu.has_fpga_coupling) {
+			const auto& fc = descriptor.cpu.fpga_coupling;
+			output->Append(",\"fpga_coupling\":{");
+			bool first_fc = true;
+			auto sep = [&]() {
+				if (!first_fc) output->Append(',');
+				first_fc = false;
+			};
+			if (!fc.mmio_aperture.empty()) {
+				sep();
+				output->Append("\"mmio_aperture\":");
+				AppendQuoted(output, fc.mmio_aperture);
+			}
+			if (fc.burst_window) {
+				sep();
+				output->Append("\"burst_window\":true");
+			}
+			if (fc.has_hps_window_slice) {
+				sep();
+				output->Append("\"hps_window_slice\":{\"offset\":");
+				output->Append(std::to_string(fc.hps_window_slice.offset));
+				output->Append(",\"bytes\":");
+				output->Append(std::to_string(fc.hps_window_slice.bytes));
+				output->Append("}");
+			}
+			if (fc.coherent_bytes > 0) {
+				sep();
+				output->Append("\"coherent_bytes\":");
+				output->Append(std::to_string(fc.coherent_bytes));
+			}
+			if (!fc.fpga_irqs.empty()) {
+				sep();
+				output->Append("\"fpga_irqs\":[");
+				for (std::size_t k = 0; k < fc.fpga_irqs.size(); ++k) {
+					if (k != 0) output->Append(',');
+					output->Append("{\"line\":");
+					output->Append(std::to_string(fc.fpga_irqs[k].line));
+					output->Append(",\"target\":");
+					AppendQuoted(output, fc.fpga_irqs[k].target);
+					output->Append(",\"trigger\":");
+					AppendQuoted(output, fc.fpga_irqs[k].trigger);
+					output->Append(",\"mode\":");
+					AppendQuoted(output, fc.fpga_irqs[k].mode);
+					output->Append("}");
+				}
+				output->Append("]");
+			}
+			output->Append("}");
+		}
+		output->Append("}");
+	}
 	output->Append("}");
 }
 
@@ -396,6 +513,18 @@ void AppendCapabilities(BoundedOutput* output, const Status& status)
 	if (status.capabilities.rom_linking != 0) {
 		output->Append(",\"rom_linking\":");
 		output->Append(std::to_string(status.capabilities.rom_linking));
+	}
+	if (!status.capabilities.pad_actions.empty()) {
+		output->Append(",\"pad_actions\":{");
+		bool first = true;
+		for (const auto& action : status.capabilities.pad_actions) {
+			if (!first) output->Append(',');
+			first = false;
+			AppendQuoted(output, action.first);
+			output->Append(':');
+			AppendQuoted(output, action.second);
+		}
+		output->Append("}");
 	}
 	const auto& media = status.capabilities.media_stream;
 	if (!media.interface.id.empty() && status.generation != 0 &&
@@ -600,6 +729,10 @@ void AppendMenuDisplay(BoundedOutput* output, const MenuDisplayStatus& menu)
 			output->Append(std::to_string(picture.h));
 			output->Append("]");
 		}
+		if (!menu.paused.empty()) {
+			output->Append(",\"paused\":");
+			AppendQuoted(output, menu.paused);
+		}
 	}
 	output->Append(",\"generation\":");
 	output->Append(std::to_string(menu.generation));
@@ -798,7 +931,8 @@ void AppendCoreData(BoundedOutput* output, const CoreData* core_data)
 			",\"turbo\":" + std::to_string(m.turbo) +
 			",\"sb_base\":" + std::to_string(m.sb_base) +
 			",\"sb_irq\":" + std::to_string(m.sb_irq) +
-			",\"sb_dma\":" + std::to_string(m.sb_dma) + "}");
+			",\"sb_dma\":" + std::to_string(m.sb_dma) +
+			(m.gameport != 0 ? ",\"gameport\":" + std::to_string(m.gameport) : std::string()) + "}");
 	}
 	output->Append("}");
 }

@@ -54,6 +54,8 @@ removable media by unit.
 | fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
 | fes.media.atapi-cd | 25 | Unit 3: an ATAPI CD-ROM drive ([ATAPI CD-ROM](#atapi-cd-rom)) |
 | fes.machine.model | 26 | The 4-word model and memory layout of the persistence words, for a core that is a family of machines |
+| fes.media.c64-disk-write | 27 | Writable 1541 sectors and a frozen D64 snapshot on unit 0 |
+| fes.media.c64-tape | 28 | Unit 1 beside the 1541, one C64 TAP v0 or v1 for playback |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
@@ -374,7 +376,7 @@ the host.
 
 Hosts convert `.tzx`, `.tap`, `.csw` and `.pzx` images to this stream so that
 it plays as libspectrum 1.5 plays the original: the same levels for the same T
-states, and the same stops. FogCast's `internal/spectrumtapes` package does
+states, and the same stops. FogCast's `spectrumtapes` package does
 this and is checked against libspectrum on fixtures of every block type.
 Version 1.0 (a `.tap` image of at most 64 KiB held in M10K) is withdrawn; a
 1.0 package is refused at compatibility.
@@ -386,7 +388,7 @@ bit: they say that this unit also runs restore streams for 48K, 128K and
 +2A/+3 snapshots. A restore stream starts with `ZXRS`, version 1, its class
 (0, 1 or 2) and two zero bytes; the core resets the machine and serves every
 CPU memory read from the stream's following bytes until the last one, then
-fetches from real memory. FogCast's `internal/spectrumsnapshots` writes it
+fetches from real memory. FogCast's `spectrumsnapshots` writes it
 from `.z80`, `.sna` and `.szx` snapshots; the FES Spectrum README describes the code.
 
 A shell declares this unit, the Apple II floppy, the C64 disk, the Atari ST
@@ -416,7 +418,7 @@ unformatted.
 A host sets the boot flag on the image it inserts for a launch: a core that
 finds it when the disk becomes ready resets the machine into its disk system
 and boots the disk. A disk inserted while the machine runs leaves it clear and
-is only a new medium. FogCast's `internal/spectrumdisks` writes the image
+is only a new medium. FogCast's `spectrumdisks` writes the image
 from `.trd` and `.scl` TR-DOS disks and standard and extended `.dsk` disks,
 building their tracks as Fuse 1.6.0's `disk.c` does.
 
@@ -465,10 +467,36 @@ Unit 0, the same unit number as the Apple II floppy and the Spectrum tape. A
 shell declares one unit-0 medium. The unit accepts exactly 174,848 bytes
 (Info minimum = maximum = 174,848): a 35-track Commodore D64 image, 683
 sectors of 256 bytes with the standard track lengths (21, 19, 18, then 17
-sectors). Byte offset of track 1 sector 0 is 0. Version 1.0 is read only:
-the built-in 1541-compatible device serves LOAD and does not return writes
-to the host. G64, D71 and D81 images are different formats. Capability bit 6
+sectors). Byte offset of track 1 sector 0 is 0. By itself this interface is read only.
+Writing requires the disk-write capability below. G64, D71 and D81 images are different formats. Capability bit 6
 (`0x40`) is this disk. Bit 5 (`0x20`) is the Spectrum tape.
+
+### fes.media.c64-disk-write 1.0
+
+This extension requires fes.computer 1.1 and fes.media.c64-disk 1.0.
+Snapshot commands use the same freeze, ordered reads, resume and saved
+sequence as the ST. The layout is tag 5, version 1.0, exactly 174848 bytes.
+The drive accepts complete GCR data fields for sectors on the mounted
+disk. Freeze holds off new writes and waits for an accepted sector to
+finish. The epoch advances once per completed sector. Eject and replace
+must resolve dirty data first. The record uses magic `FESD6410` and
+layout `fes.c64-disk.image` with the same per-game and per-base image
+binding as the PC/XT floppy. See the [shared byte vector](../testdata/media-data-v1/c64-disk.json).
+
+### fes.media.c64-tape 1.0
+
+This independent unit-1 extension requires fes.computer 1.1 and
+fes.media.c64-disk 1.0. Insert a complete `C64-TAPE-RAW` file of 21 to
+16777216 bytes including the 20-byte header. Byte 12 is version 0 or 1,
+byte 13 selects the C64 (0), byte 14 gives the video standard, byte 15
+is reserved and the little-endian length at 16 counts the remaining bytes.
+Each nonzero byte means eight times its value in machine cycles between
+falling edges. Zero means 2048 cycles in v0 or introduces a nonzero
+24-bit little-endian duration in cycles in v1. A truncated pulse is invalid.
+
+Mount presses PLAY. The processor port controls the motor and CIA1 sees
+the read edges on FLAG. Reinsert to rewind. Eject and end of tape release
+the sense line. Disk snapshot and dirty state belong to unit 0 only.
 
 ### fes.media.atari-st-floppy 1.0
 
@@ -612,7 +640,24 @@ request word and transitions to `ready` without scanning the image in DDR.
 The runtime service thread answers every sector request on demand against the
 staged base image and active 64 KiB delta chunks, tracking modified chunks in
 software; `Freeze` waits for any in-flight write RPC to complete before
-publishing `fes.ata-disk.delta` 1.0 and sending `Saved`.
+publishing `fes.ata-disk.delta` and sending `Saved`.
+
+### Images past 2 GiB (`fes.fabric.de25-ata-paged-large` 1.0)
+
+A core whose drive takes larger images also declares
+`fes.fabric.de25-ata-paged-large` 1.0, as an optional interface
+(`required = false`) beside `fes.fabric.de25-ata-paged` 1.0. It adds no
+opcode, capability bit or register, so an older runtime ignores it and still
+serves the core images of up to 2 GiB. It raises two limits:
+
+- `DiskCommit` accepts up to `FesDe25AtaPagedLargeMaxSectors` (`0x0FFFFFFF`,
+  what the request word's 28-bit LBA addresses, 128 GiB less one sector);
+- its geometry may have up to `FesDe25AtaPagedLargeMaxCylinders` (65,535)
+  cylinders, since a driver that only uses CHS reaches no further than
+  cylinders × heads × sectors per track.
+
+`DiskInfo` still reports 2 GiB as the maximum, because its words hold 32 bits.
+Software takes the limit from the manifest.
 
 ## PC floppy
 
@@ -638,6 +683,36 @@ capability bit: units 1 and 2 are then DF0: and DF1:, and each takes only an ADF
 of 901,120 bytes (80 cylinders, 2 heads, 11 sectors per track), which no PC drive
 takes. DiskInfo reports 901,120 as both the minimum and the maximum. A DE25
 package can declare it; the DE10 runtime refuses it.
+
+### Images of raw tracks (`fes.media.pc-floppy-tracks` 1.0)
+
+An ADF holds the sectors of a disk that AmigaDOS formatted. A disk in another
+format, a copy-protected original above all, needs its tracks as the head sees
+them. A core whose drives play those also declares
+`fes.media.pc-floppy-tracks` 1.0, as an optional interface
+(`required = false`) beside `fes.media.pc-floppy-adf` 1.0. It adds no opcode,
+capability bit or register, so an older runtime ignores it and still serves
+the core ADFs. Both drives then also take an image of 2,752,512 bytes, which
+DiskCommit describes as 84 cylinders, 2 heads and 32 sectors per track.
+DiskInfo keeps reporting the ADF's size; software takes this size from the
+manifest. The core protects such a disk against writing, whatever word 7 says.
+
+The image has 168 slots of 16 KiB, one per track, at cylinder × 2 + head. A
+slot has 1,024 beats of 16 bytes, and all its numbers are big-endian:
+
+| Beat | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 0..3 | `FATR` |
+| 0 | 4..5 | number of data beats that follow, 1 to 1,023 |
+| 0 | 6..7 | number of cells in the last data beat, 1 to 112 |
+| 0 | 8..15 | zero |
+| 1.. | 0..13 | 112 MFM cells, the first in the top bit of byte 0; 1 is a flux change |
+| 1.. | 14..15 | bit 15: a run of more than three empty cells in this beat is noise; bits 14 and 13 zero; bits 12..0: how many clocks the beat's cells last |
+
+A clock is 1/56 of a standard 2 µs cell. The beats of a track last exactly
+5,675,264 clocks together, which is one revolution, and each cell at least 40.
+A track starts at the index hole. The host makes the image from an IPF file as
+the user imports it (`sources/FogCast/amigatracks`).
 
 A floppy has no dirty map: DiskInfo field 4 reads
 0 and DiskDirty stays unit 0's.
@@ -687,6 +762,51 @@ uncached read-write window grant and serves MMC-1 commands through the
   and `Eject` (`2`, drains and clears to `EMPTY`). `Prepare`, `Commit`, and
   `Eject` are valid while execution runs. `Freeze`, `Resume`, `Saved`, and
   `DiskCommit` reject with `InvalidState`.
+
+## Save memory
+
+A CD machine with battery RAM or an EEPROM of its own, such as the Amiga CD32,
+declares `fes.fabric.de25-save-memory` 1.0. It is required when declared, needs
+`fes.media.atapi-cd` 1.0 and adds no unit, operation or capability bit. A DE25
+package can declare it; the DE10 runtime refuses it. The memory is 1..65,536
+bytes and passes through 256 KiB of the HPS window at `0x03000000`:
+
+| Offset | Writer | Contents |
+| --- | --- | --- |
+| `0x00000` | core | `Offer`: the memory's size in bytes |
+| `0x00010` | runtime | `Restore`: 1 blank, 2 image |
+| `0x00020` | core | `Ready`: the `Restore` value it acted on |
+| `0x00030` | core | `Head`: the sequence number of the newest image |
+| `0x10000` | runtime | The image to restore |
+| `0x20000` | core | Images with an even sequence number |
+| `0x30000` | core | Images with an odd sequence number |
+
+A control record is 16 bytes: the magic `0x4D564153`, the value and two zero
+words, little-endian. The core writes a record in one 128-bit write. The runtime
+writes the first eight bytes last, in one store. A record without the magic has
+not been written. The host clears `0x00000..0x0FFFF` before it grants the window.
+
+At launch, while execution is held:
+
+1. The core writes `Offer`.
+2. The runtime writes the saved image, if there is one, and then `Restore`.
+3. The core takes the image, or keeps its own blank contents after `blank`, and
+   writes `Ready`. The runtime releases execution only after that.
+
+While the machine runs, the core copies the whole memory after each write
+transaction that the machine has finished. The copy goes to the area of the next
+sequence number, the first being 1. When the window has answered those writes, the
+core writes `Head`. So the image that `Head` names is always complete.
+
+A held machine finishes no more transactions. The core reports its window drained
+only when it has copied the last finished one and written its `Head`. An
+unfinished one is dropped. The runtime therefore reads the image twice: before it
+stops the machine, so that a failed save leaves the machine running, and again
+once the machine is held and the window drained. It needs no mailbox command. A
+`Head` that was never written means that the game saved nothing.
+
+The record is `fes.save-memory.image` 1.0
+([media data](media-data.md#save-memory)).
 
 ## Persistence words
 
@@ -746,7 +866,7 @@ are settings FogCast writes for the next launch; words 8..71 are CMOS bytes
 | 4 | Sound Blaster base port | 0x220 or 0x240 | 0x220 |
 | 5 | Sound Blaster IRQ | 2, 3, 5 or 7 | 7 |
 | 6 | Sound Blaster DMA channel | 1 | 1 |
-| 7 | Reserved | 0 | 0 |
+| 7 | Gameport (200h–207h) | 0 `auto`, 1 `on`, 2 `off` | 0 |
 | 8..71 | CMOS 00h..7Fh | any | 0 |
 
 Commit rejects a value outside its set. Settings are read at the next release,
@@ -937,9 +1057,23 @@ and maximum 839680 bytes, but only these twelve lengths are admitted:
 
 Size uniquely determines physical geometry; CHS sectors are contiguous in
 cylinder/head/sector order. Compressed MSA bytes are never sent to the core.
-Nonlegacy immutable inputs require little-endian BPB sector bytes (offset 11)
-equal 512, total sectors (19) equal size/512, and sectors per track (24) and
-heads (26) equal the inferred geometry. Guest-modified saved BPBs are retained;
+The boot sector's BPB need not agree: a game that loads by itself may hold
+anything there. Guest-modified saved BPBs are retained too;
 restored bytes keep the exact immutable-base length as physical geometry.
 Snapshot tag and major remain 1: 737280 bytes uses minor 0 and other admitted
 sizes use minor 1. Existing chunks, freeze, CRC, and epochs are unchanged.
+
+### fes.media.atari-st-floppy-tracks 1.0
+
+A `.st` holds the sectors of a disk, and a copy-protected original needs its
+tracks as the head sees them. A core whose drive plays those declares this
+optional interface (`required = false`) beside the geometry extension. It adds
+no opcode or capability bit, so an older runtime ignores it and still serves
+the core `.st` images.
+
+MediaBegin for unit 0 then also takes 2752512 bytes, an
+[image of raw tracks](#images-of-raw-tracks-fesmediapc-floppy-tracks-10) in the
+format of the Amiga's. MediaInfo keeps reporting the limits above; software
+takes this size from the manifest. Drive clocks are 56 to a standard 2 µs cell,
+as in that format. The core protects such a disk against writing, so there is
+nothing to read back or to save.

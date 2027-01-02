@@ -125,6 +125,14 @@ class Comparison {
         }
     }
 
+    // An integer store with the invalid operation unmasked waits one clock for
+    // its range check. One that is refused requests and changes nothing on it.
+    void range_checked(uint16_t status) {
+        tick(d);
+        require(!d.mem_valid && !d.retire_count && !d.stopped && d.fp_status == status && d.fp_st0_valid,
+                "a refused integer store moved before its range check");
+    }
+
     StepResult step(const Bytes &op) {
         const auto ip = ref->get_state().eip;
         mem.write(ip, op.size(), op.data());
@@ -545,6 +553,9 @@ class Comparison {
             require(!d.mem_valid && mem.dword(address)==sentinel && mem.dword(address+4)==~sentinel,
                     "unmasked FISTP invalid wrote the destination");
             tick(d);
+            require(!d.mem_valid && !d.retire_count && !d.stopped && d.fp_status==initial_status &&
+                    bool(d.fp_st0_valid)==!empty, "a refused FISTP m64int moved before its range check");
+            tick(d);
         }
         require(!d.stopped && d.retire_count==1 && d.pc==pc+store.size(),"FISTP retirement");
         present(d,{});
@@ -586,7 +597,10 @@ class Comparison {
             if (!(d.mem_valid && d.mem_write && d.mem_addr==destination && d.mem_be==(word ? 3 : 15)))
                 error(source,cw,pop,name,d.mem_be,word ? 3 : 15);
             value=word ? (sentinel&0xffff0000u)|(d.mem_wdata&0xffff) : uint32_t(d.mem_wdata);
-        } else if (d.mem_valid) error(source,cw,pop,name,1,0);
+        } else {
+            if (d.mem_valid) error(source,cw,pop,name,1,0);
+            range_checked(before);
+        }
         tick(d);
         if (d.stopped || d.retire_count!=1 || d.pc!=pc+store.size())
             error(source,cw,pop,name,d.stopped,0);
