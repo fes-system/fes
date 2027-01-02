@@ -50,7 +50,7 @@ func TestMultiPortControllerAnalogKeyboardAndOSD(t *testing.T) {
 	// Ports 0..3 succeed; port 4 is rejected.
 	for port := uint8(0); port < 4; port++ {
 		mask := uint16(1 << port)
-		if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: port, Buttons: mask}); !resp.OK {
+		if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: uint16(port), Buttons: mask}); !resp.OK {
 			t.Fatalf("set_controller port %d: %+v", port, resp.Error)
 		}
 		if shell.portButtons[port] != mask {
