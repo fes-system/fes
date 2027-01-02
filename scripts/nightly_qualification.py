@@ -52,6 +52,13 @@ DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_
                          "scripts/powerboat/de25_nds_smoke/buttons.S")
 DE25_ARCADE_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py",
                             "scripts/powerboat/de25_arcade_fixtures.py", "config/de25-hil-games.toml")
+# What the DE25 smoke runs from the policy checkout for every core. A change here
+# doesn't re-test qualified packages, but a package that still needs its kit test
+# gets the newest (policy_revision).
+DE25_SHARED_SMOKE_INPUTS = (
+    "scripts/de25_conformance.py", "config/de25-conformance.json", "scripts/de25_boot_screen.py",
+    "scripts/pcxt_game_audio_capture.py", "scripts/powerboat/de25_hil_games.py", "config/de25-hil-games.toml",
+)
 DE25_RUSHN_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py", "config/de25-hil-games.toml")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
@@ -370,6 +377,8 @@ def policy_revision(built, sha, hil):
     commit that touched them, so retries on later nights keep one request.
     """
     paths = [*hil.get("smoke_adapters", {})]
+    if DE25_CORE_PATH in paths:
+        paths += DE25_SHARED_SMOKE_INPUTS
     if "worker_sha256" in hil:
         paths.append(HIL_WORKER_PATH)
     if hil["check"]:

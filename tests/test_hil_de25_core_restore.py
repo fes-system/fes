@@ -1201,6 +1201,48 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("resolve_menu_scripts", source)
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
+    def test_owned_checkout_and_scratch_are_checked_before_a_kit_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkout = root / "checkout"
+            head = _commit_checkout(checkout, {
+                "scripts/de25_menu_ready.py": (ROOT / "scripts/de25_menu_ready.py").read_text(),
+            })
+            (checkout / "OWNER").write_text("owner: test\nexpires: 2027-01-16\n")
+            deployed = root / "runner"
+            deployed.mkdir()
+            script = deployed / "hil-de25-core.sh"
+            shutil.copy(DRIVER, script)
+            (deployed / "de25_sw_base.py").write_text(f"print({str(root / 'no-base')!r})\n")
+
+            def run(case: str, *, dirty: bool = False, extra_tmp: bool = False,
+                    requested_head: str = head) -> subprocess.CompletedProcess[str]:
+                scratch = root / f"scratch-{case}"
+                scratch.mkdir()
+                (scratch / "OWNER").write_text("owner: test\nexpires: 2027-01-16\n")
+                if extra_tmp:
+                    (scratch / "unexpected").write_text("not empty\n")
+                if dirty:
+                    (checkout / "untracked").write_text("not clean\n")
+                evidence = root / f"evidence-{case}"
+                env = dict(os.environ, HIL_DE25_EXISTING_SOURCE=str(checkout),
+                           HIL_DE25_WORK_TMP=str(scratch), PYTHONDONTWRITEBYTECODE="1")
+                result = subprocess.run(["bash", str(script), "D25", "398", requested_head,
+                                         str(root / "build"), str(evidence)],
+                                        capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual((evidence / "verdict").read_text(), "NOTSTARTED\n")
+                self.assertTrue((scratch / "OWNER").is_file())
+                self.assertTrue((checkout / "OWNER").is_file())
+                return result
+
+            valid = run("valid")
+            self.assertEqual(valid.returncode, 3, valid.stdout + valid.stderr)
+            self.assertIn("exact-head managed DE25 kit-software build failed", valid.stdout)
+            self.assertIn(str(checkout / "scripts"), (root / "evidence-valid/out/menu-scripts.txt").read_text())
+            self.assertIn("clean exact-head", run("wrong-head", requested_head="0" * 40).stdout)
+            self.assertIn("empty owned directory", run("nonempty", extra_tmp=True).stdout)
+            self.assertIn("clean exact-head", run("dirty", dirty=True).stdout)
+
     def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
         # hil-de25-watch.sh runs a copy at
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
@@ -1732,6 +1774,34 @@ python3(){
         self.assertIn("network|auto|\"\")\n        USE_NETWORK_VIDEO=1", branch)
         self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
+
+    def test_pong_conformance_uses_raw_frames_even_with_hdmi_selected(self) -> None:
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = ast.parse(source[start:source.index("\nPY\n", start)])
+        assignment = next(n for n in patcher.body if isinstance(n, ast.Assign)
+                          and any(isinstance(t, ast.Name) and t.id == "new_video" for t in n.targets))
+        code = ast.literal_eval(assignment.value)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            tool = out / "conformance.py"
+            tool.touch()
+            for core, expected in (("mister.pong", "http://kit/api/v1/session/frame?source=raw&format=png"),
+                                   ("mister.ultratank", "/dev/video0")):
+                with self.subTest(core=core):
+                    proc = mock.Mock()
+                    proc.run.return_value = mock.Mock(returncode=3, stdout="", stderr="")
+                    scope = {"os": os, "sys": sys, "subprocess": proc, "json": json,
+                             "PKG": out / "test.fcore", "ORIGIN": "http://kit", "FOGCAST": "fogcast",
+                             "VID": "/dev/video0", "OUT": out, "pid": "p1", "R": {},
+                             "ok": True, "s1": {}, "s2": {}, "check": mock.Mock()}
+                    exec("def invoke():\n" + code, scope)
+                    with mock.patch.dict(os.environ, {"C_CORE_ID": core, "C_CONFORMANCE_TOOL": str(tool),
+                                                     "C_KIT": "D25"}, clear=True):
+                        scope["invoke"]()
+                    argv = proc.run.call_args.args[0]
+                    self.assertEqual(argv[argv.index("--video") + 1], expected)
 
     def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
         import urllib.request
