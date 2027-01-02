@@ -107,7 +107,7 @@ func (b *ProgramBackend) handleSessionDiskEject(r *http.Request) (*http.Response
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
+	defer b.unlockAndPublish()
 	if !b.matchesMediaUnitSession(r.Header, binding, b.play) {
 		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.MediaUnitIdentityError().Message)
 	}
@@ -117,7 +117,6 @@ func (b *ProgramBackend) handleSessionDiskEject(r *http.Request) (*http.Response
 		return programError(r, http.StatusConflict, "MEDIA_EJECT_FAILED", err.Error())
 	}
 	b.clearInsertedDiskName(binding.Unit)
-	b.publish()
 	return programResponse(r, http.StatusOK, b.snapshot())
 }
 
@@ -131,7 +130,7 @@ func (b *ProgramBackend) handleSessionDiskSave(r *http.Request) (*http.Response,
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
+	defer b.unlockAndPublish()
 	if !b.matchesMediaUnitSession(r.Header, binding, b.play) {
 		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.MediaUnitIdentityError().Message)
 	}
@@ -141,7 +140,6 @@ func (b *ProgramBackend) handleSessionDiskSave(r *http.Request) (*http.Response,
 	}); err != nil {
 		return programError(r, http.StatusConflict, "MEDIA_SAVE_FAILED", err.Error())
 	}
-	b.publish()
 	return programResponse(r, http.StatusOK, b.snapshot())
 }
 
@@ -155,7 +153,7 @@ func (b *ProgramBackend) handleSessionCdEject(r *http.Request) (*http.Response, 
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
+	defer b.unlockAndPublish()
 	if !b.matchesMediaUnitSession(r.Header, binding, b.play) {
 		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.MediaUnitIdentityError().Message)
 	}
@@ -167,7 +165,6 @@ func (b *ProgramBackend) handleSessionCdEject(r *http.Request) (*http.Response, 
 		}
 		return programError(r, http.StatusConflict, "MEDIA_EJECT_FAILED", err.Error())
 	}
-	b.publish()
 	return programResponse(r, http.StatusOK, b.snapshot())
 }
 
@@ -191,7 +188,7 @@ func (b *ProgramBackend) handleSessionLiveMediaClear(r *http.Request) (*http.Res
 		}
 		return nil, err
 	}
-	defer b.operation.Unlock()
+	defer b.unlockAndPublish()
 	if !b.matchesDevMediaSession(r.Header, binding, b.play) {
 		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.LiveMediaIdentityError().Message)
 	}
@@ -204,7 +201,6 @@ func (b *ProgramBackend) handleSessionLiveMediaClear(r *http.Request) (*http.Res
 		return programError(r, http.StatusConflict, "MEDIA_EJECT_FAILED", err.Error())
 	}
 	b.clearInsertedDiskName(*req.Unit)
-	b.publish()
 	return programResponse(r, http.StatusOK, b.snapshot())
 }
 
@@ -220,7 +216,7 @@ func (b *ProgramBackend) handleSessionCoreOptions(r *http.Request) (*http.Respon
 	if err := b.lockOperation(r.Context()); err != nil {
 		return httpBusyOrLockError(r, err)
 	}
-	defer b.operation.Unlock()
+	defer b.unlockAndPublish()
 	if !b.matchesDevMediaSession(r.Header, binding, b.play) {
 		return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.CoreOptionsIdentityError().Message)
 	}
