@@ -421,7 +421,7 @@ files in `combined/hps/response-fifo-originals/`, records both digests of each
 in `combined/hps/response-fifo-storage.json`, and re-derives and compares the
 project's files before and after the compile; `generation.json` carries the
 same receipt. Depth, ports and latency are unchanged.
-`boards/de25nano/machine/response_fifo_sim.py` simulates a generated project's
+`boards/de25nano/pc386/response_fifo_sim.py` simulates a generated project's
 FIFO in both storages. That is host simulation and gives no hardware
 acceptance.
 

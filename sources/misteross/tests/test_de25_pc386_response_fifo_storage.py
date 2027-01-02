@@ -124,7 +124,7 @@ class ResponseFifoStorage(unittest.TestCase):
                 pc386.verify_response_fifo_sim_shape(directory / "project")
 
     def test_simulation_benches_use_the_guarded_fifo_shapes(self):
-        simulation_path = ROOT / "boards/de25nano/machine/response_fifo_sim.py"
+        simulation_path = ROOT / "boards/de25nano/pc386/response_fifo_sim.py"
         spec = importlib.util.spec_from_file_location("de25_response_fifo_sim_test", simulation_path)
         simulation = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(simulation)

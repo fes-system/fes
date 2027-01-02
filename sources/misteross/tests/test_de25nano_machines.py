@@ -1,4 +1,4 @@
-"""DE25 PC/XT derivation guards and standard-shell simulations, and the shared helpers for both."""
+"""Shared helpers for the DE25 machines' derivation guards and standard-shell simulations."""
 from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
@@ -25,9 +25,6 @@ def suite(name, directory):
     sys.modules[name] = result
     spec.loader.exec_module(result)
     return result.Derivations
-
-
-PCXTDerivations = suite("de25_pcxt_build_tests", "pcxt")
 
 
 @dataclass(frozen=True)
@@ -170,26 +167,6 @@ def run_owned_simulation(command: list[str], cwd: Path, timeout: float,
         )
 
 
-class MachineSimulationTests(unittest.TestCase):
-    def simulate(self, directory, timeout):
-        res = run_owned_simulation([sys.executable, "sim.py"], BOARD / directory, timeout)
-        if res.timed_out:
-            self.fail(
-                f"{directory}/sim.py timed out after {res.elapsed:.2f}s (limit={timeout}s)\n"
-                f"stdout tail:\n{res.stdout[-4000:]}\nstderr tail:\n{res.stderr[-4000:]}"
-            )
-        self.assertEqual(
-            res.returncode,
-            0,
-            f"{directory}/sim.py exited {res.returncode} after {res.elapsed:.2f}s\n"
-            f"stdout tail:\n{res.stdout[-4000:]}\nstderr tail:\n{res.stderr[-4000:]}",
-        )
-
-    @unittest.skipUnless(TOOLS, "requires Verilator and C++")
-    def test_pcxt_on_the_standard_shell(self):
-        self.simulate("pcxt", 3600)
-
-
 class SimulationCleanupTests(unittest.TestCase):
     @staticmethod
     def _wait_pid_file(path: Path, timeout: float = 5.0) -> int:
@@ -270,6 +247,24 @@ class SimulationCleanupTests(unittest.TestCase):
                     control.kill()
                     control.wait()
 
+
+class MachineSimulation:
+    """Checks a machine's test module runs over its own sim.py."""
+
+    def simulate(self, directory, timeout):
+        res = run_owned_simulation([sys.executable, "sim.py"], BOARD / directory, timeout)
+        if res.timed_out:
+            self.fail(
+                f"{directory}/sim.py timed out after {res.elapsed:.2f}s (limit={timeout}s)\n"
+                f"stdout tail:\n{res.stdout[-4000:]}\nstderr tail:\n{res.stderr[-4000:]}"
+            )
+        self.assertEqual(
+            res.returncode,
+            0,
+            f"{directory}/sim.py exited {res.returncode} after {res.elapsed:.2f}s\n"
+            f"stdout tail:\n{res.stdout[-4000:]}\nstderr tail:\n{res.stderr[-4000:]}",
+        )
+
     def check_run_phase(self, subdir):
         """A board's sim.py times each phase and reaps its child when it is stopped."""
         sim_path = BOARD / subdir / "sim.py"
@@ -314,6 +309,3 @@ class SimulationCleanupTests(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
-
-    def test_pcxt_run_phase_reports_timing_and_reaps_child_on_sigterm(self):
-        self.check_run_phase("pcxt")

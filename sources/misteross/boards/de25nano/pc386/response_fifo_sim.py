@@ -15,7 +15,7 @@ its reset, so a write in the first clock after release is outside its contract: 
 loses it and stays wrong, which --settle 0 shows; it is not a difference this check accepts.
 
 Example:
-  python3 boards/de25nano/machine/response_fifo_sim.py --project OUT/combined/hps/project \\
+  python3 boards/de25nano/pc386/response_fifo_sim.py --project OUT/combined/hps/project \\
       --verilator CACHE/tools/verilator/SLOT/install/bin/verilator
 """
 from pathlib import Path
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def load_model_shapes():
-    build = HERE.parent / "pc386/build.py"
+    build = HERE / "build.py"
     spec = importlib.util.spec_from_file_location("de25_pc386_response_fifo_sim_shapes", build)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
