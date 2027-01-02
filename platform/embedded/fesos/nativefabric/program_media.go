@@ -1385,7 +1385,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
-		if unit == 0 && p.hasAppCoreMediaSession() && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable == 0 {
+		if unit == 0 && p.hasAppCoreMediaSession() {
 			p.setAppCoreUnit0Media(data)
 			sumHex := sha256HexBytes(data)
 			p.viewMu.Lock()
@@ -1396,6 +1396,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 				sha256:     sumHex,
 				baseSHA256: sumHex,
 			}
+			view.setMediaDigest(unit, format, sumHex, len(data))
 			view.TapeSHA256, view.TapeBytes = sumHex, len(data)
 			p.view = view
 			p.viewMu.Unlock()
@@ -1664,9 +1665,14 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
-		if unit == 0 && p.hasAppCoreMediaSession() && v2.Capabilities()&cg.FesCoreCapabilityStorageRemovable == 0 {
+		if unit == 0 && p.hasAppCoreMediaSession() {
 			p.setAppCoreUnit0Media(nil)
 			p.viewMu.Lock()
+			prevFormat := p.mediaUnits[unit].format
+			prevMounted := p.mediaUnits[unit].mounted
+			if prevMounted {
+				view.setMediaDigest(unit, prevFormat, "", 0)
+			}
 			p.mediaUnits[unit] = programMediaUnitState{}
 			view.TapeSHA256, view.TapeBytes = "", 0
 			p.view = view

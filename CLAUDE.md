@@ -14,7 +14,7 @@ Nobody kills a GPU job, and nobody touches Deano's harness (~/harnesses on Power
 
 Never relax a seal or timing check; stop and report instead.
 
-Every work folder you create gets an `OWNER` file, you clean your own build outputs when done, and you never delete a folder another owner made. Full rules: "Work folders and disk space" in [AGENTS.md](AGENTS.md).
+Every work folder you create gets an `OWNER` file with an `expires:` date that you move forward while you need it, you clean your own build outputs when done, and you never delete a folder another owner made before its date has passed. Full rules: "Work folders and disk space" in [AGENTS.md](AGENTS.md).
 
 Delete superseded code instead of keeping compatibility shims or "kept for older kits" branches.
 

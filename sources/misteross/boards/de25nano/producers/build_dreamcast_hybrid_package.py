@@ -46,6 +46,23 @@ CPU_CONFIG = {
     },
 }
 
+MEDIA = {
+    'slots': [
+        {
+            'id': 'homebrew',
+            'kind': 'disk',
+            'transport': 'removable',
+            'target_index': 0,
+            'required': False,
+            'hot_swap': True,
+            'writable': False,
+            'extensions': ['.elf', '.bin'],
+            'min_bytes': 64,
+            'max_bytes': 16777216,
+        },
+    ]
+}
+
 MACHINE = Machine(
     recipe=RECIPE,
     directory='dreamcast_hybrid',
@@ -61,6 +78,7 @@ MACHINE = Machine(
     abi_id='fes.core',
     abi_major=2,
     abi_minor=0,
+    media=MEDIA,
     cpu=CPU_CONFIG,
     appcore_sources=(
         'cores/fes-common/cpu/sh4_appcore/sh4_interp.c',
@@ -77,6 +95,7 @@ MACHINE = Machine(
         ('fes.fabric.video.display-plane', 1, 0),
         ('fes.audio.pcm-s16-stereo-48k', 1, 0),
         ('fes.input.gamepad', 1, 0),
+        ('fes.storage.removable', 1, 0),
         ('fes.memory.hps-ddr', 1, 0),
         ('fes.fabric.de25-coherent-arena', 1, 0),
     ),

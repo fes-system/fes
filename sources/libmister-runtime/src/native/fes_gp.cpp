@@ -720,16 +720,13 @@ Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size
 			(2 * n + 1 < length ? static_cast<std::uint16_t>(bytes[2 * n + 1]) << 8 : 0));
 	};
 	const Error invalid = Io("invalid FES computer media acknowledgement");
-	// The first word, and every word on the DE10, goes as a whole exchange. On the
-	// DE25 that proves the bridge, the signature and the toggle for the rest.
-	const std::size_t whole = transport_ == FesGpTransport::de10_gp ? count : 1u;
-	for (std::size_t n = 0; n < whole; ++n) {
-		std::uint16_t response = 0;
-		const Error error = Exchange(opcode, static_cast<std::uint8_t>(n), argument(n), deadline, &response);
-		if (!error.ok()) return error;
-		if (response != 0) return invalid;
-	}
-	if (whole == count) return {};
+	// The first word goes as a whole exchange, which proves the transport, the
+	// signature and the toggle for the rest.
+	std::uint16_t first = 0;
+	const Error started = Exchange(opcode, 0, argument(0), deadline, &first);
+	if (!started.ok()) return started;
+	if (first != 0) return invalid;
+	if (count == 1) return {};
 
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (poisoned_) return Io("FES GP exchange state is ambiguous");
@@ -739,11 +736,12 @@ Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size
 	auto timely = [&]() -> Error {
 		const auto now = clock_.NowMs();
 		if (now < last_time || now >= word_end || clock_.MonotonicNs() >= wall_end)
-			return Io("FES GP DE25 completion deadline exceeded");
+			return Io("FES GP completion deadline exceeded");
 		last_time = now;
 		return {};
 	};
 	std::uint32_t word = 0, observed = 0;
+	const bool de10 = transport_ == FesGpTransport::de10_gp;
 	bool toggle = request_toggle_;
 	for (std::size_t n = 1; n < count; ++n) {
 		if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
@@ -753,7 +751,10 @@ Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size
 		word = EncodeField(opcode, FesGpOpcodeMask) |
 			EncodeField(static_cast<std::uint8_t>(n), FesGpIndexMask) |
 			EncodeField(argument(n), FesGpArgumentMask) | (toggle ? FesGpRequestMask : 0u);
-		Error error = mmio_.Write32(command_address_, word);
+		// The DE10's core samples these wires with its own clock, so the word
+		// stands on them before the request changes, as in a whole exchange.
+		Error error = de10 ? mmio_.Write32(command_address_, word ^ FesGpRequestMask) : Error{};
+		if (error.ok()) error = mmio_.Write32(command_address_, word);
 		if (!error.ok()) return error;
 		do {
 			error = mmio_.Read32(response_address_, &observed);
@@ -766,23 +767,26 @@ Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size
 		if ((observed & (FesGpErrorMask | FesGpResponseMask)) != 0) break;
 	}
 	Error error = ReadSettledResponse(toggle, word_end, &observed);
-	// The atomic bridge keeps a fault until the core is loaded again, so one look
-	// covers the run. It drops every write after the fault, which ends a run too.
-	const bool pr_bridge = transport_ == FesGpTransport::de25_pr_bridge;
-	std::uint32_t status = 0, fault = 0, held = 0;
-	if (error.ok()) error = mmio_.Read32(FesDe25ComputerStatusOffset, &status);
-	if (error.ok() && !pr_bridge) error = mmio_.Read32(FesDe25ComputerFaultOffset, &fault);
-	if (error.ok()) error = mmio_.Read32(command_address_, &held);
-	if (error.ok()) error = timely();
 	if (!error.ok()) return error;
-	if (pr_bridge ? (status & ~0x7u) || !(status & 0x1u) : fault || status != FesDe25ComputerStatusReady)
-		return Io(pr_bridge ? "FES GP DE25 PR bridge slot is frozen or status invalid" :
-			"FES GP DE25 bridge fault or invalid status");
-	if (held != word) return Io("FES GP DE25 completed word changed");
+	if (!de10) {
+		// The atomic bridge keeps a fault until the core is loaded again, so one look
+		// covers the run. It drops every write after the fault, which ends a run too.
+		const bool pr_bridge = transport_ == FesGpTransport::de25_pr_bridge;
+		std::uint32_t status = 0, fault = 0, held = 0;
+		error = mmio_.Read32(FesDe25ComputerStatusOffset, &status);
+		if (error.ok() && !pr_bridge) error = mmio_.Read32(FesDe25ComputerFaultOffset, &fault);
+		if (error.ok()) error = mmio_.Read32(command_address_, &held);
+		if (error.ok()) error = timely();
+		if (!error.ok()) return error;
+		if (pr_bridge ? (status & ~0x7u) || !(status & 0x1u) : fault || status != FesDe25ComputerStatusReady)
+			return Io(pr_bridge ? "FES GP DE25 PR bridge slot is frozen or status invalid" :
+				"FES GP DE25 bridge fault or invalid status");
+		if (held != word) return Io("FES GP DE25 completed word changed");
+	}
 	const auto response = static_cast<std::uint16_t>(observed & FesGpResponseMask);
 	if ((observed & FesGpErrorMask) &&
 		(response < FesComputerErrorInvalidOpcode || response > FesComputerErrorInvalidState))
-		return Io("FES GP DE25 returned an unknown rejection code");
+		return Io("FES GP returned an unknown rejection code");
 	request_toggle_ = toggle;
 	poisoned_ = false;
 	if (observed & FesGpErrorMask)
