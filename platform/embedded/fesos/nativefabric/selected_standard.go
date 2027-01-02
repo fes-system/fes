@@ -634,12 +634,20 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			// mailbox unit. A C64 keeps its disk and its save key on unit 0.
 			tape = unit0
 			media0Fmt = unit0Fmt
-		case packagestore.AtariStFloppyFormat:
-			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit0)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+		case packagestore.AtariStFloppyFormat, packagestore.AtariStIpfFormat, packagestore.AtariStZipFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
 			}
-			tape = unit0
-			media0Fmt = unit0Fmt
+			image, convErr := resolveAtariStInitialMedia(unit0Fmt, unit0, d)
+			if convErr != nil {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, convErr
+			}
+			if !computer.AtariStSizeAdmitted(uint32(len(image)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
+			}
+			tape = image
+			media0Fmt = packagestore.AtariStFloppyFormat
+			media0BaseSHA = sha256HexBytes(image)
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit0) == 0 || len(unit0)%512 != 0 {
 				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")

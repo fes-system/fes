@@ -3,7 +3,6 @@ package computer
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"hash/crc32"
 	"time"
@@ -57,24 +56,6 @@ func AtariStSizeAdmitted(size uint32, geometry bool) bool {
 	}
 	_, ok := InferAtariStGeometry(size)
 	return ok
-}
-
-// AtariStBaseBpbValid checks that the immutable BPB matches an inferred non-legacy geometry.
-func AtariStBaseBpbValid(data []byte, size uint32) bool {
-	if size == g.FesComputerAtariStFloppyBytes {
-		return true
-	}
-	geom, ok := InferAtariStGeometry(size)
-	if !ok || len(data) < 28 {
-		return false
-	}
-	bps := binary.LittleEndian.Uint16(data[11:13])
-	totalSectors := binary.LittleEndian.Uint16(data[19:21])
-	spt := binary.LittleEndian.Uint16(data[24:26])
-	heads := binary.LittleEndian.Uint16(data[26:28])
-	return uint32(bps) == g.FesComputerAtariStFloppySectorBytes &&
-		uint32(totalSectors) == size/g.FesComputerAtariStFloppySectorBytes &&
-		spt == geom.Sectors && heads == geom.Heads
 }
 
 // SpectrumTapeFullBudget bounds any valid PZX stream up to 16 MiB.
