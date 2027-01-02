@@ -13,6 +13,7 @@ beside it (`catalog/arcade_builtin.go`).
 | Core | Fork, at commit | Files |
 | --- | --- | --- |
 | `mister.arkanoid` | `Arcade-Arkanoid_MiSTer` 6f2de7f0d9f0 | Arkanoid |
+| `mister.druaga` | `Arcade-Druaga_MiSTer` 0fa9162333f5 | Dig Dug II, Grobda, Mappy, Motos, Pac & Pal, Super Pac-Man, The Tower of Druaga |
 | `mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16b` | `jotego/jtbin` 10b695466344 | every game in `mra`, without `_alternatives` |
 | `mister.jts16`, `mister.jts18` | `jotego/jtbin` 10b695466344 | System 16A and 18 main sets. Use an explicit MRA for Quartet 2 because its parent zip also names Quartet. |
 | `mister.jtoutrun`, `mister.jtharier` | `jotego/jtbin` 149b149f8c89 | Out Run, Turbo Out Run, Space Harrier, Enduro Racer and Hang-On |
