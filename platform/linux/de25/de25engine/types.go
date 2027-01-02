@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -170,6 +171,8 @@ type Response struct {
 	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
 	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
 	DisplayEDID      *DisplayEDID           `json:"display_edid,omitempty"`
+	CoreData         *CoreData              `json:"core_data,omitempty"`
+	MediaData        *MediaDataInspection   `json:"media_data,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -194,8 +197,17 @@ type Request struct {
 	ID                 uint      `json:"id,omitempty"`
 	Value              uint      `json:"value,omitempty"`
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
-	Unit               uint8     `json:"unit,omitempty"`
-	Source             string    `json:"source,omitempty"`
+	Unit               uint8                 `json:"unit,omitempty"`
+	Source             string                `json:"source,omitempty"`
+	DataRoot           string                `json:"data_root,omitempty"`
+	CoreID             string                `json:"core_id,omitempty"`
+	GameID             string                `json:"game_id,omitempty"`
+	BaseMediaID        string                `json:"base_media_id,omitempty"`
+	ExpectedRevision   string                `json:"expected_revision,omitempty"`
+	PaddleSpeed        *int64          `json:"paddle_speed,omitempty"`
+	Machine            json.RawMessage `json:"machine,omitempty"`
+	PCXTMachine        json.RawMessage `json:"pcxt_machine,omitempty"`
+	MachineModel       json.RawMessage `json:"machine_model,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -241,6 +253,93 @@ type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
 }
 
+// MediaDataInspection matches Protocol-2 media_data on the wire.
+type MediaDataInspection struct {
+	State    string `json:"state"`
+	Revision string `json:"revision"`
+	Bytes    uint64 `json:"bytes"`
+	Changed  bool   `json:"changed"`
+}
+
+// PC386MachineSettings matches Protocol-2 machine settings for pc386 cores.
+type PC386MachineSettings struct {
+	Preset      uint16 `json:"preset"`
+	Frequency   uint16 `json:"frequency"`
+	CodeProfile uint16 `json:"code_profile"`
+	Turbo       uint16 `json:"turbo"`
+	SBBase      uint16 `json:"sb_base"`
+	SBIRQ       uint16 `json:"sb_irq"`
+	SBDMA       uint16 `json:"sb_dma"`
+	Gameport    uint16 `json:"gameport,omitempty"`
+}
+
+// PCXTMachineSettings matches Protocol-2 pcxt_machine settings.
+type PCXTMachineSettings struct {
+	VideoCard uint16 `json:"video_card"`
+	MonoTint  uint16 `json:"mono_tint"`
+}
+
+// MachineModelSettings matches Protocol-2 machine_model settings.
+type MachineModelSettings struct {
+	Model  uint16 `json:"model"`
+	Memory uint16 `json:"memory"`
+}
+
+// CoreData matches Protocol-2 core_data on the wire (AppendCoreData).
+type CoreData struct {
+	PackageID    string                `json:"package_id"`
+	CoreID       string                `json:"core_id"`
+	Layout       *Interface            `json:"layout"`
+	Mode         string                `json:"mode"`
+	Revision     string                `json:"revision"`
+	GameID       string                `json:"game_id,omitempty"`
+	PaddleSpeed  *uint16               `json:"paddle_speed,omitempty"`
+	BestRally    *uint32               `json:"best_rally,omitempty"`
+	Machine      *PC386MachineSettings `json:"machine,omitempty"`
+	PCXTMachine  *PCXTMachineSettings  `json:"pcxt_machine,omitempty"`
+	MachineModel *MachineModelSettings `json:"machine_model,omitempty"`
+}
+
+// MediaDataQuery identifies a persisted media record.
+type MediaDataQuery struct {
+	DataRoot    string
+	CoreID      string
+	GameID      string
+	BaseMediaID string
+	Unit        uint8
+}
+
+// CoreDataQuery identifies a persisted core-data record.
+type CoreDataQuery struct {
+	PackagePath string
+	PackageID   string
+	DataRoot    string
+	GameID      string
+}
+
+// CoreSettingsUpdate carries one validated update_core_settings payload.
+type CoreSettingsUpdate struct {
+	CoreDataQuery
+	ExpectedRevision string
+	PaddleSpeed      *uint16
+	Machine          *PC386MachineSettings
+	PCXTMachine      *PCXTMachineSettings
+	MachineModel     *MachineModelSettings
+}
+
+// MediaDataStore backs inspect_media_data, discard_media_data, and export_media_data.
+type MediaDataStore interface {
+	InspectMediaData(ctx context.Context, q MediaDataQuery) (MediaDataInspection, *ErrorPayload)
+	DiscardMediaData(ctx context.Context, q MediaDataQuery, expectedRevision string) (MediaDataInspection, *ErrorPayload)
+	ExportMediaData(ctx context.Context, q MediaDataQuery, expectedRevision, exportPath string) (MediaDataInspection, *ErrorPayload)
+}
+
+// CoreDataStore backs inspect_core_data and update_core_settings.
+type CoreDataStore interface {
+	InspectCoreData(ctx context.Context, q CoreDataQuery) (CoreData, *ErrorPayload)
+	UpdateCoreSettings(ctx context.Context, u CoreSettingsUpdate) (CoreData, *ErrorPayload)
+}
+
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
 type ShellOpener func(ctx context.Context) (ShellSession, error)
 
@@ -274,6 +373,10 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// MediaData backs inspect_media_data, discard_media_data, and export_media_data.
+	MediaData MediaDataStore
+	// CoreData backs inspect_core_data and update_core_settings.
+	CoreData CoreDataStore
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
