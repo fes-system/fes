@@ -26,6 +26,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 # Installs the Quartus lease's launch guard for this process.
 from scripts import quartus_tools  # noqa: F401, E402
+from scripts.run_share import retain_vendor_archive  # noqa: E402
 from boards.de25nano.splash import timing_signoff  # noqa: E402
 ROOT = MISTEROSS.parents[1]
 BOARD = "sources/misteross/boards/de25nano/"
@@ -108,6 +109,7 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
             BOARD + "quartus.lock",
             "sources/misteross/scripts/quartus_tools.py",
             "sources/misteross/scripts/qsys_java.py",
+            "sources/misteross/scripts/run_share.py",
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
         | {IP_FILES}
@@ -283,7 +285,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     hps.source_identity = lambda: selected.copy()
 
     retained_archive = output / "vendor.zip"
-    retained_archive.write_bytes(archive_bytes)
+    retain_vendor_archive(archive, retained_archive)
     hps_output = hps.prepare_project(retained_archive, output / "hps")
     project = hps_output / "project"
     vendor_inputs = json.loads((hps_output / "vendor-inputs.json").read_text())

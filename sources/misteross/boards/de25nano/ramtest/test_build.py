@@ -2,6 +2,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -21,6 +22,12 @@ class RamtestBuildTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="fes-de25-ramtest-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        cache = self.root / "share-cache"
+        cache.mkdir()
+        previous = os.environ.get("FES_RUN_SHARE_CACHE")
+        os.environ["FES_RUN_SHARE_CACHE"] = str(cache)
+        self.addCleanup(lambda: os.environ.__setitem__("FES_RUN_SHARE_CACHE", previous)
+                        if previous is not None else os.environ.pop("FES_RUN_SHARE_CACHE", None))
         self.fixture = B.load(B.HERE.parent / "hps/test_build.py", "ramtest_hps_fixture")
         self.sources = B.capture()
         self.files = self.fixture.vendor_files()

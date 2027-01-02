@@ -11,12 +11,17 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[4]
+MISTEROSS=HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0,str(MISTEROSS))
+from scripts.run_share import retain_vendor_archive
 BOARD='sources/misteross/boards/de25nano/'
 LOCAL=('build.py','scan.v','endpoint.v','sdram.v','sdram_endpoint.v',
        'fes_de25_ramtest_hw.tcl','fes_de25_sdram_ramtest_hw.tcl',
@@ -59,7 +64,7 @@ def capture(revision=None):
     names=ast.literal_eval(declarations[0])
     if not isinstance(names,tuple) or any(not isinstance(n,str) or Path(n).is_absolute() or '..' in Path(n).parts for n in names):
         raise ValueError('unsafe HPS source closure')
-    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock'}|{BOARD+'ramtest/'+n for n in LOCAL}|{CALIBRATION,*LPDDR4B}
+    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock','sources/misteross/scripts/run_share.py'}|{BOARD+'ramtest/'+n for n in LOCAL}|{CALIBRATION,*LPDDR4B}
     return {p:read(p) for p in sorted(paths)}
 
 def replace_once(source,before,after):
@@ -90,7 +95,7 @@ def prepare(archive,output=None,revision=None):
     if not archive.is_file() or archive.is_symlink():raise ValueError('vendor ZIP must be a regular file')
     data=archive.read_bytes()
     if sha(data)!=hps.lock()['archive']['sha256']:raise ValueError('vendor archive differs from lock')
-    retained=output/'vendor.zip';retained.write_bytes(data)
+    retained=output/'vendor.zip';retain_vendor_archive(archive,retained)
     directory=hps.prepare_project(retained,output/'hps');project=directory/'project'
     memory=project/MEMORY;memory.mkdir()
     lpddr4b=load(snapshot/LPDDR4B[0],'ramtest_retained_lpddr4b')

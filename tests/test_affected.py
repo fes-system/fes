@@ -986,6 +986,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertEqual(result['cores'], [])
         self.assertTrue(result['lanes']['fpga'])
 
+    def test_run_share_helper_selects_no_cores(self):
+        result = plan(['sources/misteross/scripts/run_share.py'])
+        self.assertEqual(result['cores'], [])
+        self.assertTrue(result['lanes']['fpga'])
+
     def test_verilator_host_dispatch_selects_no_cores(self):
         for path in ('scripts/verilator_jobs.py', 'scripts/verilator_tools.py',
                      'scripts/verilator_make_shell', 'scripts/verilator_make_shell.py'):

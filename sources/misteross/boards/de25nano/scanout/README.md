@@ -421,8 +421,10 @@ or normal-kit acceptance gate.
 
 The explicitly approved exception accepts only the missing-input-delay
 findings on `HDMI_I2C_SDA` and `HDMI_TX_INT`. After each compilation,
-`async_inputs.py` runs `async_inputs.tcl` on a private copy of the final fitted
-project. It checks the exact raw-input/first-stage fanout, intended controller
+`async_inputs.py` runs `async_inputs.tcl` on a query tree of the final fitted
+project: directories are private, TimeQuest report caches and EDA diagnostic
+databases are private writable copies, and every other fitted file is a
+read-only hardlink of the original. It checks the exact raw-input/first-stage fanout, intended controller
 consumers, same-tile two-stage chain, timed 50 MHz stage setup/hold and the
 included MTBF calculation at Quartus's default 6.25 million transitions/second.
 Both modeled worst-case MTBF values must exceed the tool's one-billion-year
@@ -435,8 +437,8 @@ registers are permitted after stage two. Raw inputs and stage zero still have
 exactly one consumer each; other register names or copy suffixes are refused.
 
 The normal MENU and ordinary ZX81 producers also select
-`de25-hdmi-video-output-timing-v1`. `video_outputs.tcl` reads a private final
-fit and requires setup and hold paths for all 27 HDMI video outputs in all
+`de25-hdmi-video-output-timing-v1`. `video_outputs.tcl` reads the same
+hardlinked fitted query tree and requires setup and hold paths for all 27 HDMI video outputs in all
 four operating models (216 paths). `video_outputs.py` requires the exact
 launch/output clocks, endpoints, nonnegative finite slack and no path
 exception, and binds every report to the fitted database and source record.

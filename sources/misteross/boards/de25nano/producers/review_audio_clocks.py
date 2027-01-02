@@ -17,6 +17,7 @@ if __package__ in (None, ''):
 
 from boards.de25nano.scanout import async_inputs, vendor_reference
 from scripts.fes_build_common import BuildError
+from scripts.run_share import share_query_tree
 
 HERE = Path(__file__).resolve().parents[3]
 TCL = HERE / 'boards/de25nano/scanout/audio_clocks.tcl'
@@ -221,7 +222,7 @@ def collect_selected(selected, output, quartus_sta, archive):
     identities = {str(p): async_inputs.sha(p) for p in (tool, script, Path(__file__).resolve())}
     output.mkdir(exist_ok=False)
     copied = output / 'project-inputs'
-    shutil.copytree(selected, copied)
+    share_query_tree(selected, copied)
     shutil.copyfile(candidate / 'build-inputs.json', output / 'build-inputs.json')
     require(async_inputs.bindings(copied) == before, 'private copy differs from fitted inputs')
     project = copied / 'combined/hps/project'

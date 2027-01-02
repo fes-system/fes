@@ -648,7 +648,8 @@ findings before using the normal exporter. DE25 producers compile once: Quartus 
 not reproducible across threads or project paths, so a byte-identical repeat is not required.
 The approved `de25-menu-reviewed-async-inputs-v1` policy accepts only TMC-20011
 for `HDMI_I2C_SDA` and `HDMI_TX_INT`. Each compilation
-queries a private copy of the final fitted database: raw input and first-stage
+queries a fitted tree whose directories are private and whose immutable files
+are read-only hardlinks of the original database: raw input and first-stage
 fanout must follow the reviewed two-register chain, with only its intended
 controller consumers (including Quartus copies of `nacked` and `done`
 only after the second stage), passing stage setup/hold timing and no internal SDC
