@@ -280,7 +280,8 @@ module fes_ia32_fetch (
     // Only a conditional branch can retire without taking its
     // predicted jump. Jcc has no memory or multi-cycle form. Avoid
     // gating the fetch address with every instruction's retire logic.
-    wire fallthrough = issuing && valid && predicted && insn.op == JCC && !jump;
+    wire condition = branch(insn.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
+    wire fallthrough = issuing && valid && predicted && insn.op == JCC && !condition;
     wire redirect = recover || fallthrough || (jump && !predicted);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
@@ -332,8 +333,12 @@ module fes_ia32_fetch (
     wire predict = returning || |(select & is_direct);
     wire folded = |(select & is_folded);
     wire [31:0] folded_target = {probing[31:12],selected.data[23:12]};
+    // A predicted branch can only redirect to its fallthrough.
+    // Select the correction with the registered prediction while
+    // execution decides whether to redirect. Recovery takes priority.
+    wire [31:0] correction = predicted ? successor : target;
     wire [31:0] address = return_miss ? return_pc : recover ? recovery :
-                           redirect ? (jump ? target : successor) :
+                           redirect ? correction :
                            reload ? pc : returning ? {7'd0,returns[top - 1'b1]} :
                            folded && taken ? folded_target : predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
@@ -494,13 +499,14 @@ module fes_ia32_fetch (
     always_ff @(posedge clk) if (!reset) begin
         if (verify_return) assert (!verifying && (slot_valid || slot_miss));
         if (return_miss) assert (!valid && !miss && !accept && !pop && address == return_pc);
-        assert (fallthrough == (accept && predicted && !jump));
+        assert (fallthrough == (accept && predicted && !jump && insn.op != RET));
+        if (redirect && !recover) assert (address == (jump ? target : successor));
     end
     always_ff @(posedge clk) if (!reset && accept) begin
         if (predicted) assert (active && (insn.op == RET || (insn.immediate &&
             (insn.op == JCC || insn.op == JMP || insn.op == CALL))));
-        if (insn.op == RET) assert (jump && predicted && pop);
-        if (predicted && jump && insn.op != RET) assert (target == probing);
+        if (insn.op == RET) assert (!jump && predicted && pop);
+        if (predicted && jump) assert (target == probing);
         if (!predicted && !(second_branch && pair_taken)) assert (successor == probing);
         if (second_branch) assert (comparison(insn.op) && !jump);
         if (second_move) assert (insn.op == MOV && insn.rd != move_dst && insn.rd != move_src);

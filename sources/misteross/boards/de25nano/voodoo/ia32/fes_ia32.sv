@@ -575,8 +575,8 @@ module fes_ia32 (
                 write_reg = 1;
                 retire = 1;
             end else if (u.op == RET) begin
-                // Fetch checks the registered target before issue.
-                jump = 1;
+                // RET always has a prediction. Only a mismatch on
+                // the next clock redirects fetch, never this read.
                 retire = 1;
             end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
                 result = fetched_word[31:0];
