@@ -617,16 +617,24 @@ register and can load memory. Its single operand must fit 18 signed
 bits. The second copies between registers. Both destinations enter the
 scoreboard together and neither commits if the load faults.
 
-A register-to-memory or memory-to-register MOV with a signed 12-bit
-displacement can also issue with a following 32-bit INC or ADD of a
-sign-extended byte to a register. The address and store data use the
-old register values so pointer updates can share the memory access.
-A load into any part of the arithmetic destination prevents pairing.
-The second slot uses the free literal in the existing displacement
-plus literal format. Its register and flag updates wait for successful
-retirement. A final posted swap stops before the arithmetic instruction.
-The bank widths are unchanged and the instruction counter includes
-both retirements.
+A non-immediate MOV or a dword register operation (ADD, SUB, AND,
+OR, XOR, INC or DEC) can issue with a following register update. The
+first displacement or literal must fit 12 signed bits. Slot two accepts
+dword register ADD, SUB and XOR, ADD with a sign-extended byte, INC,
+DEC and low-byte DEC. Both read the old register values. Writing any
+part of a register read or written by slot two prevents pairing.
+The second update supplies the final flags, preserving the first
+instruction's carry for INC and DEC. A fault or final posted swap
+suppresses the update.
+
+Two dword MOV loads from adjacent addresses can share the data
+cache read port. They must use the same base with no index and
+different destinations. The first cannot change the base. Both
+retire together only on an aligned hit within one 32-byte RAM line
+outside the timer line. Otherwise the first load runs alone and,
+on success, fetch restarts at the second instruction's own PC.
+The decode bank widths are unchanged and the instruction counter
+includes both retirements.
 
 A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss

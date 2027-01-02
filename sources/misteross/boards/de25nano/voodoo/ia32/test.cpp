@@ -333,9 +333,9 @@ static void split_eviction() {
         code.resize(b); store(0x4001c,0x76543210);
         code.insert(code.end(),{0xb8,0,0,0,0, 0xa3}); word(0xc0004);
         code.push_back(0xe9); word(a - Word(code.size()) - 4);
-        // Three initial entries, four at A (store pairs with DEC), four at B, the
+        // Three initial instructions, five at A, four at B, the
         // repeated store at A and the terminating trap all miss.
-        test(code, 2, {{4,0xabcdef01},{4,0xabcdef01}}, 0x202, false, 13);
+        test(code, 2, {{4,0xabcdef01},{4,0xabcdef01}}, 0x202, false, 14);
     }
 }
 
@@ -361,7 +361,7 @@ static void four_banks() {
         code.push_back(0xe9);
         jump(sites[i+1]);
     }
-    test(code, 2, {{4,4}}, 0x202, false, 13);
+    test(code, 2, {{4,4}}, 0x202, false, 13, 0, 0, false, 4);
 }
 
 // Cover all 256 scale/index/base bytes with each memory displacement
@@ -452,6 +452,11 @@ static void issue_pairs() {
          0x89,0x1d,16,0,0,0xd0, 0x0f,0x0b}, 2, {{4,5},{8,7},{12,7},{16,5}});
     run({0xbb,0,0,8,0, 0xc7,0x03,9,0,0,0, 0x8b,0x43,4, 0x8b,0x13,
          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 1, {{4,9}});
+    // Loading the base itself changes the second address. Loading
+    // the same destination twice must keep the younger value.
+    run({0xbb,0,0,8,0, 0xc7,0x03,0,0,8,0, 0xc7,0x43,4,7,0,0,0,
+         0x8b,0x1b,0x8b,0x53,4, 0x90, 0x8b,0x03,0x8b,0x43,4,
+         0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0, 0x0f,0x0b}, 0, {{4,7},{8,7}});
     // A cold first read, an unaligned operand or a boundary must
     // restart at the second instruction with the first result visible.
     run({0xbb,0,0,8,0, 0x8b,0x03,0x8b,0x53,4,
