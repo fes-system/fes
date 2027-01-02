@@ -223,6 +223,15 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 	case "capture_audio":
 		resp, _ := e.CaptureAudio(ctx, req)
 		return resp
+	case "capture_frame":
+		resp, _ := e.CaptureFrame(ctx, req)
+		return resp
+	case "display_edid":
+		return e.DisplayEDID(ctx)
+	case "insert_media":
+		return e.InsertMedia(ctx, req)
+	case "eject_media":
+		return e.EjectMedia(ctx, req)
 	case "save_media":
 		return e.SaveMedia(ctx, req)
 	default:
