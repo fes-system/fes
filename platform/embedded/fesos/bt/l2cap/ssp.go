@@ -59,6 +59,8 @@ type Manager struct {
 	leConnectName     string
 	leConnectKind     controllers.Kind
 	leConnectGen      uint64
+	leAdvCache        [16]leAdvCacheEntry
+	leAdvCacheNext    int
 	gameplayActive    bool
 
 	OnChannelOpen         func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
@@ -255,6 +257,8 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 		m.inquiryRetryPending = false
 		m.inquiryRetryAt = time.Time{}
 		m.cancelInquiryPending = false
+		m.leAdvCache = [16]leAdvCacheEntry{}
+		m.leAdvCacheNext = 0
 		m.syncLEScan()
 		m.tracef("l2cap: pairing_start gen=%d duration=%v", m.pairingGeneration, duration)
 		return nil
@@ -273,6 +277,8 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 			_ = m.tr.LECreateConnectionCancel()
 		}
 	}
+	m.leAdvCache = [16]leAdvCacheEntry{}
+	m.leAdvCacheNext = 0
 	m.syncLEScan()
 	m.connecting = false
 	m.connectAddr = BDAddr{}

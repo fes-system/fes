@@ -205,9 +205,17 @@ func TestLEAdvFilteringAndSMPJustWorksAndGATT(t *testing.T) {
 	sRand := [16]byte{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}
 	smpRandRead = func(b []byte) (int, error) { return copy(b, mRand[:]), nil }
 
-	// 3. Complete LE connection -> initiates SMP Pairing Request.
+	// 3. Complete LE connection -> initiates SMP Pairing Request using non-flushable ACL PB flag.
 	const handle uint16 = 0x0041
+	bus.aclOutPipe.outLog = nil
 	mgr.handleLEConnectionComplete(0, handle, 0x01, peer)
+	if len(bus.aclOutPipe.outLog) == 0 {
+		t.Fatal("expected ACL packet emitted for SMP Pairing Request")
+	}
+	rawHdr := binary.LittleEndian.Uint16(bus.aclOutPipe.outLog[0][0:2])
+	if pb := uint8((rawHdr >> 12) & 0x03); pb != hci.ACLBoundaryFirstNonFlush {
+		t.Fatalf("LE ACL packet PB flag = %d, want %d (FirstNonFlush)", pb, hci.ACLBoundaryFirstNonFlush)
+	}
 	pairReq := findLastACLToCID(bus, CIDSMP)
 	if len(pairReq) != 7 || pairReq[0] != smpPairingRequest {
 		t.Fatalf("expected SMP Pairing Request, got %x", pairReq)
@@ -361,5 +369,69 @@ func TestSMPConfirmMismatchDisconnects(t *testing.T) {
 	}
 	if _, ok := bonds.Lookup(peer); ok {
 		t.Fatal("must not save bond on SMP confirm mismatch")
+	}
+}
+
+func TestLEAdvInterleavedScanRspAndFailedConnectClear(t *testing.T) {
+	bonds := NewBondStore()
+	mgr, bus := newLETestManager(t, bonds)
+	if err := mgr.SetPairingMode(true, 30*time.Second); err != nil {
+		t.Fatalf("SetPairingMode(true): %v", err)
+	}
+
+	// Build an interleaved 2-report LE Advertising Report:
+	// 1. Non-HID ADV_IND from otherPeer
+	// 2. ADV_IND (no HID UUID yet) from targetPeer
+	otherPeer := BDAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
+	targetPeer := BDAddr{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
+	otherAdv := []byte{0x02, 0x01, 0x06}
+	targetAdv := []byte{0x02, 0x01, 0x05}
+	var multi []byte
+	multi = append(multi, hci.LESubeventAdvertisingReport, 2)
+	// Report 0: eventType, addrType, addr(6), dataLen, data, rssi
+	multi = append(multi, leAdvTypeInd, 0x00)
+	multi = append(multi, otherPeer[:]...)
+	multi = append(multi, byte(len(otherAdv)))
+	multi = append(multi, otherAdv...)
+	multi = append(multi, 0xc0)
+	// Report 1: eventType, addrType, addr(6), dataLen, data, rssi
+	multi = append(multi, leAdvTypeInd, 0x01)
+	multi = append(multi, targetPeer[:]...)
+	multi = append(multi, byte(len(targetAdv)))
+	multi = append(multi, targetAdv...)
+	multi = append(multi, 0xc8)
+
+	bus.cmds = nil
+	mgr.handleLEMetaEvent(multi)
+	if hasCmd(bus, hci.OpcodeLECreateConnection) {
+		t.Fatal("must not connect before HID UUID/appearance arrives")
+	}
+
+	// SCAN_RSP for non-seen non-connectable device must NOT connect.
+	lonePeer := BDAddr{0x77, 0x77, 0x77, 0x77, 0x77, 0x77}
+	hidRsp := []byte{0x03, 0x03, 0x12, 0x18, 0x06, 0x09, 'K', 'b', 'd', 'L', 'E'}
+	mgr.handleLEMetaEvent(buildLEAdvReport(leAdvTypeScanRsp, 0x01, lonePeer, hidRsp))
+	if hasCmd(bus, hci.OpcodeLECreateConnection) {
+		t.Fatal("must not connect to SCAN_RSP without prior connectable ADV_IND")
+	}
+
+	// SCAN_RSP for targetPeer merges with its cached connectable ADV_IND and connects.
+	mgr.handleLEMetaEvent(buildLEAdvReport(leAdvTypeScanRsp, 0x01, targetPeer, hidRsp))
+	if !hasCmd(bus, hci.OpcodeLECreateConnection) {
+		t.Fatal("expected LECreateConnection after merging SCAN_RSP with connectable ADV_IND")
+	}
+	if !mgr.leConnecting || mgr.leConnectAddr != targetPeer || mgr.leConnectName != "KbdLE" {
+		t.Fatalf("unexpected leConnect state: connecting=%t addr=%s name=%q", mgr.leConnecting, mgr.leConnectAddr, mgr.leConnectName)
+	}
+
+	// Failed LE Connection Complete with a zero/mismatched address must still clear
+	// leConnecting and resume scanning per Core Spec Vol 4 Part E §4.5.1.
+	bus.cmds = nil
+	mgr.handleLEConnectionComplete(0x3e, 0x0000, 0x00, BDAddr{})
+	if mgr.leConnecting {
+		t.Fatal("expected leConnecting cleared on failed completion with zero peer address")
+	}
+	if !mgr.leScanActive {
+		t.Fatal("expected LE scan resumed after failed connection completion")
 	}
 }

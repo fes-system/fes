@@ -272,7 +272,11 @@ func (m *Manager) sendL2CAPPDU(handle, remoteCID uint16, payload []byte) error {
 	binary.LittleEndian.PutUint16(m.txScratch[0:2], uint16(len(payload)))
 	binary.LittleEndian.PutUint16(m.txScratch[2:4], remoteCID)
 	copy(m.txScratch[4:], payload)
-	return m.tr.SendACL(handle, hci.ACLBoundaryFirstAutoFlush, m.txScratch[:4+len(payload)])
+	pb := hci.ACLBoundaryFirstAutoFlush
+	if conn := m.findConnByHandle(handle); conn != nil && conn.isLE {
+		pb = hci.ACLBoundaryFirstNonFlush
+	}
+	return m.tr.SendACL(handle, pb, m.txScratch[:4+len(payload)])
 }
 
 func (m *Manager) sendSig(handle uint16, code, id byte, body []byte) error {

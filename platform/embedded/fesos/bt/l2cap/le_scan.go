@@ -22,7 +22,54 @@ const (
 	// LE L2CAP Signaling opcodes.
 	leSigConnParamUpdateReq byte = 0x12
 	leSigConnParamUpdateRsp byte = 0x13
+
+	leAdvTypeInd       byte = 0x00
+	leAdvTypeDirectInd byte = 0x01
+	leAdvTypeScanRsp   byte = 0x04
 )
+
+type leAdvCacheEntry struct {
+	used        bool
+	addr        BDAddr
+	addrType    uint8
+	connectable bool
+	name        string
+	hasHID      bool
+	appearance  uint16
+}
+
+func (m *Manager) mergeLEAdvCache(addr BDAddr, addrType byte, connectable bool, name string, hasHID bool, appearance uint16) leAdvCacheEntry {
+	for i := range m.leAdvCache {
+		e := &m.leAdvCache[i]
+		if e.used && e.addr == addr && e.addrType == addrType {
+			if connectable {
+				e.connectable = true
+			}
+			if name != "" {
+				e.name = name
+			}
+			if hasHID {
+				e.hasHID = true
+			}
+			if appearance != 0 {
+				e.appearance = appearance
+			}
+			return *e
+		}
+	}
+	idx := m.leAdvCacheNext % len(m.leAdvCache)
+	m.leAdvCacheNext++
+	m.leAdvCache[idx] = leAdvCacheEntry{
+		used:        true,
+		addr:        addr,
+		addrType:    addrType,
+		connectable: connectable,
+		name:        name,
+		hasHID:      hasHID,
+		appearance:  appearance,
+	}
+	return m.leAdvCache[idx]
+}
 
 func parseLEAdvData(data []byte) (name string, hasHIDService bool, appearance uint16) {
 	for i := 0; i < len(data); {
@@ -153,48 +200,45 @@ func (m *Manager) handleLEAdvertisingReport(body []byte) {
 		return
 	}
 	numReports := int(body[0])
-	// HCI LE Advertising Report uses parallel arrays across Num_Reports.
 	if numReports <= 0 {
 		return
 	}
-	off := 1
-	if off+numReports*9 > len(body) {
-		return
-	}
-	evTypes := body[off : off+numReports]
-	off += numReports
-	addrTypes := body[off : off+numReports]
-	off += numReports
-	addrsStart := off
-	off += numReports * 6
-	dataLens := body[off : off+numReports]
-	off += numReports
-
-	dataOffsets := make([]int, numReports)
-	for i := 0; i < numReports; i++ {
-		dataOffsets[i] = off
-		off += int(dataLens[i])
-		if off > len(body) {
-			return
-		}
-	}
-	// Trailing RSSI bytes follow (one per report), ignored here.
 	if m.leConnecting || m.connecting {
 		return
 	}
+	// Bluetooth Core Spec Vol 4 Part E §5.2 & §7.7.65.2: advertising reports
+	// are interleaved records: eventType(1), addrType(1), addr(6), dataLen(1),
+	// data(dataLen), rssi(1).
+	off := 1
 	for i := 0; i < numReports; i++ {
-		evType := evTypes[i]
-		// Only ADV_IND (0x00) and ADV_DIRECT_IND (0x01) are connectable.
-		if evType != 0x00 && evType != 0x01 {
+		if off+9 > len(body) {
+			return
+		}
+		evType := body[off]
+		addrType := body[off+1]
+		var addr BDAddr
+		copy(addr[:], body[off+2:off+8])
+		dataLen := int(body[off+8])
+		off += 9
+		if off+dataLen+1 > len(body) {
+			return
+		}
+		adv := body[off : off+dataLen]
+		off += dataLen + 1 // skip advertising payload + RSSI byte
+
+		if evType != leAdvTypeInd && evType != leAdvTypeDirectInd && evType != leAdvTypeScanRsp {
 			continue
 		}
-		var addr BDAddr
-		copy(addr[:], body[addrsStart+i*6:addrsStart+(i+1)*6])
 		if m.findConnByAddr(addr) != nil {
 			continue
 		}
-		adv := body[dataOffsets[i] : dataOffsets[i]+int(dataLens[i])]
 		name, hasHID, appearance := parseLEAdvData(adv)
+		connectable := evType == leAdvTypeInd || evType == leAdvTypeDirectInd
+		merged := m.mergeLEAdvCache(addr, addrType, connectable, name, hasHID, appearance)
+		if !merged.connectable {
+			continue
+		}
+
 		rec, bonded := m.bonds.Lookup(addr)
 		bondedLE := bonded && rec.Transport == "le" && rec.LTK != ([16]byte{})
 		if !m.pairingActive {
@@ -204,7 +248,7 @@ func (m *Manager) handleLEAdvertisingReport(body []byte) {
 			}
 		} else {
 			// During pairing mode: admit connectable HID devices (or reconnecting bonded LE).
-			if !bondedLE && !hasHID && !isHIDAppearance(appearance) {
+			if !bondedLE && !merged.hasHID && !isHIDAppearance(merged.appearance) {
 				continue
 			}
 		}
@@ -212,24 +256,38 @@ func (m *Manager) handleLEAdvertisingReport(body []byte) {
 			_ = m.tr.LESetScanEnable(false, false)
 			m.leScanActive = false
 		}
-		if err := m.tr.LECreateConnection(addrTypes[i], addr); err != nil {
+		if err := m.tr.LECreateConnection(addrType, addr); err != nil {
 			m.tracef("l2cap: le_create_conn addr=%s err=%v", addr, err)
 			m.syncLEScan()
 			return
 		}
 		m.leConnecting = true
 		m.leConnectAddr = addr
-		m.leConnectAddrType = addrTypes[i]
-		m.leConnectName = name
-		m.leConnectKind = kindForLEAppearance(appearance, name)
+		m.leConnectAddrType = addrType
+		m.leConnectName = merged.name
+		m.leConnectKind = kindForLEAppearance(merged.appearance, merged.name)
 		m.leConnectGen = m.pairingGeneration
 		m.tracef("l2cap: le_connect start addr=%s type=%d bonded=%t name=%q kind=%s",
-			addr, addrTypes[i], bondedLE, name, m.leConnectKind)
+			addr, addrType, bondedLE, merged.name, m.leConnectKind)
 		return
 	}
 }
 
 func (m *Manager) handleLEConnectionComplete(status byte, handle uint16, addrType byte, addr BDAddr) {
+	if status != 0 {
+		// On failed LE Connection Complete, peer address and other fields are
+		// invalid per Core Spec Vol 4 Part E §4.5.1, so always clear initiation.
+		m.leConnecting = false
+		m.leConnectAddr = BDAddr{}
+		m.leConnectAddrType = 0
+		m.leConnectName = ""
+		m.leConnectKind = controllers.KindUnknown
+		m.leConnectGen = 0
+		m.tracef("l2cap: le_conn_complete fail status=%#02x addr=%s", status, addr)
+		m.syncLEScan()
+		m.syncTransportPolling()
+		return
+	}
 	wasConnecting := m.leConnecting && m.leConnectAddr == addr
 	connName := m.leConnectName
 	connKind := m.leConnectKind
@@ -241,12 +299,6 @@ func (m *Manager) handleLEConnectionComplete(status byte, handle uint16, addrTyp
 		m.leConnectName = ""
 		m.leConnectKind = controllers.KindUnknown
 		m.leConnectGen = 0
-	}
-	if status != 0 {
-		m.tracef("l2cap: le_conn_complete fail status=%#02x addr=%s", status, addr)
-		m.syncLEScan()
-		m.syncTransportPolling()
-		return
 	}
 	rec, bonded := m.bonds.Lookup(addr)
 	bondedLE := bonded && rec.Transport == "le" && rec.LTK != ([16]byte{})
