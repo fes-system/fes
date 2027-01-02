@@ -421,6 +421,15 @@ static void issue_pairs() {
     // immediately supplies the base of a store. A fault retires neither.
     run({0xbb,4,0,0,0xd0, 0x8b,0x04,0x24, 0x89,0xda, 0x89,0x02, 0x0f,0x0b}, 1, {{4,0}});
     run({0xb8,0,0,0,4, 0x8b,0x08, 0x89,0xda}, 0, {}, 3);
+    // CL from a second-slot move controls a shift immediately.
+    // The following fixed and literal shifts must ignore CL.
+    run({0xbb,3,0,0,0, 0xb8,5,0,0,0, 0x89,0xd9, 0xd3,0xe0,
+         0xd1,0xe8, 0xc1,0xe0,2, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 1, {{4,80}});
+    // A negative displacement to memory, then CMP and an unsigned
+    // branch. Follow a faulting load with a potential branch as well.
+    run({0x83,0x7c,0x24,0xfc,1, 0x72,2, 0x0f,0x0b, 0xa3,4,0,0,0xd0, 0x0f,0x0b},
+        0, {{4,0}});
+    run({0xb8,0,0,0,4, 0x83,0x38,1, 0x72,2}, 0, {}, 3);
     // A truncated branch at the end of text cannot be paired.
     run({0x85,0xc0,0x74}, 0);
     // Warm loop includes a taken prediction and the exit redirect.

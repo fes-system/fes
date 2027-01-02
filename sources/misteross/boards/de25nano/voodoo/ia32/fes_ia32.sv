@@ -95,7 +95,7 @@ module fes_ia32 (
     fes_ia32_fetch fetch (
         .following,.code_limit(text_hi),.flags,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
-        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
+        .jump,.accept(retire),.issuing(state == ISSUE),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -132,8 +132,11 @@ module fes_ia32 (
     wire [31:0] dest = right;
     logic [31:0] alu_out;
     logic [5:0] alu_flags;
+    // D3 can only select CL. Avoid routing a variable GPR read
+    // through the shifter for a count that never uses it.
+    wire [4:0] shift_count = u.immediate || u.op == SHRD ? u.literal[4:0] : ecx[4:0];
     fes_ia32_alu alu (
-        .op(u.op),.width(u.width),.lhs(left),.rhs(right),.shrd_count(u.literal[4:0]),
+        .op(u.op),.width(u.width),.lhs(left),.rhs(right),.count(shift_count),
         .flags,.result(alu_out),.next_flags(alu_flags)
     );
 
@@ -500,7 +503,6 @@ module fes_ia32 (
                 retire = 1;
             end
         end
-        if (load_seg && segment_value != 0 && segment_value != data_selector) error = 8;
         if (do_store) begin
             cache_start = 1;
             cache_write = 1;
@@ -516,6 +518,13 @@ module fes_ia32 (
         if (error != 0) begin
             retire = 0;
             jump = 0;
+            next = FAIL;
+        end
+        // Selector checks belong only to LSEG and POP_SEG. Neither
+        // can redirect fetch, so keep this check off the jump mux.
+        if (load_seg && segment_value != 0 && segment_value != data_selector) begin
+            error = 8;
+            retire = 0;
             next = FAIL;
         end
     end
@@ -597,6 +606,9 @@ module fes_ia32 (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
+        if (load_seg) assert (!jump);
+        if (valid && (u.op == SHL || u.op == SHR || u.op == SAR))
+            assert (shift_count == right[4:0]);
         if (quick_write) begin
             assert (state == ISSUE && valid && address == probed && !read_operand &&
                     !posted && ~|address[31:25] && address[24:0] != clock_addr &&

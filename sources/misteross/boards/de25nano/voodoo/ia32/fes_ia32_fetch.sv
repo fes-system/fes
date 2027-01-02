@@ -5,7 +5,7 @@
 module fes_ia32_fetch (
     input logic clk, reset, sweep,
     input logic [12:0] sweep_index,
-    input logic jump, accept,
+    input logic jump, accept, issuing,
     input logic [15:0] following,
     input logic [24:0] code_limit,
     input logic [5:0] flags,
@@ -175,7 +175,11 @@ module fes_ia32_fetch (
         end else if (accept && insn.op == RET) top <= top - 1'b1;
     end
     wire return_miss = insn.op == RET && target != probing;
-    wire redirect = recover || (jump ^ (accept && predicted)) || (jump && return_miss);
+    // Only a conditional branch can retire without taking its
+    // predicted jump. Jcc has no memory or multi-cycle form. Avoid
+    // gating the fetch address with every instruction's retire logic.
+    wire fallthrough = issuing && valid && predicted && insn.op == JCC && !jump;
+    wire redirect = recover || fallthrough || (jump && (!predicted || return_miss));
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,extension(bank[1]));
@@ -328,6 +332,9 @@ module fes_ia32_fetch (
             assert (!hit && !preview_valid && !lookup);
         if (same[2]) assert (bank[2].format != 3);
         if (same[3]) assert (bank[3].format != 3);
+    end
+    always_ff @(posedge clk) if (!reset) begin
+        assert (fallthrough == (accept && predicted && !jump));
     end
     always_ff @(posedge clk) if (!reset && accept) begin
         if (predicted) assert (active && (insn.op == RET || (insn.immediate &&

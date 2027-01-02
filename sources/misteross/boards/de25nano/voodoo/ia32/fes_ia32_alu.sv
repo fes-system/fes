@@ -3,7 +3,7 @@ module fes_ia32_alu (
     input fes_ia32_pkg::operation_t op,
     input fes_ia32_pkg::width_t width,
     input logic [31:0] lhs, rhs,
-    input logic [4:0] shrd_count,
+    input logic [4:0] count,
     input logic [5:0] flags,
     output logic [31:0] result,
     output logic [5:0] next_flags
@@ -19,7 +19,6 @@ module fes_ia32_alu (
         return size == BYTE ? v[7] : size == WORD ? v[15] : v[31];
     endfunction
     logic [31:0] raw;
-    logic [4:0] count;
     logic sign_out, overflow, carry, adjust, set_flags;
     logic [63:0] shift_pair;
     logic [32:0] shifted_left;
@@ -28,7 +27,6 @@ module fes_ia32_alu (
         overflow = 0;
         adjust = 0;
         carry = 0;
-        count = op == SHRD ? shrd_count : rhs[4:0];
         shift_pair = {op == SHRD ? rhs : {32{op == SAR && signbit(lhs,width)}},lhs};
         if (op == SAR && width == WORD) shift_pair[31:16] = {16{lhs[15]}};
         shifted_left = {1'b0,lhs} << count;
