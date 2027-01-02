@@ -432,6 +432,9 @@ type Status struct {
 
 // ScanoutInfo summarizes one session scanout commit or poll result.
 type ScanoutInfo struct {
+	// WaitDisplayed, when non-nil, fences an accepted flip. Only a
+	// successful wait confirms the returned sequence is on screen.
+	WaitDisplayed     func() (uint32, error)
 	DisplayedSequence uint32
 	Underflows        uint32
 	CleanUS           uint32

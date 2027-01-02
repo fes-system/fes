@@ -576,3 +576,46 @@ func TestPackedFieldRGB565MatchesReference(t *testing.T) {
 		}
 	}
 }
+
+type delayedWorkerBackend struct {
+	*fakeWorkerBackend
+	release chan error
+}
+
+func (b *delayedWorkerBackend) PublishScanoutSlot(slot uint8) (ScanoutInfo, error) {
+	info, err := b.fakeWorkerBackend.PublishScanoutSlot(slot)
+	seq := info.DisplayedSequence
+	info.DisplayedSequence = seq - 1
+	info.WaitDisplayed = func() (uint32, error) { return seq, <-b.release }
+	return info, err
+}
+
+func TestWorkerDisplayCompletion(t *testing.T) {
+	for _, mode := range []PresentMode{ModeFrame, ModeStripe} {
+		fb := &delayedWorkerBackend{newFakeWorkerBackend(t), make(chan error, 2)}
+		w := NewWorker(nil, fb)
+		cfg := DefaultConfig()
+		cfg.Mode = mode
+		if err := w.Start(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { close(fb.release); w.Stop(context.Background()) })
+		fb.publishCapturedFrame(0, 1, 320, 200, CaptureMagicBGRX, 0)
+		waitUntil(t, time.Second, func() bool { return fb.publishCount.Load() == 1 }, "accepted frame")
+		time.Sleep(10 * time.Millisecond)
+		if st := w.Status(); st.FramesPresented != 0 || st.CaptureToDisplayed.Calls != 0 || st.LastDisplayedSequence != 0 {
+			t.Fatalf("early display %+v", st)
+		}
+		fb.release <- nil
+		waitUntil(t, time.Second, func() bool { return w.Status().FramesPresented == 1 }, "latched frame")
+		if st := w.Status(); st.ScanoutWait.TotalNS < 10000000 || st.CaptureToDisplayed.TotalNS < 10000000 || st.LastDisplayedSequence != 1 {
+			t.Fatalf("missing wait %+v", st)
+		}
+		fb.publishCapturedFrame(1, 2, 320, 200, CaptureMagicBGRX, 0)
+		fb.release <- fmt.Errorf("display fault")
+		waitUntil(t, time.Second, func() bool { return w.Status().State == "failed" }, "display fault")
+		if st := w.Status(); st.FramesPresented != 1 || st.FrameInterval.Calls != 0 {
+			t.Fatalf("counted failed flip %+v", st)
+		}
+	}
+}

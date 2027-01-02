@@ -112,7 +112,20 @@ func (b *presenter) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) 
 		return cpuhdmi.ScanoutInfo{}, err
 	}
 	b.publishedCrop = b.crop
-	return b.PollScanout()
+	result, err := b.PollScanout()
+	if err == nil && result.DisplayedSequence != seq {
+		result.WaitDisplayed = func() (uint32, error) {
+			if _, err := b.grant.waitBackSlot(b.generation); err != nil {
+				return 0, err
+			}
+			current, err := b.PollScanout()
+			if err == nil && current.DisplayedSequence != seq {
+				return 0, errors.New("scanout: display sequence mismatch")
+			}
+			return current.DisplayedSequence, err
+		}
+	}
+	return result, err
 }
 func (b *presenter) PollScanout() (cpuhdmi.ScanoutInfo, error) {
 	info, err := b.grant.Poll(b.generation)

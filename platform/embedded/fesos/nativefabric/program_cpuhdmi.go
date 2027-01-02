@@ -1128,7 +1128,12 @@ func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo
 	if err != nil {
 		return cpuhdmi.ScanoutInfo{}, err
 	}
+	var wait func() (uint32, error)
+	if info.Pending {
+		wait = b.WaitScanout
+	}
 	return cpuhdmi.ScanoutInfo{
+		WaitDisplayed:     wait,
 		DisplayedSequence: info.DisplayedSequence,
 		Underflows:        info.Underflows,
 		SubmitUS:          info.SubmitUS,

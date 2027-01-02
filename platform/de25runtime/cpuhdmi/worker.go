@@ -582,19 +582,87 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		return uint64(w.now().UnixNano())
 	}
 
-	// A queued backend fences reuse in BackSlot. Direct beam rendering,
-	// crop changes and display capture bypass BackSlot, so fence those too.
+	// Observe the hardware latch concurrently with the next capture. At
+	// most one flip can be outstanding. Join before touching either
+	// scanout slot, changing crop, reading display pixels or stopping.
+	var pending bool
+	completed := make(chan error, 1)
+	var fenceNS uint64
 	waitScanout := func() error {
-		if b, ok := w.backend.(interface{ WaitScanout() (uint32, error) }); ok && hasActiveSlot {
-			seq, err := b.WaitScanout()
+		if !pending {
+			return nil
+		}
+		start := nowNS()
+		err := <-completed
+		if end := nowNS(); end >= start {
+			fenceNS += end - start
+		}
+		pending = false
+		if err != nil {
+			failureMessage = err.Error()
+		}
+		return err
+	}
+	type presentation struct {
+		info                     ScanoutInfo
+		capture, submitted, dist uint64
+		width, height            int
+		sequence                 uint32
+		deinterlaced, odd        bool
+	}
+	finish := func(p presentation) error {
+		seq, end := p.info.DisplayedSequence, p.submitted
+		wait := uint64(p.info.ScanoutWaitUS) * 1000
+		if p.info.WaitDisplayed != nil {
+			var err error
+			seq, err = p.info.WaitDisplayed()
 			if err != nil {
 				return err
 			}
-			w.mu.Lock()
-			w.status.LastDisplayedSequence = seq
-			w.mu.Unlock()
+			end = nowNS()
+			if end >= p.submitted {
+				wait += end - p.submitted
+			}
 		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.status.LastDisplayedSequence = seq
+		if p.dist == 0 { // overlay only
+			return nil
+		}
+		w.status.ScanoutWait.Record(wait)
+		if end >= p.capture {
+			w.status.CaptureToDisplayed.Record(end - p.capture)
+		}
+		if hasPrevDisplayed && end >= prevDisplayedNS {
+			w.status.FrameInterval.Record(end - prevDisplayedNS)
+		}
+		hasPrevDisplayed, prevDisplayedNS = true, end
+		w.status.FramesPresented++
+		if p.deinterlaced {
+			if p.odd {
+				w.status.DeinterlacedOdd++
+			} else {
+				w.status.DeinterlacedEven++
+			}
+		}
+		w.status.SourceFramesObserved += p.dist
+		if p.dist > 1 {
+			w.status.SourceFramesSkipped += p.dist - 1
+		}
+		w.status.Underflows += uint64(p.info.Underflows)
+		w.status.SourceWidth = uint32(p.width)
+		w.status.SourceHeight = uint32(p.height)
+		w.status.LastSourceSequence = p.sequence
 		return nil
+	}
+	present := func(p presentation) {
+		if p.info.WaitDisplayed == nil {
+			_ = finish(p)
+			return
+		}
+		pending = true
+		go func() { completed <- finish(p) }()
 	}
 
 	ensureCropArmed := func(wantCrop bool) (bool, error) {
@@ -732,6 +800,19 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if rotation > 1 {
 			time.Sleep(pollDur)
 		}
+		if pending {
+			select {
+			case err := <-completed:
+				pending = false
+				if err != nil {
+					failureMessage = err.Error()
+				}
+			default:
+			}
+		}
+		if failureMessage != "" {
+			break
+		}
 		latestOvSeq := w.ovSeq.Load()
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
@@ -814,7 +895,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			serviceFrameWaiters(hasActiveSlot)
 			overlayDirty := lastRenderedOvGen != overlayGenSeen
 			if !overlayDirty {
-				if cfg.Mode == ModeBeam && hasActiveSlot && w.now().Sub(lastScanoutPoll) >= time.Millisecond {
+				if !pending && cfg.Mode == ModeBeam && hasActiveSlot && w.now().Sub(lastScanoutPoll) >= time.Millisecond {
 					if info, err := w.backend.PollScanout(); err == nil {
 						w.mu.Lock()
 						w.status.LastDisplayedSequence = info.DisplayedSequence
@@ -840,6 +921,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			} else if activeOverlay != nil || hasActiveSlot {
 				useCrop, err := ensureCropArmed(activeOverlay == nil)
 				if err != nil {
+					failureMessage = err.Error()
+					break
+				}
+				if err := waitScanout(); err != nil {
 					failureMessage = err.Error()
 					break
 				}
@@ -884,9 +969,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 					slotPillarboxVersion[blackSlot] = pillarboxVersion
 				}
 				lastRenderedOvGen = overlayGenSeen
-				w.mu.Lock()
-				w.status.LastDisplayedSequence = info.DisplayedSequence
-				w.mu.Unlock()
+				present(presentation{info: info, submitted: nowNS()})
 				serviceFrameWaiters(true)
 				continue
 			} else {
@@ -896,6 +979,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			}
 		}
 
+		fenceNS = 0
 		capSeenNS := nowNS()
 		direct := frame.format == FormatDirect
 		w.direct.Store(direct)
@@ -1028,11 +1112,11 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		useBeamDirect := cfg.Mode == ModeBeam && !wholeFrame && !frame.interlaced && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
 			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
+		if err := waitScanout(); err != nil {
+			failureMessage = err.Error()
+			break
+		}
 		if useBeamDirect {
-			if err := waitScanout(); err != nil {
-				failureMessage = err.Error()
-				break
-			}
 			targetSlot = activeSlot
 		} else {
 			slot, err := w.backend.BackSlot()
@@ -1108,9 +1192,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			}
 
 			if overlayOnlyRefresh {
-				w.mu.Lock()
-				w.status.LastDisplayedSequence = info.DisplayedSequence
-				w.mu.Unlock()
+				present(presentation{info: info, submitted: nowNS()})
 				serviceFrameWaiters(true)
 				continue
 			}
@@ -1126,40 +1208,18 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				w.status.CaptureWait.Record(capSeenNS - waitStartNS)
 			}
 			var scaleNS uint64
-			if afterScaleNS >= capSeenNS {
-				scaleNS = afterScaleNS - capSeenNS
+			if afterScaleNS >= capSeenNS+fenceNS {
+				scaleNS = afterScaleNS - capSeenNS - fenceNS
 			}
 			w.status.ScaleWrite.Record(scaleNS)
 			w.status.Publish.Record(uint64(info.SubmitUS) * 1000)
-			w.status.ScanoutWait.Record(uint64(info.ScanoutWaitUS) * 1000)
 			w.status.CaptureToPublish.Record(scaleNS + uint64(info.CleanUS+info.SubmitUS)*1000)
-			if afterPresentNS >= capSeenNS {
-				w.status.CaptureToDisplayed.Record(afterPresentNS - capSeenNS)
-			}
-			if hasPrevDisplayed && afterPresentNS >= prevDisplayedNS {
-				w.status.FrameInterval.Record(afterPresentNS - prevDisplayedNS)
-			}
-			hasPrevDisplayed = true
-			prevDisplayedNS = afterPresentNS
-			w.status.FramesPresented++
-			// Count successfully presented fields, excluding overlay-only redraws.
-			if deinterlaced && !overlayOnlyRefresh {
-				if frame.fieldOdd {
-					w.status.DeinterlacedOdd++
-				} else {
-					w.status.DeinterlacedEven++
-				}
-			}
-			w.status.SourceFramesObserved += dist
-			if dist > 1 {
-				w.status.SourceFramesSkipped += dist - 1
-			}
-			w.status.Underflows += uint64(info.Underflows)
-			w.status.SourceWidth = uint32(frame.width)
-			w.status.SourceHeight = uint32(frame.height)
-			w.status.LastSourceSequence = frame.sequence
-			w.status.LastDisplayedSequence = info.DisplayedSequence
 			w.mu.Unlock()
+			present(presentation{
+				info: info, capture: capSeenNS, submitted: afterPresentNS, dist: dist,
+				width: frame.width, height: frame.height, sequence: frame.sequence,
+				deinterlaced: deinterlaced, odd: frame.fieldOdd,
+			})
 			serviceFrameWaiters(true)
 			waitStartNS = afterPresentNS
 			continue
@@ -1360,7 +1420,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			continue
 		}
 
-		afterScaleNS := nowNS()
 		var info ScanoutInfo
 		if !useBeamDirect {
 			info, err = w.backend.PublishScanoutSlot(targetSlot)
@@ -1406,31 +1465,20 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 		w.status.ScaleWrite.Record(totalScaleNS)
 		w.status.Publish.Record(uint64(info.SubmitUS) * 1000)
-		w.status.ScanoutWait.Record(uint64(info.ScanoutWaitUS) * 1000)
 		w.status.CaptureToPublish.Record(totalScaleNS + uint64(info.CleanUS+info.SubmitUS)*1000)
-		if afterScaleNS >= capSeenNS && afterPresentNS >= afterScaleNS {
-			w.status.CaptureToDisplayed.Record(afterPresentNS - capSeenNS)
-		}
-		if hasPrevDisplayed && afterPresentNS >= prevDisplayedNS {
-			w.status.FrameInterval.Record(afterPresentNS - prevDisplayedNS)
-		}
-		hasPrevDisplayed = true
-		prevDisplayedNS = afterPresentNS
-		w.status.FramesPresented++
-		w.status.SourceFramesObserved += dist
-		if dist > 1 {
-			w.status.SourceFramesSkipped += dist - 1
-		}
-		w.status.Underflows += uint64(info.Underflows)
-		w.status.SourceWidth = uint32(frame.width)
-		w.status.SourceHeight = uint32(frame.height)
-		w.status.LastSourceSequence = frame.sequence
-		w.status.LastDisplayedSequence = info.DisplayedSequence
 		w.mu.Unlock()
+		present(presentation{
+			info: info, capture: capSeenNS, submitted: afterPresentNS, dist: dist,
+			width: frame.width, height: frame.height, sequence: frame.sequence,
+			deinterlaced: deinterlaced, odd: frame.fieldOdd,
+		})
 		serviceFrameWaiters(true)
 		waitStartNS = afterPresentNS
 	}
 
+	if err := waitScanout(); err != nil && failureMessage == "" {
+		failureMessage = err.Error()
+	}
 	w.mu.Lock()
 	w.running = false
 	if !w.startAt.IsZero() {
