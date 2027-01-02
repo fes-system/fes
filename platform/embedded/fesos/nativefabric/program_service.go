@@ -1302,6 +1302,7 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
+		c.SetAtariStTracks(corepackage.DeclaresAtariStTracks(activeDesc))
 		p.capabilities = c.Capabilities()
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0

@@ -79,8 +79,9 @@ type FetchActivity struct {
 type Computer struct {
 	io           IO
 	limits       Limits
-	identity     Identity
-	active       atomic.Bool
+	identity      Identity
+	atariStTracks bool
+	active        atomic.Bool
 	retired      bool
 	retireReason string
 	resetHeld    bool
