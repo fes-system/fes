@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,7 +77,10 @@ func main() {
 	defer func() { _ = mapper.Close() }()
 
 	shellIO := mmio.NewMisterShellIO(mapper)
+	var advMu sync.Mutex
 	txReader := func(txCtx context.Context) (*de25engine.Transmitter, error) {
+		advMu.Lock()
+		defer advMu.Unlock()
 		bus, _, _, err := i2cdev.OpenFirst(txCtx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
 		if err != nil {
 			return nil, err
@@ -101,6 +105,8 @@ func main() {
 	edidReader := func(edidCtx context.Context) (de25engine.DisplayEDID, error) {
 		boundedCtx, cancel := context.WithTimeout(edidCtx, 2*time.Second)
 		defer cancel()
+		advMu.Lock()
+		defer advMu.Unlock()
 		bus, _, _, err := i2cdev.OpenFirst(boundedCtx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
 		if err != nil {
 			return de25engine.DisplayEDID{}, err
