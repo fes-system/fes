@@ -573,6 +573,9 @@ func (s *Service) releaseKitLease(ctx context.Context, target string) error {
 			continue
 		}
 		s.executionMu.Lock()
+		if releasedTarget := targets[lease]; releasedTarget != "" {
+			s.noteTargetStopLocked(releasedTarget)
+		}
 		s.stoppedKitLeases = dropStoppedKitLease(s.stoppedKitLeases, lease)
 		delete(s.stoppedKitLeaseTargets, lease)
 		s.executionMu.Unlock()

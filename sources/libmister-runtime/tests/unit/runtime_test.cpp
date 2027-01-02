@@ -2530,6 +2530,31 @@ void TestMenuPreparationFencesLifecycle()
  assert(!f.runtime.PresentMenuFrame(fresh,*frame,&info).ok());
 }
 
+// Idle-display reactivation reprogramming fes.menu can take longer than the 2s
+// client frame wait on DE25; an arriving LoadCore waits for it instead of
+// failing with busy.
+void TestLoadCoreWaitsForIdleDisplayReactivation()
+{
+ Fixture f;const std::string id(64,'a');
+ assert(f.runtime.Start().ok());
+ assert(f.runtime.ConfigureMenuPackage("/menu",id).ok());
+ f.hardware.check_idle_display_result={ErrorCode::io_failed,"menu scanout is disabled","menu"};
+ f.hardware.BlockNextIdle();
+ std::thread health([&]{assert(!f.runtime.CheckIdleDisplayHealth().ok());});
+ f.hardware.WaitUntilIdleEntered();
+ std::thread release([&]{
+  std::this_thread::sleep_for(std::chrono::milliseconds(2300));
+  f.hardware.ReleaseIdle();
+ });
+ const auto start=std::chrono::steady_clock::now();
+ const auto loaded=f.runtime.LoadCore("/game",id);
+ const auto elapsed=std::chrono::steady_clock::now()-start;
+ release.join();
+ health.join();
+ assert(loaded.ok());
+ assert(elapsed>=std::chrono::milliseconds(2100));
+}
+
 #if defined(__linux__)
 static int CaptureTestReader(int argc, char** argv)
 {
@@ -3796,6 +3821,7 @@ int main(int argc, char** argv)
  TestMenuFramesAlternateSlots();
  TestMenuBlitterGrantTakesCpuFramesUntilAList();
  TestMenuPreparationFencesLifecycle();
+ TestLoadCoreWaitsForIdleDisplayReactivation();
  TestMenuPresentationFailureUsesIdleRecovery();
  TestRecoveredMenuFrameErrorClearsOnlyAfterConfirmedRedraw();
  TestMenuFrameRecoveryRequiresHealthyAvailableMenu();

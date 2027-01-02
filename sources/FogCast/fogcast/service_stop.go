@@ -270,6 +270,9 @@ func (s *Service) stopLocked(ctx, parent context.Context, timeout time.Duration,
 		s.selectedTargetReconciled = status.State == protocol.StateIdle
 		s.selectedTargetRepairAllowed = false
 	}
+	if kitTarget != "" {
+		s.noteTargetStopLocked(kitTarget)
+	}
 	s.executionMu.Unlock()
 	if s.targetOrigin != nil {
 		s.executionMu.Lock()

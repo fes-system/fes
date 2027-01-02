@@ -3917,7 +3917,7 @@ creates a second hostless owner when the configured host is unavailable.
 Renew and release use empty POST bodies at `/v1/kit/renew` and
 `/v1/kit/release`. `POST /v1/kit/release` acknowledges revocation while cleanup
 runs asynchronously (`revoking`). `POST /v1/kit/claim` and
-`POST /v1/kit/local/claim` wait up to 2 seconds (bounded by the request
+`POST /v1/kit/local/claim` wait up to 20 seconds (bounded by the request
 context) when the lease is transiently `revoking` and retry once after cleanup
 settles to `free`, while still rejecting a `held` lease immediately with
 `409 KIT_LEASE_BUSY`. The production lease lasts 90 seconds; active clients renew
@@ -6197,10 +6197,12 @@ Stop errors additionally expose an allowlisted `stop_stage`, independently of
 the target protocol `phase`. Admission health, ownership, status and lookup
 backoff are distinguished from `target_stop` and later recovery. `target_stop`
 means the client call began, not proof that the remote mutation executed. Stage
-reporting preserves cancellation and protocol error identity. Explicit Stop
-ignores the background lookup backoff timer, but still performs fresh bounded
-health/version, identity, ownership and status admission. Polling retains its
-backoff; Stop does not bypass those checks or replay a mutation. This fixes the
+reporting preserves cancellation and protocol error identity. Explicit Stop and explicit Launch ignore the background lookup backoff timer,
+but still perform fresh bounded health/version, identity, ownership and status
+admission. After a Stop or lease release, Launch admission also retries
+transient observation failures across a bounded settle window while the target
+reloads its idle menu. Polling retains its backoff; neither bypasses those
+checks or replays a mutation. This fixes the
 host-side backoff refusal, not every possible Stop failure, and is not itself a
 hardware acceptance claim.
 
