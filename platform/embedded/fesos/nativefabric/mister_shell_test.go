@@ -1031,13 +1031,16 @@ func TestDE25MisterN64PreflightAndStartUsesLoadN64(t *testing.T) {
 	}
 	pkgID := archive.Inspection().PackageID
 
-	// Build a minimal valid little-endian .n64 ROM (64-byte header + data).
+	// Build a minimal valid little-endian .n64 NTSC ROM (64-byte header + data).
 	rom := make([]byte, 0x2000)
 	copy(rom[:4], []byte{0x40, 0x12, 0x37, 0x80})
+	rom[0x3e^3] = 'E' // NTSC
 	romPath := "fesdata3/games/n64/demo.N64"
 	pkgPath := "fesdata3/core-library/archives/" + pkgID + ".fcore"
+	bootNTSC := bytes.Repeat([]byte{0xa5}, n64BootBytes)
 	r.f.files.files[pkgPath] = &fstest.MapFile{Data: raw}
 	r.f.files.files[romPath] = &fstest.MapFile{Data: rom}
+	r.f.files.files["fesdata3/games/n64/BIOS/boot.rom"] = &fstest.MapFile{Data: bootNTSC}
 
 	sl := &sharedTestLease{r: r.f.lease.r}
 	sl.r.Shared = true
@@ -1066,8 +1069,64 @@ func TestDE25MisterN64PreflightAndStartUsesLoadN64(t *testing.T) {
 	if prog.media0Ext != "n64" {
 		t.Fatalf("prog.media0Ext = %q, want %q", prog.media0Ext, "n64")
 	}
+	wantCartSHA := prog.media0BaseSHA
+	if err := prepareMisterN64(ctx, store, prog); err != nil {
+		t.Fatalf("prepareMisterN64(NTSC): %v", err)
+	}
+	if prog.media0BaseSHA != wantCartSHA {
+		t.Fatalf("prepareMisterN64 altered media0BaseSHA: got %q want %q", prog.media0BaseSHA, wantCartSHA)
+	}
+	cart, err := mistershell.ParseCartridgeLimit(prog.tape, mistershell.N64MaximumBytes)
+	if err != nil || len(cart.Game()) != len(rom) || !bytes.HasPrefix(prog.tape, []byte("FESBOOT1")) {
+		t.Fatalf("unexpected FESBOOT1 envelope after prepareMisterN64(NTSC): err=%v gameLen=%d totalLen=%d", err, len(cart.Game()), len(prog.tape))
+	}
+	if gotCount := uint32(prog.tape[8]) | uint32(prog.tape[9])<<8 | uint32(prog.tape[10])<<16 | uint32(prog.tape[11])<<24; gotCount != 1 {
+		t.Fatalf("NTSC boot count = %d, want 1", gotCount)
+	}
+	if gotIdx := uint32(prog.tape[12]) | uint32(prog.tape[13])<<8 | uint32(prog.tape[14])<<16 | uint32(prog.tape[15])<<24; gotIdx != 0x00 {
+		t.Fatalf("NTSC boot index = %#x, want 0x00", gotIdx)
+	}
+	if gotSize := uint32(prog.tape[16]) | uint32(prog.tape[17])<<8 | uint32(prog.tape[18])<<16 | uint32(prog.tape[19])<<24; gotSize != n64BootROMBytes {
+		t.Fatalf("NTSC boot size = %d, want %d", gotSize, n64BootROMBytes)
+	}
+	// Already-enveloped FESBOOT1 cartridge is left unchanged.
+	preWrappedLen := len(prog.tape)
+	if err := prepareMisterN64(ctx, store, prog); err != nil || len(prog.tape) != preWrappedLen {
+		t.Fatalf("prepareMisterN64 re-wrapped existing FESBOOT1: err=%v len=%d want=%d", err, len(prog.tape), preWrappedLen)
+	}
 
-	// Verify startMisterShellExecution invokes LoadN64 (which byte-swaps .n64 to big-endian .z64).
+	// PAL .z64 without boot1.rom/pif.pal.rom must fail cleanly.
+	palROM := make([]byte, 0x2000)
+	copy(palROM[:4], []byte{0x80, 0x37, 0x12, 0x40})
+	palROM[0x3e] = 'P'
+	palProg := &selectedProgram{identity: prog.identity, tape: append([]byte(nil), palROM...)}
+	if err := prepareMisterN64(ctx, store, palProg); err == nil {
+		t.Fatal("expected prepareMisterN64(PAL) without PAL boot ROM to fail")
+	}
+	// With pif.pal.rom in an extra BIOS root, PAL .v64 resolves index 0x40.
+	prevExtra := ExtraBIOSRoots()
+	t.Cleanup(func() { SetExtraBIOSRoots(prevExtra) })
+	SetExtraBIOSRoots([]string{"custom-bios"})
+	r.f.files.files["fesdata3/custom-bios/pif.pal.rom"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x5a}, n64BootROMBytes)}
+	v64PAL := make([]byte, 0x2000)
+	copy(v64PAL[:4], []byte{0x37, 0x80, 0x40, 0x12})
+	v64PAL[0x3e^1] = 'P'
+	v64Prog := &selectedProgram{identity: prog.identity, tape: v64PAL}
+	if err := prepareMisterN64(ctx, store, v64Prog); err != nil {
+		t.Fatalf("prepareMisterN64(v64 PAL extra root): %v", err)
+	}
+	v64Cart, err := mistershell.ParseCartridgeLimit(v64Prog.tape, mistershell.N64MaximumBytes)
+	if err != nil || len(v64Cart.Game()) != len(v64PAL) || !bytes.HasPrefix(v64Prog.tape, []byte("FESBOOT1")) {
+		t.Fatalf("unexpected v64 PAL FESBOOT1 envelope: err=%v gameLen=%d totalLen=%d", err, len(v64Cart.Game()), len(v64Prog.tape))
+	}
+	if gotCount := uint32(v64Prog.tape[8]) | uint32(v64Prog.tape[9])<<8 | uint32(v64Prog.tape[10])<<16 | uint32(v64Prog.tape[11])<<24; gotCount != 2 {
+		t.Fatalf("v64 PAL boot count = %d, want 2", gotCount)
+	}
+	if gotIdx := uint32(v64Prog.tape[20]) | uint32(v64Prog.tape[21])<<8 | uint32(v64Prog.tape[22])<<16 | uint32(v64Prog.tape[23])<<24; gotIdx != 0x40 {
+		t.Fatalf("v64 PAL second boot index = %#x, want 0x40", gotIdx)
+	}
+
+	// Verify startMisterShellExecution invokes LoadN64 (sends boot ROM slot 0x00 and byte-swaps .n64 to big-endian .z64).
 	msPort := newFakeMisterShellPort("N64;;FS1,Z64N64V64,Load *.N64;", true)
 	msCPU := &misterShellCPU{
 		reloadCPU: r.f.cpu,
@@ -1105,13 +1164,21 @@ func TestDE25MisterN64PreflightAndStartUsesLoadN64(t *testing.T) {
 	if _, err := svc.startMisterShellExecution(ctx, svc.view, prog, ms, &ProgramFetchObservation{Generation: 1}, now, &now); err != nil {
 		t.Fatalf("startMisterShellExecution(mister.n64): %v", err)
 	}
+	var bootSent bool
 	var received []byte
 	for _, cmd := range msPort.fileCmds {
 		if len(cmd) > 1 && cmd[0] == 0x54 {
+			if len(received) == 0 && cmd[1] == 0xa5a5 {
+				bootSent = true
+				continue
+			}
 			for _, w := range cmd[1:] {
 				received = append(received, byte(w), byte(w>>8))
 			}
 		}
+	}
+	if !bootSent {
+		t.Fatalf("expected LoadN64 to send PIF boot ROM over FileIO before cartridge")
 	}
 	if len(received) < 4 {
 		t.Fatalf("expected LoadN64 to send ROM bytes over FileIO, got %d bytes (cmds=%d)", len(received), len(msPort.fileCmds))
