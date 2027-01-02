@@ -672,6 +672,19 @@ access to that line. A base plus scaled index with a nonzero displacement
 uses the normal checked path. A conflicting tag in the same set, a
 stale address, a split access, the timer, the BAR or a cache miss also
 uses that path.
+
+Aligned dword hits feed ADD and SUB with a register destination and
+CMP or TEST with a memory operand at issue. A fixed-width ALU reads
+the selected dword of the cache line in parallel with the tag check.
+Only a validated hit can commit that result.
+
+A dword MOV load with a signed 12-bit displacement can share its slot
+with a two-byte register ADD or SUB that updates the loaded register,
+a CMP against a different register in either order, or a TEST of the
+loaded register against itself. The pair uses the existing 12-bit
+literal field. Both operations retire together. A miss or unaligned
+load uses the registered return and a fault suppresses both operations.
+
 An aligned single-precision x87 store looks up the destination while the
 FPU rounds the value. The checked write uses that result on the following
 clock and holds it through a miss or a stalled post. Unaligned and wider

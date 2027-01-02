@@ -249,13 +249,22 @@ module fes_ia32_fetch (
     // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
     wire [31:0] sequential = probing + {28'd0,selected.len};
-    // A wide branch uses the full registered target at execution.
-    wire predict = selected.op == RET || (selected.format == 0 && selected.immediate && ((selected.op == JCC && taken) ||
-                                          selected.op == JMP || selected.op == CALL));
-    wire folded = selected.word_dest && comparison(selected.op);
+    // Decode control flow in parallel with the four tag checks.
+    // Wide targets wait for execution. Keep the final way select
+    // off the opcode comparison and the direction prediction.
+    wire [3:0] is_return, is_direct, is_folded;
+    for (genvar n=0; n<4; n++) begin : g_predict
+        assign is_return[n] = bank[n].op == RET;
+        assign is_direct[n] = bank[n].format == 0 && bank[n].immediate &&
+            (bank[n].op == JMP || bank[n].op == CALL || (bank[n].op == JCC && taken));
+        assign is_folded[n] = bank[n].word_dest && comparison(bank[n].op);
+    end
+    wire returning = |(select & is_return);
+    wire predict = returning || |(select & is_direct);
+    wire folded = |(select & is_folded);
     wire [31:0] folded_target = {probing[31:12],selected.data[23:12]};
     wire [31:0] address = recover ? recovery : redirect ? (jump ? target : successor) :
-                           reload ? pc : selected.op == RET ? {7'd0,returns[top - 1'b1]} :
+                           reload ? pc : returning ? {7'd0,returns[top - 1'b1]} :
                            folded && taken ? folded_target : predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
     wire [11:0] write_index = sweep ? sweep_index[11:0] : index(0,pc[24:0]);
@@ -387,6 +396,12 @@ module fes_ia32_fetch (
     always_ff @(posedge clk) if (!reset && pop) begin
         assert ($onehot0(select));
         if (!$onehot0(same)) assert (paired && same == 4'b0011);
+        if (hit) begin
+            assert (returning == (selected.op == RET));
+            assert (predict == (returning || (selected.format == 0 && selected.immediate &&
+                (selected.op == JMP || selected.op == CALL || (selected.op == JCC && taken)))));
+            assert (folded == (selected.word_dest && comparison(selected.op)));
+        end
         if (hit && selected.format == 3) assert (paired);
         if (!paired && ((same[0] && bank[0].format == 3) ||
                         (same[1] && bank[1].format == 3)))
