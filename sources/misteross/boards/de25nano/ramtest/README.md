@@ -48,7 +48,8 @@ make build VENDOR_ARCHIVE=/absolute/path/to/DE25-Nano_revB_v.1.0.0_ResourcePacka
 and `build` require a clean committed source identity. `OUTPUT` must be new;
 the default is a fresh directory beneath the FES worktree's `out/de25-ramtest`.
 The recipe captures selected Git blobs into `functional-source/`, retains the
-locked vendor ZIP, and records hashes in `hps/inputs.json`. Its 128-bit build ID
+locked vendor ZIP as a read-only hardlink of its content-hash cache, and records
+hashes in `hps/inputs.json`. Its 128-bit build ID
 binds those selected inputs, the vendor archive and diagnostic clock choices.
 The expected ID for the JTAG controller is `ramtest.build_id` in that receipt.
 

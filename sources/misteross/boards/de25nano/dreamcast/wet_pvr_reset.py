@@ -11,6 +11,7 @@ import subprocess
 from boards.de25nano.scanout import machine_findings
 from boards.de25nano.dreamcast.wet_routes_signoff import opb_fit
 from scripts import quartus_tools  # noqa: F401 - install the launch guard for the caller's Quartus lease
+from scripts.run_share import share_query_tree
 
 HERE = Path(__file__).resolve().parent
 POLICY = "de25-wet-pvr-reset-native-v3"
@@ -493,7 +494,7 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
 def _collect_folded(directory, project_copy, output, tool, bindings, selected):
     fit, _, _ = selected
     eda = output/'eda-inputs'
-    shutil.copytree(directory, eda)
+    share_query_tree(directory, eda)
     shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
     need(bindings(eda) == fit, "folded SOFTRESET EDA copy differs from selected fit")
     from boards.de25nano.dreamcast.wet_routes_signoff import city_fit

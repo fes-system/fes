@@ -16,6 +16,7 @@ import subprocess
 from boards.de25nano.package.export_core_package import build_identity
 from boards.de25nano.scanout import vendor_reference, video_outputs, output_reset, bridge_reset
 from scripts.fes_build_common import BuildError
+from scripts.run_share import share_query_tree
 
 POLICY = 'de25-menu-reviewed-async-inputs-v1'
 PORTS = {'HDMI_I2C_SDA': 'hdmi_sda_sync', 'HDMI_TX_INT': 'hdmi_int_sync'}
@@ -281,7 +282,7 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
     output.mkdir(exist_ok=False)
     before = bindings(directory)
     copied = output / 'project-inputs'
-    shutil.copytree(directory, copied)
+    share_query_tree(directory, copied)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(bindings(copied) == before, 'copied project differs from fitted inputs')
     reports = output / 'reports'

@@ -15,10 +15,15 @@ import re
 import subprocess
 import tempfile
 import tomllib
+import sys
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
+MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+from scripts.run_share import retain_vendor_archive
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
@@ -54,6 +59,7 @@ def capture(revision=None):
         raise ValueError("unsafe HPS source closure")
     paths = {HPS + name for name in names} | {BOARD + "build.py", BOARD + "quartus.lock", COMBINED + "build.py"}
     paths.add("sources/misteross/scripts/quartus_tools.py")
+    paths.add("sources/misteross/scripts/run_share.py")
     paths |= {DISPLAY + name for name in ("build.py", "vendor.lock.toml", "top.v", "clocks.sdc")}
     paths.add(IP_FILES)
     paths |= {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v", HDMI_CONFIG}
@@ -150,7 +156,7 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
     # metadata; all preparation bytes come from its captured, retained files.
     hps.source_identity = lambda: selected.copy()
     retained_archive = output / "vendor.zip"
-    retained_archive.write_bytes(archive_bytes)
+    retain_vendor_archive(archive, retained_archive)
     hps_output = hps.prepare_project(retained_archive, output / "hps")
     project = hps_output / "project"
     vendor_inputs = json.loads((hps_output / "vendor-inputs.json").read_text())

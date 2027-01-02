@@ -18,6 +18,7 @@ if __name__ == '__main__':
 
 from boards.de25nano.scanout import async_inputs, machine_findings as mf  # noqa: E402
 from scripts.quartus_tools import held_quartus_lease  # noqa: E402
+from scripts.run_share import share_query_tree  # noqa: E402
 
 RULE = 'TMC-20602'
 REVIEW = 'retimed-machine-control-tension'
@@ -335,7 +336,8 @@ def collect(selected, quartus_sta, subjects):
     # compiled input tree so the package's original QDB remains intact.
     with tempfile.TemporaryDirectory(prefix='fitted-project-', dir=output) as work:
         copied = Path(work) / 'signoff'
-        shutil.copytree(selected / 'combined', copied / 'combined')
+        copied.mkdir()
+        share_query_tree(selected / 'combined', copied / 'combined')
         shutil.copyfile(selected.parent / 'build-inputs.json', copied.parent / 'build-inputs.json')
         mf.require(async_inputs.bindings(copied) == before and async_inputs.sha(copied / FIT_VERSION) == version_sha,
                    'copied retimed tension project differs from the fitted inputs')

@@ -32,7 +32,10 @@ class DE25MenuPackageTests(unittest.TestCase):
 
     def write_reports(self, signoff=None, summary=None):
         for name, value in [('golden_top.tq.drc.signoff.rpt', signoff), ('golden_top.sta.summary', summary)]:
-            (self.reports / name).write_text(self.fixture[name] if value is None else value)
+            path = self.reports / name
+            if path.exists():
+                path.chmod(path.stat().st_mode | 0o200)
+            path.write_text(self.fixture[name] if value is None else value)
 
     def passing_signoff(self):
         text = re.sub(r'4 of (85|88) Rules Failed', r'0 of \1 Rules Failed',
@@ -199,6 +202,10 @@ class DE25MenuPackageTests(unittest.TestCase):
             self.assertTrue(kwargs['check'])
             self.assertNotEqual(Path(command[-2]), self.root / 'combined/hps/project')
             self.assertTrue((Path(command[-2]) / 'qdb/final.cdb').is_file())
+            original = self.root / 'combined/hps/project/qdb/final.cdb'
+            copied = Path(command[-2]) / 'qdb/final.cdb'
+            self.assertEqual(copied.stat().st_ino, original.stat().st_ino)
+            self.assertEqual(copied.stat().st_mode & 0o222, 0)
             self.async_reports(Path(command[-1]))
         with mock.patch.object(producer.async_inputs.subprocess, 'run', side_effect=report):
             return producer.async_inputs.collect(self.root, Path('/usr/bin/python3'))
@@ -332,12 +339,16 @@ class DE25MenuPackageTests(unittest.TestCase):
                      self.root.parent / 'build-inputs.json', review / 'reports/inventory.tsv'):
             with self.subTest(path=path):
                 original = path.read_bytes()
+                mode = path.stat().st_mode
                 try:
+                    path.chmod(mode | 0o200)
                     path.write_bytes(original + b'\n')
                     with self.assertRaises(ValueError):
                         producer.async_inputs.verify(self.root, review)
                 finally:
+                    path.chmod(mode | 0o200)
                     path.write_bytes(original)
+                    path.chmod(mode)
 
     def test_vendor_output_review_preserves_reset_failures_and_raw_io_findings(self):
         proof = {'vendor_hdmi_reference': {'policy': producer.async_inputs.vendor_reference.POLICY,

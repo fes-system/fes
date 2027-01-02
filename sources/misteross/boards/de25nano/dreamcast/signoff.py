@@ -17,6 +17,7 @@ from boards.de25nano.dreamcast import (
 )
 from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
+from scripts.run_share import share_query_tree
 from scripts.input_identity import DESIGN_V2, DREAMCAST_WET_REVIEW_ROLE_KEY, DREAMCAST_WET_REVIEW_ROLE_V1
 
 HERE = Path(__file__).resolve().parent
@@ -2060,7 +2061,7 @@ def collect_wet(directory, output, tool):
         root = selected / role
         root.mkdir()
         copied = root / 'project-inputs'
-        shutil.copytree(directory, copied)
+        share_query_tree(directory, copied)
         shutil.copyfile(directory.parent / 'build-inputs.json', root / 'build-inputs.json')
         require(bindings(copied) == original, 'wet TimeQuest input copy differs from the original fit')
         helper.collect(directory, copied, root / 'review', tool, wet_copy_bindings(directory, copied))
@@ -3966,7 +3967,7 @@ def collect_controller_proof(directory, output, tool, advisory):
     output.mkdir()
     before = bindings(directory)
     for leaf in ('sta-inputs', 'eda-inputs'):
-        shutil.copytree(directory, output / leaf)
+        share_query_tree(directory, output / leaf)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(all(bindings(output / leaf) == before for leaf in ('sta-inputs', 'eda-inputs')),
             'controller proof copies differ from the selected fitted inputs')
@@ -4037,7 +4038,7 @@ def collect_writer_reset(directory, output, tool, selection):
     before = bindings(directory)
     inputs = wet_pvr_reset.writer_input_bindings(directory, tool)
     project = output / 'project-inputs'
-    shutil.copytree(directory, project)
+    share_query_tree(directory, project)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(bindings(project) == before and wet_pvr_reset.writer_input_bindings(project, tool) == inputs,
             'writer reset proof copy differs from the selected fitted inputs')
@@ -4134,7 +4135,7 @@ def collect_direct_line(directory, output, tool, selection):
     output.mkdir()
     inputs = direct_line_inputs(directory, tool)
     project = output/'project-inputs'
-    shutil.copytree(directory, project)
+    share_query_tree(directory, project)
     shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
     before = bindings(directory)
     require(bindings(project) == before and direct_line_inputs(project, tool) == inputs,
@@ -4249,7 +4250,7 @@ def verify_city_audio_join(function, topology):
 def collect_audio_cdc(directory, output, tool, findings, timing_digest):
     output.mkdir()
     project = output/'project-inputs'
-    shutil.copytree(directory, project)
+    share_query_tree(directory, project)
     shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
     before = bindings(directory)
     inputs = audio_cdc_inputs(directory, tool)
@@ -4297,7 +4298,7 @@ def collect(directory, review, quartus_sta):
     # The MENU STA queries can write local database state. Start the common
     # Dreamcast query from a fresh private copy, apart from both audio queries.
     copied = output / 'project-inputs'
-    shutil.copytree(directory, copied)
+    share_query_tree(directory, copied)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
     drc_path = directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt'

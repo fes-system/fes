@@ -30,8 +30,9 @@ make build MODE=menu-pattern QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus VENDO
 
 `project` allows explicitly labelled working-copy inspection. `generate` and
 `build` require clean committed source. Each run has a private output:
-`functional-source/` retains all selected Git blobs, `vendor.zip` retains the
-captured archive, `snapshot.json` binds both, and `hps/` contains the existing
+`functional-source/` retains all selected Git blobs, `vendor.zip` is a
+read-only hardlink of the content-hash cache of the captured archive,
+`snapshot.json` binds both, and `hps/` contains the existing
 HPS producer's inputs, generation checks, reports and final
 `project/output_files/golden_top.sof`. Helpers execute from the captured source
 tree; source edits after capture cannot change their selected input bytes.

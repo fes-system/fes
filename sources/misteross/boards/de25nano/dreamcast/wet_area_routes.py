@@ -794,6 +794,7 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     import shutil
     import subprocess
     from boards.de25nano.dreamcast import signoff, wet_area_wave
+    from scripts.run_share import share_query_tree
 
     project = Path('combined/hps/project')
     exported = output/'eda-inputs'
@@ -834,7 +835,7 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     need(binding_for(copied) == fitted, "different native AICA query inputs")
     if collect:
         output.mkdir()
-        shutil.copytree(directory,exported)
+        share_query_tree(directory, exported)
         shutil.copyfile(record,output/'build-inputs.json')
         (output/'reader-build-inputs.json').write_bytes(reviewed)
         need(binding_for(exported)==fitted, "different area-fit EDA inputs")

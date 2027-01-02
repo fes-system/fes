@@ -19,6 +19,7 @@ BOARD = Path(__file__).resolve().parent
 if str(BOARD.parents[2]) not in sys.path:
     sys.path.insert(0, str(BOARD.parents[2]))
 from scripts.quartus_tools import hold_quartus_lease  # noqa: E402
+from scripts.run_share import retain_vendor_archive  # noqa: E402
 DEVICE = "A5EB013BB23BE4SCS"
 PROJECT = "fes_link_proof"
 SOURCE_NAMES = ("build.py", "build_timing.tcl", "clocks.sdc", "fpga/shell.v", "fpga/personas.v",
@@ -534,7 +535,8 @@ def capture() -> dict:
     hps = load_hps(BOARD.parent / "hps/build.py")
     paths = [BOARD / name for name in SOURCE_NAMES]
     paths += [BOARD.parent / "hps" / name for name in hps.SOURCES]
-    paths += [BOARD.parent / "build.py", BOARD.parent / "quartus.lock"]
+    paths += [BOARD.parent / "build.py", BOARD.parent / "quartus.lock",
+              BOARD.parents[2] / "scripts/run_share.py"]
     files = {p.relative_to(repository).as_posix(): p.read_bytes() for p in paths}
     committed = True
     for name, data in files.items():
@@ -606,7 +608,7 @@ def prepare(output: Path, placement: str, routing: str, archive: Path | None = N
         path.write_bytes(data)
     hps = load_hps(snapshot / "sources/misteross/boards/de25nano/hps/build.py")
     retained = output / "vendor.zip"
-    retained.write_bytes(archive.read_bytes())
+    retain_vendor_archive(archive, retained)
     hps.source_identity = lambda: {"fes_revision": frozen["revision"],
         "source_classification": "committed" if frozen["committed"] else "working-copy-diagnostic"}
     hps_output = hps.prepare_project(retained, output / "hps")

@@ -1,6 +1,7 @@
 """Composition guards using the real retained HPS/display producer implementations."""
 from pathlib import Path
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -17,6 +18,12 @@ class CombinedBuildTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="de25-combined-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        cache = self.root / "share-cache"
+        cache.mkdir()
+        previous = os.environ.get("FES_RUN_SHARE_CACHE")
+        os.environ["FES_RUN_SHARE_CACHE"] = str(cache)
+        self.addCleanup(lambda: os.environ.__setitem__("FES_RUN_SHARE_CACHE", previous)
+                        if previous is not None else os.environ.pop("FES_RUN_SHARE_CACHE", None))
         self.hps = B.load(B.HERE.parent / "hps/test_build.py", "combined_hps_fixtures")
         display_tests = B.load(B.HERE.parent / "display/test_build.py", "combined_display_fixtures")
         self.ip_file = display_tests.ip_file
@@ -87,6 +94,18 @@ class CombinedBuildTests(unittest.TestCase):
             self.assertEqual("fes_combined/fes_splash_core.v" in qsf, mode == "idle")
             if mode == "menu-pattern":
                 self.assertIn(b'ramstyle = "M20K"', (project / "fes_combined/fes_menu_reader_de25.v").read_bytes())
+
+    def test_retained_vendor_archive_is_a_read_only_hardlink(self):
+        first, _, _ = self.prepare("idle")
+        with mock.patch.object(B, "capture", return_value=self.sources):
+            second, _, _ = B.prepare(self.archive, "menu-pattern", self.root / "menu-again")
+        retained = first / "vendor.zip"
+        other = second / "vendor.zip"
+        self.assertEqual(retained.read_bytes(), self.archive.read_bytes())
+        self.assertEqual(retained.stat().st_ino, other.stat().st_ino)
+        self.assertEqual(retained.stat().st_mode & 0o222, 0)
+        with self.assertRaises(PermissionError):
+            retained.write_bytes(b"edited")
 
     def test_selected_source_snapshot_is_immutable_and_receipted(self):
         revision = "a" * 40

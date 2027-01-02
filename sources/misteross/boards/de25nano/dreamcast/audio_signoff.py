@@ -11,6 +11,7 @@ import subprocess
 from boards.de25nano.dreamcast.audio import PINS
 from boards.de25nano.scanout import async_inputs
 from scripts.fes_build_common import BuildError
+from scripts.run_share import share_query_tree
 
 
 BASE = 'dreamcast_guest|guest_audio'
@@ -315,7 +316,7 @@ def collect(directory, output, tool, fitted_binding, bindings):
         try:
             # TimeQuest may regenerate files within QDB. Never give a
             # later query a database another query has already opened.
-            shutil.copytree(directory, copied)
+            share_query_tree(directory, copied)
             shutil.copyfile(directory.parent / 'build-inputs.json', copied.parent / 'build-inputs.json')
             need(bindings(copied) == fitted_binding and
                  original_inputs(copied / 'combined/hps/project') == original,

@@ -106,7 +106,11 @@ class PrivateQueryCopies(unittest.TestCase):
                 project = Path(command[-2])
                 self.assertEqual(bindings(project.parents[2]), expected)
                 invoked.append(project)
-                (project / 'qdb/fit').write_bytes(b'query state')
+                fitted = project / 'qdb/fit'
+                self.assertEqual(fitted.stat().st_ino, (directory / database).stat().st_ino)
+                self.assertEqual(fitted.stat().st_mode & 0o222, 0)
+                with self.assertRaises(PermissionError):
+                    fitted.write_bytes(b'query state')
 
             with patch.object(audio, 'original_inputs', return_value={}), \
                     patch.object(audio.subprocess, 'run', side_effect=open_qdb), \
