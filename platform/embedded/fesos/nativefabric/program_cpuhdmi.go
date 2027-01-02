@@ -938,6 +938,7 @@ type de25CpuHdmiBackend struct {
 	capSlice            []byte
 	direct              []byte
 	scanBytes           []byte
+	lastFlip            time.Time
 	scanSess            *scanout.SessionScanout
 	scanCfg             scanout.SessionScanoutConfig
 	order               func()
@@ -1118,6 +1119,24 @@ func (b *de25CpuHdmiBackend) WaitScanout() (uint32, error) {
 	return b.scanSess.WaitDisplayed(ctx)
 }
 
+// Each guarded CSR snapshot walks the live page tables twice on each
+// side of the access. Give capture and reconstruction the first part of
+// the refresh period. The last 4 ms allow for scheduling and observation
+// jitter. Only the hardware sequence can release a slot.
+func (b *de25CpuHdmiBackend) waitQueuedFlip() (uint32, error) {
+	if !b.lastFlip.IsZero() {
+		period := time.Second / time.Duration(b.RefreshHz())
+		if left := time.Until(b.lastFlip.Add(period - 4*time.Millisecond)); left > 0 {
+			time.Sleep(left)
+		}
+	}
+	seq, err := b.WaitScanout()
+	if err == nil {
+		b.lastFlip = time.Now()
+	}
+	return seq, err
+}
+
 func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
 	if b.scanSess == nil {
 		return cpuhdmi.ScanoutInfo{}, errors.New("cpuhdmi backend: scanout session not open")
@@ -1130,7 +1149,9 @@ func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo
 	}
 	var wait func() (uint32, error)
 	if info.Pending {
-		wait = b.WaitScanout
+		wait = b.waitQueuedFlip
+	} else {
+		b.lastFlip = time.Now()
 	}
 	return cpuhdmi.ScanoutInfo{
 		WaitDisplayed:     wait,

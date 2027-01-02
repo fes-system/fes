@@ -619,3 +619,33 @@ func TestWorkerDisplayCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestVectorFieldRows(t *testing.T) {
+	for _, n := range []int{1, 3, 4, 7, 8, 15, 320, 383, 384, 800} {
+		a, b, out := make([]uint32, n), make([]uint32, n), make([]uint32, n)
+		for i := range a {
+			a[i] = uint32(i+1) * 0xfac10943
+			b[i] = uint32(i+7) * 0xabc04da7
+		}
+		avgLine(out, a, b)
+		for i := range out {
+			if out[i] != avgBGRX(a[i], b[i]) {
+				t.Fatalf("width %d pixel %d average = %#x", n, i, out[i])
+			}
+		}
+		if got, want := fieldSAD(a, b, n*765), sadTail(a, b, n*765); got != want {
+			t.Fatalf("width %d SAD %d want %d", n, got, want)
+		}
+		for i := range a {
+			a[i] = 0xff000000
+			b[i] = deinterlaceMotionPerPixel
+		}
+		if fieldLineMotion(a, b, n) {
+			t.Fatalf("padding or exact threshold counted as motion at width %d", n)
+		}
+		b[n-1]++
+		if !fieldLineMotion(a, b, n) {
+			t.Fatalf("missed motion at width %d", n)
+		}
+	}
+}

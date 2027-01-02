@@ -53,14 +53,10 @@ func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, 
 	if cap(p.input) < n {
 		p.input = make([]uint32, n)
 	}
-	dst := p.output
-	if format == FormatRGB565 {
-		dst = p.input
-	}
 	for y := 0; y < height; y++ {
 		addr := uint64(src) + uint64(y)*stride*4
 		row := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), rowWords)
-		copy(dst[y*rowWords:(y+1)*rowWords], row)
+		copy(p.output[y*rowWords:(y+1)*rowWords], row)
 	}
 	p.source = uintptr(unsafe.Pointer(&p.output[0]))
 	p.stride = uint64(rowWords)
@@ -77,12 +73,15 @@ func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureForm
 	}
 	n := width * height
 	if format == FormatRGB565 {
-		p.rotate565(width, height, turn)
+		for y := 0; y < height; y++ {
+			expandPacked(p.input[y*width:(y+1)*width], p.output[y*int(p.stride):(y+1)*int(p.stride)])
+		}
+	} else if !decodeStridedCapture(p.source, p.stride, format, width, height, palette, p.input[:n]) {
+		return false
+	}
+	if turnTiled(p.output, p.input, width, height, turn) {
 		p.stride, p.width, p.height = uint64(w), w, h
 		return true
-	}
-	if !decodeStridedCapture(p.source, p.stride, format, width, height, palette, p.input[:n]) {
-		return false
 	}
 	// A complete output row is contiguous even for quarter turns.
 	for y := 0; y < h; y++ {
@@ -106,44 +105,5 @@ func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureForm
 func (p *arcadePicture) close() {
 	if len(p.output) > 0 {
 		kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]))
-	}
-}
-
-// Each packed input word supplies a pair of rows in the rotated output.
-// Expand both together, avoiding a full-size intermediate BGRX image.
-func (p *arcadePicture) rotate565(width, height int, turn uint8) {
-	stride := int(p.stride)
-	if turn == 4 {
-		for y := 0; y < height; y++ {
-			row := p.input[y*stride : (y+1)*stride]
-			end := (height - y) * width
-			for x := 0; x < width; x++ {
-				p.output[end-1-x] = expand565(uint16(row[x>>1] >> ((x & 1) * 16)))
-			}
-		}
-		return
-	}
-	for x := 0; x < width; x += 2 {
-		a, b := x, x+1
-		start, step := (height-1)*stride+x/2, -stride
-		if turn == 3 {
-			a, b = width-1-x, width-2-x
-			start, step = x/2, stride
-		}
-		first := p.output[a*height : (a+1)*height]
-		if x+1 == width {
-			for i := range first {
-				first[i] = expand565(uint16(p.input[start]))
-				start += step
-			}
-			break
-		}
-		second := p.output[b*height : (b+1)*height]
-		for i := range first {
-			pair := p.input[start]
-			start += step
-			first[i] = expand565(uint16(pair))
-			second[i] = expand565(uint16(pair >> 16))
-		}
 	}
 }

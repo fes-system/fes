@@ -115,7 +115,10 @@ func TestArcadePackedSnapshot(t *testing.T) {
 
 func TestPackedArcadeRotation(t *testing.T) {
 	for _, width := range []int{3, 4, 383, 384} {
-		const height = 5
+		height := 5
+		if width == 384 {
+			height = 224
+		}
 		stride := (width+1)/2 + 1
 		data := make([]uint32, stride*height)
 		for y := 0; y < height; y++ {

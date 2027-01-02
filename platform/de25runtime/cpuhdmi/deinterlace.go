@@ -100,19 +100,22 @@ func fieldLineMotion(cur, prev []uint32, width int) bool {
 	if width <= 0 {
 		return false
 	}
-	sad := 0
 	limit := width * deinterlaceMotionPerPixel
-	for x := 0; x < width; x++ {
+	return fieldSAD(cur[:width], prev[:width], limit) > limit
+}
+func sadTail(cur, prev []uint32, limit int) int {
+	sad := 0
+	for x := range cur {
 		a := cur[x]
 		b := prev[x]
 		sad += absByte(int(a&0xFF) - int(b&0xFF))
 		sad += absByte(int((a>>8)&0xFF) - int((b>>8)&0xFF))
 		sad += absByte(int((a>>16)&0xFF) - int((b>>16)&0xFF))
 		if sad > limit {
-			return true
+			break
 		}
 	}
-	return false
+	return sad
 }
 
 func absByte(v int) int {
@@ -170,7 +173,10 @@ func fillBobRow(dst, field []uint32, width, y, fieldH, wovenH int, fieldOdd bool
 		copy(out, rowA)
 		return
 	}
-	for x := 0; x < width; x++ {
+	avgLine(out, rowA, rowB)
+}
+func avgTail(out, rowA, rowB []uint32) {
+	for x := range out {
 		out[x] = avgBGRX(rowA[x], rowB[x])
 	}
 }
@@ -273,6 +279,12 @@ func expand565(v uint16) uint32 {
 	return rgb565Low[uint8(v)] | rgb565High[v>>8]
 }
 
+func expandTail(row, packed []uint32) {
+	for x := range row {
+		row[x] = expand565(uint16(packed[x>>1] >> ((x & 1) * 16)))
+	}
+}
+
 func decodeCaptureFieldBGRX(
 	base uintptr, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32,
 ) bool {
@@ -288,9 +300,7 @@ func decodeCaptureFieldBGRX(
 			addr := uint64(base) + uint64(y)*CaptureStrideWords(format)*4
 			copy(packed[:n], unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), n))
 			row := dst[y*width : (y+1)*width]
-			for x := range row {
-				row[x] = expand565(uint16(packed[x>>1] >> ((x & 1) * 16)))
-			}
+			expandPacked(row, packed[:n])
 		}
 		return true
 	}
