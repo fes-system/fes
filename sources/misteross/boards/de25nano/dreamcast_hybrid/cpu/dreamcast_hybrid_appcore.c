@@ -833,17 +833,36 @@ static int hyb_init(fes_routine_ctx_t *ctx) {
     return 0;
 }
 
+static uint32_t hyb_media_max_chunk(const fes_routine_ctx_t *ctx) {
+    if (!ctx || !ctx->shared_mem ||
+        ctx->shared_bytes < (uint64_t)HYB_MEDIA_BOUNCE_OFF + HYB_MEDIA_BOUNCE_SIZE) {
+        return 0u;
+    }
+    uint64_t avail = ctx->shared_bytes - (uint64_t)HYB_MEDIA_BOUNCE_OFF;
+    if (avail > 0xF000u) {
+        avail = 0xF000u; /* up to 60 KiB per request inside 64 KiB shared_mem */
+    }
+    return (uint32_t)(avail & ~0xFFFu);
+}
+
 static int hyb_media_sync(const fes_routine_ctx_t *ctx, uint32_t unit, uint64_t off, uint32_t len, uint32_t *out_bytes) {
     static uint64_t next_tag = 1u;
+    uint32_t max_chunk = hyb_media_max_chunk(ctx);
     if (!ctx || !ctx->host || !ctx->host->media_try_submit || !ctx->host->media_try_poll ||
-        !ctx->shared_mem || ctx->shared_bytes < (uint64_t)HYB_MEDIA_BOUNCE_OFF + HYB_MEDIA_BOUNCE_SIZE) {
+        max_chunk == 0u) {
         return -19;
     }
-    if (len > HYB_MEDIA_BOUNCE_SIZE) len = HYB_MEDIA_BOUNCE_SIZE;
-    /* Drain any stale completed responses left behind by earlier timeouts. */
-    fes_media_resp_t stale;
-    while (ctx->host->media_try_poll(&stale) == 0) { }
+    if (len > max_chunk) len = max_chunk;
+    /* Bounded drain of stale completed responses. Zero-init tag so an empty-ring
+     * trampoline that erroneously returns 0 without writing *out exits immediately. */
+    for (uint32_t d = 0u; d < FES_MEDIA_RING_CAPACITY; ++d) {
+        fes_media_resp_t stale = {0u, 0, 0u};
+        if (ctx->host->media_try_poll(&stale) != 0 || stale.tag == 0u) {
+            break;
+        }
+    }
     uint64_t tag = next_tag++;
+    if (tag == 0u) tag = next_tag++;
     fes_media_req_t req = {
         .unit = unit,
         .op = FES_MEDIA_OP_READ,
@@ -855,15 +874,19 @@ static int hyb_media_sync(const fes_routine_ctx_t *ctx, uint32_t unit, uint64_t 
     if (ctx->host->media_try_submit(&req) != 0) {
         return -16;
     }
-    fes_media_resp_t resp;
-    for (uint32_t i = 0u; i < 40000000u; ++i) {
-        if (((i & 0xFFFFu) == 0u) && ctx->stop_req &&
-            __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+    const int use_timer = (ctx->cntfrq_hz > 0u) && (hyb_now_ticks() > 0u);
+    const uint64_t deadline = use_timer ? (hyb_now_ticks() + (ctx->cntfrq_hz / 2u)) : 0u;
+    for (uint32_t i = 0u; use_timer || i < 40000000u; ++i) {
+        if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
             return -4;
         }
+        fes_media_resp_t resp = {0u, 0, 0u};
         if (ctx->host->media_try_poll(&resp) == 0 && resp.tag == tag) {
             if (out_bytes) *out_bytes = resp.bytes_transferred;
             return resp.status;
+        }
+        if (use_timer && ((i & 0xFFu) == 0xFFu) && hyb_now_ticks() >= deadline) {
+            break;
         }
 #if defined(__aarch64__)
         __asm__ volatile("yield" ::: "memory");
@@ -874,6 +897,8 @@ static int hyb_media_sync(const fes_routine_ctx_t *ctx, uint32_t unit, uint64_t 
 
 static uint32_t hyb_media_load_all(const fes_routine_ctx_t *ctx, uint32_t unit, uint8_t *dst, uint32_t max_bytes) {
     if (!dst || max_bytes == 0u) return 0u;
+    uint32_t max_chunk = hyb_media_max_chunk(ctx);
+    if (max_chunk == 0u) return 0u;
     uint32_t total = 0u;
     if (hyb_media_sync(ctx, unit, 0u, 0u, &total) != 0 || total == 0u) {
         return 0u;
@@ -883,7 +908,7 @@ static uint32_t hyb_media_load_all(const fes_routine_ctx_t *ctx, uint32_t unit, 
     uint32_t off = 0u;
     while (off < total) {
         uint32_t chunk = total - off;
-        if (chunk > HYB_MEDIA_BOUNCE_SIZE) chunk = HYB_MEDIA_BOUNCE_SIZE;
+        if (chunk > max_chunk) chunk = max_chunk;
         uint32_t got = 0u;
         if (hyb_media_sync(ctx, unit, off, chunk, &got) != 0 || got == 0u) break;
         for (uint32_t i = 0u; i < got; ++i) dst[off + i] = bounce[i];
@@ -906,6 +931,8 @@ static int hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_byte
         return rc;
     }
     if (out_sig) {
+        uint32_t max_chunk = hyb_media_max_chunk(ctx);
+        if (max_chunk == 0u) return -19;
         const uint8_t *bounce = (const uint8_t *)ctx->shared_mem + HYB_MEDIA_BOUNCE_OFF;
         uint32_t h = 2166136261u ^ sz;
         if (sz <= (1024u * 1024u)) {
@@ -913,7 +940,7 @@ static int hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_byte
             uint32_t off = 0u;
             while (off < sz) {
                 uint32_t chunk = sz - off;
-                if (chunk > HYB_MEDIA_BOUNCE_SIZE) chunk = HYB_MEDIA_BOUNCE_SIZE;
+                if (chunk > max_chunk) chunk = max_chunk;
                 uint32_t got = 0u;
                 int crc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, off, chunk, &got);
                 if (crc != 0 || got == 0u) {
@@ -954,6 +981,10 @@ static int hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_byte
 
 static uint32_t hyb_load_live_elf_or_bin(const fes_routine_ctx_t *ctx) {
     /* Load live SH-4 binary or ELF32 from MediaRing unit 0 into 16 MiB Main RAM. */
+    uint32_t max_chunk = hyb_media_max_chunk(ctx);
+    if (max_chunk == 0u) {
+        return 0u;
+    }
     uint32_t sz = 0u;
     if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, 0u, 0u, &sz) != 0 || sz == 0u) {
         return 0u;
@@ -972,7 +1003,9 @@ static uint32_t hyb_load_live_elf_or_bin(const fes_routine_ctx_t *ctx) {
         for (uint32_t i = 0u; i < e_phnum && i < 16u; ++i) {
             uint8_t ph[32];
             uint32_t got = 0u;
-            if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, e_phoff + i * e_phent, 32u, &got) != 0 || got < 32u) break;
+            if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, e_phoff + i * e_phent, 32u, &got) != 0 || got < 32u) {
+                return 0u;
+            }
             for (uint32_t k = 0u; k < 32u; ++k) ph[k] = bounce[k];
             if (read_u32_le(ph) != 1u) continue; /* PT_LOAD */
             uint32_t p_off    = read_u32_le(ph + 4u);
@@ -985,10 +1018,13 @@ static uint32_t hyb_load_live_elf_or_bin(const fes_routine_ctx_t *ctx) {
             uint32_t pos = 0u;
             while (pos < p_filesz) {
                 uint32_t c = p_filesz - pos;
-                if (c > HYB_MEDIA_BOUNCE_SIZE) c = HYB_MEDIA_BOUNCE_SIZE;
+                if (c > max_chunk) c = max_chunk;
                 if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, p_off + pos, c, &got) != 0 || got == 0u) break;
                 for (uint32_t k = 0u; k < got; ++k) g_ram_ptr[roff + pos + k] = bounce[k];
                 pos += got;
+            }
+            if (pos < p_filesz) {
+                return 0u;
             }
             for (uint32_t z = p_filesz; z < p_memsz; ++z) g_ram_ptr[roff + z] = 0u;
         }
