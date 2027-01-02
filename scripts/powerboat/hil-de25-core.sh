@@ -121,7 +121,7 @@ if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
     > "$D/out/companion-checker.txt"
   sha256sum "$COMPANION_CHECKER" >> "$D/out/companion-checker.txt"
 fi
-SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
+SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=; EXTERNAL_TMPDIR=0
 CLAIMED=0; MUTATED=0
 # A claim that aborts before the kit-software install has changed nothing on
 # the kit: release it FREE so a stale IN USE line cannot block every later run.
@@ -141,24 +141,51 @@ cleanup(){
   release_unmutated || true
   [ -n "$HOSTPID" ] && { kill "$HOSTPID" 2>/dev/null || true; wait "$HOSTPID" 2>/dev/null || true; }
   [ -z "$SOURCE_WORKTREE" ] || git -C "$SOURCE_BASE" worktree remove --force "$SOURCE_WORKTREE" >/dev/null 2>&1 || true
-  [ -z "$TMPDIR_PATH" ] || rm -rf "$TMPDIR_PATH"
+  [ -z "$TMPDIR_PATH" ] || [ "$EXTERNAL_TMPDIR" = 1 ] || rm -rf "$TMPDIR_PATH"
 }
 trap cleanup EXIT
 # Keep Go's temporary paths short and avoid VCS stamping from ambient parent
 # directories (for example a stray /home/deano/.git).
-TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
+if [ -n "${HIL_DE25_WORK_TMP:-}" ]; then
+  case "$HIL_DE25_WORK_TMP" in /*) ;; *) echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_WORK_TMP must be absolute"; exit 3;; esac
+  if [ ! -d "$HIL_DE25_WORK_TMP" ] || [ -L "$HIL_DE25_WORK_TMP" ] || [ ! -w "$HIL_DE25_WORK_TMP" ] || \
+     [ ! -f "$HIL_DE25_WORK_TMP/OWNER" ] || [ -L "$HIL_DE25_WORK_TMP/OWNER" ] || \
+     ! TMP_CONTENT=$(find "$HIL_DE25_WORK_TMP" -mindepth 1 -maxdepth 1 ! -name OWNER -print -quit) || \
+     [ -n "$TMP_CONTENT" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_WORK_TMP must be an empty owned directory"; exit 3
+  fi
+  TMPDIR_PATH=$(cd -P -- "$HIL_DE25_WORK_TMP" && pwd)
+  EXTERNAL_TMPDIR=1
+else
+  TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
+fi
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
-bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
-FES_SOURCE=$ROOT/wt
-if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
-  FES_SOURCE=$D/fes-source
-  git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
-  if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
-     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
-    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
+if [ -n "${HIL_DE25_EXISTING_SOURCE:-}" ]; then
+  case "$HIL_DE25_EXISTING_SOURCE" in /*) ;; *) echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE must be absolute"; exit 3;; esac
+  if [ ! -d "$HIL_DE25_EXISTING_SOURCE" ] || [ -L "$HIL_DE25_EXISTING_SOURCE" ] || \
+     [ ! -f "$HIL_DE25_EXISTING_SOURCE/OWNER" ] || [ -L "$HIL_DE25_EXISTING_SOURCE/OWNER" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE must be an owned checkout"; exit 3
   fi
-  SOURCE_WORKTREE=$FES_SOURCE
+  FES_SOURCE=$(cd -P -- "$HIL_DE25_EXISTING_SOURCE" && pwd)
+  if [ "$(git -C "$FES_SOURCE" rev-parse --show-toplevel 2>/dev/null || true)" != "$FES_SOURCE" ] || \
+     [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ] || \
+     ! SOURCE_STATUS=$(git -C "$FES_SOURCE" status --porcelain --untracked-files=normal -- . ':(exclude)OWNER') || \
+     [ -n "$SOURCE_STATUS" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE is not a clean exact-head checkout"; exit 3
+  fi
+else
+  bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
+  FES_SOURCE=$ROOT/wt
+  if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
+    FES_SOURCE=$D/fes-source
+    git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
+    if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
+       ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
+      echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
+    fi
+    SOURCE_WORKTREE=$FES_SOURCE
+  fi
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$SW_HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
 # Directory that contains de25_menu_ready.py. The deployed runner is copied to

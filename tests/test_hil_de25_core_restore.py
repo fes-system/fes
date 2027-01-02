@@ -1201,6 +1201,48 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("resolve_menu_scripts", source)
         self.assertLess(source.index("resolve_menu_scripts"), source.index("CLAIMED=1"))
 
+    def test_owned_checkout_and_scratch_are_checked_before_a_kit_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkout = root / "checkout"
+            head = _commit_checkout(checkout, {
+                "scripts/de25_menu_ready.py": (ROOT / "scripts/de25_menu_ready.py").read_text(),
+            })
+            (checkout / "OWNER").write_text("owner: test\nexpires: 2027-01-16\n")
+            deployed = root / "runner"
+            deployed.mkdir()
+            script = deployed / "hil-de25-core.sh"
+            shutil.copy(DRIVER, script)
+            (deployed / "de25_sw_base.py").write_text(f"print({str(root / 'no-base')!r})\n")
+
+            def run(case: str, *, dirty: bool = False, extra_tmp: bool = False,
+                    requested_head: str = head) -> subprocess.CompletedProcess[str]:
+                scratch = root / f"scratch-{case}"
+                scratch.mkdir()
+                (scratch / "OWNER").write_text("owner: test\nexpires: 2027-01-16\n")
+                if extra_tmp:
+                    (scratch / "unexpected").write_text("not empty\n")
+                if dirty:
+                    (checkout / "untracked").write_text("not clean\n")
+                evidence = root / f"evidence-{case}"
+                env = dict(os.environ, HIL_DE25_EXISTING_SOURCE=str(checkout),
+                           HIL_DE25_WORK_TMP=str(scratch), PYTHONDONTWRITEBYTECODE="1")
+                result = subprocess.run(["bash", str(script), "D25", "398", requested_head,
+                                         str(root / "build"), str(evidence)],
+                                        capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual((evidence / "verdict").read_text(), "NOTSTARTED\n")
+                self.assertTrue((scratch / "OWNER").is_file())
+                self.assertTrue((checkout / "OWNER").is_file())
+                return result
+
+            valid = run("valid")
+            self.assertEqual(valid.returncode, 3, valid.stdout + valid.stderr)
+            self.assertIn("exact-head managed DE25 kit-software build failed", valid.stdout)
+            self.assertIn(str(checkout / "scripts"), (root / "evidence-valid/out/menu-scripts.txt").read_text())
+            self.assertIn("clean exact-head", run("wrong-head", requested_head="0" * 40).stdout)
+            self.assertIn("empty owned directory", run("nonempty", extra_tmp=True).stdout)
+            self.assertIn("clean exact-head", run("dirty", dirty=True).stdout)
+
     def test_copied_lander_hilq_runner_resolves_helper_before_claim(self) -> None:
         # hil-de25-watch.sh runs a copy at
         # ~/lander-hilq/hil-de25-core.sh. POLICY_DIR/.. is then the home
