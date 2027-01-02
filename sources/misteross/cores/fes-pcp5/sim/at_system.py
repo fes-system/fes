@@ -91,7 +91,7 @@ def main():
         def sha(path):
             return hashlib.sha256(path.read_bytes()).hexdigest()
         include_dirs = (sim.COMMON/'generated', sim.COMMON/'vendor/kf8259', sim.COMMON/'vendor/kf8253',
-                        board.HERE/'generated')
+                        board.SHARED_RTL/'generated')
         dependencies = set(selected)
         todo = list(selected)
         while todo:
@@ -111,9 +111,9 @@ def main():
             raise ValueError('ambiguous source basename in Quake build receipt')
     sim.verilate(verilator, name, 'pc386_de25_sim', selected,
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
-                 include=(board.HERE/'generated',),
+                 include=(board.SHARED_RTL/'generated',),
                  flags=(*map(str, board_lint), '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY',
-                        f'-I{board.HERE / "generated"}', '--prefix','Vpc386_system',
+                        f'-I{board.SHARED_RTL / "generated"}', '--prefix','Vpc386_system',
                         '-CFLAGS',bench_flags), defines=('FES_PC386_DE25',) + ((define,) if define else ()))
     if args.quake_bench:
         binary = sim.OUTPUT/name/'obj/Vpc386_system'

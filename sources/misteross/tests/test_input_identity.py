@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from scripts import export_core_package as exporter
-from scripts import build_fes_pcxt_quartus as pcxt_quartus
 from boards.de25nano.package import export_core_package as de25
 from scripts.input_identity import DESIGN_V1, DESIGN_V2, input_role
 from scripts.input_identity import (
@@ -169,42 +168,6 @@ class InputIdentityTests(unittest.TestCase):
         changed = copy.deepcopy(before)
         changed['source_inputs']['scripts/pc386_quartus.py'] = '1' * 64
         self.assertNotEqual(identities(changed)['design'], before['identities']['design'])
-
-    def test_quartus_recipe_version_drift_is_toolchain_only(self):
-        recipe = {'version': 'Quartus Lite 17.0', 'seeds': [1, 2, 3], 'threads': 2}
-        before = self.record()
-        before['parameters'].update(pcxt_quartus.quartus_recipe_parameters(recipe))
-        before = with_identities(before)
-        changed = dict(recipe, version='Quartus Lite 17.1')
-        after = copy.deepcopy(before)
-        after['parameters'].update(pcxt_quartus.quartus_recipe_parameters(changed))
-        after = with_identities(after)
-        self.assertEqual(before['identities']['design'], after['identities']['design'])
-        self.assertNotEqual(before['identities']['toolchain'], after['identities']['toolchain'])
-
-    def test_quartus_first_seed_drift_moves_design_identity(self):
-        recipe = {'version': 'Quartus Lite 17.0', 'seeds': [1, 2, 3], 'threads': 2}
-        before = self.record()
-        before['parameters'].update(pcxt_quartus.quartus_recipe_parameters(recipe))
-        before = with_identities(before)
-        changed = dict(recipe, seeds=[4, 2, 3])
-        after = copy.deepcopy(before)
-        after['parameters'].update(pcxt_quartus.quartus_recipe_parameters(changed))
-        after = with_identities(after)
-        self.assertNotEqual(before['identities']['design'], after['identities']['design'])
-        self.assertEqual(before['identities']['toolchain'], after['identities']['toolchain'])
-
-    def test_quartus_thread_count_is_toolchain_metadata(self):
-        recipe = {'version': 'Quartus Lite 17.0', 'seeds': [1, 2, 3], 'threads': 2}
-        before = self.record()
-        before['parameters'].update(pcxt_quartus.quartus_recipe_parameters(recipe))
-        before = with_identities(before)
-        changed = dict(recipe, threads=4)
-        after = copy.deepcopy(before)
-        after['parameters'].update(pcxt_quartus.quartus_recipe_parameters(changed))
-        after = with_identities(after)
-        self.assertEqual(before['identities']['design'], after['identities']['design'])
-        self.assertNotEqual(before['identities']['toolchain'], after['identities']['toolchain'])
 
     def test_abi_rtl_constraints_recipe_unknown_helpers_and_parameters_invalidate(self):
         before = self.record()

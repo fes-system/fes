@@ -322,14 +322,10 @@ class DoctorTests(unittest.TestCase):
     def test_real_quartus_locks_load_in_path_order(self):
         locks = doctor._quartus_locks()
 
+        self.assertTrue(locks)
         self.assertEqual(
             [lock.path for lock in locks],
-            [
-                "cores/fes-pc286/quartus.lock",
-                "cores/fes-pc386/quartus.lock",
-                "cores/fes-pcxt/quartus.lock",
-                "cores/fes-ramtest/quartus.lock",
-            ],
+            sorted(path.relative_to(ROOT).as_posix() for path in ROOT.glob("cores/*/quartus.lock")),
         )
         self.assertEqual({lock.version for lock in locks}, {self.LOCKED_LINE})
 

@@ -74,7 +74,7 @@ class De25AtaPagedTests(unittest.TestCase):
                 verilator, '--cc', '--exe', '--build', '-Wall', '-Wno-TIMESCALEMOD',
                 '--Mdir', str(obj), '--top-module', 'ata_paged_tb',
                 f'-I{ROOT / "cores/fes-common/generated"}',
-                f'-I{PC386 / "generated"}',
+                f"-I{ROOT / 'boards/de25nano/shared-rtl/generated'}",
                 str(waivers),
                 str(derived_storage),
                 str(derived_ata),
