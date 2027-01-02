@@ -20,14 +20,11 @@ func (FabricCPUTransport) WithScanoutBatch(base uint64, use func(scanout.Session
 	if base != scanoutBase || use == nil {
 		return errors.New("DE25: invalid scanout aperture")
 	}
-	op, err := arm64map.WithStableMapping(func() (arm64map.Observation, error) {
-		return arm64map.Verify(profileRAMStart, profileRAMSize, []arm64map.Range{{Base: base, Bytes: uint64(cg.FesDe25ScanoutSpan), Kind: arm64map.Device}})
-	}, func() error {
+	return arm64map.WithDeviceMapping(profileRAMStart, profileRAMSize, base, uint64(cg.FesDe25ScanoutSpan), func() error {
 		port := &scanoutPort{active: true}
 		defer func() { port.active = false }()
 		return use(port)
 	})
-	return errors.Join(op, err)
 }
 
 type scanoutPort struct{ active bool }
