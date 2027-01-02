@@ -229,7 +229,21 @@ seeds = [5, 1, 2]
                 ("boards/de25nano/atari-st", False),
                 ("Makefile", False)):
             with self.subTest(path):
-                self.assertEqual(native_core.owned(path, "atari-st"), expected)
+                self.assertEqual(native_core.owned(path, ("atari-st",)), expected)
+
+    def test_a_family_owns_the_paths_of_its_members(self):
+        contract = (CONTRACT.format(ref=self.fes_ref)
+                    .replace('cores = ["fes.demo"]', 'members = ["demo-xt", "demo2"]\ncores = ["fes.demo", "fes.demo-xt-dos"]')
+                    + '\n[[recipes]]\ncore_id = "fes.demo-xt-dos"\nproducer_script = "scripts/build_fes_demo_xt.py"\n')
+        extra = {"cores/fes-demo-xt/rtl/xt.sv": "// xt\n", "cores/fes-demo-xt/fes/options.json": "{}\n",
+                 "boards/de25nano/demo2/build.py": "# board\n", "scripts/build_fes_demo_xt.py": "# producer\n"}
+        (_, tree) = self.assemble(*self.family(extra, contract))
+        for path in extra:
+            self.assertTrue((tree / "sources/misteross" / path).is_file(), path)
+        with self.assertRaisesRegex(native_core.AssemblyError, "outside the demo family"):
+            self.assemble(*self.family(extra), self.root / "no-members")
+        with self.assertRaisesRegex(native_core.AssemblyError, "outside the demo family"):
+            self.assemble(*self.family({"cores/fes-demo2/fes/core.toml": "x"}, contract), self.root / "second")
 
     def package(self, repository, revision, core="fes.demo", size=512, rom=True):
         manifest = (f'format = 3\n\n[core]\nid = "{core}"\n\n[source]\nrepository = "{repository}"\n'
@@ -275,6 +289,18 @@ seeds = [5, 1, 2]
                 row = nightly_catalog.nightly_spec(spec, cells, pinned_options=pinned)[0]["cores"][0]
                 path = row.get("options_file")
                 self.assertEqual(path and Path(path).read_text(), expected)
+
+    def test_a_member_has_its_own_core_settings(self):
+        import nightly_catalog
+        contract = (CONTRACT.format(ref=self.fes_ref)
+                    .replace('cores = ["fes.demo"]', 'members = ["xt"]\ncores = ["fes.demo", "fes.xt-dos"]')
+                    + '\n[[recipes]]\ncore_id = "fes.xt-dos"\nproducer_script = "scripts/build_fes_xt.py"\n')
+        repo, commit = self.family({"cores/fes-xt/fes/options.json": '{"layout": "xt"}\n'}, contract)
+        native = mock.Mock(family="demo", repo=str(repo), commit=commit)
+        with tempfile.TemporaryDirectory() as scratch:
+            paths = nightly_catalog.family_options(scratch, [native])
+            self.assertEqual({core: path.read_text() for core, path in paths.items()},
+                             {"fes.xt-dos": '{"layout": "xt"}\n'})
 
     def test_no_smoke_rom_without_a_file_a_rom_or_a_family(self):
         repo, commit = self.family()
