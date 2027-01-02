@@ -101,8 +101,8 @@ module floppy_tracks (
     wire          due = rest + 34'(beats) >= 34'(REVOLUTION);
     wire          late = state == WAIT && due && !queued;   // the memory was too slow
     wire          dry  = state == PLAY && beat_end && !queued;
-    wire          wake = state == STOPPED && was_still;
     logic         was_still;                 // the header is read when reading starts
+    wire          wake = state == STOPPED && was_still;
     always_ff @(posedge clk) if (rst || ce) was_still <= rst || !reading;
     assign start = reading && !move && queued && (state == PLAY ? beat_end : state == WAIT && due);
 

@@ -1973,10 +1973,106 @@ func (v *Volume) Create(name string) (*File, error) {
 	return v.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 }
 
+// streamWriteBufferBytes coalesces small sequential streaming writes into
+// 256 KiB (64 x 4 KiB ext4 block) chunks so OpenWriteStream does not rewrite
+// inode metadata and the superblock on every small network packet (#1914).
+const streamWriteBufferBytes = 256 << 10
+
+type bufferedWriteStream struct {
+	f      *File
+	buf    []byte
+	n      int
+	closed bool
+	err    error
+}
+
+func (s *bufferedWriteStream) flushBuffered() error {
+	if s.n == 0 {
+		return nil
+	}
+	if _, err := s.f.Write(s.buf[:s.n]); err != nil {
+		s.err = err
+		return err
+	}
+	s.n = 0
+	return nil
+}
+
+func (s *bufferedWriteStream) Write(p []byte) (int, error) {
+	if s == nil || s.closed {
+		return 0, fs.ErrClosed
+	}
+	if s.err != nil {
+		return 0, s.err
+	}
+	total := 0
+	for len(p) > 0 {
+		if s.n == 0 && len(p) >= len(s.buf) {
+			n, err := s.f.Write(p)
+			total += n
+			if err != nil {
+				s.err = err
+			}
+			return total, err
+		}
+		copied := copy(s.buf[s.n:], p)
+		s.n += copied
+		total += copied
+		p = p[copied:]
+		if s.n == len(s.buf) {
+			if err := s.flushBuffered(); err != nil {
+				return total - copied, err
+			}
+		}
+	}
+	return total, nil
+}
+
+func (s *bufferedWriteStream) WriteAt(p []byte, off int64) (int, error) {
+	if s == nil || s.closed {
+		return 0, fs.ErrClosed
+	}
+	if s.err != nil {
+		return 0, s.err
+	}
+	if err := s.flushBuffered(); err != nil {
+		return 0, err
+	}
+	n, err := s.f.WriteAt(p, off)
+	if err != nil {
+		s.err = err
+	}
+	return n, err
+}
+
+func (s *bufferedWriteStream) Sync() error {
+	if s == nil || s.closed {
+		return fs.ErrClosed
+	}
+	if err := s.flushBuffered(); err != nil {
+		return err
+	}
+	return s.f.Sync()
+}
+
+func (s *bufferedWriteStream) Close() error {
+	if s == nil || s.closed {
+		return nil
+	}
+	s.closed = true
+	flushErr := s.flushBuffered()
+	closeErr := s.f.Close()
+	return errors.Join(flushErr, closeErr)
+}
+
 // OpenWriteStream opens or creates the named regular file truncated to zero
-// bytes for sequential or offset-addressed streaming writes.
+// bytes for buffered sequential or offset-addressed streaming writes.
 func (v *Volume) OpenWriteStream(name string) (io.WriteCloser, error) {
-	return v.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := v.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	return &bufferedWriteStream{f: f, buf: make([]byte, streamWriteBufferBytes)}, nil
 }
 
 // OpenFile opens the named file with POSIX-style flags and mode bits.

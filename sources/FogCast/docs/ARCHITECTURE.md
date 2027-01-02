@@ -981,7 +981,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun` and `mister.jtharier`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun`, `mister.jtharier` and `mister.jtshanon`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -4602,7 +4602,8 @@ a package that takes no cartridge (no `cartridge` ROM role and no required
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
-exact-ID detail and launch remain available. Editing a helper's package, media,
+exact-ID detail, launch and removal remain available. A player may add an entry under a
+helper's title: the helper then takes the next free number. Editing a helper's package, media,
 ROM, expansion or settings turns it into a visible user entry; a later local
 launch creates a separate helper. Cartridge plays are recorded against their
 scanned source title for recents. Bare-core helpers have no source title and

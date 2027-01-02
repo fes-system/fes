@@ -5,6 +5,7 @@ import (
 	"bytes"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -35,6 +36,12 @@ const MaxRetainedSpectrumDiskBytes = 1 << 20
 const AtariStFloppyFormat = "atari-st-floppy"
 const MaxRetainedAtariStFloppyBytes = 3 << 20
 
+const AtariStIpfFormat = "atari-st-ipf"
+const MaxRetainedAtariStIpfBytes = 16 << 20
+
+const AtariStZipFormat = "atari-st-zip"
+const MaxRetainedAtariStZipBytes = 16 << 20
+
 const PcxtFloppyFormat = "pcxt-floppy"
 const MaxRetainedPcxtFloppyBytes = 3 << 20
 
@@ -51,6 +58,9 @@ const MaxAtaDiskBytes = protocol.AtaDiskLargeMaxBytes
 const AtapiCdFormat = "atapi-cd"
 const MinAtapiCdBytes = int64(cg.FesComputerAtapiCdMinBytes)
 const MaxAtapiCdBytes = int64(cg.FesComputerAtapiCdMaxBytes)
+
+const MisterCartridgeFormat = "mister-cartridge"
+const MisterN64Format = "mister-n64"
 
 type TapeRequest struct {
 	Path   string `json:"path"`
@@ -79,10 +89,18 @@ func (r TapeRequest) InputLimit() int {
 		return MaxRetainedSpectrumDiskBytes
 	case AtariStFloppyFormat:
 		return MaxRetainedAtariStFloppyBytes
+	case AtariStIpfFormat:
+		return MaxRetainedAtariStIpfBytes
+	case AtariStZipFormat:
+		return MaxRetainedAtariStZipBytes
 	case PcxtFloppyFormat:
 		return MaxRetainedPcxtFloppyBytes
 	case PcFloppyFormat:
 		return MaxRetainedPcFloppyBytes
+	case MisterCartridgeFormat:
+		return int(protocol.MaxMediaStreamBytes)
+	case MisterN64Format:
+		return mistershell.N64MaximumBytes
 	default:
 		return 0
 	}
@@ -129,6 +147,13 @@ func (p *Selection) TapeFormat() string {
 		return ""
 	}
 	return p.tapeFormat
+}
+
+func (p *Selection) TapeRequest() TapeRequest {
+	if p == nil {
+		return TapeRequest{}
+	}
+	return p.tapeMeta
 }
 
 func (p *Selection) Disk() []byte {

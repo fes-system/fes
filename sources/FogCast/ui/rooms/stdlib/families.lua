@@ -506,7 +506,6 @@ function M.extra_cores()
       local is_arcade = string.find(core_id, "arcade", 1, true) ~= nil
       local label = (r.name and r.name ~= "") and r.name or core_id
       local short = string.sub(label, 1, 14)
-      local mark = string.upper(string.sub(string.gsub(core_id, "^[%a]+%.", ""), 1, 4))
       local item = {
         core_id = core_id,
         label = label,
@@ -516,7 +515,7 @@ function M.extra_cores()
         block = r.block or "",
         room_id = SYSTEM_VIEW,
         art = {
-          mark = mark ~= "" and mark or "CORE",
+          mark = systems.default_mark(core_id),
           short = short,
           ground = GROUNDS[(M.hash(core_id) % #GROUNDS) + 1],
         },

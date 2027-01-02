@@ -71,6 +71,25 @@ type AudioCapture struct {
 	MonotonicNS   uint64 `json:"monotonic_ns"`
 }
 
+// FrameCapture matches Protocol-2 frame_capture metadata on the wire.
+type FrameCapture struct {
+	Source        string `json:"source"`
+	CaptureFormat string `json:"capture_format"`
+	PixelFormat   string `json:"pixel_format"`
+	Width         uint32 `json:"width"`
+	Height        uint32 `json:"height"`
+	Stride        uint32 `json:"stride"`
+	ByteCount     int    `json:"byte_count"`
+	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
+}
+
+// DisplayEDID matches Protocol-2 display_edid on the wire.
+type DisplayEDID struct {
+	Result  string `json:"result"`
+	EDIDHex string `json:"edid_hex,omitempty"`
+}
+
 // Transmitter matches misterruntime.Protocol2MenuDisplayTransmitter.
 type Transmitter struct {
 	HotPlug bool   `json:"hot_plug"`
@@ -149,6 +168,8 @@ type Response struct {
 	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
 	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
+	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
+	DisplayEDID      *DisplayEDID           `json:"display_edid,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -174,6 +195,7 @@ type Request struct {
 	Value              uint      `json:"value,omitempty"`
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
 	Unit               uint8     `json:"unit,omitempty"`
+	Source             string    `json:"source,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -214,6 +236,11 @@ type AudioCapturer interface {
 	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
 }
 
+// FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
+type FrameCapturer interface {
+	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
+}
+
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
 type ShellOpener func(ctx context.Context) (ShellSession, error)
 
@@ -241,6 +268,10 @@ type Config struct {
 	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
 	// AudioTap provides live 48 kHz stereo s16le capture for Protocol-2 capture_audio.
 	AudioTap AudioCapturer
+	// FrameTap provides live RGB24 frame capture for Protocol-2 capture_frame.
+	FrameTap FrameCapturer
+	// ReadEDID reads sink EDID status/bytes for Protocol-2 display_edid.
+	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
 }
