@@ -266,6 +266,7 @@ class BootTests(unittest.TestCase):
             board.BOARD + "display/build.py",
             *(board.BOARD + "shared-rtl/" + name for name in board.SHELL_FILES),
             board.COMMON + "rtl/fes_display_cdc.v",
+            board.COMMON + "rtl/fes_build_id_rom.v",
             *(board.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             board.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",

@@ -270,6 +270,7 @@ class Pcp5ProducerTests(unittest.TestCase):
             delegate.BOARD + "display/build.py",
             *(delegate.BOARD + "shared-rtl/" + name for name in delegate.SHELL_FILES),
             delegate.COMMON + "rtl/fes_display_cdc.v",
+            delegate.COMMON + "rtl/fes_build_id_rom.v",
             *(delegate.COMMON + "generated/" + name
               for name in ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")),
             delegate.BOARD + "shared-rtl/generated/fes_firmware_upload.vh",
@@ -309,6 +310,13 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(result[0], output)
         cdc_info = observed["derived"]["fes_display_cdc.v"]
         self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
+        # Both readers of the build ID take it from a memory written after the fit.
+        self.assertIn("fes_build_id_rom.v", observed["files"])
+        scanout = observed["files"]["fes_de25_min_scanout.v"].decode()
+        self.assertNotIn("BUILD_ID[", scanout)
+        self.assertEqual(scanout.count("fes_build_id_rom #"), 1)
+        self.assertEqual(standard_v.decode().count("fes_build_id_rom #"), 1)
+        self.assertNotIn("BUILD_ID", standard_v.decode())
 
 
 if __name__ == '__main__':

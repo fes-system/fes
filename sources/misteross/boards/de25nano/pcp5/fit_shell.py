@@ -261,7 +261,7 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
             print(observation.read_text(), flush=True)
             return
         pc.board.generate(pc, output, scanout, combined, hps, display, tool, version)
-        hps.compile_project(directory, tool)
+        pc.board.compile_project(pc, directory, hps, tool)
         pc.board.verify(pc, output, scanout, hps, display)
     if mailbox_source := record.get("video_mailboxes_sha256"):
         from boards.de25nano.pcp5 import video_mailboxes

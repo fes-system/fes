@@ -136,6 +136,48 @@ def window_on_appcore_mmio(spec):
     return bool(getattr(spec, "WINDOW_ON_APPCORE_MMIO", False))
 
 
+def build_id_rom(spec):
+    """scripts/build_id_rom.py for a machine that keeps its build ID out of the fit
+    (BUILD_ID_ROM), or None for one whose logic holds it."""
+    if not getattr(spec, "BUILD_ID_ROM", False):
+        return None
+    root = str(ROOT / "sources/misteross")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scripts import build_id_rom as rom
+    return rom
+
+
+# A BUILD_ID_ROM machine reads its ID from two memories: the machine's in
+# machine_clk and the scanout's in clk_sys.
+BUILD_ID_ROMS = 2
+
+
+def build_id_rom_scanout(source):
+    """The shared scanout reading its build ID from a memory in place of its parameter.
+
+    The memory registers its address, so its word is on the bus in the clock
+    the scanout's own read data register would have held it."""
+    text = source.decode()
+    arms = re.findall(r"`FES_DE25_SCANOUT_BUILD_ID(\d)_OFFSET: +readdata <= BUILD_ID\[(\d+):(\d+)\];", text)
+    if text.count("BUILD_ID[") != 4 or arms != [(str(n), str(32 * n + 31), str(32 * n)) for n in range(4)]:
+        raise ValueError("DE25 scanout build identity readback changed")
+    text = re.sub(r"(?<!avm_)\breaddata <= ", "register_readdata <= ", text)
+    text = re.sub(r"BUILD_ID\[\d+:\d+\]", "32'd0", text)
+    text = replace_once(text, "output reg  [31:0]  readdata = 32'd0,", "output wire [31:0]  readdata,")
+    return replace_once(text, "\n);\n", """
+);
+    reg [31:0] register_readdata = 32'd0;
+    reg build_id_read = 1'b0;
+    wire [31:0] build_id_word;
+    wire [31:0] build_id_offset = {25'd0, address} - `FES_DE25_SCANOUT_BUILD_ID0_OFFSET;
+    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (
+        .clk(clk_sys), .word(build_id_offset[3:2]), .data(build_id_word));
+    always @(posedge clk_sys) build_id_read <= build_id_offset < 32'd16 && address[1:0] == 2'd0;
+    assign readdata = build_id_read ? build_id_word : register_readdata;
+""").encode()
+
+
 def has_coherent_arena(spec):
     return bool(getattr(spec, "COHERENT_ARENA", False))
 
@@ -215,6 +257,8 @@ def capture(spec, revision=None, *, model=None):
                   COMMON + "rtl/fes_hps_ddr_guard.v"}
     if has_coherent_arena(spec):
         paths |= {BOARD + "shared-rtl/" + name for name in coherent_arena_files(spec)}
+    if rom := build_id_rom(spec):
+        paths |= {"sources/misteross/" + rom.RTL, "sources/misteross/scripts/build_id_rom.py"}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
@@ -241,6 +285,11 @@ def component_files(spec, sources, *, model=None):
     files["generated/fes_de25_computer.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_computer.vh"]
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
+    if rom := build_id_rom(spec):
+        name = "fes_de25_min_scanout.v"
+        files[Path(rom.RTL).name] = sources["sources/misteross/" + rom.RTL]
+        files[name] = build_id_rom_scanout(files[name])
+        derived[name] = {"upstream_sha256": sha(sources[BOARD + "scanout/" + name]), "sha256": sha(files[name])}
     if has_coherent_arena(spec):
         for name in coherent_arena_files(spec):
             files[name] = sources[BOARD + "shared-rtl/" + name]
@@ -550,6 +599,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_connection fes_machine_clk.out_clk fes_scanout.machine_clk"),
     ):
         script = replace_once(script, before, after)
+    rom = build_id_rom(spec)
+    if rom:
+        # The component has no ID parameter; the fit sees only the placeholder.
+        script = replace_once(script, f"set_instance_parameter_value fes_scanout BUILD_ID 0x{build_id}\n", "")
+        rom.write(project, rom.PLACEHOLDER)
     conduits = ("audio", "sdram") if board_sdram(spec) else ("audio",)
     anchor = "add_interface fes_scanout_mem avalon start\n"
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
@@ -816,7 +870,14 @@ def verify(spec, output, scanout, hps, display):
     endpoint = modules.get("subsys_periph.fes_scanout")
     if endpoint is None or endpoint.get("kind") != spec.COMPONENT or endpoint.get("version") != "1.0":
         raise ValueError("generated machine component differs")
-    build_identity = scanout.endpoint_build_identity(project, endpoint, hps, selected["build_id"])
+    rom = build_id_rom(spec)
+    if rom:
+        # The ID, or the placeholder until compile_board writes the ID.
+        if (project / rom.MIF).read_text() not in (rom.mif(rom.PLACEHOLDER), rom.mif(selected["build_id"])):
+            raise ValueError("machine build ID memory differs")
+        build_identity = {"build_id": selected["build_id"], "memory": rom.MIF, "fitted": rom.PLACEHOLDER}
+    else:
+        build_identity = scanout.endpoint_build_identity(project, endpoint, hps, selected["build_id"])
     if board_sdram(spec):
         sdram = hps.component_ports(endpoint, "sdram")
         expected = {name: ("Output", width) for name, width in
@@ -923,6 +984,37 @@ def generate(spec, output, scanout, combined, hps, display, tool, version):
     path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
 
 
+def compile_project(spec, directory, hps, tool):
+    """Fit one generated machine project and give the result its build ID."""
+    artifact = hps.compile_project(directory, tool)
+    if build_id_rom(spec):
+        stamp_build_id(spec, directory, hps, tool, artifact)
+    return artifact
+
+
+def stamp_build_id(spec, directory, hps, tool, artifact):
+    """Put the machine's build ID in its fitted design's memories, without another fit."""
+    rom = build_id_rom(spec)
+    project, reports = directory / "project", directory / "project/output_files"
+    build_id = json.loads((directory / "inputs.json").read_text())[RECORD]["build_id"]
+    rom.check_fit((reports / (hps.PROJECT + ".fit.rpt")).read_text(errors="replace"), BUILD_ID_ROMS)
+    fitted = hps.digest(artifact)
+    rom.write(project, build_id)
+    commands = rom.update_commands(tool, hps.PROJECT)
+    for command, log in zip(commands, ("build-id-update.log", "build-id-assemble.log"), strict=True):
+        hps.run_logged(command, project, directory / log)
+    if hps.digest(artifact) == fitted:
+        raise ValueError("the programming file still has the placeholder build ID")
+    path = directory / "build.json"
+    record = json.loads(path.read_text())
+    record.update(sha256=hps.digest(artifact),
+                  report_sha256={str(report.relative_to(project)): hps.digest(report) for report in reports.glob("*")
+                                 if report.is_file() and report.suffix in (".rpt", ".summary")},
+                  build_id_memory={"build_id": build_id, "fitted": rom.PLACEHOLDER, "fitted_sof_sha256": fitted,
+                                   "commands": commands})
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
 def compile_board(spec, output, scanout, hps, display, tool):
     """Compile one checked design and retain its Linux phase artifacts."""
     directory = output / "combined/hps"
@@ -932,7 +1024,7 @@ def compile_board(spec, output, scanout, hps, display, tool):
             raise ValueError("machine source/topology changed after generation")
     check()
     with quartus_lease():
-        artifact = hps.compile_project(directory, tool)
+        artifact = compile_project(spec, directory, hps, tool)
         check()
         artifacts = hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
     record = {"format": 1, "classification": "unadmitted-HPS-first-standard-computer",

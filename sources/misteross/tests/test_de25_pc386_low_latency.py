@@ -680,6 +680,11 @@ module pc386_system(
     assign p2_address = 0; assign p2_burstcount = 0; assign p2_read = 0; assign p2_write = 0;
     assign p2_writedata = 0; assign p2_byteenable = 0;
 endmodule
+module fes_build_id_rom #(
+    parameter DEVICE_FAMILY = ""
+) (input wire clk, input wire [1:0] word, output wire [31:0] data);
+    assign data = 32'd0;
+endmodule
 module fes_de25_min_session_display #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [15:0] PICTURE_LEFT = 16'd0, PICTURE_TOP = 16'd0,

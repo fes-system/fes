@@ -123,7 +123,7 @@ class SealedEntryFixture(unittest.TestCase):
         cls.sta = (CLOCK_TABLE + MET + UNCONSTRAINED).encode()
         cls.fit = FIT_SUMMARY.encode()
         seed = cls.fields['parameters']['seed']
-        cls.qsf = seal.project_qsf(cls.root, cls.root / seal.OUTPUT / 'project', cls.build_id, seed, threads=2).encode()
+        cls.qsf = seal.project_qsf(cls.root, cls.root / seal.OUTPUT / 'project', seed, threads=2).encode()
         cls.summary = {
             'status': 'pass', 'build_id': cls.build_id, 'device': seal.board.TARGET, 'top': seal.board.TOP,
             'seed': seed, 'gpu_backend': 'hip', 'guest_rates': seal.guest_rates(),

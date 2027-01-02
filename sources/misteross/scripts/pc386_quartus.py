@@ -61,6 +61,7 @@ import shlex
 import shutil
 import tomllib
 
+from scripts import build_id_rom
 from scripts import fes_build_common as board
 from scripts import lockfile
 from scripts import yosys_netlist
@@ -144,8 +145,9 @@ INCLUDES = (
 )
 INCLUDE_DIRS = yosys_netlist.PC386_INCLUDES
 OPL2 = "cores/fes-pc386/vendor/opl2_fpga"
-# Quartus reads these directly: the shell, its PLLs and the hard-block users.
+# Quartus reads these directly: the shell, its PLLs, its build ID and the hard-block users.
 SHELL_SOURCES = (
+    build_id_rom.RTL,
     "cores/fes-pc386/rtl/pc386_system_pll.v",
     "cores/fes-common/rtl/pixel_pll.v",
     "cores/fes-common/rtl/fes_audio_output.v",
@@ -193,7 +195,7 @@ MACHINE_NETLIST = "pc386_system.v"
 ROM_HEX = "build/firmware/pc386/pc386-rom.hex"
 ROM_HEX_READERS = ("cores/fes-pc386/rtl/pc386_system.sv", "cores/fes-pc386/rtl/pc386_rom.sv")
 PINNED_INPUTS = (
-    "scripts/pc386_quartus.py", FIRMWARE_RECIPE, FIRMWARE_LOCK, "scripts/quartus_tools.py", "scripts/fes_build_common.py",
+    "scripts/pc386_quartus.py", "scripts/build_id_rom.py", FIRMWARE_RECIPE, FIRMWARE_LOCK, "scripts/quartus_tools.py", "scripts/fes_build_common.py",
     "scripts/source_provenance.py", "scripts/yosys_netlist.py", "scripts/lockfile.py", ABI_DEFINITION, LOCK,
     I386_LOCK, QUARTUS_LOCK, QSF, SDC, ORACLE_PROVISIONER, ORACLE_SOURCES_FILE, BOCHS_PATCH,
     I486_ORACLE_PROVISIONER, *I486_SUITE_SOURCES,
@@ -202,7 +204,10 @@ PINNED_INPUTS = (
     *INCLUDES, *SHELL_SOURCES,
     *MACHINE_SOURCES,
 )
+# build_id_rom.update_commands' logs, in their order.
+BUILD_ID_LOGS = ("build-id-update.log", "build-id-assemble.log")
 BUILD_OUTPUTS = (
+    *BUILD_ID_LOGS,
     "core.rbf", "top.sta.rpt", "top.fit.rpt", "machine.ys", "yosys.log", "quartus.log", "quartus-version.log",
     "build-inputs.json", "build-summary.json", "manifest.toml", LOCKSTEP_REPORT,
 )
@@ -423,9 +428,7 @@ def pinned_rom_digest(root: Path) -> str:
     return _pinned_sha256(_firmware_lock(root), "rom_hex", "sha256")
 
 
-def project_qsf(root: Path, project: Path, build_id: str, seed: int, *, threads: int | str) -> str:
-    if board.HEX32_RE.fullmatch(build_id) is None:
-        raise board.BuildError("build ID must be 32 lowercase hexadecimal characters")
+def project_qsf(root: Path, project: Path, seed: int, *, threads: int | str) -> str:
     rel = Path(os.path.relpath(root, project)).as_posix()
     lines = [
         'set_global_assignment -name FAMILY "Cyclone V"',
@@ -443,7 +446,6 @@ def project_qsf(root: Path, project: Path, build_id: str, seed: int, *, threads:
         f'set_global_assignment -name LAST_QUARTUS_VERSION "{quartus_lock(root).qsf_version}"',
         f'set_global_assignment -name SEARCH_PATH "{rel}/cores/fes-common/generated"',
         'set_global_assignment -name VERILOG_MACRO "QUARTUS=1"',
-        f"set_global_assignment -name VERILOG_MACRO \"FES_PC386_BUILD_ID=128'h{build_id}\"",
         f'set_global_assignment -name SDC_FILE "{rel}/{SDC}"',
         f"set_instance_assignment -name HPS_LOCATION {I2C_SITE} -entity {board.TOP} -to hdmi_i2c",
         f"set_global_assignment -name VERILOG_FILE {MACHINE_NETLIST}",
@@ -455,7 +457,8 @@ def project_qsf(root: Path, project: Path, build_id: str, seed: int, *, threads:
     return "\n".join(lines) + "\n\n" + pins
 
 
-def write_project(root: Path, output: Path, build_id: str, seed: int, *, threads: int | str) -> Path:
+def write_project(root: Path, output: Path, seed: int, *, threads: int | str) -> Path:
+    """The Quartus project, which no build ID changes: it holds build_id_rom's placeholder."""
     project = output / "project"
     if project.is_symlink():
         raise board.BuildError(f"Quartus project must not be a symlink: {project}")
@@ -464,7 +467,8 @@ def write_project(root: Path, output: Path, build_id: str, seed: int, *, threads
     project.mkdir()
     series = quartus_lock(root).series
     (project / "top.qpf").write_text(f'QUARTUS_VERSION = "{series}";\nPROJECT_REVISION = "top";\n', encoding="utf-8")
-    (project / "top.qsf").write_text(project_qsf(root, project, build_id, seed, threads=threads), encoding="utf-8")
+    (project / "top.qsf").write_text(project_qsf(root, project, seed, threads=threads), encoding="utf-8")
+    build_id_rom.write(project, build_id_rom.PLACEHOLDER)
     return project
 
 

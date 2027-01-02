@@ -16,6 +16,7 @@ from unittest import mock
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cores/fes-pc386/tools'))
 import build_pc386_product as quartus
+from scripts import build_id_rom
 from scripts import fes_build_common as board
 from scripts import lockfile
 from scripts import yosys_netlist
@@ -23,6 +24,9 @@ from scripts.export_core_package import build_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ID = "0123456789abcdef0123456789abcdef"
+STAMP_FIT = """; Fitter RAM Summary ;
+; fes_build_id_rom:build_id_rom|ALTSYNCRAM ; M10K block ; ROM ; 4 ; fes-build-id.mif ;
+"""
 IDENTITIES = {"quartus_sh": "version=17.0.2; sha256=" + "1" * 64, "yosys": "commit=1f7d0273; sha256=" + "2" * 64}
 EXECUTION = {"toolchain": "quartus", "gpu_device": "lease", "selection_only": True}
 
@@ -155,9 +159,10 @@ class ProjectTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary) / "project"
             project.mkdir()
-            text = quartus.project_qsf(ROOT, project, BUILD_ID, 3, threads=2)
+            text = quartus.project_qsf(ROOT, project, 3, threads=2)
         self.assertIn('set_global_assignment -name VERILOG_MACRO "QUARTUS=1"', text)
-        self.assertIn(f"FES_PC386_BUILD_ID=128'h{BUILD_ID}", text)
+        self.assertNotIn("BUILD_ID", text)
+        self.assertIn(build_id_rom.RTL, text)
         self.assertIn("set_global_assignment -name SEED 3", text)
         self.assertIn(f"HPS_LOCATION {quartus.I2C_SITE} -entity top -to hdmi_i2c", text)
         self.assertIn(f"set_global_assignment -name VERILOG_FILE {quartus.MACHINE_NETLIST}", text)
@@ -168,11 +173,9 @@ class ProjectTest(unittest.TestCase):
         for source in quartus.MACHINE_SOURCES:
             self.assertNotIn(source, text)
 
-    def test_project_rejects_a_bad_build_id_and_seed(self):
+    def test_project_rejects_a_bad_seed(self):
         with self.assertRaises(board.BuildError):
-            quartus.project_qsf(ROOT, ROOT, "XYZ", 1, threads=2)
-        with self.assertRaises(board.BuildError):
-            quartus.project_qsf(ROOT, ROOT, BUILD_ID, 0, threads=2)
+            quartus.project_qsf(ROOT, ROOT, 0, threads=2)
 
 
 class TimingTest(unittest.TestCase):
@@ -305,16 +308,48 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(fields["recipe"], "cores/fes-pc386/tools/build_pc386_product.py")
         self.assertEqual(fields["abi_definition"], "cores/fes-common/generated/fes_computer.vh")
 
-    def test_format2_build_id_enters_the_actual_quartus_project(self):
+    def test_the_fitted_project_holds_the_placeholder_and_the_recorded_qsf(self):
         seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
         record = quartus.create_build_record(ROOT, "https://github.com/fes-system/fes", "a" * 40,
                                             IDENTITIES, seed, execution=EXECUTION)
-        build_id = build_identity(record)
         with tempfile.TemporaryDirectory() as temporary:
-            project = quartus.write_project(ROOT, Path(temporary), build_id, seed, threads=2)
+            output = Path(temporary)
+            project = quartus.write_project(ROOT, output, seed, threads=2)
             qsf = (project / 'top.qsf').read_text()
-        self.assertIn('FES_PC386_BUILD_ID=128\'h' + build_id, qsf)
+            self.assertEqual((project / build_id_rom.MIF).read_text(), build_id_rom.mif(build_id_rom.PLACEHOLDER))
+            canonical = quartus.project_qsf(ROOT, ROOT / quartus.OUTPUT / "project", seed, threads=2)
+        self.assertEqual(hashlib.sha256(canonical.encode()).hexdigest(),
+                         json.loads(record)["parameters"]["quartus_qsf_sha256"])
         self.assertIn('NUM_PARALLEL_PROCESSORS 2', qsf)
+        self.assertNotIn(build_identity(record), qsf)
+
+    def stamp(self, *, fit=STAMP_FIT, assemble=True):
+        commands = []
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            project = output / "project"
+            (project / "output_files").mkdir(parents=True)
+            (project / "output_files/top.fit.rpt").write_text(fit)
+            (project / "output_files/top.rbf").write_bytes(b"placeholder")
+            def run(_sh, _root, where, log, command):
+                self.assertEqual((where / build_id_rom.MIF).read_text(), build_id_rom.mif(BUILD_ID))
+                commands.append((log.name, Path(command[0]).name))
+                if command[0].endswith("quartus_asm") and assemble:
+                    (where / "output_files/top.rbf").write_bytes(BUILD_ID.encode())
+            with mock.patch.object(quartus, "run_quartus", side_effect=run):
+                quartus.stamp_build_id(Path("/q/bin/quartus_sh"), Path("/q"), project, output, BUILD_ID)
+        return commands
+
+    def test_the_id_is_stamped_after_the_fit(self):
+        self.assertEqual(self.stamp(), [("build-id-update.log", "quartus_cdb"), ("build-id-assemble.log", "quartus_asm")])
+        for log in quartus.BUILD_ID_LOGS:
+            self.assertIn(log, quartus.BUILD_OUTPUTS)
+
+    def test_a_missing_memory_or_unchanged_file_is_refused(self):
+        with self.assertRaisesRegex(board.BuildError, "0 build ID memories"):
+            self.stamp(fit=STAMP_FIT.replace(build_id_rom.MIF, "other.mif"))
+        with self.assertRaisesRegex(board.BuildError, "placeholder build ID"):
+            self.stamp(assemble=False)
 
     def test_the_product_seed_is_selected_by_the_recipe(self):
         seed = quartus.selected_recipe(ROOT)["quartus"]["seeds"][0]
@@ -575,8 +610,7 @@ class GpuRouterTest(unittest.TestCase):
             "yosys": board.AuthenticatedTool(Path("/tools/yosys/bin/yosys"), IDENTITIES["yosys"]),
             "quartus": board.AuthenticatedTool(Path("/tools/quartus/bin/quartus_sh"), IDENTITIES["quartus_sh"]),
         }, "CUDA")
-        zero_qsf = "fixed build id " + "0" * 32
-        record = json.dumps({"parameters": {"quartus_qsf_sha256": hashlib.sha256(zero_qsf.encode()).hexdigest()},
+        record = json.dumps({"parameters": {"quartus_qsf_sha256": "0" * 64},
                              "identities": {"record": "1" * 64},
                              "tools": {name: tool.identity for name, tool in tools.items()}}).encode()
         environments = []
@@ -585,10 +619,10 @@ class GpuRouterTest(unittest.TestCase):
             (root / 'build').mkdir()
             report = root / 'report.json'
             report.write_text('{}')
-            def write_project(_root, output, build_id, seed, **_):
+            def write_project(_root, output, seed, **_):
                 project = output / 'project'
                 project.mkdir()
-                (project / 'top.qsf').write_text('fixed build id ' + build_id)
+                (project / 'top.qsf').write_text('project')
                 return project
             def observe(*_):
                 environments.append(dict(os.environ))
@@ -616,6 +650,7 @@ class GpuRouterTest(unittest.TestCase):
                 patch(quartus, 'check_fes_rom', side_effect=lambda checked: order.append(('rom', checked)))
                 patch(quartus, 'elaborate_machine', side_effect=elaborate)
                 patch(quartus, 'run_quartus', side_effect=observe)
+                stamp = patch(quartus, 'stamp_build_id')
                 patch(quartus, 'validate_build_evidence', return_value={'rbf': {'sha256': '0' * 64, 'size': 1}})
                 patch(quartus, 'fes_firmware_digests', return_value={})
                 patch(quartus.board, '_sha256', return_value='0' * 64)
@@ -637,6 +672,7 @@ class GpuRouterTest(unittest.TestCase):
         # The seal checks the ROM the recipe wrote against its pin before and
         # after Yosys reads it, and never writes it (#1984 S1).
         self.assertEqual(order, [('rom', root), 'yosys', ('rom', root)])
+        self.assertEqual(stamp.call_args.args[-1], 'a' * 32)
         self.assertEqual(len(environments), 2)
         for env in environments:
             self.assertNotIn('FES_TEST_AMBIENT_UNSAFE', env)
@@ -906,7 +942,7 @@ class QuartusLockGoldenTest(unittest.TestCase):
     def test_project_version_lines(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            project = quartus.write_project(ROOT, output, BUILD_ID, 1, threads=2)
+            project = quartus.write_project(ROOT, output, 1, threads=2)
             qpf = (project / "top.qpf").read_text(encoding="utf-8")
             qsf = (project / "top.qsf").read_text(encoding="utf-8")
         self.assertEqual(qpf, 'QUARTUS_VERSION = "17.0";\nPROJECT_REVISION = "top";\n')

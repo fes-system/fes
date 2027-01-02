@@ -557,6 +557,13 @@ builds of pc386 are parked with archive DeanoC/fes#1235.
   become plain identifiers. Quartus reads that netlist and the shell's own
   files, with `QUARTUS` defined: the HDMI I2C pins come from the hard block,
   and `pc386_system` takes no parameters.
+- The 128-bit build ID is not in the fit. `fes_build_id_rom` reads it from an
+  M10K, which Quartus fits with a fixed placeholder. The producer then writes
+  the real ID with `quartus_cdb --update_mif` and `quartus_asm`
+  (`scripts/build_id_rom.py`). So the same design has the same placement and
+  timing at every commit, and a file that only moves cannot make it miss
+  timing. The DE25 pc386 and P5 do the same (`BUILD_ID_ROM` in
+  `boards/de25nano/machine/board.py`).
 - Every analysis must pass on every clock, and TimeQuest must analyse every
   clock, or the build publishes nothing. The build summary records the fit's
   ALMs, registers, RAM and DSP blocks.
