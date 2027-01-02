@@ -48,6 +48,7 @@ static inline void sh4_mark_code_dirty_span(sh4_state_t *st, uint32_t ram_off, u
         }
         if (p1 >= st->code_dirty_count) {
             p1 = st->code_dirty_count - 1u;
+            end_off = (st->code_dirty_count << 12) - 1u;
         }
         if (st->jit_code_lines && st->jit_code_lines_words > 0u) {
             uint32_t l0 = ram_off >> 6;
@@ -64,15 +65,30 @@ static inline void sh4_mark_code_dirty_span(sh4_state_t *st, uint32_t ram_off, u
                 return;
             }
         }
-        for (uint32_t p = p0; p <= p1; ++p) {
-            st->code_dirty_pages[p] = 1u;
+        uint32_t wend = end_off + 1u;
+        if (st->smc_span_count > 0u) {
+            uint32_t idx = st->smc_span_count - 1u;
+            uint32_t lo = (ram_off < st->smc_span_off[idx]) ? ram_off : st->smc_span_off[idx];
+            uint32_t hi = (wend > st->smc_span_end[idx]) ? wend : st->smc_span_end[idx];
+            if (ram_off <= st->smc_span_end[idx] && wend >= st->smc_span_off[idx] && (hi - lo) <= 256u) {
+                st->smc_span_off[idx] = lo;
+                st->smc_span_end[idx] = hi;
+                st->jit_smc_pending = 1u;
+                return;
+            }
+        }
+        if (st->smc_span_count < SH4_SMC_SPAN_CAP) {
+            uint32_t idx = st->smc_span_count++;
+            st->smc_span_off[idx] = ram_off;
+            st->smc_span_end[idx] = wend;
+        } else {
+            for (uint32_t p = p0; p <= p1; ++p) {
+                st->code_dirty_pages[p] = 1u;
+            }
+            st->smc_span_overflow = 1u;
         }
         st->jit_smc_pending = 1u;
     }
-}
-
-static inline void sh4_mark_code_dirty(sh4_state_t *st, uint32_t ram_off) {
-    sh4_mark_code_dirty_span(st, ram_off, 4u);
 }
 
 void sh4_reset(sh4_state_t *st) {
@@ -393,7 +409,7 @@ void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         st->ram[off] = (uint8_t)(val & 0xFFu);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 1u);
         return;
     }
     if (st->write_cb) {
@@ -413,7 +429,7 @@ void sh4_write16(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys + 1u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u16_le(st->ram + off, val);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 2u);
         return;
     }
     if (st->write_cb) {
@@ -437,7 +453,7 @@ void sh4_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys + 3u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u32_le(st->ram + off, val);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 4u);
         return;
     }
     if (st->write_cb) {
@@ -930,7 +946,7 @@ int sh4_step_one(sh4_state_t *st) {
                 if (st->code_dirty_pages && st->code_dirty_count > 0u) {
                     uint32_t phys = sh4_virt_to_phys(st->r[n]);
                     if (phys >= SH4_RAM_BASE && phys < SH4_RAM_BASE + st->ram_size) {
-                        sh4_mark_code_dirty(st, phys - SH4_RAM_BASE);
+                        sh4_mark_code_dirty_span(st, (phys - SH4_RAM_BASE) & ~31u, 32u);
                     }
                 }
                 break;

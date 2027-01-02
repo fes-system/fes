@@ -1909,6 +1909,71 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             srv.server_close()
             thread.join(timeout=2)
 
+    def test_http_req_paces_large_media_uploads_only(self) -> None:
+        from unittest import mock
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return b'{"ok":true}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            art = tmp_path / "u-boot.itb"
+            fcore = tmp_path / "core.fcore"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"fcore")
+            runner = v2b.Runner(tmp_path / "run-pace", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"))
+            try:
+                captured: list = []
+
+                def _fake_open(req, timeout=0.0):
+                    captured.append((req, timeout))
+                    return _FakeResp()
+
+                with (
+                    mock.patch.object(runner.opener, "open", side_effect=_fake_open),
+                    mock.patch.object(v2b, "_paced_core_upload", wraps=v2b._paced_core_upload) as spy,
+                ):
+                    large = b"X" * 20000
+                    st, _, _ = runner.http_req(
+                        "http://127.0.0.1:1",
+                        "tok",
+                        "POST",
+                        "/v1/development/insert-media",
+                        body=large,
+                        headers={"Content-Type": "application/octet-stream"},
+                        timeout=180.0,
+                    )
+                    self.assertEqual(st, 200)
+                    spy.assert_called_once_with(large, 180.0)
+                    self.assertEqual(captured[-1][0].get_header("Content-length"), str(len(large)))
+                    self.assertNotIsInstance(captured[-1][0].data, bytes)
+
+                    small = b"Y" * 16384
+                    st2, _, _ = runner.http_req(
+                        "http://127.0.0.1:1",
+                        "tok",
+                        "POST",
+                        "/v1/development/insert-media",
+                        body=small,
+                        headers={"Content-Type": "application/octet-stream"},
+                        timeout=30.0,
+                    )
+                    self.assertEqual(st2, 200)
+                    self.assertEqual(spy.call_count, 1)
+                    self.assertEqual(captured[-1][0].data, small)
+            finally:
+                runner.logf.close()
+
 
 if __name__ == "__main__":
     unittest.main()

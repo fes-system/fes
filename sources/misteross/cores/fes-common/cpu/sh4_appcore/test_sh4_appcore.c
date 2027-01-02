@@ -383,6 +383,7 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     put_op(ram, pc, 0xF1FDu); pc += 2; /* FTRV XMTRX, FV0 (NEON) */
     put_op(ram, pc, 0x4108u); pc += 2; /* SHLL2 R1 */
     put_op(ram, pc, 0x000Bu); pc += 2; /* RTS (ends block) */
+    put_op(ram, pc, 0x0000u);          /* Sentinel keeps block at 4 insns */
 
     uint32_t out_words[SH4_JIT_MAX_EMIT_WORDS];
     uint32_t insns = 0u;
@@ -419,6 +420,12 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     CHECK(jctx.smc_invalidations == 0u);
     CHECK(ent->jit_bytes > 0u);
 
+    /* Writing to data in the SAME 64-byte line outside the compiled 8-byte block must NOT invalidate. */
+    sh4_write32(&st, start_pc + 16u, 0xCAFEBABEu);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 0u);
+    CHECK(ent->jit_bytes > 0u);
+
     /* Main RAM Store Queue burst (QACR0 = 0x0C) on the compiled 64-byte line MUST invalidate it. */
     sh4_write32(&st, SH4_MMIO_QACR0, 0x0Cu);
     for (uint32_t i = 0u; i < 8u; ++i) {
@@ -436,6 +443,33 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     sh4_jit_invalidate_dirty(&jctx);
     CHECK(jctx.smc_invalidations == 2u);
     CHECK(ent->jit_bytes == 0u);
+
+    /* Native branch and delay-slot pair compilation (BT, BF, BRA, BSR, JSR, BF/S, RTS). */
+    CHECK(sh4_a64_csel(20u, 10u, 11u, 0u) == 0x1A8B0154u);
+    uint32_t br_words[SH4_JIT_MAX_EMIT_WORDS];
+    uint32_t br_insns = 0u;
+    uint32_t br_pc = 0x8C050100u;
+    put_op(ram, br_pc, 0x8904u); /* BT +8 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 1u);
+    put_op(ram, br_pc, 0x8B04u); /* BF +8 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 1u);
+    put_op(ram, br_pc, 0xA005u); put_op(ram, br_pc + 2u, 0x0009u); /* BRA; NOP */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0xB005u); put_op(ram, br_pc + 2u, 0x0009u); /* BSR; NOP */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x410Bu); put_op(ram, br_pc + 2u, 0xE100u); /* JSR @R1; MOV #0, R1 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x8FFCu); put_op(ram, br_pc + 2u, 0x3220u); /* BF/S; CMP/EQ R2, R2 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x000Bu); put_op(ram, br_pc + 2u, 0x4F26u); /* RTS; LDS.L @R15+, PR */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
 
     /* Verify sh4_state_t.fr and xf are 16-byte aligned and LDR Q0/Q4 encode exact offsets. */
     CHECK((offsetof(sh4_state_t, fr) & 15u) == 0u);
@@ -1169,6 +1203,7 @@ static void test_real_dc_bios_boot(uint8_t *ram) {
     CHECK(h->ta_sq_bursts >= 2000u);
     CHECK(h->startrender_count >= 5u);
     CHECK((h->fb_r_ctrl & 1u) != 0u);
+    CHECK(bjctx.smc_invalidations < 2000u);
 
     free(jit_buf);
     free(jit_scratch);

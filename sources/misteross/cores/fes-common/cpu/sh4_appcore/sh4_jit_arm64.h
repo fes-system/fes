@@ -22,7 +22,10 @@ extern "C" {
  * Block cache metadata and dirty-page tracking live inside ctx->scratch_mem.
  */
 
-#define SH4_JIT_CACHE_ENTRIES   8192u /* Power of two */
+#define SH4_JIT_CACHE_ENTRIES   16384u /* Power of two */
+#define SH4_JIT_WAYS            2u
+#define SH4_JIT_SETS            (SH4_JIT_CACHE_ENTRIES / SH4_JIT_WAYS)
+#define SH4_JIT_SET_MASK        (SH4_JIT_SETS - 1u)
 #define SH4_JIT_CACHE_MASK      (SH4_JIT_CACHE_ENTRIES - 1u)
 #define SH4_JIT_MAX_BLOCK_INSNS 64u
 #define SH4_JIT_MAX_EMIT_WORDS  1024u
@@ -35,7 +38,7 @@ typedef struct sh4_jit_entry {
     uint32_t jit_offset; /* Byte offset inside jit_rw / jit_rx */
     uint32_t jit_bytes;  /* Emitted AArch64 bytes */
     uint32_t insn_count; /* SH-4 instructions covered */
-    uint32_t ram_page;   /* 4 KiB page index for SMC invalidation, or ~0u */
+    uint32_t ram_off;    /* Main RAM byte offset for byte-accurate SMC, or ~0u */
 } sh4_jit_entry_t;
 
 typedef struct sh4_jit_ctx {
@@ -84,6 +87,7 @@ uint32_t sh4_a64_blr(uint32_t rn);
 uint32_t sh4_a64_subs_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm);
 uint32_t sh4_a64_subs_imm(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t imm12);
 uint32_t sh4_a64_cset(uint32_t rd, uint32_t cond);
+uint32_t sh4_a64_csel(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t cond);
 uint32_t sh4_a64_b_cond(uint32_t cond, int32_t byte_off);
 uint32_t sh4_a64_neon_fmul_4s(uint32_t vd, uint32_t vn, uint32_t vm);
 uint32_t sh4_a64_neon_fmla_4s_elem(uint32_t vd, uint32_t vn, uint32_t vm, uint32_t idx);

@@ -157,6 +157,12 @@ typedef struct sh4_state {
     uint32_t           *jit_code_lines;
     uint32_t            jit_code_lines_words;
     uint32_t            jit_smc_pending;
+
+#define SH4_SMC_SPAN_CAP 16u
+    uint32_t            smc_span_off[SH4_SMC_SPAN_CAP];
+    uint32_t            smc_span_end[SH4_SMC_SPAN_CAP];
+    uint32_t            smc_span_count;
+    uint32_t            smc_span_overflow;
 } sh4_state_t;
 
 /* Strict-aliasing-safe float<->uint32 helpers (zero libc dependency). */

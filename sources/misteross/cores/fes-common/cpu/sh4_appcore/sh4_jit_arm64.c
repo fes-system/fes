@@ -14,12 +14,12 @@
  *   x29, x30              : saved frame pointer & link register
  */
 
-#define A64_SP   31u
-#define A64_ZR   31u
-#define A64_LR   30u
-#define A64_FP   29u
-#define A64_ST   19u
-#define A64_RAM  20u
+#define A64_SP      31u
+#define A64_ZR      31u
+#define A64_LR      30u
+#define A64_FP      29u
+#define A64_ST      19u
+#define A64_NEXT_PC 20u
 
 #define A64_COND_EQ 0u
 #define A64_COND_NE 1u
@@ -141,6 +141,12 @@ uint32_t sh4_a64_blr(uint32_t rn) {
 uint32_t sh4_a64_cset(uint32_t rd, uint32_t cond) {
     uint32_t inv = (cond ^ 1u) & 15u;
     return 0x1A9F07E0u | (inv << 12) | (rd & 31u);
+}
+
+/* CSEL Wd, Wn, Wm, cond. */
+uint32_t sh4_a64_csel(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t cond) {
+    return 0x1A800000u | ((rm & 31u) << 16) | ((cond & 15u) << 12) |
+           ((rn & 31u) << 5) | (rd & 31u);
 }
 
 uint32_t sh4_a64_b_cond(uint32_t cond, int32_t byte_off) {
@@ -760,10 +766,21 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint32_t pc, 
         emit_neon_ftrv(b, n);
         return 1;
     }
-    if (hi == 0x0u && n == 0x0u && m == 0x0u && lo == 0xBu) { /* RTS ends block */
-        *is_end = 1;
-    }
     return 0;
+}
+
+static void emit_branch_t_select(emit_buf_t *b, uint32_t taken_pc, uint32_t fall_pc, uint32_t cond) {
+    emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+    emit(b, 0x12000129u); /* AND W9, W9, #1 */
+    emit(b, sh4_a64_subs_imm(0u, A64_ZR, 9u, 0u));
+    emit_mov_u32(b, 10u, taken_pc);
+    emit_mov_u32(b, 11u, fall_pc);
+    emit(b, sh4_a64_csel(A64_NEXT_PC, 10u, 11u, cond));
+}
+
+static int is_pc_rel_delay_slot(uint16_t slot_op) {
+    uint32_t shi = slot_op >> 12;
+    return (shi == 0x9u || shi == 0xDu || (slot_op >> 8) == 0xC7u);
 }
 
 uint32_t sh4_jit_compile_words(const sh4_state_t *st,
@@ -780,13 +797,13 @@ uint32_t sh4_jit_compile_words(const sh4_state_t *st,
 
     /* Prologue: STP x29, x30, [sp, #-32]!; STP x19, x20, [sp, #16]; MOV x19, x0 */
     emit(&b, sh4_a64_stp_pre(A64_FP, A64_LR, A64_SP, -32));
-    emit(&b, 0xA9010000u | (A64_RAM << 10) | (A64_SP << 5) | A64_ST); /* STP x19, x20, [sp, #16] */
+    emit(&b, 0xA9010000u | (A64_NEXT_PC << 10) | (A64_SP << 5) | A64_ST); /* STP x19, x20, [sp, #16] */
     emit(&b, 0xAA0003E0u | (0u << 16) | A64_ST); /* MOV x19, x0 */
-    emit(&b, sh4_a64_ldr_uoff(3u, A64_RAM, A64_ST, (uint32_t)offsetof(sh4_state_t, ram)));
 
     uint32_t pc = start_pc;
     uint32_t compiled = 0u;
     uint32_t body_start = b.count;
+    int has_branch_pc = 0;
     while (compiled < SH4_JIT_MAX_BLOCK_INSNS && (b.cap - b.count) >= 48u) {
         /* Stop at 4 KiB page boundaries so every block tracks exactly one RAM page. */
         if (compiled > 0u && (pc & 0xFFFu) == 0u) {
@@ -795,6 +812,62 @@ uint32_t sh4_jit_compile_words(const sh4_state_t *st,
         uint16_t op = (uint16_t)sh4_read16((sh4_state_t *)st, pc);
         int is_end = 0;
         if (!emit_one_sh4_insn(&b, st, pc, op, &is_end)) {
+            uint32_t hi = op >> 12;
+            uint32_t top8 = op & 0xFF00u;
+            /* Non-delayed conditional branches: BT (0x89xx) / BF (0x8Bxx). */
+            if ((top8 == 0x8900u || top8 == 0x8B00u) && (b.cap - b.count) >= 24u) {
+                int32_t d = (int32_t)(int8_t)(op & 0xFFu) << 1;
+                uint32_t taken_pc = pc + 4u + (uint32_t)d;
+                uint32_t cond = (top8 == 0x8900u) ? A64_COND_NE : A64_COND_EQ;
+                emit_branch_t_select(&b, taken_pc, pc + 2u, cond);
+                compiled += 1u;
+                pc += 2u;
+                has_branch_pc = 1;
+                break;
+            }
+            /* Delayed branches: BRA, BSR, RTS, JMP @Rn, JSR @Rn, BT/S, BF/S. */
+            int is_delayed = (hi == 0xAu || hi == 0xBu || op == 0x000Bu ||
+                              (op & 0xF0FFu) == 0x402Bu || (op & 0xF0FFu) == 0x400Bu ||
+                              top8 == 0x8D00u || top8 == 0x8F00u);
+            if (is_delayed && (compiled + 2u) <= SH4_JIT_MAX_BLOCK_INSNS &&
+                (b.cap - b.count) >= 64u && ((pc + 2u) & 0xFFFu) != 0u) {
+                uint16_t slot_op = (uint16_t)sh4_read16((sh4_state_t *)st, pc + 2u);
+                if (!is_pc_rel_delay_slot(slot_op)) {
+                    uint32_t saved_cnt = b.count;
+                    if (hi == 0xAu) { /* BRA disp12 */
+                        int32_t d = (int32_t)((uint32_t)(op & 0xFFFu) << 20) >> 19;
+                        emit_mov_u32(&b, A64_NEXT_PC, pc + 4u + (uint32_t)d);
+                    } else if (hi == 0xBu) { /* BSR disp12 */
+                        int32_t d = (int32_t)((uint32_t)(op & 0xFFFu) << 20) >> 19;
+                        emit_mov_u32(&b, 9u, pc + 4u);
+                        emit(&b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, pr)));
+                        emit_mov_u32(&b, A64_NEXT_PC, pc + 4u + (uint32_t)d);
+                    } else if (op == 0x000Bu) { /* RTS */
+                        emit(&b, sh4_a64_ldr_uoff(2u, A64_NEXT_PC, A64_ST, (uint32_t)offsetof(sh4_state_t, pr)));
+                    } else if ((op & 0xF0FFu) == 0x402Bu) { /* JMP @Rn */
+                        emit(&b, sh4_a64_ldr_uoff(2u, A64_NEXT_PC, A64_ST, off_r((op >> 8) & 0xFu)));
+                    } else if ((op & 0xF0FFu) == 0x400Bu) { /* JSR @Rn */
+                        emit(&b, sh4_a64_ldr_uoff(2u, A64_NEXT_PC, A64_ST, off_r((op >> 8) & 0xFu)));
+                        emit_mov_u32(&b, 9u, pc + 4u);
+                        emit(&b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, pr)));
+                    } else { /* BT/S (0x8Dxx) / BF/S (0x8Fxx) */
+                        int32_t d = (int32_t)(int8_t)(op & 0xFFu) << 1;
+                        uint32_t taken_pc = pc + 4u + (uint32_t)d;
+                        uint32_t cond = (top8 == 0x8D00u) ? A64_COND_NE : A64_COND_EQ;
+                        emit_branch_t_select(&b, taken_pc, pc + 4u, cond);
+                    }
+                    int slot_end = 0;
+                    if (emit_one_sh4_insn(&b, st, pc + 2u, slot_op, &slot_end) &&
+                        slot_end == 0 && !b.overflow) {
+                        compiled += 2u;
+                        pc += 4u;
+                        has_branch_pc = 1;
+                        break;
+                    }
+                    b.count = saved_cnt;
+                    b.overflow = 0;
+                }
+            }
             break;
         }
         compiled++;
@@ -810,12 +883,16 @@ uint32_t sh4_jit_compile_words(const sh4_state_t *st,
     }
 
     /* Epilogue: advance st->pc and st->cycles, restore callee-saved regs, RET. */
-    emit_mov_u32(&b, 9u, pc);
-    emit(&b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, pc)));
+    if (has_branch_pc) {
+        emit(&b, sh4_a64_str_uoff(2u, A64_NEXT_PC, A64_ST, (uint32_t)offsetof(sh4_state_t, pc)));
+    } else {
+        emit_mov_u32(&b, 9u, pc);
+        emit(&b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, pc)));
+    }
     emit(&b, sh4_a64_ldr_uoff(3u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, cycles)));
     emit(&b, sh4_a64_add_imm(1u, 10u, 10u, compiled));
     emit(&b, sh4_a64_str_uoff(3u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, cycles)));
-    emit(&b, 0xA9410000u | (A64_RAM << 10) | (A64_SP << 5) | A64_ST); /* LDP x19, x20, [sp, #16] */
+    emit(&b, 0xA9410000u | (A64_NEXT_PC << 10) | (A64_SP << 5) | A64_ST); /* LDP x19, x20, [sp, #16] */
     emit(&b, sh4_a64_ldp_post(A64_FP, A64_LR, A64_SP, 32));
     emit(&b, sh4_a64_ret(A64_LR));
 
@@ -838,10 +915,15 @@ static uint32_t sh4_jit_mode_key(const sh4_state_t *st) {
             (st->fpscr & (SH4_FPSCR_PR | SH4_FPSCR_SZ | SH4_FPSCR_FR)));
 }
 
-static uint32_t sh4_jit_ram_page(const sh4_state_t *st, uint32_t pc) {
+static uint32_t sh4_jit_set_index(uint32_t pc) {
+    uint32_t p29 = pc & 0x1FFFFFFFu;
+    return ((p29 >> 1) ^ (p29 >> 14)) & SH4_JIT_SET_MASK;
+}
+
+static uint32_t sh4_jit_ram_off(const sh4_state_t *st, uint32_t pc) {
     uint32_t phys = sh4_virt_to_phys(pc);
     if (phys >= SH4_RAM_BASE && phys < SH4_RAM_BASE + st->ram_size) {
-        return (phys - SH4_RAM_BASE) >> 12;
+        return phys - SH4_RAM_BASE;
     }
     return 0xFFFFFFFFu;
 }
@@ -854,7 +936,7 @@ void sh4_jit_flush(sh4_jit_ctx_t *jctx) {
         jctx->table[i].sh4_pc = 0xFFFFFFFFu;
         jctx->table[i].jit_bytes = 0u;
         jctx->table[i].insn_count = 0u;
-        jctx->table[i].ram_page = 0xFFFFFFFFu;
+        jctx->table[i].ram_off = 0xFFFFFFFFu;
     }
     for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
         jctx->dirty_pages[p] = 0u;
@@ -865,6 +947,8 @@ void sh4_jit_flush(sh4_jit_ctx_t *jctx) {
         }
     }
     if (jctx->cpu) {
+        jctx->cpu->smc_span_count = 0u;
+        jctx->cpu->smc_span_overflow = 0u;
         jctx->cpu->jit_smc_pending = 0u;
     }
     jctx->jit_cursor = 0u;
@@ -881,39 +965,62 @@ void sh4_jit_invalidate_dirty(sh4_jit_ctx_t *jctx) {
     if (jctx->cpu && jctx->code_lines && !jctx->cpu->jit_smc_pending) {
         return;
     }
-    int any = 0;
-    for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
-        if (jctx->dirty_pages[p]) {
-            any = 1;
-            break;
+    if (jctx->cpu) {
+        uint32_t max_back = (SH4_JIT_MAX_BLOCK_INSNS * 2u) - 2u;
+        for (uint32_t s = 0u; s < jctx->cpu->smc_span_count; ++s) {
+            uint32_t woff = jctx->cpu->smc_span_off[s];
+            uint32_t wend = jctx->cpu->smc_span_end[s];
+            uint32_t scan_start = (woff > max_back) ? ((woff - max_back) & ~1u) : 0u;
+            for (uint32_t cand = scan_start; cand < wend; cand += 2u) {
+                uint32_t set = sh4_jit_set_index(SH4_RAM_BASE + cand);
+                for (uint32_t way = 0u; way < SH4_JIT_WAYS; ++way) {
+                    sh4_jit_entry_t *ent = &jctx->table[set * SH4_JIT_WAYS + way];
+                    if (ent->jit_bytes > 0u && ent->ram_off != 0xFFFFFFFFu &&
+                        ent->ram_off < wend && (ent->ram_off + ent->insn_count * 2u) > woff) {
+                        ent->sh4_pc = 0xFFFFFFFFu;
+                        ent->jit_bytes = 0u;
+                        ent->insn_count = 0u;
+                        ent->ram_off = 0xFFFFFFFFu;
+                        jctx->smc_invalidations += 1u;
+                    }
+                }
+            }
         }
     }
-    if (!any) {
-        if (jctx->cpu) {
-            jctx->cpu->jit_smc_pending = 0u;
+    if (!jctx->cpu || jctx->cpu->smc_span_overflow) {
+        int any = 0;
+        for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
+            if (jctx->dirty_pages[p]) {
+                any = 1;
+                break;
+            }
         }
-        return;
-    }
-    for (uint32_t i = 0u; i < SH4_JIT_CACHE_ENTRIES; ++i) {
-        uint32_t pg = jctx->table[i].ram_page;
-        if (pg < jctx->dirty_count && jctx->dirty_pages[pg]) {
-            jctx->table[i].sh4_pc = 0xFFFFFFFFu;
-            jctx->table[i].jit_bytes = 0u;
-            jctx->table[i].insn_count = 0u;
-            jctx->table[i].ram_page = 0xFFFFFFFFu;
-            jctx->smc_invalidations += 1u;
-        }
-    }
-    for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
-        if (jctx->dirty_pages[p]) {
-            jctx->dirty_pages[p] = 0u;
-            if (jctx->code_lines && (p * 2u + 1u) < jctx->code_lines_words) {
-                jctx->code_lines[p * 2u + 0u] = 0u;
-                jctx->code_lines[p * 2u + 1u] = 0u;
+        if (any) {
+            for (uint32_t i = 0u; i < SH4_JIT_CACHE_ENTRIES; ++i) {
+                uint32_t roff = jctx->table[i].ram_off;
+                if (roff != 0xFFFFFFFFu && (roff >> 12) < jctx->dirty_count &&
+                    jctx->dirty_pages[roff >> 12]) {
+                    jctx->table[i].sh4_pc = 0xFFFFFFFFu;
+                    jctx->table[i].jit_bytes = 0u;
+                    jctx->table[i].insn_count = 0u;
+                    jctx->table[i].ram_off = 0xFFFFFFFFu;
+                    jctx->smc_invalidations += 1u;
+                }
+            }
+            for (uint32_t p = 0u; p < jctx->dirty_count; ++p) {
+                if (jctx->dirty_pages[p]) {
+                    jctx->dirty_pages[p] = 0u;
+                    if (jctx->code_lines && (p * 2u + 1u) < jctx->code_lines_words) {
+                        jctx->code_lines[p * 2u + 0u] = 0u;
+                        jctx->code_lines[p * 2u + 1u] = 0u;
+                    }
+                }
             }
         }
     }
     if (jctx->cpu) {
+        jctx->cpu->smc_span_count = 0u;
+        jctx->cpu->smc_span_overflow = 0u;
         jctx->cpu->jit_smc_pending = 0u;
     }
 }
@@ -968,15 +1075,15 @@ sh4_jit_entry_t *sh4_jit_lookup_or_compile(sh4_jit_ctx_t *jctx, const sh4_state_
 
     uint32_t pc = st->pc;
     uint32_t mode = sh4_jit_mode_key(st);
-    sh4_jit_entry_t *ent = &jctx->table[(pc >> 1) & SH4_JIT_CACHE_MASK];
-    if (ent->sh4_pc == pc && ent->mode_key == mode && ent->jit_bytes > 0u) {
-        return ent;
+    uint32_t set = sh4_jit_set_index(pc);
+    sh4_jit_entry_t *base = &jctx->table[set * SH4_JIT_WAYS];
+    for (uint32_t w = 0u; w < SH4_JIT_WAYS; ++w) {
+        if (base[w].sh4_pc == pc && base[w].mode_key == mode && base[w].jit_bytes > 0u) {
+            return &base[w];
+        }
     }
     uint16_t op0 = (uint16_t)sh4_read16((sh4_state_t *)st, pc);
-    uint32_t hi0 = op0 >> 12;
-    if (hi0 == 0xAu || hi0 == 0xBu || op0 == 0x000Bu || op0 == 0x002Bu || op0 == 0x001Bu ||
-        (hi0 == 0x8u && (op0 & 0x0900u) == 0x0900u) ||
-        (hi0 == 0x4u && (op0 & 0x00DFu) == 0x000Bu)) {
+    if (op0 == 0x002Bu || op0 == 0x001Bu) { /* RTE / SLEEP */
         return NULL;
     }
 
@@ -996,6 +1103,17 @@ sh4_jit_entry_t *sh4_jit_lookup_or_compile(sh4_jit_ctx_t *jctx, const sh4_state_
         sh4_jit_flush(jctx);
     }
 
+    sh4_jit_entry_t *ent = NULL;
+    for (uint32_t w = 0u; w < SH4_JIT_WAYS; ++w) {
+        if (base[w].jit_bytes == 0u) {
+            ent = &base[w];
+            break;
+        }
+    }
+    if (!ent) {
+        ent = &base[jctx->blocks_compiled & (SH4_JIT_WAYS - 1u)];
+    }
+
     uint32_t off = jctx->jit_cursor;
     uint32_t *dst = (uint32_t *)(jctx->app_ctx->jit_rw + off);
     for (uint32_t i = 0u; i < words; ++i) {
@@ -1008,9 +1126,9 @@ sh4_jit_entry_t *sh4_jit_lookup_or_compile(sh4_jit_ctx_t *jctx, const sh4_state_
     ent->jit_offset = off;
     ent->jit_bytes = bytes;
     ent->insn_count = insns;
-    ent->ram_page = sh4_jit_ram_page(st, pc);
-    if (ent->ram_page != 0xFFFFFFFFu && jctx->code_lines) {
-        uint32_t soff = sh4_virt_to_phys(pc) - SH4_RAM_BASE;
+    ent->ram_off = sh4_jit_ram_off(st, pc);
+    if (ent->ram_off != 0xFFFFFFFFu && jctx->code_lines) {
+        uint32_t soff = ent->ram_off;
         uint32_t eoff = soff + insns * 2u - 1u;
         for (uint32_t ln = (soff >> 6); ln <= (eoff >> 6); ++ln) {
             uint32_t w = ln >> 5;

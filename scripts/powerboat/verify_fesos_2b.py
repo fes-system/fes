@@ -1321,9 +1321,24 @@ class Runner:
             hdrs.update(headers)
         for attempt in range(6):
             data = body
-            if method == "POST" and path == "/v1/development/core" and body:
+            if (
+                method == "POST"
+                and body
+                and (
+                    path == "/v1/development/core"
+                    or (
+                        path in (
+                            "/v1/development/insert-media",
+                            "/v1/development/live-media",
+                            "/v1/development/media",
+                        )
+                        and len(body) > 16384
+                    )
+                )
+            ):
                 # The agent requires one length-delimited request and rejects
-                # HTTP chunked transfer encoding. Media operations stay unpaced.
+                # HTTP chunked transfer encoding. Pace large uploads below one
+                # Ethernet MSS so FesOS's three-MSS receive window cannot stall.
                 hdrs["Content-Length"] = str(len(body))
                 data = _paced_core_upload(body, timeout)
             req = urllib.request.Request(base_url + path, data=data, headers=hdrs, method=method)
@@ -2195,7 +2210,7 @@ class Runner:
                         "/v1/development/insert-media",
                         body=dreamcast_bios_bytes,
                         headers={**media_hdrs, "Content-Type": "application/octet-stream"},
-                        timeout=60.0,
+                        timeout=180.0,
                     )
                     assert st_bins == 200, f"dreamcast-bios insert-media failed: {st_bins} {raw_bins[:300]!r}"
                     time.sleep(1.5)
@@ -2234,8 +2249,8 @@ class Runner:
                     bios_vis2 = None
                     bios_png2 = b""
                     if bios_m1 is not None and bios_vis1 is not None:
-                        time.sleep(12.0)
-                        menu_deadline = time.time() + 25.0
+                        time.sleep(16.0)
+                        menu_deadline = time.time() + 45.0
                         while time.time() < menu_deadline:
                             try:
                                 st_bd2, _hdrs_bd2, raw_bd2 = self.http_req(

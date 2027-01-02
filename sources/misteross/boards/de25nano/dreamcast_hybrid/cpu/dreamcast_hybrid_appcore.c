@@ -1186,6 +1186,7 @@ static int run_jit_check(fes_routine_ctx_t *ctx, dc_hyb_state_t *out) {
     emit_u16(g_ram_ptr, p, 0xF1FDu); p += 2u; /* FTRV XMTRX, FV0 */
     emit_u16(g_ram_ptr, p, 0x4310u); p += 2u; /* DT R3 */
     emit_u16(g_ram_ptr, p, 0x000Bu); p += 2u; /* RTS (ends block) */
+    emit_u16(g_ram_ptr, p, 0x0000u);          /* Illegal sentinel keeps block at 7 insns */
 
     if (!ctx->scratch_mem || ctx->scratch_bytes < sh4_jit_scratch_bytes(HYB_RAM_SIZE) ||
         !ctx->jit_rw || !ctx->jit_rx || ctx->jit_bytes < 4096u) {
