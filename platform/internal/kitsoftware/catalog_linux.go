@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/software"
 )
@@ -593,6 +594,23 @@ func (m *CatalogTransitions) liveCatalogSize() (int64, error) {
 	return total, nil
 }
 
+// timeLimit bounds one Apply or Recover. Each reads and writes whole catalogs
+// about 20 times at most, so the limit grows with the largest one it may meet:
+// the live catalog or any kept snapshot. A DE25's SD card measured about 14 MB/s
+// per pass with a cold cache, which needs about 1.5 seconds per MiB. The rest is
+// margin for a slower card.
+func (m *CatalogTransitions) timeLimit() time.Duration {
+	// An unreadable size only shortens the limit.
+	largest, _ := m.liveCatalogSize()
+	snapshots, _ := filepath.Glob(filepath.Join(m.root, "*", "before", "catalog.sqlite3"))
+	for _, path := range snapshots {
+		if info, err := os.Lstat(path); err == nil {
+			largest = max(largest, info.Size())
+		}
+	}
+	return 3*time.Minute + time.Duration(largest>>20)*3*time.Second
+}
+
 // ensureFree makes sure the journal filesystem has at least need bytes free.
 // When it is short it applies the normal retention pruning, which never
 // removes a snapshot needed for rollback, and checks again. If it is still
@@ -720,6 +738,8 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 			m.pruneBestEffort()
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, m.timeLimit())
+	defer cancel()
 	if err := m.check(op, "applying"); err != nil {
 		return err
 	}
@@ -859,6 +879,8 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 			m.pruneBestEffort()
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, m.timeLimit())
+	defer cancel()
 	if err := m.check(op, "recovering"); err != nil {
 		return err
 	}
@@ -901,17 +923,29 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		return nil
 	}
 	if record.Phase != "recovering" {
-		// The restore retains the displaced catalog and may stage the snapshot.
-		// Reclaim space first; the restore itself is never refused for space.
-		m.reclaimForRestore(record.Before.Size, "catalog recovery restore")
 		current, err := m.run(ctx, record.Helper, "inspect", "--database", m.database)
 		if err != nil {
 			return err
 		}
-		record.RecoverySource, record.Phase = current, "recovering"
+		record.RecoverySource = current
+		if current == record.Before {
+			// The live catalog still is the checkpointed one, as after a switch
+			// that failed before its candidate wrote anything. Nothing is
+			// displaced, so the restore's copies would only cost time.
+			record.Phase = "recovered"
+			if err := m.write(record, op, "recovering"); err != nil {
+				return err
+			}
+			m.pruneBestEffort()
+			return nil
+		}
+		record.Phase = "recovering"
 		if err := m.write(record, op, "recovering"); err != nil {
 			return err
 		}
+		// The restore retains the displaced catalog and may stage the snapshot.
+		// Reclaim space first; the restore itself is never refused for space.
+		m.reclaimForRestore(record.Before.Size, "catalog recovery restore")
 	}
 	if err := m.check(op, "recovering"); err != nil {
 		return err

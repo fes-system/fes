@@ -68,8 +68,9 @@ type Engine struct {
 	// transient failures without repeating it after success.
 	blockedMaintenanceID string
 	// Candidate startup and the first healthy observation share a 180-second
-	// deadline. Readiness must then hold for 10 seconds uninterrupted, polled
-	// every 250ms. A launcher that never presents cannot be accepted.
+	// deadline, which begins after any catalog work. Readiness must then hold
+	// for 10 seconds uninterrupted, polled every 250ms. A launcher that never
+	// presents cannot be accepted.
 	// Tests can use a virtual clock.
 	Deadline, Stable, Poll time.Duration
 	Now                    func() time.Time
@@ -235,17 +236,28 @@ func (e *Engine) switchPrepared(ctx context.Context, id string, request Request)
 }
 
 func (e *Engine) switchPreparedAfterStop(ctx context.Context, id string, request Request, afterStop func(context.Context) error) error {
+	if afterStop != nil {
+		// Catalog work grows with the library and bounds itself. The startup
+		// deadline below begins once it is done, so a large library leaves the
+		// software its whole startup time.
+		stopCtx, cancelStop := context.WithTimeout(ctx, e.Deadline)
+		err := e.Controller.Stop(stopCtx)
+		cancelStop()
+		if err != nil {
+			return fmt.Errorf("old processes did not exit: %w", err)
+		}
+		if err := afterStop(ctx); err != nil {
+			return fmt.Errorf("prepare kit catalog: %w", err)
+		}
+	}
 	startupCtx, cancelStartup := context.WithTimeout(ctx, e.Deadline)
 	defer cancelStartup()
 	healthCtx, cancelHealth := context.WithTimeout(ctx, e.Deadline+e.Stable+5*e.Poll)
 	defer cancelHealth()
 	deadline := e.Now().Add(e.Deadline)
-	if err := e.Controller.Stop(startupCtx); err != nil {
-		return fmt.Errorf("old processes did not exit: %w", err)
-	}
-	if afterStop != nil {
-		if err := afterStop(startupCtx); err != nil {
-			return fmt.Errorf("prepare kit catalog: %w", err)
+	if afterStop == nil {
+		if err := e.Controller.Stop(startupCtx); err != nil {
+			return fmt.Errorf("old processes did not exit: %w", err)
 		}
 	}
 	// Restart only until the first accepted readiness window. An exit during

@@ -23,10 +23,14 @@ type catalogTransitionFake struct {
 	failApply      error
 	failBeforeSave bool
 	failRecover    error
+	during         func(context.Context)
 }
 
-func (f *catalogTransitionFake) Apply(_ context.Context, op Operation, source string) error {
+func (f *catalogTransitionFake) Apply(ctx context.Context, op Operation, source string) error {
 	*f.events = append(*f.events, "apply")
+	if f.during != nil {
+		f.during(ctx)
+	}
 	f.applied = append(f.applied, op)
 	f.sources = append(f.sources, source)
 	if f.failBeforeSave {
@@ -37,8 +41,11 @@ func (f *catalogTransitionFake) Apply(_ context.Context, op Operation, source st
 	return f.failApply
 }
 
-func (f *catalogTransitionFake) Recover(_ context.Context, op Operation, recoveryTarget string) error {
+func (f *catalogTransitionFake) Recover(ctx context.Context, op Operation, recoveryTarget string) error {
 	*f.events = append(*f.events, "recover")
+	if f.during != nil {
+		f.during(ctx)
+	}
 	f.recovered = append(f.recovered, op)
 	f.recoveryIDs = append(f.recoveryIDs, recoveryTarget)
 	if f.failRecover != nil {
@@ -156,6 +163,37 @@ func TestCatalogTransitionRunsAfterStopBeforeCandidateAndOnlyOnce(t *testing.T) 
 	}
 	if len(catalog.applied) != 1 || control.starts != 2 {
 		t.Fatal("completed activation replayed catalog or process changes")
+	}
+}
+
+func TestCatalogWorkDoesNotSpendStartupDeadline(t *testing.T) {
+	r, engine, control, catalog, _, events := setupCatalogTransition(t)
+	control.candidateFail = errors.New("candidate start")
+	clock, catalogTime := engine.Now, time.Duration(0)
+	engine.Now = func() time.Time { return clock().Add(catalogTime) }
+	engine.Deadline = 100 * time.Millisecond
+	catalog.during = func(ctx context.Context) {
+		// Outlast the startup deadline on the real clock and the virtual one.
+		time.Sleep(engine.Deadline + 20*time.Millisecond)
+		catalogTime += 2 * engine.Deadline
+		if err := ctx.Err(); err != nil {
+			t.Errorf("startup deadline cancelled catalog work: %v", err)
+		}
+	}
+	if err := Queue(r, req()); err != nil {
+		t.Fatal(err)
+	}
+	op := catalogTransitionOperation(t, r)
+	if err := engine.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireCatalogTransitionEvents(t, events, "stop", "apply", "start candidate", "stop", "recover", "start prior")
+	state, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending != nil || state.Receipts[op.ID].Result != "recovered" {
+		t.Fatalf("slow catalog work did not recover: %+v", state)
 	}
 }
 
