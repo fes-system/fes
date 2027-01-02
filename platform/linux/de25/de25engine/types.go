@@ -196,6 +196,17 @@ type Request struct {
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
 	Unit               uint8     `json:"unit,omitempty"`
 	Source             string    `json:"source,omitempty"`
+	ImagePath          string    `json:"image_path,omitempty"`
+	BIOSPath           string    `json:"bios_path,omitempty"`
+	GDIPath            string    `json:"gdi_path,omitempty"`
+	FlashPath          string    `json:"flash_path,omitempty"`
+	SaveBytes          *int64    `json:"save_bytes,omitempty"`
+	FirmwarePath       string    `json:"firmware_path,omitempty"`
+	BIOS7Path          string    `json:"bios7_path,omitempty"`
+	BIOS9Path          string    `json:"bios9_path,omitempty"`
+	DataRoot           string    `json:"data_root,omitempty"`
+	GameID             string    `json:"game_id,omitempty"`
+	RuntimeInstance    string    `json:"runtime_instance,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -236,6 +247,42 @@ type AudioCapturer interface {
 	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
 }
 
+// DreamcastLaunchFiles mirrors mister::DreamcastLaunchFiles (staged or local mode).
+type DreamcastLaunchFiles struct {
+	BIOSPath  string
+	GDIPath   string
+	FlashPath string
+	ImagePath string
+}
+
+// NDSLaunchFiles mirrors mister::NdsLaunchFiles.
+type NDSLaunchFiles struct {
+	ImagePath    string
+	SaveBytes    uint32
+	FirmwarePath string
+	BIOS7Path    string
+	BIOS9Path    string
+	DataRoot     string
+	GameID       string
+}
+
+// Model3LaunchFiles mirrors mister::Model3LaunchFiles.
+type Model3LaunchFiles struct {
+	ImagePath string
+	DataRoot  string
+	GameID    string
+}
+
+// SpecializedCoreBackend backs load_dreamcast_core, load_nds_core,
+// load_model3_core, dreamcast_framebuffer, and stop_dreamcast (ADR 0019 Stage 2b M12).
+type SpecializedCoreBackend interface {
+	LoadDreamcastCore(ctx context.Context, packagePath, packageID string, files DreamcastLaunchFiles) *ErrorPayload
+	LoadNDSCore(ctx context.Context, packagePath, packageID string, files NDSLaunchFiles) *ErrorPayload
+	LoadModel3Core(ctx context.Context, packagePath, packageID string, files Model3LaunchFiles) *ErrorPayload
+	CaptureDreamcastFrame(ctx context.Context, instanceID, packageID string, generation uint64) ([]byte, *ErrorPayload)
+	StopDreamcast(ctx context.Context) *ErrorPayload
+}
+
 // FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
 type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
@@ -274,6 +321,8 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// SpecializedCores backs Dreamcast, NDS, and Model 3 Protocol-2 RPCs.
+	SpecializedCores SpecializedCoreBackend
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

@@ -234,6 +234,17 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.EjectMedia(ctx, req)
 	case "save_media":
 		return e.SaveMedia(ctx, req)
+	case "load_dreamcast_core":
+		return e.LoadDreamcastCore(ctx, req)
+	case "load_nds_core":
+		return e.LoadNDSCore(ctx, req)
+	case "load_model3_core":
+		return e.LoadModel3Core(ctx, req)
+	case "dreamcast_framebuffer":
+		resp, _ := e.DreamcastFramebuffer(ctx, req)
+		return resp
+	case "stop_dreamcast":
+		return e.StopDreamcast(ctx)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
