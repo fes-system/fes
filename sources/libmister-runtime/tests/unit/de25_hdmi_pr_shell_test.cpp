@@ -10,6 +10,7 @@
 #include "native/de25_hdmi_pr_shell_session.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
+#include "native/generated/de10_nano.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
@@ -807,6 +808,11 @@ void SendBytesTests(const FesGpTransport transport)
 {
 	// The atomic bridge has its registers elsewhere, a fault register and a busy bit.
 	static bool atomic; atomic = transport == FesGpTransport::de25_computer;
+	// The DE10 has no bridge, and takes a word's fields before its request.
+	static bool de10; de10 = transport == FesGpTransport::de10_gp;
+	static std::uint32_t command, answer;
+	command = de10 ? kFpgaGpoAddress : atomic ? FesDe25ComputerGpoOffset : 0x00u;
+	answer = de10 ? kSpiGpiAddress : atomic ? FesDe25ComputerGpiOffset : 0x04u;
 	struct Mailbox final : Mmio {
 		std::uint32_t gpo = 0, status = atomic ? FesDe25ComputerStatusReady : 0x7u, fault = 0, signature = FesSimpleComputerSignature;
 		std::vector<std::pair<unsigned, unsigned>> words;
@@ -816,14 +822,14 @@ void SendBytesTests(const FesGpTransport transport)
 		Error Read32(std::uint32_t offset, std::uint32_t* value) override
 		{
 			++accesses;
-			if (offset == (atomic ? FesDe25ComputerGpoOffset : 0x00u)) *value = gpo;
-			else if (offset == 0x08u) *value = status |
+			if (offset == command) *value = gpo;
+			else if (!de10 && offset == 0x08u) *value = status |
 				(atomic && ((gpo & FesSimpleComputerRequestMask) != 0) != ((response & FesSimpleComputerAckMask) != 0) ?
 					FesDe25ComputerStatusBusy : 0u);
 			else if (atomic && offset == FesDe25ComputerIdOffset) *value = FesDe25ComputerIdentity;
 			else if (atomic && offset == FesDe25ComputerVersionOffset) *value = FesDe25ComputerVersion;
 			else if (atomic && offset == FesDe25ComputerFaultOffset) *value = fault;
-			else if (offset == (atomic ? FesDe25ComputerGpiOffset : 0x04u)) {
+			else if (offset == answer) {
 				if (wait != 0) --wait;
 				else if (words.size() <= silent_at)
 					response = signature | ((gpo & FesSimpleComputerRequestMask) ? FesSimpleComputerAckMask : 0u) |
@@ -835,7 +841,15 @@ void SendBytesTests(const FesGpTransport transport)
 		Error Write32(std::uint32_t offset, std::uint32_t value) override
 		{
 			++accesses;
-			assert(offset == (atomic ? FesDe25ComputerGpoOffset : 0x00u) && ((value ^ gpo) & FesSimpleComputerRequestMask) != 0);
+			assert(offset == command);
+			if (de10 && ((value ^ gpo) & FesSimpleComputerRequestMask) == 0) {
+				// The word before must have been acknowledged by now.
+				assert(((response & FesSimpleComputerAckMask) != 0) == ((gpo & FesSimpleComputerRequestMask) != 0));
+				gpo = value;
+				return {};
+			}
+			assert(((value ^ gpo) & FesSimpleComputerRequestMask) != 0);
+			if (de10) assert((value ^ gpo) == FesSimpleComputerRequestMask);
 			gpo = value;
 			wait = delay;
 			words.push_back({(value & FesSimpleComputerIndexMask) >> 16, value & FesSimpleComputerArgumentMask});
@@ -860,7 +874,7 @@ void SendBytesTests(const FesGpTransport transport)
 				const unsigned high = 2 * n + 1 < length ? bytes[2 * n + 1] : 0u;
 				assert(box.words[n].first == n && box.words[n].second == (bytes[2 * n] | high << 8));
 			}
-			if (length == 512u) assert(box.accesses < (3 + delay) * 256u);
+			if (length == 512u) assert(box.accesses < (3 + de10 + delay) * 256u);
 			// The mailbox takes an ordinary exchange straight after.
 			std::uint16_t response = 1;
 			assert(gp.Exchange(5, 0, 0, clk.NowMs() + 1000, &response).ok() && response == 0);
@@ -875,7 +889,7 @@ void SendBytesTests(const FesGpTransport transport)
 		assert(error.message == "FES GP command rejected with response " + std::to_string(FesSimpleComputerErrorInvalidState));
 		assert(box.words.size() == 11 && !gp.Poisoned());
 	}
-	{
+	if (!de10) {
 		// A slot that froze or a bridge that failed on the way fails the run.
 		Mailbox box;
 		box.freeze_at = 20;
@@ -2540,6 +2554,7 @@ int main()
 	BridgeMmioAndGpTests();
 	SendBytesTests(FesGpTransport::de25_pr_bridge);
 	SendBytesTests(FesGpTransport::de25_computer);
+	SendBytesTests(FesGpTransport::de10_gp);
 	MenuAudioTests();
 	SessionLifecycleTests();
 	TransientUnderflowRecoveryTests();

@@ -742,7 +742,8 @@ non-MPEG 64 MiB-VROM Step 2.0 / 2.1 titles (*Fighting Vipers 2* `fvipers2`/`fvip
 *L.A. Machineguns* `lamachin`, *Emergency Call Ambulance* `eca`/`ecaj`/`ecau`/`ecap`,
 *Harley-Davidson and L.A. Riders* `harley`/`harleya`, *Virtual-On Oratorio Tangram*
 `von2`/`von2a`/`von2o`/`von254g`, *Ski Champ* `skichamp` with simulated `CSkiBoard`,
-and *Magical Truck Adventure* `magtruck`), and
+*Magical Truck Adventure* `magtruck`, and *Dirt Devils*
+`dirtdvls`/`dirtdvlsu`/`dirtdvlsau`/`dirtdvlsj`/`dirtdvlsg`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode `0..12`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
 `2` is Step 2.0, and `3` is Step 2.1, optional 32-bit `315-5881` encryption key
@@ -750,11 +751,16 @@ at offset `40..44`, initial `M3L1` input/ADC registers, and 4-byte-aligned
 non-overlapping region descriptors with optional mirror offsets and optional
 upper 32 MiB VROM window at `0x20000000..0x21FFFFFF`). `Set.BuildFromZIPs` also supports
 explicit sparse/half/32 MiB CROM bank offsets (`BankedCromAt` up to 128 MiB),
-16 MiB SCSP sample banks (`SoundSamplesHi`), and
+16 MiB unmirrored SCSP sample banks (`SoundSamplesHi` — including 3-chip 12 MiB
+layouts where `SoundSamplesHi[0]` is populated and `SoundSamplesHi[1]` is omitted
+and zero-padded in the fourth 4 MiB slot, used by *Dirt Devils*, with `allROMs()`
+skipping zero-size slots), and
 optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
-`fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
-defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
-`8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
+`fixed[fixedBase + Offset]` for both 2 MiB and 8 MiB fixed CROMs, used for Twin
+*Scud Race* `LINK ID = SINGLE` defaults, *Le Mans 24* `SetCROMBank` `cmpw` /
+standalone comm-mode / `8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe /
+93C46 busy-poll / JTAG ID-check fixes, and *Dirt Devils* `cmp L=1` → `cmpw` fixes
+at `0x000830` and `0x700A28`) and zero-pads sound program ROMs smaller than
 `512 KiB` (used by `scuddx`/`scuddxo`). All six *Scud Race* / *Scud Race Plus* sets
 (`scud`, `scudau`, `scuddx`, `scuddxo`, `scudplus`, `scudplusa`) also require the
 DSB1 Z80 program ROM (`epr-19612.2`, 128 KiB, staged raw at `0x06280000`) and four
@@ -7652,9 +7658,11 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 status carries `library_revision`, which moves whenever a scan adds or updates
 games or a root's count of missing games changes (a game gone since an earlier
 scan counts once), and when a scanned game is removed; a scan that finds the
-library as it was leaves it. Home reads it through `library.scan_status` every
-3 s while it is open and rereads its lists when it moves, so games uploaded from
-the games page appear without leaving Home.
+library as it was leaves it. Home reads it through `library.scan_status` before issuing its initial
+Continue and shelf reads (starting them anyway if the status read fails or
+omits `library_revision`), then every 3 s while open, and rereads its lists
+when it moves, so games arriving right after Home opens or uploaded from the
+games page appear without leaving Home.
 
 A host with a very large library can answer Home's reads too late. A shelf or
 Continue read that fails for the moment (a timeout, a busy host) is asked again

@@ -4864,6 +4864,93 @@
         }
       ]
     },
+    "mister.pong": {
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Pong%20%28Rev%20E%29",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "game_started",
+          "pad": [
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.0001
+          }
+        },
+        {
+          "name": "player_1_axis_low",
+          "axis": [0, "left-y", -24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
+          "name": "player_1_axis_high",
+          "axis": [0, "left-y", 24000],
+          "settle": 2,
+          "expect": {"capture": true, "pong_paddle": 1}
+        },
+        {
+          "name": "player_2_axis_low",
+          "axis": [1, "left-y", -24000],
+          "settle": 2,
+          "expect": {"capture": true}
+        },
+        {
+          "name": "player_2_axis_high",
+          "axis": [1, "left-y", 24000],
+          "settle": 2,
+          "expect": {"capture": true, "pong_paddle": 2}
+        },
+        {
+          "name": "game_plays",
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.0001
+          }
+        },
+        {
+          "name": "game_sound",
+          "api": "/api/v1/session",
+          "settle": 15,
+          "covers": ["fes.audio.pcm-s16-stereo-48k"],
+          "expect": {
+            "audio": {"min_rms": 100, "required": true}
+          }
+        }
+      ]
+    },
     "mister.arkanoid": {
       "no_media_video": "the Arkanoid board with no game shows a black screen; the launcher offers it only with a game",
       "steps": [

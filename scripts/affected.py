@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy')
+         'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy', 'i386')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy'})
+                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy', 'i386'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -600,14 +600,22 @@ SHARED_RTL = {
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5'),
 }
-# These i386 audit, oracle, corpus, RTL-check and timing helpers use the
-# existing FPGA software classification. The pc386 CPU profile reporter is
-# classified separately below because its machine simulation consumes the report.
-I386_SCRIPTS = frozenset({'audit_fes_i386_case.py', 'fes_i386_oracle.py', 'test_fes_i386_vectors.py', 'test_fes_i386_test386.py',
-                          'test_fes_i386_frontend.py', 'test_fes_i386_lockstep.py', 'pc386_governor_bench.py',
+# These i386 audit, corpus, RTL-check and timing helpers use the existing FPGA
+# software classification. The pc386 CPU profile reporter is classified
+# separately below because its machine simulation consumes the report.
+I386_SCRIPTS = frozenset({'audit_fes_i386_case.py', 'test_fes_i386_test386.py', 'pc386_governor_bench.py',
                           'pc386_latency_bench.py', 'benchmark_fes_i386.py', 'pc386_cpu_quartus.py', 'pc386_x87_spike.py',
-                          'fes_i386_ucode.py', 'i386_verilator.py',
-                          'fes_i486_oracle.py', 'fes_i486_cases.py', 'test_fes_i486_lockstep.py'})
+                          'fes_i386_ucode.py'})
+# What sim_fes_i386.py runs: the two lockstep suites and the modules they import.
+I386_SIMULATION_SCRIPTS = frozenset({'sim_fes_i386.py', 'fes_i386_oracle.py', 'fes_i486_oracle.py', 'fes_i486_cases.py',
+                                     'test_fes_i386_vectors.py', 'test_fes_i386_frontend.py',
+                                     'test_fes_i386_lockstep.py', 'test_fes_i486_lockstep.py', 'i386_verilator.py'})
+# The i386 benches under sim/i386 that only tools run by hand build.
+I386_MANUAL_BENCHES = frozenset({
+    'README.md', 'case_audit.cpp.in', 'dag_tb.cpp', 'dag_tb_top.sv', 'frontend_tb.cpp', 'frontend_tb_top.sv',
+    'governor_bench.asm', 'governor_bench_486.asm', 'latency_bench.asm', 'lendec_tb.cpp', 'lendec_tb_top.sv',
+    'reference_governor_tb.sv', 'smc_stale_tb.cpp', 'test386_tb.cpp', 'vectors_tb.cpp', 'x87_tb.cpp',
+    'x87_trans_probe.cpp', 'x87_trans_special.cpp', 'x87_trans_tb.cpp', 'x87_trans_tb_top.sv', 'x87_unit_tb.cpp'})
 
 
 def fpga_cores(path):
@@ -757,11 +765,13 @@ def fpga_cores(path):
     if len(parts) >= 3 and parts[0] == 'cores':
         if parts[1:4] == ('fes-common', 'rtl', 'i386'):
             if parts[4:] in (('fes_i386_pkg.sv',), ('fes_i386_tlb.sv',)):
-                return ('pc386', 'pcp5'), 'i386 bus and paging inputs used by both AT machines'
+                return ('pc386', 'pcp5', 'i386'), 'i386 bus and paging inputs used by both AT machines and the CPU bench'
             if len(parts) == 5 and parts[4] in {
-                    'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv',
+                    'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv',
                     'fes_x87_trans_pkg.sv', 'fes_x87_trans_rom.sv', 'fes_x87_trans.sv'}:
-                return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
+                return ('pc386', 'pcp5', 'de25-x87', 'i386'), 'shared x87 arithmetic and transcendental inputs'
+            if parts[4:] == ('fes_x87_round.sv',):
+                return ('pc386', 'pcp5', 'de25-x87'), 'x87 rounding of the standalone pipeline and the AT machines'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_audio_capture_fifo.v':
@@ -828,11 +838,13 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if parts[1:] == ('fes-common', 'sim', 'i386', 'pc386_ddr_model.h'):
-            return ('pc286', 'pc386', 'pcp5'), 'DDR port model of the i386 and AT machine benches'
+            return ('pc286', 'pc386', 'pcp5', 'i386'), 'DDR port model of the i386 and AT machine benches'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
-            return (), 'i386 oracle adapter, testbenches, timing spikes and divergence list; no core consumer'
+            if parts[4] == 'spike' or '/'.join(parts[4:]) in I386_MANUAL_BENCHES:
+                return (), 'i386 timing spikes and benches run by hand; no CI simulation reads them'
+            return ('i386',), 'i386 oracle adapter, lockstep benches and divergence lists'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'rtl', 'i386'):
-            return ('pc386',), 'i386 CPU RTL and its pc386 consumer'
+            return ('pc386', 'i386'), 'i386 CPU RTL, its bench and its pc386 consumer'
         if parts[1] == 'fes-menu' and '/'.join(parts[2:]) in MENU_SESSION_INPUTS:
             # AT machines use the plane's RTL with their own DDR model.
             at = ('pc286', 'pc386', 'pcp5') if parts[2] == 'rtl' else ()
@@ -897,8 +909,11 @@ def fpga_cores(path):
             return ('application',), 'session-display plane simulation recipe'
         if parts[1] == 'z80asm.py':
             return ('de25-combined',), 'Z80 assembler of the DE25 reference computer'
-        if parts[1] in ('build_pc386_game_drive.py',
-                        'pc386_quartus.py', 'yosys_netlist.py'):
+        if parts[1] == 'yosys_netlist.py':
+            return ('pc386', 'i386'), 'the i386 CPU source list its bench and the pc386 simulation read'
+        if parts[1] in I386_SIMULATION_SCRIPTS:
+            return ('i386',), 'i386 CPU lockstep simulation recipe'
+        if parts[1] in ('build_pc386_game_drive.py', 'pc386_quartus.py'):
             return ('pc386',), 'pc386 firmware, simulation disk and producer (the system simulation takes its rates)'
         if parts[1] == 'synth_fes_pc386.py':
             return (), 'pc386 machine synthesis recipe; no simulation reads it'
@@ -909,7 +924,7 @@ def fpga_cores(path):
         if parts[1] in ('pc386_wfw_kit_acceptance.py', 'pc386_cpu_status.py'):
             return (), 'pc386 kit acceptance/status tool; no simulation reads it'
         if parts[1] in I386_SCRIPTS:
-            return (), 'i386 audit, oracle, corpus runners, RTL checks and timing harness; FPGA software classification'
+            return (), 'i386 audit, corpus runners, RTL checks and timing harness; FPGA software classification'
     if parts and parts[0] == 'tests':
         if len(parts) == 2 and parts[1].startswith('test_de25_x87') and parts[1].endswith('.py'):
             return ('de25-x87',), 'DE25 x87 arithmetic and build regressions'
@@ -955,6 +970,10 @@ BENCH_INPUTS = {
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (
         'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv',
         'fes_x87_round.sv', 'fes_x87_pipe.sv')),
+    # The i386 CPU's bench runs the x87 through the CPU, beside that of the
+    # unit alone. A change to the CPU itself keeps its machine too.
+    'i386': frozenset(COMMON + 'rtl/i386/' + name for name in (
+        'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv')),
     'clock': frozenset(COMMON + 'rtl/clock/' + name for name in (
         'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
         'fes_dps_hvio_avl.v', 'fes_pll_reconfig_hvio.v', 'fes_dps_native_phy.v',

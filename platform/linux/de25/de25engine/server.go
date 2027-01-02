@@ -13,9 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+const menuFramePrepDeadline = 5 * time.Second
 
 // ServeListener serves Protocol-2 line-delimited JSON requests from ln until ctx is cancelled.
 func ServeListener(ctx context.Context, ln net.Listener, engine *Engine) error {
@@ -111,18 +114,62 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
-	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame") {
+	if req.Protocol == ProtocolVersion && req.Operation == "menu_frame_begin" {
+		deadline := engine.menuPrepDeadline()
+		_ = conn.SetDeadline(time.Now().Add(deadline))
+		defer func() { _ = conn.SetDeadline(time.Time{}) }()
+		resp, prep := engine.BeginMenuFrame(ctx, req)
+		writeResponse(conn, resp)
+		if !resp.OK || prep == nil {
+			if prep != nil {
+				prep.Abort()
+			}
+			return
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				prep.Abort()
+			}
+		}()
+		nextLine, nextPrefix, readErr := reader.ReadLine()
+		if readErr != nil {
+			return
+		}
+		if nextPrefix || len(nextLine) >= MaxLineBytes {
+			writeResponse(conn, engine.errorResponse("invalid_request", "request exceeds 65536 bytes", "request"))
+			return
+		}
+		var commitReq Request
+		if err := json.Unmarshal(nextLine, &commitReq); err != nil {
+			writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
+			return
+		}
+		if commitReq.Protocol != ProtocolVersion || commitReq.Operation != "menu_frame_commit" {
+			writeResponse(conn, engine.errorResponse("invalid_request", "menu_frame_begin connection expects menu_frame_commit", "request"))
+			return
+		}
+		commitResp := engine.CommitPreparedMenuFrame(ctx, req.ExpectedGeneration, prep, commitReq)
+		committed = commitResp.OK
+		writeResponse(conn, commitResp)
+		return
+	}
+	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame" || req.Operation == "dreamcast_framebuffer") {
 		var (
 			resp    Response
 			payload []byte
 			fdName  string
 		)
-		if req.Operation == "capture_audio" {
+		switch req.Operation {
+		case "capture_audio":
 			resp, payload = engine.CaptureAudio(ctx, req)
 			fdName = "fes-audio-capture"
-		} else {
+		case "capture_frame":
 			resp, payload = engine.CaptureFrame(ctx, req)
 			fdName = "fes-frame-capture"
+		default:
+			resp, payload = engine.DreamcastFramebuffer(ctx, req)
+			fdName = "fes-dreamcast-field"
 		}
 		if resp.OK {
 			if uc, ok := conn.(*net.UnixConn); ok {

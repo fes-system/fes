@@ -100,8 +100,8 @@ for that kit.
 
 | Value | Routing |
 | --- | --- |
-| omitted, `yes`, or `hdmi` | Physical HDMI capture. Goes to the capture kit and waits for it. |
-| `network` | Network frame capture. Any free DE25 kit; prefers a kit without HDMI capture. Exports `DE25_VIDEO_MODE=network`. |
+| omitted or `network` | Network frame capture. Any free DE25 kit; prefers a kit without HDMI capture. Exports `DE25_VIDEO_MODE=network`. |
+| `yes` or `hdmi` | Physical HDMI capture. Goes to the capture kit and waits for it. |
 | `no` | Non-video. Prefers a free kit without HDMI capture. |
 
 Add `--needs-serial` for bare-metal FesOS or UART jobs that require a local

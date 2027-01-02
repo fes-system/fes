@@ -460,6 +460,12 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint32_t pc, 
         emit(b, sh4_a64_blr(12u));
         return 1;
     }
+    if (hi == 0xFu && lo == 0xCu && !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_SZ)) {
+        /* Single-precision FMOV FRm, FRn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_fr(m)));
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_fr(n)));
+        return 1;
+    }
     if (hi == 0xFu && (lo == 0x0u || lo == 0x1u || lo == 0x2u) &&
         !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_PR)) {
         /* Single-precision FADD / FSUB / FMUL FRm, FRn */
@@ -633,6 +639,7 @@ int sh4_jit_init(sh4_jit_ctx_t *jctx,
     jctx->blocks_compiled = 0u;
     jctx->cache_flushes = 0u;
     jctx->smc_invalidations = 0u;
+    jctx->last_cache_flush_seq = st->cache_flush_seq;
 
     st->code_dirty_pages = jctx->dirty_pages;
     st->code_dirty_count = jctx->dirty_count;
@@ -644,6 +651,10 @@ int sh4_jit_init(sh4_jit_ctx_t *jctx,
 sh4_jit_entry_t *sh4_jit_lookup_or_compile(sh4_jit_ctx_t *jctx, const sh4_state_t *st) {
     if (!jctx || !jctx->table || !jctx->app_ctx || !jctx->app_ctx->jit_rw) {
         return NULL;
+    }
+    if (st->cache_flush_seq != jctx->last_cache_flush_seq) {
+        sh4_jit_flush(jctx);
+        jctx->last_cache_flush_seq = st->cache_flush_seq;
     }
     sh4_jit_invalidate_dirty(jctx);
 

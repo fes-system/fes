@@ -537,9 +537,39 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(calls[1][1], frozenset({"powerboat"}))
 
     def test_job_environment_caps_parallelism(self):
-        env = jobs.job_environment(3)
+        with mock.patch.dict(os.environ, {"MAKEFLAGS": ""}, clear=False):
+            env = jobs.job_environment(3)
         self.assertEqual(env[vt.JOBS_ENV], "3")
         self.assertEqual(env["MAKEFLAGS"], "-j3")
+        for before, want in (
+            ("n", "n -j3"),
+            ("rn -- VERILATOR=true", "rn -j3 -- VERILATOR=true"),
+            (" -- VERILATOR=verilator", "-j3 -- VERILATOR=verilator"),
+            ("-- VERILATOR=verilator", "-j3 -- VERILATOR=verilator"),
+            ("-n -j8", "-n -j3"),
+            ("-n --jobs=4 -- FOO=bar", "-n -j3 -- FOO=bar"),
+        ):
+            with self.subTest(makeflags=before), mock.patch.dict(os.environ, {"MAKEFLAGS": before}, clear=False):
+                env = jobs.job_environment(3)
+                self.assertEqual(env["MAKEFLAGS"], want)
+
+    def test_make_shell_skips_lease_on_dry_run(self):
+        from scripts import verilator_make_shell as shell
+        for dry in ("n", "rn", "-n", "n -- VERILATOR=true", "--dry-run", "--just-print", "--recon"):
+            with self.subTest(dry=dry):
+                self.assertTrue(shell.is_make_dry_run(dry))
+        for live in ("", "r", "-j4", "--no-print-directory", "-- VERILATOR=n", "-fn"):
+            with self.subTest(live=live):
+                self.assertFalse(shell.is_make_dry_run(live))
+        with mock.patch.dict(os.environ, {"MAKEFLAGS": "n -- VERILATOR=true"}, clear=False), \
+             mock.patch.object(shell.vt, "lease_required", return_value=True), \
+             mock.patch.object(shell.vt, "held_verilator_lease", return_value=None), \
+             mock.patch.object(shell.os, "execv") as execv, \
+             mock.patch.object(shell.os, "execvp", side_effect=SystemExit(0)) as execvp:
+            with self.assertRaises(SystemExit):
+                shell.main(["-c", "build/sim/fes-m68000/pins/Vm68000"])
+        execv.assert_not_called()
+        execvp.assert_called_once_with("bash", ["bash", "-c", "build/sim/fes-m68000/pins/Vm68000"])
 
     def test_make_shell_detects_sim_lines_and_skips_probes(self):
         from scripts import verilator_make_shell as shell

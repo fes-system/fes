@@ -817,15 +817,6 @@ local function families_changed()
   publish()
 end
 
--- F.load and F.reload refresh the catalog rows and call families_changed
--- before they return.
-function load()
-  F.load(families_changed, true)
-  load_continue()
-  load_page(0)
-  publish()
-end
-
 -- Games added or removed while Home is open (from the games page on a
 -- phone, or a rescan) move the host's library revision; Home rereads its
 -- lists when it does, as it does on coming back from a game. A scan that is
@@ -835,19 +826,53 @@ local LIBRARY_EVERY = 3
 local library_due, library_seen, library_reading = nil, nil, false
 -- A scan runs, and it changed the library while it ran.
 local library_scanning, library_partial = false, false
-local function watch_library()
+local lists_started = false
+local watch_library
+
+local function start_lists()
+  if lists_started then return end
+  lists_started = true
+  load_continue()
+  load_page(0)
+end
+
+-- F.load and F.reload refresh the catalog rows and call families_changed
+-- before they return.
+function load()
+  F.load(families_changed, true)
+  if library.scan_status == nil then
+    start_lists()
+  else
+    watch_library()
+  end
+  publish()
+end
+
+watch_library = function()
   if library_reading or library.scan_status == nil then return end
   if library_due and room.time < library_due then return end
   library_due = room.time + LIBRARY_EVERY
   library_reading = true
   library.scan_status(function(scan, err)
     library_reading = false
-    if err or type(scan) ~= "table" or scan.library_revision == nil then return end
-    local moved = library_seen ~= nil and library_seen ~= scan.library_revision
+    if err or type(scan) ~= "table" or scan.library_revision == nil then
+      start_lists()
+      return
+    end
+    local first = library_seen == nil
+    local moved = not first and library_seen ~= scan.library_revision
     -- FES may still be looking for the folders to scan.
     local busy = scan.running or scan.listing
     local ended = library_scanning and not busy
     library_seen = scan.library_revision
+    if not lists_started then
+      if busy then
+        library_scanning = true
+        F.library_scan(scan)
+      end
+      start_lists()
+      return
+    end
     if not busy then
       library_scanning = false
       if ended then F.library_scan(scan) end
@@ -959,7 +984,16 @@ local function move_games(dx, dy)
     end
     return true
   end
+  -- Up and Down go through the pages in the same column.
+  if dy > 0 and row == math.floor((per_page() - 1) / s.cols) and page.offset + per_page() < page.total then
+    turn_page(page.offset + per_page(), col + 1)
+    return true
+  end
   if dy < 0 and row == 0 then
+    if page.offset > 0 then
+      turn_page(page.offset - per_page(), shelf_i + per_page() - s.cols)
+      return true
+    end
     if banner or #continue > 0 then area = "continue" else in_menu = true end
     return true
   end

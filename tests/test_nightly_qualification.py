@@ -411,6 +411,18 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual((cell["pending"]["base"]["built"], cell["pending"]["base"]["native"]["commit"]),
                          ("a" * 40, "c" * 40))
 
+    def test_a_native_recipe_may_name_a_check_that_fes_has(self):
+        demo = self.pin_family()
+        for check, error in (("scripts/pcxt_dos_hil_acceptance.py", None), ("scripts/gone.py", "no HIL check")):
+            self.patch(nightly, "native_recipes", side_effect=lambda tree, board: {
+                "fes.demo": replace(demo, hil_check=check)} if board == "de10-nano" else {})
+            cells, errors = nightly.native_cells(self.store, self.sha, {board: {} for board in nightly.recipes.BOARDS})
+            with self.subTest(check):
+                if error:
+                    self.assertIn(error, errors["demo"])
+                else:
+                    self.assertEqual((list(cells), errors), (["de10-nano/fes.demo"], {}))
+
     def test_native_retry_keeps_the_receipts_main_and_distribution(self):
         self.pin_family()
         self.receipt_extra = dict(
@@ -991,6 +1003,20 @@ class NightlyTest(unittest.TestCase):
         nightly.is_ancestor.side_effect = lambda older, newer: (older, newer) == (policy, built)
         self.assertIsNone(nightly.policy_revision(built, later, hil))  # Executables predate the package.
         self.assertIsNone(nightly.policy_revision(built, later, dict(check=None, kits=["N/A"])))
+
+    def test_policy_revision_follows_the_shared_de25_smoke_steps(self):
+        # A corrected step in config/de25-conformance.json must reach a package
+        # whose kit test failed on the old one.
+        asked = []
+        self.patch(nightly, "git", side_effect=lambda *args: asked.append(args) or "2" * 40)
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: older < newer)
+        for adapter, shared in ((nightly.DE25_CORE_PATH, True), (nightly.DE10_SMOKE_ADAPTER_PATH, False)):
+            hil = dict(check=None, smoke_adapters={adapter: "a"})
+            with self.subTest(adapter=adapter):
+                self.assertEqual(nightly.policy_revision("1" * 40, "3" * 40, hil), "2" * 40)
+                self.assertEqual("config/de25-conformance.json" in asked[-1], shared)
+        for path in nightly.DE25_SHARED_SMOKE_INPUTS:
+            self.assertTrue((nightly.ROOT / path).is_file(), path)
 
     def test_hil_checker_bytes_and_kit_order_change_input_key(self):
         script = self.store / "registered.py"

@@ -51,6 +51,7 @@ SOURCES = {
     'cores/fes-pc386/rtl/pc386_machine.sv': 'c95ece1a48f018c7fb5005741bb70878ca517174a2fdeccf11dffd058d85c282',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': 'f248e38aac9674fb0ce7436aa295654733287b3696685135e23de30f4eca84ab',
+    'cores/fes-common/rtl/fes_build_id_rom.v': '782982df49e6d0c7dfacabdc15eea75c3dcfb40005b38dafc3098fdcb1aeff88',
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
@@ -237,6 +238,12 @@ MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by
                  'through the netlist, RTC clock enables. Its recovery and removal are timed in the '
                  'machine clock.')
 
+BUILD_ID_ROM = ('Area advisory: the build ID is four 32-bit words in a block RAM of its own (fes_build_id_rom.v), '
+                'once behind the display\'s identity port and once behind the machine\'s. An M20K is the only '
+                'storage whose contents Quartus can replace after the fit, which keeps the ID out of placement '
+                'and routing, so FLP-10000 reports the unused capacity of both. scripts/build_id_rom.py checks '
+                'them in the fitted RAM summary. Area is bounded by the fit\'s resource report, not by this rule.')
+
 BASES = (
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
      'qualifier': WINDOW_BASE,
@@ -256,6 +263,9 @@ BASES = (
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'), RAM),
     advisory('FLP-10000', 'f2sdram-write-rsp-fifo', 3, nodes(F2SDRAM_WRITE_RSP_FIFO), FLP_486DX_CACHE_AREA),
+    {**advisory('FLP-10000', 'build-id-rom', 3, E + r'(?:display\|memory\|)?' + re.escape(
+        'build_id_rom|agilex.rom|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'), BUILD_ID_ROM),
+     'count': 2, 'minimum': 0},
     {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_GRAY,
      'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
