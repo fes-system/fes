@@ -107,8 +107,11 @@ acceptance on the package already built and asks the farm for a new verdict,
 with no Quartus or nextpnr run. When the package's own commit predates the
 current worker, adapters or checker, its request names the newest commit that
 changed them as `policy_main`, and the kit runs those executables against the
-old bytes. A byte-identical rebuild reuses the package an earlier main sealed,
-and that package records the earlier main as its build revision. Its request
+old bytes. On a DE25 the smoke steps every core shares, such as
+`config/de25-conformance.json`, count for `policy_main` too, but not for the
+acceptance key: changing them re-tests no qualified package, and a package that
+still needs its kit test gets the corrected steps. A byte-identical rebuild
+reuses the package an earlier main sealed, and that package records the earlier main as its build revision. Its request
 names that revision as `package_revision` (an ancestor of `main`), and the
 smoke checks the package against it.
 

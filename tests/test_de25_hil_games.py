@@ -25,7 +25,69 @@ class GamesTest(unittest.TestCase):
         for core, entry in hil_games.load()["cores"].items():
             if entry.get("system") == "arcade":
                 with self.subTest(core=core):
-                    self.assertIn(entry["mra"]["sha256"], builtin)
+                    if entry["files"]:
+                        self.assertIn(entry["mra"]["sha256"], builtin)
+                    else:
+                        self.assertEqual(core, "mister.pong")
+
+    def test_pong_stages_the_pinned_mra_without_a_rom_set(self):
+        spec = hil_games.load()
+        entry = spec["cores"]["mister.pong"]
+        self.assertEqual(entry["files"], [])
+        data = b"<misterromdescription/>"
+        entry["mra"]["sha256"] = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hil_games.urllib.request, "urlopen") as opened:
+            root = Path(tmp)
+            opened.return_value.__enter__.return_value.read.return_value = data
+            config = hil_games.stage(spec, ["mister.pong"], root / "out",
+                                     root / "missing-games", root / "missing-bios")
+            library = root / "out" / "mister.pong"
+            self.assertEqual(config["libraries"], [
+                {"id": "smoke-pong", "system": "arcade", "root": str(library)}])
+            self.assertEqual((library / "Pong (Rev E).mra").read_bytes(), data)
+            self.assertIn("/Arcade-Pong_MiSTer/9414834ac955f03d59eb35d71857d723b9b7ee66/",
+                          opened.call_args.args[0])
+
+    def test_pong_selection_fails_closed(self):
+        selected = {"id": "pong", "title": "Pong (Rev E)", "system": "arcade"}
+        wrong = {"id": "other", "title": selected["title"], "system": "spectrum"}
+        self.assertEqual(hil_games.select_pong([wrong, selected]), "pong")
+        for games in ([], [wrong], [selected, selected]):
+            with self.subTest(games=games), self.assertRaises(hil_games.GameError):
+                hil_games.select_pong(games)
+
+    def test_empty_files_require_an_arcade_mra(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "games.toml"
+            for entry in ('files = []', 'system = "arcade"\nfiles = []',
+                          'system = "spectrum"\nfiles = []\nmra = {commit="' + '1' * 40
+                          + '", sha256="' + '2' * 64 + '"}'):
+                path.write_text('[cores."mister.test"]\n' + entry + '\n')
+                with self.subTest(entry=entry), self.assertRaises(ValueError):
+                    hil_games.load(path)
+
+    def test_pong_smoke_driver_selects_the_staged_game(self):
+        shell = (ROOT / "scripts/powerboat/hil-de25-core.sh").read_text()
+        marker = '  python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = shell.index("\n", shell.index(marker)) + 1
+        patch = ast.parse(shell[start:shell.index("\nPY\n", start)])
+        assignment = next(node for node in patch.body if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == "new_entry"
+                                  for target in node.targets))
+        entry = ast.literal_eval(assignment.value)
+        code = "def choose():\n" + textwrap.indent(textwrap.dedent(entry), "    ") + "\n    return game, entry\n"
+        scan, req, check = mock.Mock(), mock.Mock(), mock.Mock()
+        req.return_value = {"games": [{"id": "pong", "title": "Pong (Rev E)", "system": "arcade"}]}
+        namespace = {"os": os, "cli": scan, "req": req, "check": check}
+        exec(compile(code, "<nightly smoke entry>", "exec"), namespace)
+        with mock.patch.dict(os.environ, {"C_CORE_ID": "mister.pong",
+                                         "C_GAME_TOOL": str(ROOT / "scripts/powerboat/de25_hil_games.py")}):
+            game, selected = namespace["choose"]()
+            self.assertEqual((game, selected["core_id"]), ("pong", "mister.pong"))
+            scan.assert_called_once_with("scan-pong", "scan", timeout=300)
+            req.return_value = {"games": []}
+            with self.assertRaises(ValueError):
+                namespace["choose"]()
 
     def test_rushnattack_stages_original_synthetic_diagnostic(self):
         with tempfile.TemporaryDirectory() as tmp:

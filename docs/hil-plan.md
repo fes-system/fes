@@ -58,9 +58,10 @@ Each changed path gets a class and a component:
   not a waiver. A flaky kit result is investigated and rerun. Shared DE25 board
   code is labelled `core:de25-ALL`.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
-  DE25 HIL is a normal exact-head merge gate. Physical HDMI jobs default to
-  J8G, the only DE25 kit with HDMI capture. Network frame capture works on
-  any DE25 kit running the FES runtime. Claim and capture routing:
+  DE25 HIL is a normal exact-head merge gate. Jobs that omit a video need
+  default to network frame capture on any DE25 kit running the FES runtime.
+  Physical HDMI jobs wait for J8G, the only DE25 kit with HDMI capture.
+  Claim and capture routing:
   [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md).
   MENU uses volatile `fogcast core-load`; DE25 machines use
   package import and launch.

@@ -121,7 +121,7 @@ if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
     > "$D/out/companion-checker.txt"
   sha256sum "$COMPANION_CHECKER" >> "$D/out/companion-checker.txt"
 fi
-SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
+SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=; EXTERNAL_TMPDIR=0
 CLAIMED=0; MUTATED=0
 # A claim that aborts before the kit-software install has changed nothing on
 # the kit: release it FREE so a stale IN USE line cannot block every later run.
@@ -141,24 +141,51 @@ cleanup(){
   release_unmutated || true
   [ -n "$HOSTPID" ] && { kill "$HOSTPID" 2>/dev/null || true; wait "$HOSTPID" 2>/dev/null || true; }
   [ -z "$SOURCE_WORKTREE" ] || git -C "$SOURCE_BASE" worktree remove --force "$SOURCE_WORKTREE" >/dev/null 2>&1 || true
-  [ -z "$TMPDIR_PATH" ] || rm -rf "$TMPDIR_PATH"
+  [ -z "$TMPDIR_PATH" ] || [ "$EXTERNAL_TMPDIR" = 1 ] || rm -rf "$TMPDIR_PATH"
 }
 trap cleanup EXIT
 # Keep Go's temporary paths short and avoid VCS stamping from ambient parent
 # directories (for example a stray /home/deano/.git).
-TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
+if [ -n "${HIL_DE25_WORK_TMP:-}" ]; then
+  case "$HIL_DE25_WORK_TMP" in /*) ;; *) echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_WORK_TMP must be absolute"; exit 3;; esac
+  if [ ! -d "$HIL_DE25_WORK_TMP" ] || [ -L "$HIL_DE25_WORK_TMP" ] || [ ! -w "$HIL_DE25_WORK_TMP" ] || \
+     [ ! -f "$HIL_DE25_WORK_TMP/OWNER" ] || [ -L "$HIL_DE25_WORK_TMP/OWNER" ] || \
+     ! TMP_CONTENT=$(find "$HIL_DE25_WORK_TMP" -mindepth 1 -maxdepth 1 ! -name OWNER -print -quit) || \
+     [ -n "$TMP_CONTENT" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_WORK_TMP must be an empty owned directory"; exit 3
+  fi
+  TMPDIR_PATH=$(cd -P -- "$HIL_DE25_WORK_TMP" && pwd)
+  EXTERNAL_TMPDIR=1
+else
+  TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
+fi
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
-bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
-FES_SOURCE=$ROOT/wt
-if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
-  FES_SOURCE=$D/fes-source
-  git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
-  if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
-     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
-    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
+if [ -n "${HIL_DE25_EXISTING_SOURCE:-}" ]; then
+  case "$HIL_DE25_EXISTING_SOURCE" in /*) ;; *) echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE must be absolute"; exit 3;; esac
+  if [ ! -d "$HIL_DE25_EXISTING_SOURCE" ] || [ -L "$HIL_DE25_EXISTING_SOURCE" ] || \
+     [ ! -f "$HIL_DE25_EXISTING_SOURCE/OWNER" ] || [ -L "$HIL_DE25_EXISTING_SOURCE/OWNER" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE must be an owned checkout"; exit 3
   fi
-  SOURCE_WORKTREE=$FES_SOURCE
+  FES_SOURCE=$(cd -P -- "$HIL_DE25_EXISTING_SOURCE" && pwd)
+  if [ "$(git -C "$FES_SOURCE" rev-parse --show-toplevel 2>/dev/null || true)" != "$FES_SOURCE" ] || \
+     [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ] || \
+     ! SOURCE_STATUS=$(git -C "$FES_SOURCE" status --porcelain --untracked-files=normal -- . ':(exclude)OWNER') || \
+     [ -n "$SOURCE_STATUS" ]; then
+    echo NOTSTARTED > "$D/verdict"; echo "HIL_DE25_EXISTING_SOURCE is not a clean exact-head checkout"; exit 3
+  fi
+else
+  bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
+  FES_SOURCE=$ROOT/wt
+  if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
+    FES_SOURCE=$D/fes-source
+    git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
+    if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
+       ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
+      echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
+    fi
+    SOURCE_WORKTREE=$FES_SOURCE
+  fi
 fi
 [ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$SW_HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
 # Directory that contains de25_menu_ready.py. The deployed runner is copied to
@@ -365,6 +392,14 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             game = select(listed.get("games") or [])
             entry = {"core_id": "mister.rshnatk", "game_id": game}
             check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "mister.pong":
+            cli("scan-pong", "scan", timeout=300)
+            listed = req("/api/v1/games?q=Pong", "games-pong")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_pong"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.pong", "game_id": game}
+            check("pong_fixture", True, f"Pong MRA: {game}")
         elif os.environ.get("C_CORE_ID") == "fes.model3":
             cli("scan-model3", "scan")
             listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
@@ -378,7 +413,7 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
 if old_entry in s:
     s = s.replace(old_entry, new_entry, 1)
-elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
+elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {"mister.rshnatk", "mister.pong"}:
     raise SystemExit('HIL smoke core-entry declaration changed')
 elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
         "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"}:
@@ -540,8 +575,10 @@ new_video = """
     # covers are recorded as pending rather than passed.
     tool = os.environ.get("C_CONFORMANCE_TOOL", "")
     if tool and os.path.isfile(tool):
+        conformance_video = (ORIGIN + "/api/v1/session/frame?source=raw&format=png"
+                             if os.environ.get("C_CORE_ID") == "mister.pong" else VID)
         cf_cmd = [sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
-            "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
+            "--api", ORIGIN, "--fogcast", FOGCAST, "--video", conformance_video, "--out", str(OUT / "conformance"),
             "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
         if os.path.isdir(os.environ.get("C_GAMES", "")):
             cf_cmd += ["--games", os.environ["C_GAMES"]]
@@ -573,7 +610,7 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
-    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
+    if (os.environ.get("C_CORE_ID") in ("mister.pong", "mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
             and name in ("10-core", "11-core")):
         url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
@@ -676,7 +713,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.pong", "mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad

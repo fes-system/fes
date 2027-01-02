@@ -8,12 +8,13 @@ using ``de25-<SERIAL>-STATUS.md`` files for lab kits and
 The live pool is the lab kits J8G and CBL plus any joined kits; more can
 join or leave. The first free capable board is used. HDMI capture is only
 on J8G (``TRWU8J8G``). DE25 kits share a single physical HDMI switch.
-Capture defaults to J8G: video jobs and jobs that do not declare
-``needs_video`` go to the capture kit and wait for it. ``--kit``
-on a non-capture kit with video is refused while capture is elsewhere. Jobs
-that declare ``needs_video`` = no prefer a free kit without capture, leaving
-the capture kit free for video. Network frame capture works on any DE25 kit
-running the FES runtime. Record a moved switch with
+Capture defaults to J8G. Jobs that ask for physical HDMI capture
+(``--needs-video yes`` or ``hdmi``) go to the capture kit and wait for it.
+``--kit`` on a non-capture kit with HDMI is refused while capture is
+elsewhere. Jobs that omit ``--needs-video`` default to network frame
+capture, which works on any DE25 kit running the FES runtime. Jobs that
+declare ``needs_video`` = no prefer a free kit without capture, leaving
+the capture kit free for HDMI. Record a moved switch with
 ``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
 next to this module. A video job is never put on a kit without capture.
 
@@ -502,8 +503,14 @@ def board_capabilities(name: str, switch: str | None = None,
 
 
 def _normalize_video_need(needs_video: bool | str | None) -> str:
-    """Normalize a job's video requirement into 'hdmi', 'network', or 'none'."""
-    if needs_video is None or needs_video is True:
+    """Normalize a job's video requirement into 'hdmi', 'network', or 'none'.
+
+    Unset/None defaults to network frame capture so any DE25 kit can take
+    the job. Explicit True / yes / hdmi still require physical HDMI capture.
+    """
+    if needs_video is None:
+        return "network"
+    if needs_video is True:
         return "hdmi"
     if needs_video is False:
         return "none"
@@ -521,7 +528,7 @@ def _normalize_video_need(needs_video: bool | str | None) -> str:
 def eligible_boards(needs_video: bool | str | None = None, switch: str | None = None,
                     boards: Mapping[str, dict] | None = None, *, joined_kits: bool = False,
                     needs_serial: bool = False) -> tuple[str, ...]:
-    """Return board order for a job; unspecified needs require physical HDMI capture.
+    """Return board order for a job; unspecified needs default to network capture.
 
     ``joined_kits`` adds the kits that joined by themselves when HDMI capture
     is not required, before the capture kit. A ``needs_serial`` job still
@@ -926,14 +933,14 @@ def check() -> dict:
     serial_refusal = refusal(False, (cbl,), j8g, boards=serial_j8g_only, needs_serial=True)
     checks = {
         "video_picks_j8g": choose_board(True, both, j8g, boards=two_only) == j8g,
-        "undeclared_defaults_to_video": choose_board(None, both, j8g, boards=two_only) == j8g,
+        "undeclared_defaults_to_network": choose_board(None, both, j8g, boards=two_only) == cbl,
         "nonvideo_prefers_kit_without_capture": choose_board(False, both, j8g, boards=two_only) == cbl,
         "nonvideo_uses_j8g_when_cbl_busy": choose_board(False, (j8g,), j8g, boards=two_only) == j8g,
         "nonvideo_uses_cbl_when_j8g_busy": choose_board(False, (cbl,), j8g, boards=two_only) == cbl,
         "video_never_uses_cbl_while_switch_on_j8g": choose_board(True, (cbl,), j8g, boards=two_only) is None,
-        "undeclared_never_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g, boards=two_only) is None,
+        "undeclared_uses_cbl_while_switch_on_j8g": choose_board(None, (cbl,), j8g, boards=two_only) == cbl,
         "video_kit_cbl_refused": _ticket_candidates(True, "CBL", j8g, boards=two_only) == (),
-        "undeclared_kit_cbl_refused": _ticket_candidates(None, "CBL", j8g, boards=two_only) == (),
+        "undeclared_kit_cbl_allowed": _ticket_candidates(None, "CBL", j8g, boards=two_only) == (cbl,),
         "nonvideo_kit_cbl_allowed": _ticket_candidates(False, "CBL", j8g, boards=two_only) == (cbl,),
         "cbl_incapable_by_default": (
             not is_capture_capable(cbl, two_only)
@@ -2092,7 +2099,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="run capability routing checks")
     parser.add_argument("--queue", action="store_true", help="inspect live FIFO queue waiters (read-only)")
     parser.add_argument("--needs-video", choices=("yes", "no", "network", "hdmi"), default=None,
-                        help="job requirement; omitted or yes/hdmi requires physical HDMI capture, network allows any DE25 kit")
+                        help="job requirement; omitted or network allows any DE25 kit, yes/hdmi requires physical HDMI capture")
     parser.add_argument("--kit", default=None,
                         help="optional: restrict --run to one DE25 kit (short name, serial, or kit id); a video job on a non-capture kit is refused")
     parser.add_argument("--wait", action="store_true",
