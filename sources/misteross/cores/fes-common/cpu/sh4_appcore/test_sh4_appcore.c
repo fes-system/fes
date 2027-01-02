@@ -588,6 +588,28 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     sh4_step_one(&st);
     CHECK_NEAR(sh4_u32_to_f32(st.fpul), 28.0f, 1e-5f);
 
+    /* SZ=1 FMOV little-endian double load/store must agree with PR=1 DR arithmetic & FNEG. */
+    union { double d; uint64_t u; } d9;
+    d9.d = 9.0;
+    sh4_write32(&st, 0x8C052200u, (uint32_t)d9.u);
+    sh4_write32(&st, 0x8C052204u, (uint32_t)(d9.u >> 32));
+    st.r[1] = 0x8C052200u;
+    st.r[2] = 0x8C052210u;
+    put_op(ram, st.pc, 0xF3FDu); /* FSCHG -> SZ=1 (PR already 1) */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF018u); /* FMOV @R1, DR0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF0BDu); /* FCNVDS DR0, FPUL -> 9.0f */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.fpul), 9.0f, 1e-5f);
+    put_op(ram, st.pc, 0xF04Du); /* FNEG DR0 -> -9.0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF20Au); /* FMOV DR0, @R2 */
+    sh4_step_one(&st);
+    uint64_t got_neg9 = (uint64_t)sh4_read32(&st, 0x8C052210u) |
+                        ((uint64_t)sh4_read32(&st, 0x8C052214u) << 32);
+    CHECK(got_neg9 == (d9.u ^ 0x8000000000000000ULL));
+
     /* sh4_pref to non-TA destination (QACR0=0x10, addr=0xE1000000 -> 0x11000000) calls sq_flush_cb without pushing to coh->sq_ring. */
     sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
     sh4_write32(&st, 0xE1000000u, 0x11223344u);
@@ -595,6 +617,13 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     CHECK(coh->sq_head == 0u);
     CHECK(mb.sq_flush_calls == 1u);
     CHECK(mb.last_sq_dst == 0x11000000u);
+
+    /* sh4_pref to 0x12 TA aperture (QACR0=0x10, addr=0xE2000000 -> 0x12000000) DOES push to coh->sq_ring. */
+    sh4_write32(&st, 0xE2000000u, 0x55667788u);
+    sh4_pref(&st, 0xE2000000u);
+    CHECK(coh->sq_head == 1u);
+    CHECK(coh->sq_ring[0].dst_addr == 0x12000000u);
+    CHECK(coh->sq_ring[0].words[0] == 0x55667788u);
 
     /* JIT flushes on CCR.ICI cache_flush_seq bump and compiles single-precision FMOV FRm, FRn. */
     uint64_t sbytes = sh4_jit_scratch_bytes(SH4_RAM_SIZE);

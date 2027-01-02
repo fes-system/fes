@@ -893,11 +893,41 @@ static uint32_t hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out
     }
     if (out_sig) {
         const uint8_t *bounce = (const uint8_t *)ctx->shared_mem + HYB_MEDIA_BOUNCE_OFF;
-        uint32_t got = 0u;
         uint32_t h = 2166136261u ^ sz;
-        if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, 0u, (sz < 64u) ? sz : 64u, &got) == 0) {
-            for (uint32_t i = 0u; i < got; ++i) {
-                h = (h ^ bounce[i]) * 16777619u;
+        if (sz <= (1024u * 1024u)) {
+            /* Hash every byte for ELFs/homebrew <= 1 MiB so any same-size rebuild reloads. */
+            uint32_t off = 0u;
+            while (off < sz) {
+                uint32_t chunk = sz - off;
+                if (chunk > HYB_MEDIA_BOUNCE_SIZE) chunk = HYB_MEDIA_BOUNCE_SIZE;
+                uint32_t got = 0u;
+                if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, off, chunk, &got) != 0 || got == 0u) {
+                    break;
+                }
+                for (uint32_t i = 0u; i < got; ++i) {
+                    h = (h ^ bounce[i]) * 16777619u;
+                }
+                off += got;
+            }
+        } else {
+            /* Sample 16 evenly spaced 4 KiB windows plus 0x100 and tail for huge images. */
+            uint32_t offs[18];
+            uint32_t n = 0u;
+            offs[n++] = 0u;
+            offs[n++] = 0x100u;
+            for (uint32_t k = 1u; k <= 15u; ++k) {
+                offs[n++] = (uint32_t)(((uint64_t)(sz - HYB_MEDIA_BOUNCE_SIZE) * k) / 16u);
+            }
+            offs[n++] = sz - HYB_MEDIA_BOUNCE_SIZE;
+            for (uint32_t w = 0u; w < n; ++w) {
+                uint32_t got = 0u;
+                if (hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, offs[w], HYB_MEDIA_BOUNCE_SIZE, &got) != 0) {
+                    break;
+                }
+                h = (h ^ offs[w]) * 16777619u;
+                for (uint32_t i = 0u; i < got; ++i) {
+                    h = (h ^ bounce[i]) * 16777619u;
+                }
             }
         }
         *out_sig = h ? h : 1u;
