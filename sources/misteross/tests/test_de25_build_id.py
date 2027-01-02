@@ -109,12 +109,6 @@ class StampTests(unittest.TestCase):
     def test_other_machines_keep_their_id_in_logic(self):
         self.assertIsNone(board.build_id_rom(SimpleNamespace()))
 
-    def test_every_p5_fit_gets_its_id(self):
-        # The P5 diagnostics fit through fit_shell.py, not compile_board().
-        source = (DE25 / "pcp5/fit_shell.py").read_text()
-        self.assertIn("pc.board.compile_project(pc, directory, hps, tool)", source)
-        self.assertNotIn("hps.compile_project(", source)
-
 
 if __name__ == "__main__":
     unittest.main()

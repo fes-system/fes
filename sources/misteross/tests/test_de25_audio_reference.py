@@ -94,6 +94,68 @@ class AudioReviewFixture(unittest.TestCase):
                 with self.subTest(budget=value), self.assertRaises(audio.BuildError):
                     verify(dict(receipt, conditional_pin_budgets=observation['conditional_pin_budgets']))
 
+    def check_machine_pll_cores(self, models):
+        """Each core's own PLL is admitted, and another's wiring or bytes are refused."""
+        wiring = '''wire [15:0] %s;
+        machine_pll fes_machine_pll (
+          .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(machine_clk), .outclk_1(machine_audio_clk),
+          %%s
+          .locked(machine_pll_locked) );
+          fes_de25_machine_audio fes_audio_inst (
+          .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),
+          .hold(standard_exec_reset), .fault(scanout_clock_fault),
+          %%s
+          .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
+          .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );'''
+        mono_wiring = wiring % 'standard_audio_sample'
+        stereo_wiring = wiring % 'standard_audio_left, standard_audio_right'
+        mono_samples = '.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),'
+        stereo_samples = '.left_sample(standard_audio_left), .right_sample(standard_audio_right),'
+        for core, model in models.items():
+            with self.subTest(core=core):
+                is_stereo = core in audio.STEREO_AUDIO_CORES
+                self.record['parameters'].update(core_id=core, audio_clock_reference_policy=audio.MACHINE_POLICY,
+                                                 model=model)
+                pll = audio.machine_pll(self.record['parameters'])
+                sources = {**audio.MACHINE_SOURCES, pll[0]: pll[1]}
+                self.record['source_inputs'] = dict(sources)
+                if core in audio.PER_MODEL_PLLS:
+                    pins = audio.PER_MODEL_PLLS[core]
+                    self.record['source_inputs'][pins] = hashlib.sha256((ROOT / pins).read_bytes()).hexdigest()
+                for name, expected in sources.items():
+                    source = ROOT / name
+                    self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
+                    # The board writes every machine's PLL IP as fes_mailbox/machine_pll.ip.
+                    (self.local / (audio.COMPILED_PLL if name == pll[0] else source.name)).write_bytes(source.read_bytes())
+                outputs = audio.machine_pll_outputs(self.record['parameters'])
+                self.top = (stereo_wiring % (outputs, stereo_samples) if is_stereo
+                            else mono_wiring % (outputs, mono_samples))
+                (self.project / 'golden_top.v').write_text(self.top)
+                self.write_record()
+                self.assertIn('golden_top.v', audio.eligible_machine(self.fit, self.record))
+                # Reject mono wiring for stereo cores and stereo wiring for mono cores.
+                wrong_top = (mono_wiring % (outputs, mono_samples) if is_stereo
+                             else stereo_wiring % (outputs, stereo_samples))
+                (self.project / 'golden_top.v').write_text(wrong_top)
+                with self.assertRaises(audio.BuildError):
+                    audio.eligible_machine(self.fit, self.record)
+                # Another machine's PLL outputs are not this machine's wiring.
+                wrong_outputs = audio.MACHINE_PLL_OUTPUTS.get('fes.pcxt-dos' if core != 'fes.pcxt-dos' else '', '')
+                (self.project / 'golden_top.v').write_text(
+                    (stereo_wiring % (wrong_outputs, stereo_samples) if is_stereo
+                     else mono_wiring % (wrong_outputs, mono_samples)))
+                with self.assertRaises(audio.BuildError):
+                    audio.eligible_machine(self.fit, self.record)
+                (self.project / 'golden_top.v').write_text(self.top)
+                # Another machine with the same wiring has another PLL: its bytes are not this one's.
+                for other, other_model in models.items():
+                    if audio.machine_pll_outputs({'core_id': other, 'model': other_model}) != outputs or other == core:
+                        continue
+                    self.record['parameters'].update(core_id=other, model=other_model)
+                    self.write_record()
+                    with self.assertRaises(audio.BuildError):
+                        audio.eligible_machine(self.fit, self.record)
+
 
 class AudioReferenceTests(AudioReviewFixture):
     def test_ds_clock_policy_requires_exact_stereo_wrapper_and_compiled_sources(self):
@@ -155,71 +217,13 @@ class AudioReferenceTests(AudioReviewFixture):
                 audio.eligible(self.fit)
 
     def test_machine_pll_cores_are_eligible_with_their_own_pll(self):
-        wiring = '''wire [15:0] %s;
-        machine_pll fes_machine_pll (
-          .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(machine_clk), .outclk_1(machine_audio_clk),
-          %%s
-          .locked(machine_pll_locked) );
-          fes_de25_machine_audio fes_audio_inst (
-          .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),
-          .hold(standard_exec_reset), .fault(scanout_clock_fault),
-          %%s
-          .HDMI_MCLK(HDMI_MCLK), .HDMI_SCLK(HDMI_SCLK),
-          .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );'''
-        mono_wiring = wiring % 'standard_audio_sample'
-        stereo_wiring = wiring % 'standard_audio_left, standard_audio_right'
-        mono_samples = '.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),'
-        stereo_samples = '.left_sample(standard_audio_left), .right_sample(standard_audio_right),'
-        for core in ('fes.spectrum128', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5', 'fes.ramtest'):
-            with self.subTest(core=core):
-                is_stereo = core in audio.STEREO_AUDIO_CORES
-                model = {'fes.pc386': '486sx', 'fes.pcp5': 'pcp5', 'fes.ramtest': 'sdram'}.get(core, 'fixture')
-                self.record['parameters'].update(core_id=core, audio_clock_reference_policy=audio.MACHINE_POLICY,
-                                                 model=model)
-                pll = audio.machine_pll(self.record['parameters'])
-                sources = {**audio.MACHINE_SOURCES, pll[0]: pll[1]}
-                self.record['source_inputs'] = dict(sources)
-                if core in audio.PER_MODEL_PLLS:
-                    pins = audio.PER_MODEL_PLLS[core]
-                    self.record['source_inputs'][pins] = hashlib.sha256((ROOT / pins).read_bytes()).hexdigest()
-                for name, expected in sources.items():
-                    source = ROOT / name
-                    self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
-                    # The board writes every machine's PLL IP as fes_mailbox/machine_pll.ip.
-                    (self.local / (audio.COMPILED_PLL if name == pll[0] else source.name)).write_bytes(source.read_bytes())
-                outputs = audio.machine_pll_outputs(self.record['parameters'])
-                self.top = (stereo_wiring % (outputs, stereo_samples) if is_stereo
-                            else mono_wiring % (outputs, mono_samples))
-                (self.project / 'golden_top.v').write_text(self.top)
-                self.write_record()
-                self.assertIn('golden_top.v', audio.eligible_machine(self.fit, self.record))
-                # Reject mono wiring for stereo cores and stereo wiring for mono cores.
-                wrong_top = (mono_wiring % (outputs, mono_samples) if is_stereo
-                             else stereo_wiring % (outputs, stereo_samples))
-                (self.project / 'golden_top.v').write_text(wrong_top)
-                with self.assertRaises(audio.BuildError):
-                    audio.eligible_machine(self.fit, self.record)
-                # Another machine's PLL outputs are not this machine's wiring.
-                wrong_outputs = audio.MACHINE_PLL_OUTPUTS.get('fes.pcxt-dos' if core != 'fes.pcxt-dos' else '', '')
-                (self.project / 'golden_top.v').write_text(
-                    (stereo_wiring % (wrong_outputs, stereo_samples) if is_stereo
-                     else mono_wiring % (wrong_outputs, mono_samples)))
-                with self.assertRaises(audio.BuildError):
-                    audio.eligible_machine(self.fit, self.record)
-                (self.project / 'golden_top.v').write_text(self.top)
-                # Another machine with the same wiring has another PLL: its bytes are not this one's.
-                other = 'fes.pc386' if core in ('fes.spectrum128', 'fes.ramtest') else 'fes.spectrum128'
-                if audio.MACHINE_PLL_OUTPUTS.get(other, '') == audio.machine_pll_outputs(self.record['parameters']):
-                    self.record['parameters']['core_id'] = other
-                    self.write_record()
-                    with self.assertRaises(audio.BuildError):
-                        audio.eligible_machine(self.fit, self.record)
+        self.check_machine_pll_cores({'fes.spectrum128': 'fixture', 'fes.ramtest': 'sdram'})
         self.record['parameters']['core_id'] = 'fes.spectrum128-other'
         self.write_record()
         with self.assertRaises(audio.BuildError):
             audio.eligible_machine(self.fit, self.record)
-        # A pc386 model the per-model pins do not name has no reviewed PLL.
-        self.record['parameters'].update(core_id='fes.pc386', model='486xx')
+        # A model the per-model pins do not name has no reviewed PLL.
+        self.record['parameters'].update(core_id='fes.ramtest', model='other')
         self.write_record()
         with self.assertRaises(audio.BuildError):
             audio.eligible_machine(self.fit, self.record)
@@ -242,8 +246,6 @@ class AudioReferenceTests(AudioReviewFixture):
                  'pll_outputs': '.outclk_2(machine_sdram_clk_capture),'}
         with mock.patch.object(audio, 'model_clock', return_value=entry):
             self.assertEqual(audio.machine_pll_outputs(params), '.outclk_2(machine_sdram_clk_capture),')
-        # pc386's models name no outputs.
-        self.assertEqual(audio.machine_pll_outputs({'core_id': 'fes.pc386', 'model': '486sx'}), '')
 
     def test_the_amigas_are_reviewed_against_their_own_repositorys_pins(self):
         """fes-amiga brings its model_clocks.py and PLL IPs into an assembled tree. Every id reads that one

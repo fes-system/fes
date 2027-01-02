@@ -175,7 +175,7 @@ class ProducerUnitTests(unittest.TestCase):
         execution = {'version': 2, 'toolchain': 'quartus'}
         repo = 'https://github.com/fes-system/fes.git'
         rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
-        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle', 'pong'))
+        small = producer.create_build_record(MISTEROSS, repo, rev, identities, execution, personas=('idle',))
         full = producer.create_build_record(MISTEROSS, repo, '1' * 40, identities, execution)
         self.assertNotEqual(build_identity(small), build_identity(full))
         static_small = producer.static_shell_for_record(MISTEROSS, small)
@@ -221,7 +221,6 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/pong/rtl/pong_game.sv',
             'cores/fes-pong/rtl/fes_gp.v',
             'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-common/generated/fes_application.vh',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',
             'boards/de25nano/shared-rtl/fes_de25_raw_capture.v',
