@@ -344,6 +344,19 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 		if retained != "" {
 			gameID = retained
+		} else {
+			// Starting a computer makes a hidden generated entry, often under
+			// the name the player now picks. It keeps its ID.
+			var generated bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kit_host_entries WHERE game_id = ?)`, gameID).Scan(&generated); err != nil {
+				return CoreEntry{}, fmt.Errorf("check generated core entry: %w", err)
+			}
+			if generated {
+				gameID = GameID(CorePlatform, corePackageLibraryID, coreID+"\x00"+title+"\x00player", title)
+			}
+		}
+		if err := renameGeneratedEntry(ctx, tx, title, coreID); err != nil {
+			return CoreEntry{}, err
 		}
 	}
 	entry := CoreEntry{GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, Media: sortedMedia, FirmwareRequired: firmwareRequired}
@@ -482,6 +495,40 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		return CoreEntry{}, fmt.Errorf("commit core entry creation: %w", err)
 	}
 	return entry, nil
+}
+
+// renameGeneratedEntry moves a hidden generated entry off a title that the
+// player wants, to the first free number. An edit can make it visible later,
+// so it may not keep the player's title.
+func renameGeneratedEntry(ctx context.Context, tx *sql.Tx, title, coreID string) error {
+	var gameID string
+	err := tx.QueryRowContext(ctx, `SELECT g.game_id FROM kit_host_entries k
+		JOIN core_entries e ON e.game_id = k.game_id JOIN games g ON g.game_id = k.game_id
+		WHERE e.core_id = ? AND g.title = ?`, coreID, title).Scan(&gameID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find generated core title: %w", err)
+	}
+	for number := 2; number <= 10000; number++ {
+		free := fmt.Sprintf("%s (%d)", title, number)
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM games g LEFT JOIN core_entries e ON e.game_id = g.game_id
+			WHERE g.library_id = ? AND g.title = ? AND (e.core_id = ? OR g.reason = ?))`,
+			corePackageLibraryID, free, coreID, retainedCoreReason+coreID).Scan(&taken); err != nil {
+			return fmt.Errorf("check generated core title: %w", err)
+		}
+		if taken {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE games SET title = ?, canonical_title = ?, search_text = ?, game_key = ? WHERE game_id = ?`,
+			free, free, searchDocument(gameID, free, CorePlatform), storedGameKey(gameID, free), gameID); err != nil {
+			return fmt.Errorf("rename generated core entry: %w", err)
+		}
+		return nil
+	}
+	return ErrCoreEntryConflict
 }
 
 // RetainedCoreEntry reports an invisible parent left to preserve saved media.

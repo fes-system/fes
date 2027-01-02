@@ -203,6 +203,9 @@ func isUsableGameFilename(name string) bool {
 	if name == "" || strings.HasPrefix(name, ".") {
 		return false
 	}
+	if isIgnoredMediaFilename(name) {
+		return false
+	}
 	ext := strings.ToLower(path.Ext(name))
 	if ext == "" || ext == name {
 		return false

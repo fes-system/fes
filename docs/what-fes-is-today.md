@@ -194,6 +194,8 @@ See the [checks for these six packages](https://github.com/fes-system/fes-distri
 Use your own arcade ROM sets. FogCast can launch built-in sets such as
 `outrun.zip` and `sharrier.zip` directly. For other sets supply the matching
 JTCPS1, JTCPS15, JTCPS2, JTS16, JTS16B, JTS18, JTOUTRUN or JTHARIER MRA.
+Hang-On (Rev A) uses JTHARIER. FogCast also recognises JTSHANON for Super
+Hang-On ahead of nightly qualification.
 JTS16 names System 16A. CPS-1.5 and CPS-2
 also need the QSound data named by the MRA. On System 16A and 16B
 the optional **Board status** setting shows startup progress and memory
