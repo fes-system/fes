@@ -158,7 +158,8 @@ README = """# FES port
 This fork builds {name} for the FES DE25 against the FES MiSTer shell
 (fes-system/fes ADR 0011). Upstream: {upstream}. The `{mirror}` branch mirrors
 upstream; port work is on `fes`. Port files live under `fes/`; every edit to
-an upstream file is marked `FES:` with its reason.
+an upstream file is marked `FES:` with its reason. The short version for
+readers is at the top of the fork's own README.
 
 ## Changes from upstream
 
@@ -173,6 +174,9 @@ This is a MiSTer core's fork for FES. The shared rulebook is
 lanes, merge gate, review, stacks and merge authority. It applies here, with
 the differences below. How a port is built and pinned:
 [MiSTer ports](https://github.com/fes-system/fes/blob/main/docs/mister-ports.md).
+
+A PR that changes how the port differs from upstream updates `fes/README.md`
+and the section at the top of the fork's own README.
 
 ## Branches
 
