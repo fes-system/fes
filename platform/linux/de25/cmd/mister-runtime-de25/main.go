@@ -17,12 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
 	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
-	"github.com/fes-system/fes/platform/linux/de25/i2cdev"
 	"github.com/fes-system/fes/platform/linux/de25/mmio"
 )
 
@@ -55,44 +53,12 @@ func main() {
 	defer func() { _ = mapper.Close() }()
 
 	shellIO := mmio.NewMisterShellIO(mapper)
-	txReader := func(txCtx context.Context) (*de25engine.Transmitter, error) {
-		bus, _, _, err := i2cdev.OpenFirst(txCtx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = bus.Close() }()
-		dev, err := adv7513.New(bus, adv7513.Config{})
-		if err != nil {
-			return nil, err
-		}
-		st, err := dev.Status(txCtx)
-		if err != nil {
-			return nil, err
-		}
-		return &de25engine.Transmitter{
-			HotPlug: st.HPD,
-			RxSense: st.MonitorSense,
-			PLLLock: st.PLLLocked,
-			VIC:     uint64(st.DetectedVIC),
-		}, nil
-	}
-
 	eng, err := de25engine.New(de25engine.Config{
 		FPGA:     fpga,
 		MenuPath: *menuPath, MenuID: menuID,
 		StartMenu: func(ctx context.Context) (de25engine.IdleDisplay, error) {
-			bus, _, _, err := i2cdev.OpenFirst(ctx, i2cdev.DefaultBuses(), adv7513.MainMapAddr7Bit, adv7513.RegChipRevision)
-			if err != nil {
-				return nil, err
-			}
-			defer bus.Close()
-			dev, err := adv7513.New(bus, adv7513.Config{})
-			if err != nil {
-				return nil, err
-			}
-			if _, err = dev.BringUpMenu720p60(ctx, adv7513.BringUpConfig{EnableAudio48k: true}); err != nil {
-				return nil, err
-			}
+			// DE25 owns the HDMI transmitter in the FPGA. OpenMenu waits
+			// for a published frame to reach scanout before admitting MENU.
 			return scanout.OpenMenu(ctx)
 		},
 		BuildShellOverlay: func(d corepackage.Descriptor) ([]byte, error) {
@@ -114,8 +80,7 @@ func main() {
 			}
 			return mistershell.Open(openCtx, shellIO, limits, 12)
 		},
-		ReadTransmitter: txReader,
-		SkipBoardCheck:  *skipBoard,
+		SkipBoardCheck: *skipBoard,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mister-runtime-de25: init failed: %v\n", err)
