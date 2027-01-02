@@ -25,6 +25,7 @@ DOMAINS = {
     CPU: {"link|active_sync", "link|answer_sync", "link|done", "link|payload", "link|result",
           "link|tag", "link|waiting", "fifo|wgray", "fifo|wr", "fifo|rd_meta", "fifo|rd_sync"},
     CARD: {"link|active", "link|answer", "link|command", "link|pending", "link|quiet",
+           "link|received", "link|received_swaps",
            "link|reply", "link|return_sync", "link|tag_sync", "fifo|rd", "fifo|rgray",
            "fifo|valid", "fifo|wr_meta", "fifo|wr_sync"},
 }

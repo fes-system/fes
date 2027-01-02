@@ -203,6 +203,12 @@ def cpu_sim(verilator, out):
     compile_sim(cmd, dest / "build.log")
     subprocess.run([dest / "Vfes_ia32", program], check=True, timeout=60)
 
+    cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",
+           "--Mdir", str(dest), "--top-module", "fes_ia32_link", "-CFLAGS", "-std=c++17 -O2",
+           HERE / "ia32/fes_ia32_link.sv", HERE / "sim/status.cpp"]
+    compile_sim(cmd, dest / "status-build.log")
+    subprocess.run([dest / "Vfes_ia32_link"], check=True, timeout=30)
+
     # Test the polled timer across the complete host handshake, including
     # a swap that stays blocked for more than two wall-clock ticks.
     cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",

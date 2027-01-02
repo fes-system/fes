@@ -965,6 +965,7 @@ class ReplayFitTests(unittest.TestCase):
                        inventory + [line(target, card)], inventory + [line(target, cpu + "0")],
                        inventory + [line(target).replace("\t1\t", "\t2\t")], lines[1:],
                        lines + [line("link|done~DUPLICATE", card)], lines + [line("fifo|rgray[2]")],
+                       lines + [line("link|received[0]")], lines + [line("link|received_swaps[0]")],
                        lines + [line("other|valid")], lines + [line("other", card)]):
             with self.assertRaises(machine_findings.BuildError):
                 guest_clocks.verify(broken, rows)

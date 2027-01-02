@@ -708,6 +708,24 @@ window. The header occupies the 128 bytes immediately below 96 MiB and
 RAM occupies 96–128 MiB. The CPU can only write its RAM and post BAR
 writes. The launch register carries a count and a mode bit.
 
+The application CPU reads status through the existing request and
+reply handshake. A read samples the live card without draining older
+posted writes. The request carries the cumulative guest write and swap
+counts in its unused data field. The card clock domain counts the
+matching deliveries at the SST-1 input, excluding setup and markers.
+Both counts and card status are sampled on the same side of each
+acceptance edge.
+
+For guest reads, status bit 9 includes outstanding posts. Bits 30–28
+include both undelivered swaps and swaps already held by the card,
+saturating at seven. Bits 27–12 report a 65,535-entry logical memory
+FIFO, subtracting one credit per undelivered write and saturating at
+zero. This is a conservative view of the larger spill ring. The physical
+queues still apply backpressure independently. The 19-bit write distance
+covers the ring and all local queues, even across a counter wrap.
+Other bits retain their live values. Direct replay status is unchanged.
+Managed presentation still requires a retrace-synchronized swap.
+
 The [posting queue](ia32/fes_ia32_ring.sv) uses 128–130 MiB of the
 granted window only when the renderer falls behind. Neither the guest
 nor the receiver addresses this area. The queue allows full blocks to
