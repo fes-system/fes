@@ -118,6 +118,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var wiredCfg *network.WiredConfig
 	var initialSMBCfg smbclient.ShareConfig
 	var initialSMBPresent bool
+	var initialSMBPlaces []string
 	if err == nil && programVolume != nil {
 		var sshErr error
 		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
@@ -141,6 +142,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		initialSMBCfg, initialSMBPresent, smbCfgErr = smbclient.LoadConfig(programVolume)
 		if smbCfgErr != nil {
 			fmt.Printf("FES_NATIVE_SMB_WARN err=%q\n", smbCfgErr)
+		}
+		if rawPlaces, readErr := fs.ReadFile(programVolume, nativefabric.SMBPlacesConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeSMBPlaces(rawPlaces); decErr == nil {
+				initialSMBPlaces = decoded
+			} else {
+				fmt.Printf("FES_NATIVE_SMB_PLACES_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_SMB_PLACES_WARN err=%q\n", readErr)
 		}
 	}
 	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
@@ -578,8 +588,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	var shareProvider *contentPageShares
 	if smbMgr != nil {
-		shareProvider = newContentPageShares(smbMgr, programService, lease)
+		if programWritableVol != nil {
+			if mountErr := programWritableVol.AttachReadOnlyMount(nativefabric.SMBMountPrefix, dynamicSMBMount{mgr: smbMgr}); mountErr != nil {
+				fmt.Printf("FES_NATIVE_SMB_MOUNT_WARN err=%q\n", mountErr)
+			}
+		}
+		shareProvider = newContentPageShares(smbMgr, programService, lease, nativeProgramBackend, store)
+		shareProvider.LoadPlaces(initialSMBPlaces)
 		nativeProgramBackend.SetNetworkShares(shareProvider)
+		nativeProgramBackend.SetGamesPlaces(shareProvider)
 	}
 	if iface != nil && cpStorage != nil {
 		var cpShares contentpage.SharesProvider
@@ -968,6 +985,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=false share=%q err=%q\n", cfg.Share, mErr)
 			} else {
 				fmt.Printf("FES_NATIVE_SMB_AUTOMOUNT ok=true share=%q ro=%t\n", st.Share, st.ReadOnly)
+				if shareProvider != nil && len(initialSMBPlaces) > 0 {
+					// Give the initial SMB library scan its own lifetime so large
+					// shares are not cancelled by the 20s mount timeout.
+					scanCtx, scanCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					if refErr := shareProvider.refreshLibrary(scanCtx); refErr != nil {
+						fmt.Printf("FES_NATIVE_SMB_REFRESH_WARN op=automount err=%q\n", refErr)
+					}
+					scanCancel()
+				}
 			}
 		}(initialSMBCfg)
 	}
