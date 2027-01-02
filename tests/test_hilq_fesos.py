@@ -462,5 +462,37 @@ class HilqFesosTests(unittest.TestCase):
         self.assertEqual(entry_pc386["build_dir"], str(self.home / f"pc386-de10/builds/1673-{HEAD[:8]}"))
 
 
+    def test_override_kit_target_pins_d25_for_fesos_build_inputs(self) -> None:
+        # FogCast UI sources are compiled into FesOS, but the path classifier does not
+        # see them (the only platform/embedded change is a test file) -> kit_target None,
+        # which would dispatch the de25-fesos run to DE10 kits A/B that the runner refuses.
+        pr = {
+            "number": 1674,
+            "title": "Menu: one short menu during play on every core",
+            "headRefOid": HEAD,
+            "isDraft": False,
+            "files": [
+                {"path": "platform/embedded/fesos/nativefabric/program_guest_key_test.go"},
+                {"path": "sources/FogCast/ui/tenfoot/play_menu.go"},
+            ],
+            "labels": [{"name": "lane:lander"}],
+        }
+        build_dir = self.home / f"builds/1674-{HEAD[:8]}"
+        build_dir.mkdir(parents=True)
+        (build_dir / "build.result").write_text("DONE\n")
+
+        saved_plain, _ = self._run_tick([pr], overrides={"1674": {"kind": "de25-fesos"}})
+        self.assertIsNone(saved_plain["1674"]["kit_target"])
+
+        saved, _ = self._run_tick(
+            [pr],
+            overrides={"1674": {"kind": "de25-fesos", "kit_target": "D25"}},
+            queue=saved_plain,
+        )
+        entry = saved["1674"]
+        self.assertEqual(entry["kind"], "de25-fesos")
+        self.assertEqual(entry["kit_target"], "D25")
+
+
 if __name__ == "__main__":
     unittest.main()

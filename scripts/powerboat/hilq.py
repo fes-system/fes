@@ -56,11 +56,12 @@ def de25_last_runs():
     except OSError: pass
     return last
 def de25_choice(mode, free, switch=None, *, needs_serial=False):
-    """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
-    capture are equal, those that joined by themselves too (when they have a verified USB-serial console for serial jobs):
+    """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job, including
+    an unset mode (the pool default is network), the kits without HDMI capture are equal, those
+    that joined by themselves too (when they have a verified USB-serial console for serial jobs):
     the one whose last run is oldest goes first, and the capture kit takes the job only when none of them can.
     A kit may be held by its person or have no Menu, so ask it."""
-    if mode not in ("network", "none"):
+    if mode not in ("network", "none", None):
         board = de25_choose(mode, free, switch, needs_serial=needs_serial)
         return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
@@ -628,7 +629,8 @@ FORCED_HDMI_CORES = frozenset({"fes.ramtest"})
 NATIVE_AUDIO_CORES = frozenset({"fes.pc386", "fes.pcp5"})
 
 def normalize_needs_video(needs):
-    """Map an override needs_video (bool or string) to de25_pool's mode vocabulary."""
+    """Map an override needs_video (bool or string) to de25_pool's mode vocabulary.
+    Unset/None/'default' stay None so the caller can apply the pool default (network)."""
     if needs is None: return None
     if isinstance(needs, bool): return "hdmi" if needs else "none"
     val = str(needs).strip().lower()
@@ -678,27 +680,29 @@ def effective_needs_serial(e):
     return e.get("kind") == "de25-fesos"
 
 def effective_video_mode(e):
-    """Needs-video mode for de25_pool: 'hdmi'/'network'/'none', or None for the pool default (hdmi).
+    """Needs-video mode for de25_pool: 'hdmi'/'network'/'none', or None when the job is not DE25.
     An explicit override always wins. FesOS Contract 5 HIL runs without physical HDMI capture
-    ('none'). Otherwise DE25 PR HIL opts into network frame capture so non-HDMI cores can run on
-    CBL (or any DE25 kit): every built package core must be outside FORCED_HDMI_CORES, pc386/pcp5
-    need #713 native PCM audio qualification in the exact head, and the exact head must carry
-    #689's network capture support."""
+    ('none'). Unspecified DE25 jobs default to network frame capture so they can run on any
+    DE25 kit. HDMI is required when a built package core is in FORCED_HDMI_CORES, when
+    pc386/pcp5 lack #713 native PCM audio qualification in the exact head, when the exact
+    head lacks #689's network capture support, or when the seal plan has no cores yet.
+    In those fallback cases the job waits for the HDMI capture kit (J8G)."""
     explicit = normalize_needs_video(e.get("needs_video"))
     if explicit is not None: return explicit
     if e.get("kind") == "de25-fesos": return "none"
     if e.get("kit_target") != "D25": return None
-    if e.get("kind") not in ("core", "core+sw", "de25-core"): return None
+    if e.get("kind") not in ("core", "core+sw", "de25-core"): return "network"
     cores = de25_plan_cores(e)
-    if not cores or cores & FORCED_HDMI_CORES: return None
-    if cores & NATIVE_AUDIO_CORES and not de25_head_supports_native_audio(e): return None
-    return "network" if de25_head_supports_network_video(e) else None
+    if not cores or cores & FORCED_HDMI_CORES: return "hdmi"
+    if cores & NATIVE_AUDIO_CORES and not de25_head_supports_native_audio(e): return "hdmi"
+    return "network" if de25_head_supports_network_video(e) else "hdmi"
 
 def pick_de25(cands, free, switch=None):
     """(job, board, why): first job, in queue order, that some free DE25 kit can take.
-    Video defaults to physical HDMI (J8G); network-eligible jobs (capable exact head, non-HDMI core)
-    go to a free kit without HDMI capture, CBL or a joined one (de25_choice). FesOS jobs require
-    a kit with a local USB-serial console."""
+    Video defaults to network frame capture on any DE25 kit; HDMI jobs (explicit override,
+    FORCED_HDMI_CORES, or an exact head that cannot do network capture) wait for J8G.
+    Network and no-video jobs go to a free kit without HDMI capture, CBL or a joined one
+    (de25_choice). FesOS jobs require a kit with a local USB-serial console."""
     for x in cands:
         mode = effective_video_mode(x[1])
         serial = effective_needs_serial(x[1])
@@ -820,7 +824,7 @@ def main():
             e.update(build="none", run="none")
         e.update(kind=kind, why=why, title=p["title"][:70], prefer=o.get("prefer"), needs_video=o.get("needs_video"), needs_serial=o.get("needs_serial"), prio=o.get("priority", 9),
                  seal_producer=o.get("seal_producer") or (None if kind in ("de25-fesos", "mixed-fesos") else (de25_producer(files, labels) or seal_producer(files))),
-                 kit_target=de25_kit_target(files, labels))
+                 kit_target=o.get("kit_target") or de25_kit_target(files, labels))
         if is_pc386:
             pc386_advance(e)
             if e["pc386_lane"] == "DE10":
@@ -993,7 +997,7 @@ def main():
                         *extra_env,
                         sys.executable, str(Q / "hilq-de25-pool.py"),
                         "--kit", k, "--wait-seconds", str(wait_seconds),
-                        "--needs-video", effective_video_mode(e) or "default",
+                        "--needs-video", effective_video_mode(e) or "network",
                         *serial_flag,
                         kit_arg, n, e["head"], e["build_dir"], str(rd))
             else:

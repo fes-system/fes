@@ -57,9 +57,10 @@ bound device is missing, cannot take a serial job.
 
 HDMI capture is only on J8G. Jobs that need it pass `--needs-video yes`.
 Network frame capture (`--needs-video network`) works on any DE25 kit
-running the FES runtime, including CBL and joined kits. Non-video jobs
-(`--needs-video no`) prefer a kit without HDMI capture. Video jobs, and
-jobs that do not declare video, go to J8G and wait for it. Moving capture
+running the FES runtime, including CBL and joined kits. A job that omits
+`--needs-video` defaults to network capture. Non-video jobs
+(`--needs-video no`) prefer a kit without HDMI capture. HDMI jobs go to
+J8G and wait for it. Moving capture
 to another capture-capable kit requires the owner to flip the switch by
 hand and set `DE25_HDMI_SWITCH`. The capture node is
 `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
@@ -100,7 +101,7 @@ Say what the job needs instead:
 | The job needs | Pass |
 | --- | --- |
 | HDMI capture | `--needs-video yes` |
-| Pictures or sound over the network | `--needs-video network --joined-kits` |
+| Pictures or sound over the network | `--needs-video network --joined-kits` (omitting `--needs-video` also selects network capture) |
 | Serial console | `--needs-video no --needs-serial --joined-kits` |
 | Neither | `--needs-video no --joined-kits` |
 

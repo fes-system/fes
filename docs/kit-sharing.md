@@ -71,7 +71,8 @@ as A/B, with its own serial-bound ledger and restore baseline in
 HDMI capture uses the shared switch, normally routed to J8G, through
 `/dev/v4l/by-id/fes-ms2109-hil`. CBL and kits that joined by themselves
 have no usable HDMI capture. Network frame capture works on any DE25 kit
-running the FES runtime. The live pool is in
+running the FES runtime. A job that omits `--needs-video` defaults to
+network capture; only `--needs-video yes` or `hdmi` waits for J8G. The live pool is in
 [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). The
 raw capture device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff

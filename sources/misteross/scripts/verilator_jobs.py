@@ -770,10 +770,40 @@ def owner_record(*, host: str, commit: str, label: str, created: str, expires: s
     )
 
 
+def _merge_makeflags(existing: str, jobs: int) -> str:
+    """Set -j<jobs> in MAKEFLAGS without dropping flags such as dry-run (-n)."""
+    raw = existing.strip()
+    if not raw:
+        return f"-j{jobs}"
+    if raw == "--":
+        flags_part, sep, rest = "", " -- ", ""
+    elif raw.startswith("-- "):
+        flags_part, sep, rest = "", " -- ", raw[3:]
+    else:
+        flags_part, sep, rest = raw.partition(" -- ")
+    kept: list[str] = []
+    tokens = flags_part.split()
+    skip_next = False
+    for index, tok in enumerate(tokens):
+        if skip_next:
+            skip_next = False
+            continue
+        if tok in {"-j", "--jobs"}:
+            if index + 1 < len(tokens) and tokens[index + 1].isdigit():
+                skip_next = True
+            continue
+        if tok.startswith("--jobs=") or (tok.startswith("-j") and tok[2:].isdigit()):
+            continue
+        kept.append(tok)
+    kept.append(f"-j{jobs}")
+    merged = " ".join(kept)
+    return f"{merged}{sep}{rest}" if sep else merged
+
+
 def job_environment(jobs: int) -> dict:
     env = dict(os.environ)
     env[vt.JOBS_ENV] = str(jobs)
-    env["MAKEFLAGS"] = f"-j{jobs}"
+    env["MAKEFLAGS"] = _merge_makeflags(env.get("MAKEFLAGS", ""), jobs)
     env["VERILATOR_JOBS"] = str(jobs)
     return apply_verilator_env(env)
 
