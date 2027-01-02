@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -530,5 +531,64 @@ func TestMenuFrameBeginCommitSameUnixConnection(t *testing.T) {
 	md.mu.Unlock()
 	if committed != 1 || aborted != 1 {
 		t.Fatalf("committed=%d aborted=%d, want 1 and 1", committed, aborted)
+	}
+}
+
+func TestMenuFrameBeginDeadlineExpiresAndAborts(t *testing.T) {
+	ctx := context.Background()
+	md := &fakeMenuDisplay{}
+	eng, err := New(Config{
+		FPGA:                 newFakeFPGA(),
+		SkipBoardCheck:       true,
+		MenuDisplay:          md,
+		MenuFramePrepTimeout: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.generation = 4
+
+	sock := filepath.Join(t.TempDir(), "menu-timeout.sock")
+	srvCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- ServeListener(srvCtx, ln, eng) }()
+
+	// Keep the connection open without sending menu_frame_commit; server deadline must fire Abort.
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rd := bufio.NewReader(conn)
+	if _, err := conn.Write([]byte(`{"protocol":2,"operation":"menu_frame_begin","expected_generation":4}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rd.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		md.mu.Lock()
+		aborted := md.aborted
+		md.mu.Unlock()
+		if aborted == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	md.mu.Lock()
+	aborted := md.aborted
+	md.mu.Unlock()
+	if aborted != 1 {
+		t.Fatalf("aborted=%d after deadline, want 1", aborted)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

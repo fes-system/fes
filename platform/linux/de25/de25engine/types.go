@@ -396,6 +396,8 @@ type Config struct {
 	HDMIPRShell HDMIPRShellControl
 	// MenuDisplay backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
 	MenuDisplay MenuDisplayControl
+	// MenuFramePrepTimeout optionally overrides the default 5s menu_frame_begin/commit deadline.
+	MenuFramePrepTimeout time.Duration
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

@@ -13,9 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+const menuFramePrepDeadline = 5 * time.Second
 
 // ServeListener serves Protocol-2 line-delimited JSON requests from ln until ctx is cancelled.
 func ServeListener(ctx context.Context, ln net.Listener, engine *Engine) error {
@@ -112,6 +115,9 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		return
 	}
 	if req.Protocol == ProtocolVersion && req.Operation == "menu_frame_begin" {
+		deadline := engine.menuPrepDeadline()
+		_ = conn.SetDeadline(time.Now().Add(deadline))
+		defer func() { _ = conn.SetDeadline(time.Time{}) }()
 		resp, prep := engine.BeginMenuFrame(ctx, req)
 		writeResponse(conn, resp)
 		if !resp.OK || prep == nil {

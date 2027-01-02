@@ -7,10 +7,18 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"strings"
+	"time"
 
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+func (e *Engine) menuPrepDeadline() time.Duration {
+	if e.cfg.MenuFramePrepTimeout > 0 {
+		return e.cfg.MenuFramePrepTimeout
+	}
+	return menuFramePrepDeadline
+}
 
 func isM11LowerHexLen(s string, want int) bool {
 	if len(s) != want {
