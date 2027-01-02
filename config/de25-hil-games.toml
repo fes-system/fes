@@ -92,10 +92,15 @@ system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/outrun.zip", to = "mame/outrun.zip" }]
 mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Out Run (sitdown-upright, Rev B).mra", sha256 = "8f95ec9aaa197c0e81579789909b544762caf1c6492a7cdb7f55420cfbd97331" }
 
+[cores."mister.jtshanon"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/shangon.zip", to = "mame/shangon.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Super Hang-On (sitdown-upright) (unprotected).mra", sha256 = "e70a142c83ae026eb3944eb04da6ed133d40d1ec9566d13dbeaa345fa7df5d7c" }
+
 [cores."mister.jtharier"]
 system = "arcade"
-files = [{ from = "Arcade/MAME/0.256/roms/sharrier.zip", to = "mame/sharrier.zip" }]
-mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Space Harrier (Rev A, 8751 315-5163A).mra", sha256 = "2d67cfa54816f0a45ee11fa36c28350a5105477206b5e0840dde6eb0a12ea712" }
+files = [{ from = "Arcade/MAME/0.256/roms/hangon.zip", to = "mame/hangon.zip" }]
+mra = { repo = "jotego/jtbin", commit = "149b149f8c896b719e41140294c4d4d161ee0063", path = "mra/Hang-On (Rev A).mra", sha256 = "1eb9a09c467370bcdf554b1b4b827be4742bbca88d54c3644e8aeaa180c24182" }
 
 [cores."mister.jts16b"]
 system = "arcade"

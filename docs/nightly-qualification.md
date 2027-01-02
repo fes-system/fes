@@ -454,17 +454,25 @@ as a commit on its published branch builds and passes timing and seal: no pin
 PR, nightly run or kit test. It lists DE25 cores only.
 
 [`scripts/experimental_cores.py`](../scripts/experimental_cores.py) runs on
-Powerboat from a systemd user timer. Each pass reads the head of every
-repository in `config/cores.toml` (a port's `fes` branch, a family's `main`)
-and the files each core still in fes owns. It builds up to two moved cores at a
-time with the nightly's own build step, and publishes each as it finishes. A
-commit that nightly already lists is not built again. A fresh push goes first.
-Cores that were waiting when the job was installed, and another try at a failed
-commit, start only while a second local Quartus slot is free, so they never
-take the last one from other work. A core that fails keeps
-its last build in the feed. The same commit is tried at most three times, an
-hour apart. A row takes `release_scope = "v2"`, so an installed core shows on
-Home even when nightly holds it back.
+Powerboat from a systemd user timer at 00:00, 06:00, 12:00 and 18:00. A pass
+that starts sooner than five hours after the last one finished exits without
+building, so a leftover short-interval timer cannot run the job nonstop. Each
+pass reads the head of every repository in `config/cores.toml` (a port's `fes`
+branch, a family's `main`) and the files each core still in fes owns. It builds
+every core whose commit or inputs moved, two at a time, with the nightly's own
+build step, and publishes each as it finishes. Each DE25 build goes through
+`quartus_jobs.py remote --host auto` (fes-hetzner preferred when it can take
+the job); the producer on that host uses the Verilator queue when it needs
+Verilator. Each core is sealed in its own job, so one seal does not rebuild
+another. A commit that nightly already lists is not built again. A core whose
+last result is for the same commit and inputs is not built again. A fresh push
+goes first. A core that fails keeps its last build in the feed. The failure is
+recorded for that commit and those inputs and is not tried again until they
+change. A clearly transient infrastructure error (host, network, disk or
+queue) may be retried once in the same pass. `--retry CORE` asks for
+another try, and `--force` runs inside the minimum gap. A row takes
+`release_scope = "v2"`, so an installed core shows on Home even when nightly
+holds it back.
 
 The feed carries no firmware entries. A core installed only from here needs its
 firmware file added by hand.
@@ -478,7 +486,8 @@ the newest three generations of this feed.
 ```sh
 job=~/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh
 $job --dry-run               # what the next pass would build
-$job --retry mister.nes      # try a core again after three failures
+$job --retry mister.nes      # try a core again after a recorded failure
+$job --force                 # run now, inside the five-hour gap
 journalctl --user -u fes-experimental-cores
 systemctl --user stop fes-experimental-cores.timer   # pause it
 ```
@@ -494,6 +503,12 @@ To install it:
 4. Copy the two units from
    [`scripts/powerboat/systemd`](../scripts/powerboat/systemd) to
    `~/.config/systemd/user` and enable `fes-experimental-cores.timer`.
+   After a timer change, copy `fes-experimental-cores.timer` and
+   `fes-experimental-cores.service` again, then
+   `systemctl --user daemon-reload` and
+   `systemctl --user restart fes-experimental-cores.timer`. The job's fes
+   clone follows `main` on the next pass, so the Python change lands without
+   a separate install; the timer unit does not.
 
 ### Powerboat and chip deployment
 

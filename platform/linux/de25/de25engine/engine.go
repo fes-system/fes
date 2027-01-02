@@ -45,6 +45,7 @@ type Engine struct {
 	activePackage    *ActivePackage
 	activeCore       *string
 	activeInterfaces []Interface
+	mediaUnits       []protocol.MediaUnitStatus
 	shell            ShellSession
 	keyboard         mistershell.Keyboard
 	kbDrainRunning   bool
@@ -160,6 +161,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 			}
 		}
 	}
+	if len(e.mediaUnits) > 0 {
+		caps.MediaUnits = append([]protocol.MediaUnitStatus(nil), e.mediaUnits...)
+	}
 	resp := Response{
 		RuntimeInstance: &inst,
 		Protocol:        ProtocolVersion,
@@ -216,6 +220,12 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.Status(ctx)
 	case "stop":
 		return e.Stop(ctx)
+	case "recover_idle":
+		return e.RecoverIdle(ctx)
+	case "clear_media":
+		return e.ClearMedia(ctx, req)
+	case "replace_live_media":
+		return e.ReplaceLiveMedia(ctx, req)
 	case "load_development_rbf":
 		if req.ProgrammingProfile != containedDevProfile {
 			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
@@ -239,6 +249,20 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetKeyboardHID(ctx, req)
 	case "set_osd":
 		return e.SetOSD(ctx, req)
+	case "capture_audio":
+		resp, _ := e.CaptureAudio(ctx, req)
+		return resp
+	case "capture_frame":
+		resp, _ := e.CaptureFrame(ctx, req)
+		return resp
+	case "display_edid":
+		return e.DisplayEDID(ctx)
+	case "insert_media":
+		return e.InsertMedia(ctx, req)
+	case "eject_media":
+		return e.EjectMedia(ctx, req)
+	case "save_media":
+		return e.SaveMedia(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -270,6 +294,7 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		e.activePackage = nil
 		e.activeCore = nil
 		e.activeInterfaces = nil
+		e.mediaUnits = nil
 		e.shell = nil
 		e.resetInputLocked()
 		e.state = "reboot_required"
@@ -383,6 +408,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	e.shell = shell
 	e.resetInputLocked()
 	e.generation++
@@ -433,6 +459,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	if stopErr != nil {
 		errPayload := &ErrorPayload{
 			Code:    "idle_failed",
@@ -445,6 +472,79 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		e.lastError = errPayload
 		return e.snapshotLocked(errPayload)
 	}
+	e.state = "idle"
+	e.execution = "none"
+	e.lastError = nil
+	return e.bootMenuLocked(ctx)
+}
+
+// RecoverIdle tears down any active shell, overlay, and FPGA lease—including
+// after a prior reboot_required fault—and returns to idle when teardown succeeds.
+func (e *Engine) RecoverIdle(ctx context.Context) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.rebootRequired && !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+		e.state = "idle"
+		e.execution = "none"
+		e.lastError = nil
+		return e.snapshotLocked(nil)
+	}
+	_, arcade := e.arcadeDisplay.(ArcadeSession)
+	recErr := e.closeDisplayLocked()
+	if e.shell != nil {
+		e.shell.StopDisc()
+		if !arcade {
+			recErr = errors.Join(recErr, e.shell.Quiesce(ctx))
+		}
+		e.shell = nil
+		e.resetInputLocked()
+	}
+	overlay := e.activeOverlay
+	if overlay == "" && e.rebootRequired {
+		overlay = e.cfg.OverlayName
+	}
+	if overlay != "" {
+		leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+		leaseErr := e.cfg.FPGA.AcquireLease(leaseCtx)
+		leaseCancel()
+		if leaseErr != nil {
+			errPayload := &ErrorPayload{
+				Code:    "idle_failed",
+				Message: fmt.Sprintf("acquire FPGA lease: %v", leaseErr),
+				Phase:   "recovery",
+			}
+			e.state = "reboot_required"
+			e.execution = "none"
+			e.rebootRequired = true
+			e.lastError = errPayload
+			return e.snapshotLocked(errPayload)
+		}
+		if err := e.cfg.FPGA.RemoveOverlay(overlay); err != nil && !errors.Is(err, os.ErrNotExist) && recErr == nil {
+			recErr = fmt.Errorf("remove overlay: %w", err)
+		}
+		e.activeOverlay = ""
+	}
+	if err := e.cfg.FPGA.ReleaseLease(); err != nil && recErr == nil {
+		recErr = fmt.Errorf("release FPGA lease: %w", err)
+	}
+	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	e.mediaUnits = nil
+	if recErr != nil {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: recErr.Error(),
+			Phase:   "recovery",
+		}
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	e.rebootRequired = false
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil

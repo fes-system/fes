@@ -293,6 +293,34 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.media.atari-st-floppy-tracks lets the Atari ST drive take raw tracks too.
+	// It is optional, adds no capability and needs fes.media.atari-st-floppy-geometry.
+	atariSt, _ := FindDE25StandardCore("fes.atari-st")
+	stBase := standardDescriptorFor(t, atariSt, 196608)
+	stBase.Interfaces = slices.DeleteFunc(slices.Clone(stBase.Interfaces), func(i corepackage.Interface) bool { return i.ID == corepackage.AtariStTracksInterfaceID })
+	_, stBaseCaps, ok := DE25StandardCoreDescriptorCapabilities(stBase)
+	if !ok {
+		t.Fatal("fes.atari-st base capabilities unavailable")
+	}
+	stTracks := stBase
+	stTracks.Interfaces = append(slices.Clone(stBase.Interfaces), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+	if err := CheckDE25StandardComputerContract(stTracks); err != nil {
+		t.Fatalf("atari-st-floppy-tracks: %v", err)
+	}
+	if _, gotCaps, ok := DE25StandardCoreDescriptorCapabilities(stTracks); !ok || gotCaps != stBaseCaps {
+		t.Fatalf("atari-st-floppy-tracks capabilities %#x, want %#x", gotCaps, stBaseCaps)
+	}
+	for _, bad := range [][]corepackage.Interface{
+		append(slices.Clone(stBase.Interfaces), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1, Required: true}),
+		append(slices.DeleteFunc(slices.Clone(stBase.Interfaces), func(i corepackage.Interface) bool { return i.ID == c.FesComputerInterfaceMediaAtariStFloppyGeometryID }), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1}),
+	} {
+		d := stBase
+		d.Interfaces = bad
+		if got := ErrorCode(CheckDE25StandardComputerContract(d)); got != "unsupported_interface" {
+			t.Fatalf("atari-st-floppy-tracks got %s want unsupported_interface", got)
+		}
+	}
+
 	// fes.media.pc-floppy-tracks lets those drives take raw tracks too. It is
 	// optional, adds no capability and needs fes.media.pc-floppy-adf.
 	tracks := adf

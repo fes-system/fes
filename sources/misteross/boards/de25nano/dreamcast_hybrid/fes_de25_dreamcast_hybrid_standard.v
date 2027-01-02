@@ -50,6 +50,8 @@ module fes_de25_dreamcast_hybrid_standard #(
     output wire        video_de,
     output wire        video_hs,
     output wire        video_vs,
+    input  wire [15:0] appcore_audio_sample,
+    input  wire        appcore_audio_toggle,
     output wire signed [15:0] audio_sample,
     output wire        exec_reset,
     output wire        ui_active,
@@ -211,9 +213,23 @@ module fes_de25_dreamcast_hybrid_standard #(
         else            bench_ticks <= bench_ticks + 64'd1;
     end
 
-    reg [15:0] tone_phase = 16'd0;
-    always @(posedge machine_clk) tone_phase <= tone_phase + 16'd1;
-    assign audio_sample = (!exec_reset && gamepad_buttons[4]) ? (tone_phase[15] ? 16'sd1024 : -16'sd1024) : 16'sd0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] appcore_audio_toggle_sync = 2'b00;
+    reg       appcore_audio_toggle_prev = 1'b0;
+    (* preserve, dont_merge *) reg signed [15:0] appcore_audio_latched = 16'sd0;
+    always @(posedge machine_clk) begin
+        if (exec_reset) begin
+            appcore_audio_toggle_sync <= 2'b00;
+            appcore_audio_toggle_prev <= 1'b0;
+            appcore_audio_latched     <= 16'sd0;
+        end else begin
+            appcore_audio_toggle_sync <= {appcore_audio_toggle_sync[0], appcore_audio_toggle};
+            appcore_audio_toggle_prev <= appcore_audio_toggle_sync[1];
+            if (appcore_audio_toggle_sync[1] != appcore_audio_toggle_prev)
+                appcore_audio_latched <= $signed(appcore_audio_sample);
+        end
+    end
+    assign audio_sample = exec_reset ? 16'sd0 : appcore_audio_latched;
 
     wire status_ack;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] status_ack_sync = 2'b00;

@@ -58,9 +58,40 @@ var de25CoreTitles = map[string]string{
 	"fes.pc386":            "PC 386",
 	"fes.pcp5":             "PC P5",
 	"fes.neogeo":           "Neo Geo",
+	"fes.amiga":            "Amiga",
+}
+
+// misterCartridgeCoreSystems maps actual MiSTer shell package core IDs to the
+// logical FESDATA3 system IDs each core launches.
+var misterCartridgeCoreSystems = map[string][]string{
+	"mister.megadrive":        {string(protocol.SystemMegaDrive)},
+	"mister.snes":             {string(protocol.SystemSNES)},
+	"mister.nes":              {string(protocol.SystemNES)},
+	"mister.gameboy":          {string(protocol.SystemGameBoy), string(protocol.SystemGameBoyColor)},
+	"mister.gba":              {string(protocol.SystemGBA)},
+	"mister.sms":              {string(protocol.SystemSMS), string(protocol.SystemGameGear)},
+	"mister.pce":              {string(protocol.SystemPCE)},
+	protocol.MisterFesPCECore: {string(protocol.SystemPCE)},
+	"mister.atari2600":        {string(protocol.SystemAtari2600)},
+	"mister.atari7800":        {string(protocol.SystemAtari7800)},
+	"mister.coleco":           {string(protocol.SystemColecoVision), string(protocol.SystemSG1000)},
+	"mister.lynx":             {string(protocol.SystemAtariLynx)},
+	"mister.wonderswan":       {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
+	"mister.intv":             {string(protocol.SystemIntellivision)},
+	protocol.MisterN64Core:    {string(protocol.N64Platform)},
+}
+
+var sharedSystemTargets = map[string][]string{
+	string(protocol.SystemGameBoy):      {string(protocol.SystemGameBoy), string(protocol.SystemGameBoyColor)},
+	string(protocol.SystemSMS):          {string(protocol.SystemSMS), string(protocol.SystemGameGear)},
+	string(protocol.SystemColecoVision): {string(protocol.SystemColecoVision), string(protocol.SystemSG1000)},
+	string(protocol.SystemWonderSwan):   {string(protocol.SystemWonderSwan), string(protocol.SystemWonderSwanColor)},
 }
 
 func isSelectableDE25StandardCore(coreID string) bool {
+	if _, ok := misterCartridgeCoreSystems[coreID]; ok {
+		return true
+	}
 	if !strings.HasPrefix(coreID, "fes.") || coreID == "fes.menu" {
 		return false
 	}
@@ -75,6 +106,16 @@ func coreDisplayTitle(coreID, id string) string {
 		return title
 	}
 	return id
+}
+
+func systemDisplayTitle(system string) string {
+	if title, ok := de25CoreTitles["fes."+system]; ok {
+		return title
+	}
+	if row, ok := systems.Lookup(protocol.System(system)); ok && row.Label != "" {
+		return row.Label
+	}
+	return system
 }
 
 func cloneProgramEntries(initial []ProgramEntry) ([]ProgramEntry, map[string]bool, error) {
@@ -159,6 +200,11 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 			continue
 		}
 		id := strings.TrimPrefix(sel.CoreID, "fes.")
+		title := coreDisplayTitle(sel.CoreID, id)
+		if sysList, ok := misterCartridgeCoreSystems[sel.CoreID]; ok {
+			id = sysList[0]
+			title = systemDisplayTitle(id)
+		}
 		if protocol.ValidateGameID(id) != nil {
 			continue
 		}
@@ -189,7 +235,7 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 		}
 		entry := ProgramEntry{
 			ID:     id,
-			Title:  coreDisplayTitle(sel.CoreID, id),
+			Title:  title,
 			System: id,
 			Request: packagestore.Request{
 				Path:      archivePath,
@@ -273,7 +319,11 @@ var fesData3SystemScans = []fesData3SystemScan{
 	{
 		system: "atari-st",
 		dirs:   []string{FESData3GamesRoot + "/atari-st"},
-		rules:  []fesData3MediaRule{{ext: ".st", format: packagestore.AtariStFloppyFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStFloppyBytes, slot: fesMediaSlotTape}},
+		rules: []fesData3MediaRule{
+			{ext: ".st", format: packagestore.AtariStFloppyFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStFloppyBytes, slot: fesMediaSlotTape},
+			{ext: ".ipf", format: packagestore.AtariStIpfFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStIpfBytes, slot: fesMediaSlotTape},
+			{ext: ".zip", format: packagestore.AtariStZipFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStZipBytes, slot: fesMediaSlotTape},
+		},
 	},
 	{
 		system: "pcxt-dos",
@@ -304,23 +354,159 @@ var fesData3SystemScans = []fesData3SystemScan{
 			{ext: ".zip", minBytes: 1, maxBytes: mistershell.NeoGeoMaximumBytes, slot: fesMediaSlotTape},
 		},
 	},
+	{
+		system: string(protocol.SystemMegaDrive),
+		dirs:   []string{FESData3GamesRoot + "/megadrive", FESData3GamesRoot + "/genesis"},
+		rules: []fesData3MediaRule{
+			{ext: ".md", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".gen", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemSNES),
+		dirs:   []string{FESData3GamesRoot + "/snes"},
+		rules: []fesData3MediaRule{
+			{ext: ".sfc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".smc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemNES),
+		dirs:   []string{FESData3GamesRoot + "/nes"},
+		rules:  []fesData3MediaRule{{ext: ".nes", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemGameBoy),
+		dirs:   []string{FESData3GamesRoot + "/gb"},
+		rules:  []fesData3MediaRule{{ext: ".gb", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemGameBoyColor),
+		dirs:   []string{FESData3GamesRoot + "/gbc"},
+		rules:  []fesData3MediaRule{{ext: ".gbc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemGBA),
+		dirs:   []string{FESData3GamesRoot + "/gba"},
+		rules:  []fesData3MediaRule{{ext: ".gba", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemSMS),
+		dirs:   []string{FESData3GamesRoot + "/sms"},
+		rules:  []fesData3MediaRule{{ext: ".sms", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemGameGear),
+		dirs:   []string{FESData3GamesRoot + "/gg"},
+		rules:  []fesData3MediaRule{{ext: ".gg", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemPCE),
+		dirs:   []string{FESData3GamesRoot + "/pce"},
+		rules:  []fesData3MediaRule{{ext: ".pce", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemAtari2600),
+		dirs:   []string{FESData3GamesRoot + "/a2600", FESData3GamesRoot + "/atari2600"},
+		rules: []fesData3MediaRule{
+			{ext: ".a26", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemAtari7800),
+		dirs:   []string{FESData3GamesRoot + "/a7800", FESData3GamesRoot + "/atari7800"},
+		rules: []fesData3MediaRule{
+			{ext: ".a78", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemColecoVision),
+		dirs:   []string{FESData3GamesRoot + "/coleco", FESData3GamesRoot + "/colecovision"},
+		rules: []fesData3MediaRule{
+			{ext: ".col", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".rom", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemSG1000),
+		dirs:   []string{FESData3GamesRoot + "/sg1000", FESData3GamesRoot + "/sg-1000"},
+		rules:  []fesData3MediaRule{{ext: ".sg", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemAtariLynx),
+		dirs:   []string{FESData3GamesRoot + "/lynx", FESData3GamesRoot + "/atarilynx"},
+		rules: []fesData3MediaRule{
+			{ext: ".lnx", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".lyx", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.SystemWonderSwan),
+		dirs:   []string{FESData3GamesRoot + "/ws", FESData3GamesRoot + "/wonderswan"},
+		rules:  []fesData3MediaRule{{ext: ".ws", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemWonderSwanColor),
+		dirs:   []string{FESData3GamesRoot + "/wsc", FESData3GamesRoot + "/wonderswan-color"},
+		rules:  []fesData3MediaRule{{ext: ".wsc", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: string(protocol.SystemIntellivision),
+		dirs:   []string{FESData3GamesRoot + "/intv", FESData3GamesRoot + "/intellivision"},
+		rules: []fesData3MediaRule{
+			{ext: ".rom", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".int", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+			{ext: ".bin", format: packagestore.MisterCartridgeFormat, minBytes: 1, maxBytes: protocol.MaxMediaStreamBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: string(protocol.N64Platform),
+		dirs:   []string{FESData3GamesRoot + "/n64"},
+		rules: []fesData3MediaRule{
+			{ext: ".z64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+			{ext: ".n64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+			{ext: ".v64", format: packagestore.MisterN64Format, minBytes: 1, maxBytes: mistershell.N64MaximumBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "amiga",
+		dirs:   []string{FESData3GamesRoot + "/amiga"},
+		rules: []fesData3MediaRule{
+			{ext: ".adf", format: packagestore.PcFloppyFormat, exact: protocol.AdfBytes, slot: fesMediaSlotAtaDisk},
+		},
+	},
 }
 
-func baseSystemForEntry(e ProgramEntry) string {
+func baseSystemsForEntry(e ProgramEntry) []string {
 	if e.Request.Tape != (packagestore.TapeRequest{}) || e.Request.Disk != (packagestore.TapeRequest{}) {
-		return ""
+		return nil
 	}
-	if e.System != "" {
-		return e.System
+	sys := e.System
+	if sys == "" {
+		if _, ok := de25CoreTitles["fes."+e.ID]; ok {
+			sys = e.ID
+		}
 	}
-	if _, ok := de25CoreTitles["fes."+e.ID]; ok {
-		return e.ID
+	if sys == "" {
+		return nil
 	}
-	return ""
+	if shared, ok := sharedSystemTargets[sys]; ok {
+		return shared
+	}
+	return []string{sys}
+}
+
+func isIgnoredMediaFilename(name string) bool {
+	return strings.EqualFold(name, "README.md")
 }
 
 func matchMediaRule(name string, rules []fesData3MediaRule) (fesData3MediaRule, string, bool) {
-	if name == "" || strings.HasPrefix(name, ".") {
+	if name == "" || strings.HasPrefix(name, ".") || isIgnoredMediaFilename(name) {
 		return fesData3MediaRule{}, "", false
 	}
 	ext := strings.ToLower(path.Ext(name))
@@ -429,7 +615,7 @@ func FESData3Systems() []FESData3SystemSpec {
 		sort.Strings(exts)
 		out = append(out, FESData3SystemSpec{
 			ID:         scan.system,
-			Label:      coreDisplayTitle("fes."+scan.system, scan.system),
+			Label:      systemDisplayTitle(scan.system),
 			Dir:        scan.dirs[0],
 			Extensions: exts,
 			MaxBytes:   maxBytes,
@@ -457,7 +643,7 @@ func ValidateFESData3Upload(system, name string, size int64) (dir, relPath strin
 	}
 	rule, _, ok := matchMediaRule(name, matched.rules)
 	if !ok {
-		return "", "", fmt.Errorf("unsupported file type for %s", coreDisplayTitle("fes."+system, system))
+		return "", "", fmt.Errorf("unsupported file type for %s", systemDisplayTitle(system))
 	}
 	if size <= 0 {
 		return "", "", errors.New("upload size must be positive")
@@ -564,6 +750,18 @@ func scanFESData3UserGamesInternal(
 				if rule.align512 && sz%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
 					continue
 				}
+				if rule.format == packagestore.AtariStZipFormat {
+					rawZip, readErr := store.ReadDataFile(ctx, fullPath, rule.maxBytes)
+					if readErr != nil {
+						if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+							return nil, errors.Join(readErr, activeErr)
+						}
+						continue
+					}
+					if !atariStZipHasDisk(rawZip) {
+						continue
+					}
+				}
 
 				hashLimit := rule.maxBytes
 				if hashLimit <= 0 {
@@ -645,7 +843,7 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 	}
 	baseBySystem := map[string]ProgramEntry{}
 	for _, e := range entries {
-		if sys := baseSystemForEntry(e); sys != "" {
+		for _, sys := range baseSystemsForEntry(e) {
 			if _, exists := baseBySystem[sys]; !exists {
 				baseBySystem[sys] = e
 			}

@@ -140,6 +140,7 @@ type programService struct {
 	workerPool         *smp.Pool
 	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
+	appCoreMedia              appCoreMediaState
 	loadingMu                 sync.Mutex
 	loadingLastFrame          *stdimage.RGBA
 	loadingPicture            *stdimage.RGBA
@@ -1160,6 +1161,9 @@ func (s *ProgramService) launchWithRetainer(
 	if err == nil && plan.state.program != nil && plan.state.program.dreamcast {
 		err = p.prepareDreamcast(ctx, plan.state.program, selection.Tape(), mediaPaths[0])
 	}
+	if err == nil && plan.state.program != nil && plan.state.program.identity.CoreID == protocol.MisterN64Core && len(plan.state.program.tape) > 0 {
+		err = prepareMisterN64(ctx, p.store, plan.state.program)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -1232,6 +1236,13 @@ func (s *ProgramService) launchWithRetainer(
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
 	}
+	var activeDesc corepackage.Descriptor
+	if selection != nil {
+		activeDesc = selection.Inspection().Descriptor
+	}
+	if c := p.computer.Computer(); c != nil {
+		c.SetAtariStTracks(corepackage.DeclaresAtariStTracks(activeDesc))
+	}
 	standardSharedResumed := false
 	if plan.state.program != nil && plan.state.program.standardCore && p.store.Shared() {
 		if err := p.store.Resume(); err != nil {
@@ -1280,10 +1291,6 @@ func (s *ProgramService) launchWithRetainer(
 	if program := plan.state.program; program != nil && len(program.disk) != 0 && program.media1Format != packagestore.C64TapeFormat {
 		sum := sha256.Sum256(program.disk)
 		view.DiskSHA256, view.DiskBytes = hex.EncodeToString(sum[:]), len(program.disk)
-	}
-	var activeDesc corepackage.Descriptor
-	if selection != nil {
-		activeDesc = selection.Inspection().Descriptor
 	}
 	var romLink *corepackage.ROMLinkIdentity
 	if selection != nil && selection.Linked() != nil && selection.Linked().Receipt().ROMLink != nil {
@@ -1343,6 +1350,11 @@ func (s *ProgramService) launchWithRetainer(
 	var appcoreELF []byte
 	if selection != nil && selection.Archive() != nil {
 		appcoreELF = selection.Archive().AppCoreELF()
+	}
+	if activeDesc.CPU != nil && selection != nil && len(selection.Tape()) > 0 {
+		p.setAppCoreUnit0Media(selection.Tape())
+	} else {
+		p.clearAppCoreMedia()
 	}
 	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc), appcoreELF)
 	return ProgramSession{p, view.Generation}, nil

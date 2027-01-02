@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 // ServeListener serves Protocol-2 line-delimited JSON requests from ln until ctx is cancelled.
@@ -109,12 +111,41 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
-	if req.Protocol == ProtocolVersion && req.Operation == "capture_frame" {
-		engine.captureFrame(ctx, conn, req.Source)
-		return
-	}
 	if req.Protocol == ProtocolVersion && (req.Operation == "menu_frame_grant" || req.Operation == "menu_frame_begin") {
 		engine.handleFrame(conn, reader, req)
+		return
+	}
+	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame") {
+		var (
+			resp    Response
+			payload []byte
+			fdName  string
+		)
+		if req.Operation == "capture_audio" {
+			resp, payload = engine.CaptureAudio(ctx, req)
+			fdName = "fes-audio-capture"
+		} else {
+			resp, payload = engine.CaptureFrame(ctx, req)
+			fdName = "fes-frame-capture"
+		}
+		if resp.OK {
+			if uc, ok := conn.(*net.UnixConn); ok {
+				fd, fdErr := createSealedMemfd(fdName, payload)
+				if fdErr != nil {
+					writeResponse(conn, engine.errorResponse("io_failed", fmt.Sprintf("memfd: %v", fdErr), "capture"))
+					return
+				}
+				defer func() { _ = unix.Close(fd) }()
+				data, mErr := json.Marshal(resp)
+				if mErr != nil {
+					return
+				}
+				data = append(data, '\n')
+				_, _, _ = uc.WriteMsgUnix(data, unix.UnixRights(fd), nil)
+				return
+			}
+		}
+		writeResponse(conn, resp)
 		return
 	}
 	writeResponse(conn, engine.Handle(ctx, req))

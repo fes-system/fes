@@ -744,7 +744,7 @@ non-MPEG 64 MiB-VROM Step 2.0 / 2.1 titles (*Fighting Vipers 2* `fvipers2`/`fvip
 `von2`/`von2a`/`von2o`/`von254g`, *Ski Champ* `skichamp` with simulated `CSkiBoard`,
 and *Magical Truck Adventure* `magtruck`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode `0..11`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
+mode `0..12`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
 `2` is Step 2.0, and `3` is Step 2.1, optional 32-bit `315-5881` encryption key
 at offset `40..44`, initial `M3L1` input/ADC registers, and 4-byte-aligned
 non-overlapping region descriptors with optional mirror offsets and optional
@@ -755,7 +755,11 @@ optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
 `8251` `RxE` IRQ-mask / loop-increment / NetBoard-probe / 93C46 busy-poll / JTAG ID-check fixes) and zero-pads sound program ROMs smaller than
-`512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
+`512 KiB` (used by `scuddx`/`scuddxo`). All six *Scud Race* / *Scud Race Plus* sets
+(`scud`, `scudau`, `scuddx`, `scuddxo`, `scudplus`, `scudplusa`) also require the
+DSB1 Z80 program ROM (`epr-19612.2`, 128 KiB, staged raw at `0x06280000`) and four
+MPEG Layer II music ROMs (`mpr-19603.57`–`mpr-19606.60`, 4 × 2 MiB = 8 MiB total,
+staged raw at `0x22000000`), producing 7 regions instead of 5. At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported
@@ -786,7 +790,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, bit 4 for `CSkiBoard`, bit 5 for DSB2 MPEG audio, and bit 6 for 32 MiB DSB2 MPEG ROM, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, bit 4 for `CSkiBoard`, bit 5 for DSB MPEG audio (DSB1 Z80 when combined with Step 1.5 bit 0, DSB2 68000 on Step 2.x), and bit 6 for 32 MiB DSB2 MPEG ROM, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
 readback does not latch), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -798,11 +802,17 @@ active-low Cast/Select from `0x01FFFFFF`, idle ADC `0x00008080`,
 Supermodel-matched Rod Y/X ch0/ch1, Tension ch2, Reel ch3, Stick Y/X ch4/ch5,
 and D-pad fallback when the analog stick is centered), and executes
 `StopAndSave` (EEPROM read while running, `STOP`, and 128 KiB Backup RAM
-write) on stop or replacement. Current hardware status: DE25-Nano kit HIL
-verified native FogCast launch, `source=raw` video progression, live 48 kHz
-stereo PCM2 audio, live controller input, and EEPROM/Backup-RAM persistence for
-Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5
-(`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
+write) on stop or replacement. Current OS/hardware status: both Linux
+(`sources/libmister-runtime/src/native/de25_model3_loader.cpp`) and FesOS
+(`platform/de25runtime/model3loader`) have full parity for Step 1.0–2.1,
+all 13 input modes (`0..12`), 64 MiB VROM (`CFG` bit 3), `CSkiBoard`
+(`CFG` bit 4), DSB1/DSB2 MPEG audio (`CFG` bit 5, plus bit 6 for 32 MiB DSB2
+ROMs), and `315-5881` security board setup (`SEC_KEY` readback plus 128 KiB
+Security RAM zeroing at `0x01020000`). DE25-Nano kit HIL verified native FogCast launch,
+`source=raw` video progression, live 48 kHz stereo PCM2 audio (including *Scud Race*
+DSB1 MPEG music with `fes-model3#103`), live controller input, and
+EEPROM/Backup-RAM persistence for Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`,
+`getbassur`) and Step 1.5 (`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano.
 
 For a local Nintendo DS library, select a raw card explicitly with
 `fogcast launch <game-id> --nds <package-id> <card-sha256> <save-bytes>`.
@@ -971,7 +981,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun` and `mister.jtharier`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b`, `mister.jts18`, `mister.jtoutrun`, `mister.jtharier` and `mister.jtshanon`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -4598,7 +4608,8 @@ a package that takes no cartridge (no `cartridge` ROM role and no required
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
-exact-ID detail and launch remain available. Editing a helper's package, media,
+exact-ID detail and launch remain available. A player may add an entry under a
+helper's title: the helper then takes the next free number. Editing a helper's package, media,
 ROM, expansion or settings turns it into a visible user entry; a later local
 launch creates a separate helper. Cartridge plays are recorded against their
 scanned source title for recents. Bare-core helpers have no source title and
@@ -5374,8 +5385,9 @@ as `families.extra_cores` already does. The system view repaints its machine pan
 A family has one tile until two or more of its models are installed; then each
 installed model has its own, with or without games, named by its catalog label
 and opening the system view on that model (`families.installed_models`, read
-from the `kit.cores` shelf). The models share their games, so each tile shows
-the family's count. A reload keeps the tiles until the shelf has answered.
+from the `kit.cores` shelf). Such a tile counts the games its own page lists:
+both ask `library.window` with `families.games_query`, so a title set up for
+another model, or hidden on this one, is not in the number. A reload keeps the tiles until the shelf has answered.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -7860,8 +7872,11 @@ BIOS** (keyboard **I**, or click the button) opens the card over the failed
 launch. Back returns to the same game's retry. Other launch errors have
 no such action. The host chooses among available regional images at launch.
 
-On Linux the picker sends the chosen file to the loopback host. On DE25
-FesOS, `NativeBIOSStore` reads the SD card's data partition even offline.
+On Linux the picker sends the chosen file to the loopback host. On DE25 FesOS, `NativeBIOSStore` reads the SD card's data partition even
+offline, and when the local `ProgramBackend` client is attached, Settings ›
+Firmware shows the same **BIOS folders** row (`hasBIOSFoldersLocked` /
+`refreshBIOSFilesLocked`) backed by `/api/v1/library/bios/folders` and
+`FES/BIOSDIRS.JSON` (`program_backend_bios_folders.go`, `BIOSStore.SetExtraBIOSRoots`).
 A read-only or missing partition gives a Storage hint. Both paths use
 `contentpage.ReadBIOSPick` and `MatchBIOSPick` to check sizes and names and
 select the matching parts from a ZIP. The native store publishes those

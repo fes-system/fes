@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -382,8 +383,18 @@ func (p *programService) startMisterShellExecution(
 	}
 	if program != nil && len(program.tape) > 0 {
 		mediaStart := p.limits.Now()
-		if err := m.LoadMedia(ctx, program.tape); err != nil {
-			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		if program.identity.CoreID == protocol.MisterN64Core {
+			cartridge, parseErr := mistershell.ParseCartridgeLimit(program.tape, mistershell.N64MaximumBytes)
+			if parseErr != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, parseErr)
+			}
+			if _, err := m.LoadN64(ctx, cartridge, program.media0Ext, nil); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+		} else {
+			if err := m.LoadMedia(ctx, program.tape); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
 		}
 		now := p.limits.Now()
 		if now.Before(mediaStart) {

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
@@ -96,6 +97,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "mister-runtime-de25: init failed: %v\n", err)
 		os.Exit(1)
 	}
+	tap := audiotap.New(audiotap.Config{
+		FIFOReader:   eng.ReadAudioCapturePCM,
+		CoreMetaFunc: eng.ActiveCoreMeta,
+	})
+	eng.SetAudioTap(tap)
+	defer tap.Stop()
 	defer func() { _ = eng.Close() }()
 
 	if *menuPath != "" {

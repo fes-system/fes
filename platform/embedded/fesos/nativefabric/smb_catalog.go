@@ -141,7 +141,7 @@ func ReadSMBGamesLibrary(
 
 	baseBySystem := map[string]ProgramEntry{}
 	for _, e := range entries {
-		if sys := baseSystemForEntry(e); sys != "" {
+		for _, sys := range baseSystemsForEntry(e) {
 			if _, exists := baseBySystem[sys]; !exists {
 				baseBySystem[sys] = e
 			}
@@ -274,7 +274,7 @@ func ReadSMBGamesLibrary(
 						continue
 					}
 					var digestHex string
-					if rule.slot == fesMediaSlotAtaDisk {
+					if rule.slot == fesMediaSlotAtaDisk && rule.format == packagestore.AtaDiskFormat {
 						// Fast scan-only fingerprint including fullPath so distinct
 						// same-sized SMB disk images with identical boot sectors get
 						// distinct IDs. SMB ATA disks run with non-persistent RAM

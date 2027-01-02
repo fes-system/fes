@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -58,6 +59,39 @@ type Capabilities struct {
 	ProgrammingProfiles []string                        `json:"programming_profiles"`
 	ABIs                []ABI                           `json:"abis"`
 	ActiveInterfaces    []Interface                     `json:"active_interfaces"`
+	MediaUnits          []protocol.MediaUnitStatus      `json:"media_units,omitempty"`
+}
+
+// AudioCapture matches Protocol-2 audio_capture metadata on the wire.
+type AudioCapture struct {
+	Source        string `json:"source"`
+	SampleRate    uint32 `json:"sample_rate"`
+	Channels      uint16 `json:"channels"`
+	SampleFormat  string `json:"sample_format"`
+	Frames        uint32 `json:"frames"`
+	ByteCount     int    `json:"byte_count"`
+	FirstSequence uint32 `json:"first_sequence"`
+	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
+}
+
+// FrameCapture matches Protocol-2 frame_capture metadata on the wire.
+type FrameCapture struct {
+	Source        string `json:"source"`
+	CaptureFormat string `json:"capture_format"`
+	PixelFormat   string `json:"pixel_format"`
+	Width         uint32 `json:"width"`
+	Height        uint32 `json:"height"`
+	Stride        uint32 `json:"stride"`
+	ByteCount     int    `json:"byte_count"`
+	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
+}
+
+// DisplayEDID matches Protocol-2 display_edid on the wire.
+type DisplayEDID struct {
+	Result  string `json:"result"`
+	EDIDHex string `json:"edid_hex,omitempty"`
 }
 
 // Transmitter matches misterruntime.Protocol2MenuDisplayTransmitter.
@@ -144,11 +178,13 @@ type Response struct {
 	InspectedPackage *Inspection            `json:"inspected_package"`
 	MenuDisplay      *MenuDisplay           `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
+	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
+	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
+	DisplayEDID      *DisplayEDID           `json:"display_edid,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
 type Request struct {
-	Source  string `json:"source,omitempty"`
 	Visible *bool  `json:"visible,omitempty"`
 	Focus   string `json:"focus,omitempty"`
 
@@ -171,6 +207,9 @@ type Request struct {
 	Keypad             uint16    `json:"keypad,omitempty"`
 	ID                 uint      `json:"id,omitempty"`
 	Value              uint      `json:"value,omitempty"`
+	AfterSeq           uint32    `json:"after_seq,omitempty"`
+	Unit               uint8     `json:"unit,omitempty"`
+	Source             string    `json:"source,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -191,6 +230,7 @@ type ShellSession interface {
 	Start(ctx context.Context) error
 	WaitVideoReady(ctx context.Context) error
 	Quiesce(ctx context.Context) error
+	StopDisc()
 	SetButtons(ctx context.Context, mask uint16) error
 	SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error
 	SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error
@@ -201,7 +241,19 @@ type ShellSession interface {
 	LoadN64(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) (mistershell.N64Game, error)
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
+	ReadBackup(ctx context.Context) ([]byte, error)
+	ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus)
 	ReadUart(maxBytes int) ([]byte, bool, error)
+}
+
+// AudioCapturer captures 48 kHz stereo s16le chunks (satisfied by *audiotap.Tap).
+type AudioCapturer interface {
+	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
+}
+
+// FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
+type FrameCapturer interface {
+	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
 }
 
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
@@ -236,6 +288,14 @@ type Config struct {
 	RuntimeInstanceID  string // optional 32-char non-zero lowercase hex for tests
 	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
 	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
+	// AudioTap provides live 48 kHz stereo s16le capture for Protocol-2 capture_audio.
+	AudioTap AudioCapturer
+	// FrameTap provides live RGB24 frame capture for Protocol-2 capture_frame.
+	FrameTap FrameCapturer
+	// ReadEDID reads sink EDID status/bytes for Protocol-2 display_edid.
+	ReadEDID func(ctx context.Context) (DisplayEDID, error)
+	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
+	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

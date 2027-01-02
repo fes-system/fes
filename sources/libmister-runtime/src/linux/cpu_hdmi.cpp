@@ -3318,7 +3318,16 @@ int LinuxAppCoreSlotSession::ServiceMediaRingOnce()
 			} else if (req.op == 1u /*READ*/) {
 				std::uint8_t* dst = shared_parent_map_ + req.shared_buf_offset;
 				PreparedMediaUnit& b = it->second;
-				if (b.kind == PreparedMediaUnit::Kind::memory_ro ||
+				if (req.len == 0u) {
+					// Len == 0 acts as a presence and total-size probe (matches FesOS).
+					const std::uint64_t total =
+						(b.kind == PreparedMediaUnit::Kind::memory_ro ||
+						 b.kind == PreparedMediaUnit::Kind::durable_record)
+							? static_cast<std::uint64_t>(b.buffer.size())
+							: static_cast<std::uint64_t>(b.size);
+					resp.bytes_transferred = static_cast<std::uint32_t>(
+						std::min<std::uint64_t>(total, 0xffffffffULL));
+				} else if (b.kind == PreparedMediaUnit::Kind::memory_ro ||
 					b.kind == PreparedMediaUnit::Kind::durable_record) {
 					if (req.lba_or_offset < b.buffer.size()) {
 						const std::uint64_t avail = b.buffer.size() - req.lba_or_offset;

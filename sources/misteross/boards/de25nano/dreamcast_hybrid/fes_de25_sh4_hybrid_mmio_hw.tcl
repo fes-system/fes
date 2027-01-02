@@ -128,6 +128,12 @@ set_interface_property hold_in associatedClock clk
 set_interface_property hold_in associatedReset reset_n
 add_interface_port hold_in ext_hold hold Input 1
 
+add_interface appcore_audio conduit start
+set_interface_property appcore_audio associatedClock clk
+set_interface_property appcore_audio associatedReset reset_n
+add_interface_port appcore_audio audio_sample sample Output 16
+add_interface_port appcore_audio audio_toggle toggle Output 1
+
 add_interface irq conduit end
 set_interface_property irq associatedClock clk
 set_interface_property irq associatedReset reset_n

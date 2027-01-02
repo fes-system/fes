@@ -1957,13 +1957,8 @@ end
 read_window = function(p, seek)
   lst.pages[p] = "reading"
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
-  local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
-    editions = true, limit = lst.PAGE, offset = p * lst.PAGE, hidden_on = core, show_hidden = lst.show_hidden}
-  if cart and systems.by_core(family()) then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
-  -- The games set up for this model, and the folder games of its systems.
-  elseif cart then
-    q.platform, q.platforms, q.core_systems = nil, {"fpga", unpack(cart)}, cart
-  end
+  local q = families.games_query(family(), core, cart)
+  q.sort, q.limit, q.offset, q.show_hidden = "title", lst.PAGE, p * lst.PAGE, lst.show_hidden
   if lst.asked ~= "" then q.q = lst.asked end
   if seek then q.around = seek.id end
   library.window(q, function(page, err)

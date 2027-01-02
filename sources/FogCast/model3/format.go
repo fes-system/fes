@@ -44,6 +44,7 @@ const (
 	BankBDsb2PrgOffset       uint32 = 0x06280000
 	BankBDsb2PrgSize         uint32 = 128 << 10
 	BankBDsb2MpegOffset      uint32 = 0x22000000
+	BankBDsb1MpegSize        uint32 = 8 << 20
 	BankBDsb2MpegBankSize    uint32 = 16 << 20
 	BankBDsb2MpegMaxSize     uint32 = 32 << 20
 	BankBSoundSamplesOffset  uint32 = 0x07000000

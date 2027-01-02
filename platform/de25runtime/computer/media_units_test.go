@@ -4,7 +4,6 @@ package computer
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"testing"
@@ -13,7 +12,7 @@ import (
 	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
-func TestAtariStGeometryAndBPB(t *testing.T) {
+func TestAtariStGeometry(t *testing.T) {
 	geom, ok := InferAtariStGeometry(80 * 2 * 10 * 512)
 	if !ok || geom != (AtariStGeometry{Tracks: 80, Heads: 2, Sectors: 10}) {
 		t.Fatalf("unexpected geometry: %+v ok=%t", geom, ok)
@@ -23,18 +22,6 @@ func TestAtariStGeometryAndBPB(t *testing.T) {
 	}
 	if AtariStSizeAdmitted(80*2*10*512, false) || !AtariStSizeAdmitted(80*2*10*512, true) {
 		t.Fatal("geometry gating broken")
-	}
-	bpb := make([]byte, 32)
-	binary.LittleEndian.PutUint16(bpb[11:13], 512)
-	binary.LittleEndian.PutUint16(bpb[19:21], 1600)
-	binary.LittleEndian.PutUint16(bpb[24:26], 10)
-	binary.LittleEndian.PutUint16(bpb[26:28], 2)
-	if !AtariStBaseBpbValid(bpb, 80*2*10*512) {
-		t.Fatal("valid BPB rejected")
-	}
-	binary.LittleEndian.PutUint16(bpb[24:26], 9)
-	if AtariStBaseBpbValid(bpb, 80*2*10*512) {
-		t.Fatal("mismatched BPB accepted")
 	}
 }
 
@@ -223,6 +210,24 @@ func TestMultiUnitMediaInsertAndEject(t *testing.T) {
 	}
 	if !bytes.Equal(units[0].buf, stDisk) {
 		t.Fatal("unit 0 Atari ST payload mismatch")
+	}
+	// Raw tracks rejected without SetAtariStTracks(true), accepted once enabled
+	// even though unit 0's reported maximum stays at FesComputerAtariStFloppyGeometryMaxBytes.
+	rawTracks := make([]byte, AtariStTrackImageBytes)
+	rawTracks[0] = 0x42
+	rawTracks[len(rawTracks)-1] = 0x99
+	if err := c.LoadAtariStFloppy(context.Background(), rawTracks, false, time.Now().Add(5*time.Second)); !errors.Is(err, ErrArgument) {
+		t.Fatalf("expected ErrArgument for raw tracks without interface, got %v", err)
+	}
+	if _, err := AtariStFloppyTransferBudget(int(AtariStTrackImageBytes), time.Millisecond); err != nil {
+		t.Fatalf("AtariStFloppyTransferBudget raw tracks failed: %v", err)
+	}
+	c.SetAtariStTracks(true)
+	if err := c.LoadAtariStFloppy(context.Background(), rawTracks, false, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("LoadAtariStFloppy raw tracks failed: %v", err)
+	}
+	if !bytes.Equal(units[0].buf, rawTracks) {
+		t.Fatal("unit 0 raw tracks payload mismatch")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

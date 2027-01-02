@@ -3,7 +3,6 @@ package computer
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"hash/crc32"
 	"time"
@@ -59,24 +58,6 @@ func AtariStSizeAdmitted(size uint32, geometry bool) bool {
 	return ok
 }
 
-// AtariStBaseBpbValid checks that the immutable BPB matches an inferred non-legacy geometry.
-func AtariStBaseBpbValid(data []byte, size uint32) bool {
-	if size == g.FesComputerAtariStFloppyBytes {
-		return true
-	}
-	geom, ok := InferAtariStGeometry(size)
-	if !ok || len(data) < 28 {
-		return false
-	}
-	bps := binary.LittleEndian.Uint16(data[11:13])
-	totalSectors := binary.LittleEndian.Uint16(data[19:21])
-	spt := binary.LittleEndian.Uint16(data[24:26])
-	heads := binary.LittleEndian.Uint16(data[26:28])
-	return uint32(bps) == g.FesComputerAtariStFloppySectorBytes &&
-		uint32(totalSectors) == size/g.FesComputerAtariStFloppySectorBytes &&
-		spt == geom.Sectors && heads == geom.Heads
-}
-
 // SpectrumTapeFullBudget bounds any valid PZX stream up to 16 MiB.
 func SpectrumTapeFullBudget(size int, step time.Duration) (time.Duration, error) {
 	return tapeTransferBudget(size, int(g.FesComputerSpectrumTapeMinBytes), int(g.FesComputerSpectrumTapeMaxBytes), step)
@@ -89,7 +70,11 @@ func SpectrumDiskTransferBudget(size int, step time.Duration) (time.Duration, er
 
 // AtariStFloppyTransferBudget bounds an Atari ST floppy transfer.
 func AtariStFloppyTransferBudget(size int, step time.Duration) (time.Duration, error) {
-	return tapeTransferBudget(size, int(g.FesComputerAtariStFloppyGeometryMinBytes), int(g.FesComputerAtariStFloppyGeometryMaxBytes), step)
+	maxB := int(g.FesComputerAtariStFloppyGeometryMaxBytes)
+	if size == int(AtariStTrackImageBytes) {
+		maxB = int(AtariStTrackImageBytes)
+	}
+	return tapeTransferBudget(size, int(g.FesComputerAtariStFloppyGeometryMinBytes), maxB, step)
 }
 
 // PcxtFloppyTransferBudget bounds a PC/XT 360 KiB floppy transfer.
@@ -138,7 +123,9 @@ func (o *operation) transferMediaUnit(unit uint8, data []byte, expectedMin, expe
 	if requireEmpty && uint32(info.State) != g.FesComputerMediaStateEmpty {
 		return ErrProtocol
 	}
-	if uint32(len(data)) < info.Minimum || uint32(len(data)) > info.Maximum {
+	// Real RTL keeps unit 0's reported maximum at UNIT0_MAX even when raw tracks are enabled.
+	allowRawTracks := unit == uint8(g.FesComputerAtariStFloppyUnit) && o.c.atariStTracks && uint32(len(data)) == AtariStTrackImageBytes
+	if uint32(len(data)) < info.Minimum || (!allowRawTracks && uint32(len(data)) > info.Maximum) {
 		return ErrArgument
 	}
 	image := append([]byte(nil), data...)
@@ -159,16 +146,7 @@ func (o *operation) transferMediaUnit(unit uint8, data []byte, expectedMin, expe
 					return err
 				}
 			}
-			for i := 0; i < length; i += 2 {
-				word := uint16(image[offset+i])
-				if i+1 < length {
-					word |= uint16(image[offset+i+1]) << 8
-				}
-				if err := o.mutate(g.FesComputerOpcodeMediaData, uint32(i/2), word); err != nil {
-					return err
-				}
-			}
-			return nil
+			return o.sendBytes(g.FesComputerOpcodeMediaData, 0, image[offset:offset+length])
 		}
 		if batch == nil {
 			err = send(o.io)
@@ -307,10 +285,25 @@ func (c *Computer) LoadSpectrumDisk(ctx context.Context, disk []byte, requireEmp
 	return c.InsertMedia(ctx, uint8(g.FesComputerSpectrumDiskUnit), disk, g.FesComputerSpectrumDiskMinBytes, g.FesComputerSpectrumDiskMaxBytes, requireEmpty, deadline)
 }
 
+// AtariStTrackImageBytes is the raw-track Atari ST image size (84 cylinders,
+// 2 sides, 16 KiB per track), admitted when fes.media.atari-st-floppy-tracks
+// 1.0 is declared.
+const AtariStTrackImageBytes uint32 = 2752512
+
+// SetAtariStTracks records whether the active core declares
+// fes.media.atari-st-floppy-tracks 1.0.
+func (c *Computer) SetAtariStTracks(enabled bool) {
+	if c == nil {
+		return
+	}
+	c.atariStTracks = enabled
+}
+
 // LoadAtariStFloppy uploads an Atari ST floppy image on unit 0.
 func (c *Computer) LoadAtariStFloppy(ctx context.Context, image []byte, requireEmpty bool, deadline time.Time) error {
 	geom := c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppyGeometry != 0
-	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppy == 0 || !AtariStSizeAdmitted(uint32(len(image)), geom) {
+	rawTracks := c.atariStTracks && uint32(len(image)) == AtariStTrackImageBytes
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaAtariStFloppy == 0 || (!AtariStSizeAdmitted(uint32(len(image)), geom) && !rawTracks) {
 		return ErrArgument
 	}
 	minB, maxB := g.FesComputerAtariStFloppyBytes, g.FesComputerAtariStFloppyBytes

@@ -67,8 +67,14 @@ class BuildLogTest(unittest.TestCase):
         self.assertIn("line 5\n", self.log.read_text())
 
     def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
-        with self.assertRaisesRegex(ValueError, "build ended with 3"):
+        with self.assertRaisesRegex(ValueError, "build ended with 3") as raised:
             self.build("sys.exit(3)\n")
+        self.assertEqual(raised.exception.returncode, 3)
+
+    def test_ssh_style_exit_keeps_the_return_code(self):
+        with self.assertRaisesRegex(ValueError, "build ended with 255") as raised:
+            self.build("sys.exit(255)\n")
+        self.assertEqual(raised.exception.returncode, 255)
 
 
 class RemoteBuildTest(unittest.TestCase):
@@ -90,6 +96,7 @@ class RemoteBuildTest(unittest.TestCase):
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
+        self.assertEqual(options[options.index("--label") + 1], "nightly-fes.pcxt-dos")
         self.assertIn("core_dev.py prepare --board de25-nano --core fes.pcxt-dos --output '{run}/package'", script)
         # Keep the authenticated toolchain and downloads shared.
         run = "/data/projects/fes-quartus/runs/one"
@@ -194,7 +201,7 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None, label=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]

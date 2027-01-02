@@ -108,6 +108,7 @@ type ProgramBackend struct {
 	contentPage     ProgramContentPageProvider
 	networkShares   NetworkShareProvider
 	gamesPlaces     GamesPlacesProvider
+	biosFolders     BIOSFoldersProvider
 	smbPlaces       []string
 	smbPlaceStates  []hostclient.GamesPlace
 	hiddenSaveMu    sync.Mutex
@@ -446,6 +447,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 			if len(cps.MediaUnits) > 0 {
 				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
 			}
+			pkg.PersistenceMode = cps.PersistenceMode
 		}
 		wire["core_package"] = pkg
 		if sys := b.service.MisterDirectSystem(); sys != "" {
@@ -545,6 +547,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if response, handled, err := b.amigaDiskRequest(r); handled {
 		return response, err
 	}
+	if response, handled, err := b.sessionRouteRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
 		return response, err
 	}
@@ -555,6 +560,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.gamesPlacesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.biosFoldersRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {
