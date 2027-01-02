@@ -71,6 +71,7 @@ func (e *Engine) menuStatusLocked() *MenuDisplay {
 	}
 	r := e.arcadeDisplay.Picture()
 	menu.Session = true
+	menu.Available = e.frames.visible
 	menu.Focus = e.frames.focus
 	menu.CoreGeneration = e.generation
 	if !r.Empty() {
@@ -182,6 +183,31 @@ func (e *Engine) sessionDisplay(req Request) Response {
 		for port := uint8(0); port < 4; port++ {
 			if err := e.shell.SetButtonsForPort(ctx, port, 0); err != nil {
 				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "input"})
+			}
+			if e.lastAnalog[port] != ([4]int8{}) {
+				if err := e.shell.SetAnalog(ctx, port, 0, 0, 0, 0); err != nil {
+					return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "input"})
+				}
+				e.lastAnalog[port] = [4]int8{}
+			}
+		}
+		// Keep sent state until every PS/2 break reaches the shell. The
+		// background drain cannot run while this transition holds e.mu.
+		e.keyboard.SetDesired([9]uint16{})
+		for e.keyboard.Pending() {
+			handled, err := e.serviceKeyboardLocked(ctx)
+			if err != nil {
+				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "input"})
+			}
+			if !handled {
+				return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "keyboard service unavailable", Phase: "input"})
+			}
+			if e.keyboard.Pending() {
+				select {
+				case <-ctx.Done():
+					return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: "keyboard release timed out", Phase: "input"})
+				case <-time.After(5 * time.Millisecond):
+				}
 			}
 		}
 	}

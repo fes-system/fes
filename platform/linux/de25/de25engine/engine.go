@@ -708,6 +708,9 @@ func (e *Engine) SetKeyboardHID(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
+	if e.frames.focus == "launcher" && e.arcadeDisplay != nil {
+		return e.snapshotLocked(nil)
+	}
 	e.keyboard.SetDesired(req.Rows)
 	handled, err := e.serviceKeyboardLocked(ctx)
 	if !handled {

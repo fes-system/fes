@@ -26,7 +26,7 @@ func TestArcadeOverlaySession(t *testing.T) {
 	defer e.closeDisplayLocked()
 	visible := true
 	req := Request{ExpectedPackageID: "game", ExpectedGeneration: 7, Visible: &visible, Focus: "launcher"}
-	if !e.sessionDisplay(req).OK {
+	if r := e.sessionDisplay(req); !r.OK || !r.MenuDisplay.Available {
 		t.Fatal("open popup")
 	}
 	path := filepath.Join(t.TempDir(), "runtime.sock")
@@ -100,7 +100,7 @@ func TestArcadeOverlaySession(t *testing.T) {
 		t.Fatal("stale close succeeded")
 	}
 	req.ExpectedGeneration = 7
-	if !e.sessionDisplay(req).OK || plane.pixels != nil {
+	if r := e.sessionDisplay(req); !r.OK || r.MenuDisplay.Available || r.MenuDisplay.Focus != "machine" || plane.pixels != nil {
 		t.Fatal("popup still visible")
 	}
 }
@@ -156,5 +156,20 @@ func TestCaptureDisplaySealedSnapshot(t *testing.T) {
 	defer unix.Close(fds[0])
 	if _, err = unix.Pwrite(fds[0], []byte{1}, 0); err != unix.EPERM {
 		t.Fatalf("snapshot mutable: %v", err)
+	}
+}
+
+func TestLauncherNeutralizesPendingKeysAndAxes(t *testing.T) {
+	visible := true
+	e := &Engine{generation: 7, state: "running_development", shell: &fakeShell{}, activePackage: &ActivePackage{PackageID: "game"}, arcadeDisplay: &testPlane{}}
+	rows := [9]uint16{1 << 4}
+	e.keyboard.SetDesired(rows)
+	e.lastAnalog[2][1] = 100
+	r := e.sessionDisplay(Request{ExpectedPackageID: "game", ExpectedGeneration: 7, Visible: &visible, Focus: "launcher"})
+	if !r.OK || e.keyboard.Pending() || e.lastAnalog[2][1] != 0 {
+		t.Fatal("input still active after focus handoff")
+	}
+	if !e.SetKeyboardHID(context.Background(), Request{Rows: rows}).OK || e.keyboard.Pending() {
+		t.Fatal("key reached game while launcher held focus")
 	}
 }
