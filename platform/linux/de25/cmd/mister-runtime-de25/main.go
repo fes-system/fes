@@ -64,9 +64,6 @@ func main() {
 		}, nil
 	}
 
-	tap := audiotap.New(audiotap.Config{})
-	defer tap.Stop()
-
 	eng, err := de25engine.New(de25engine.Config{
 		FPGA: fpga,
 		BuildOverlay: func() ([]byte, error) {
@@ -82,13 +79,18 @@ func main() {
 			return mistershell.Open(openCtx, shellIO, limits, 12)
 		},
 		ReadTransmitter: txReader,
-		AudioTap:        tap,
 		SkipBoardCheck:  *skipBoard,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mister-runtime-de25: init failed: %v\n", err)
 		os.Exit(1)
 	}
+	tap := audiotap.New(audiotap.Config{
+		FIFOReader:   eng.ReadAudioCapturePCM,
+		CoreMetaFunc: eng.ActiveCoreMeta,
+	})
+	eng.SetAudioTap(tap)
+	defer tap.Stop()
 	defer func() { _ = eng.Close() }()
 
 	if err := de25engine.ServeUnix(ctx, *socketPath, eng); err != nil {

@@ -111,7 +111,7 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
-	if req.Operation == "capture_audio" {
+	if req.Protocol == ProtocolVersion && req.Operation == "capture_audio" {
 		resp, payload := engine.CaptureAudio(ctx, req)
 		if resp.OK {
 			if uc, ok := conn.(*net.UnixConn); ok {

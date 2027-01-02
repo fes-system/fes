@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -203,6 +204,7 @@ type ShellSession interface {
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
 	ReadBackup(ctx context.Context) ([]byte, error)
+	ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus)
 	ReadUart(maxBytes int) ([]byte, bool, error)
 }
 

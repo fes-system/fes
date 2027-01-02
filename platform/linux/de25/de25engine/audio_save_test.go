@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/sys/unix"
@@ -154,8 +156,93 @@ func TestCaptureAudioOverUnixSocketWithSealedMemfd(t *testing.T) {
 	if errResp.OK || errResp.Error == nil || errResp.Error.Code != "unsupported_interface" {
 		t.Fatalf("expected unsupported_interface without AudioTap, got %+v", errResp)
 	}
+	// Protocol mismatch on capture_audio must return unsupported_protocol with no FD.
+	ucBad, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sockPath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("DialUnix bad proto: %v", err)
+	}
+	if _, err := ucBad.Write([]byte(`{"protocol":1,"operation":"capture_audio"}` + "\n")); err != nil {
+		t.Fatalf("Write bad proto: %v", err)
+	}
+	nb, oobnb, _, _, err := ucBad.ReadMsgUnix(buf, oob)
+	_ = ucBad.Close()
+	if err != nil {
+		t.Fatalf("ReadMsgUnix bad proto: %v", err)
+	}
+	if oobnb != 0 {
+		t.Fatalf("expected no FD on unsupported_protocol, got oobn=%d", oobnb)
+	}
+	var badResp Response
+	badLine, _, err := bufio.NewReader(bytes.NewReader(buf[:nb])).ReadLine()
+	if err != nil || json.Unmarshal(badLine, &badResp) != nil || badResp.OK || badResp.Error == nil || badResp.Error.Code != "unsupported_protocol" {
+		t.Fatalf("expected unsupported_protocol, got %q err=%v", badLine, err)
+	}
+
 	cancel()
 	<-serveErr
+}
+
+type liveAudioShell struct {
+	fakeShell
+	samples []int16
+}
+
+func (s *liveAudioShell) ReadAudioCapturePCM(dst []int16, _ bool) (int, prshell.AudioCaptureStatus) {
+	if len(s.samples) == 0 {
+		return 0, prshell.AudioCaptureOK
+	}
+	n := copy(dst, s.samples)
+	return n / 2, prshell.AudioCaptureOK
+}
+
+func TestAudioTapReadsActiveShellFIFOAndStopsCleanly(t *testing.T) {
+	ctx := context.Background()
+	rbf := []byte{0x10, 0x20, 0x30, 0x40}
+	insp := testMiSTerInspection(t, rbf)
+	shell := &liveAudioShell{samples: make([]int16, 256)}
+	for i := range shell.samples {
+		shell.samples[i] = int16(i + 1)
+	}
+	eng, err := New(Config{
+		FPGA:           newFakeFPGA(),
+		OpenShell:      func(context.Context) (ShellSession, error) { return shell, nil },
+		BuildOverlay:   func() ([]byte, error) { return []byte("DTBO"), nil },
+		ReadFile:       func(string) ([]byte, error) { return rbf, nil },
+		InspectPackage: func(string) (corepackage.Inspection, error) { return insp, nil },
+		SkipBoardCheck: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tap := audiotap.New(audiotap.Config{
+		FIFOReader:   eng.ReadAudioCapturePCM,
+		CoreMetaFunc: eng.ActiveCoreMeta,
+	})
+	eng.SetAudioTap(tap)
+	defer tap.Stop()
+
+	if _, st := eng.ReadAudioCapturePCM(make([]int16, 4), false); st != prshell.AudioCaptureUnavailable {
+		t.Fatalf("expected unavailable when idle, got %v", st)
+	}
+	lr := eng.LoadCore(ctx, Request{Protocol: 2, Operation: "load_core", PackagePath: "/var/lib/fes/pkg", PackageID: insp.PackageID})
+	if !lr.OK {
+		t.Fatalf("LoadCore failed: %+v", lr)
+	}
+	coreID, pkgID, gen := eng.ActiveCoreMeta()
+	if coreID != insp.Descriptor.Core.ID || pkgID != insp.PackageID || gen != *lr.Generation {
+		t.Fatalf("unexpected ActiveCoreMeta: (%q, %q, %d)", coreID, pkgID, gen)
+	}
+	dst := make([]int16, 256)
+	frames, st := eng.ReadAudioCapturePCM(dst, false)
+	if st != prshell.AudioCaptureOK || frames != 128 || dst[0] != 1 {
+		t.Fatalf("ReadAudioCapturePCM = (frames=%d, st=%v, dst[0]=%d)", frames, st, dst[0])
+	}
+	if sr := eng.Stop(ctx); !sr.OK {
+		t.Fatalf("Stop failed: %+v", sr)
+	}
+	if _, st := eng.ReadAudioCapturePCM(dst, false); st != prshell.AudioCaptureUnavailable {
+		t.Fatalf("expected unavailable after Stop, got %v", st)
+	}
 }
 
 func TestSaveMediaValidationCallbacksAndErrors(t *testing.T) {

@@ -7,18 +7,54 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"golang.org/x/sys/unix"
 )
 
 const sealedMemfdSeals = unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_WRITE | unix.F_SEAL_SEAL
 
+// SetAudioTap installs or replaces the Engine's AudioCapturer safely under e.mu.
+func (e *Engine) SetAudioTap(tap AudioCapturer) {
+	e.mu.Lock()
+	e.cfg.AudioTap = tap
+	e.mu.Unlock()
+}
+
+// ReadAudioCapturePCM reads stereo s16le samples from the active MiSTer shell
+// audio capture FIFO without blocking Stop() or racing shell teardown.
+func (e *Engine) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus) {
+	if !e.mu.TryLock() {
+		return 0, prshell.AudioCaptureBusy
+	}
+	defer e.mu.Unlock()
+	if e.shell == nil {
+		return 0, prshell.AudioCaptureUnavailable
+	}
+	return e.shell.ReadAudioCapturePCM(dst, clearFirst)
+}
+
+// ActiveCoreMeta returns the active core's ID, package ID, and generation for
+// audiotap chunk metadata.
+func (e *Engine) ActiveCoreMeta() (coreID, packageID string, generation uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.activePackage != nil {
+		coreID = e.activePackage.Descriptor.Core.ID
+		packageID = e.activePackage.PackageID
+	}
+	return coreID, packageID, e.generation
+}
+
 // CaptureAudio captures one bounded 48 kHz stereo s16le audio chunk and
 // returns its Protocol-2 metadata response alongside the raw PCM payload.
 func (e *Engine) CaptureAudio(ctx context.Context, req Request) (Response, []byte) {
-	if e.cfg.AudioTap == nil {
+	e.mu.Lock()
+	tap := e.cfg.AudioTap
+	e.mu.Unlock()
+	if tap == nil {
 		return e.errorResponse("unsupported_interface", "audio capture is unavailable", "capture"), nil
 	}
-	chunk, apiErr := e.cfg.AudioTap.CaptureAudio(ctx, req.AfterSeq)
+	chunk, apiErr := tap.CaptureAudio(ctx, req.AfterSeq)
 	if apiErr != nil {
 		return e.errorResponse(string(apiErr.Code), apiErr.Message, apiErr.Phase), nil
 	}
