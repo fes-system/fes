@@ -593,23 +593,10 @@ func (a *de25PresenterAdapter) Open() error {
 	ctx, cancel := a.opCtx()
 	defer cancel()
 	if a.comp != nil {
-		info, err := a.comp.ReadSessionDisplayInfo(ctx)
+		var err error
+		a.enabledDisplay, err = computer.EnableDisplayPlane(ctx, a.comp)
 		if err != nil {
 			return err
-		}
-		if info.Faulted {
-			return errors.New("presenter scanout: session display faulted")
-		}
-		if !info.Configured {
-			if err := a.comp.ConfigureSessionDisplay(ctx); err != nil {
-				return err
-			}
-		}
-		if !info.Enabled || info.Quiesced {
-			if err := a.comp.EnableSessionDisplay(ctx); err != nil {
-				return err
-			}
-			a.enabledDisplay = true
 		}
 	}
 	sess, err := scanout.OpenSessionScanout(a.scanCfg)
@@ -1029,25 +1016,9 @@ func (b *de25CpuHdmiBackend) ensureDisplayPlane(ctx context.Context) error {
 	if b.comp == nil {
 		return nil
 	}
-	info, err := b.comp.ReadSessionDisplayInfo(ctx)
-	if err != nil {
-		return err
-	}
-	if info.Faulted {
-		return errors.New("native program cpuhdmi: session display faulted")
-	}
-	if !info.Configured {
-		if err := b.comp.ConfigureSessionDisplay(ctx); err != nil {
-			return err
-		}
-	}
-	if !info.Enabled || info.Quiesced {
-		if err := b.comp.EnableSessionDisplay(ctx); err != nil {
-			return err
-		}
-		b.enabledDisplay = true
-	}
-	return nil
+	var err error
+	b.enabledDisplay, err = computer.EnableDisplayPlane(ctx, b.comp)
+	return err
 }
 
 func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view ProgramServiceStatus) (cpuhdmi.Backend, error) {

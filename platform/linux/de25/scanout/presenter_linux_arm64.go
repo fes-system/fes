@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 )
@@ -139,11 +140,12 @@ func (b *presenter) WriteFence()                    { b.window.Barrier() }
 
 // Session owns both DMA grants for the lifetime of an arcade game.
 type Session struct {
-	pixels []byte
-	owner  *Owner
-	window *WindowGrant
-	grant  *Grant
-	worker *cpuhdmi.Worker
+	enabledPlane *mistershell.Display
+	pixels       []byte
+	owner        *Owner
+	window       *WindowGrant
+	grant        *Grant
+	worker       *cpuhdmi.Worker
 }
 
 func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
@@ -175,6 +177,13 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	}
 	if err = s.window.Map(int(info.Span)); err != nil {
 		return nil, err
+	}
+	enabled, err := computer.EnableDisplayPlane(ctx, d.Display())
+	if err != nil {
+		return nil, fmt.Errorf("enable arcade plane: %w", err)
+	}
+	if enabled {
+		s.enabledPlane = d.Display()
 	}
 	s.grant, err = owner.AllocGrant()
 	if err != nil {
@@ -211,6 +220,12 @@ func (s *Session) Close() error {
 	}
 	if s.grant != nil {
 		err = errors.Join(err, s.owner.retireScanout(s.grant))
+	}
+	if s.enabledPlane != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, planeErr := s.enabledPlane.QuiesceSessionDisplay(ctx)
+		err = errors.Join(err, planeErr)
 	}
 	return errors.Join(err, s.owner.Close())
 }

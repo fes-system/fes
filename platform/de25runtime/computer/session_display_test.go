@@ -64,11 +64,11 @@ func TestSessionDisplayLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.ConfigureSessionDisplay(context.Background()); err != nil {
-		t.Fatal(err)
+	if enabled, err := EnableDisplayPlane(context.Background(), c); err != nil || !enabled {
+		t.Fatalf("first enable = %v, %v", enabled, err)
 	}
-	if err := c.EnableSessionDisplay(context.Background()); err != nil {
-		t.Fatal(err)
+	if enabled, err := EnableDisplayPlane(context.Background(), c); err != nil || enabled {
+		t.Fatalf("already active plane = %v, %v", enabled, err)
 	}
 	if err := c.SubmitSessionDisplay(context.Background(), 0, 42); err != nil {
 		t.Fatal(err)
