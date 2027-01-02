@@ -7920,22 +7920,28 @@ that game, or the page asked for when the list does not have it. The offsets
 allow jump-bar and shelf navigation beyond 2,000 rows without changing the
 `tamago` build boundary.
 
-The system view asks with `hidden_on=<core id>`, and the host leaves out the
-games that don't work on that core (`fogcast/hidden_games.go`):
+The system view asks with `hidden_on=<core id>`, and both Linux and FesOS
+leave out the games that don't work on that core using the shared pure-Go
+`hiddengames` package (`sources/FogCast/hiddengames`):
 
-- WHDLoad games on an Amiga that can't run them (`whdloadFailsOn`, the rule that
-  also refuses the launch);
-- files that were tested and failed there (`knownFailures`). An entry names one
-  exact copy, never a title, because another copy may work: a file in a ZIP by
-  size and CRC-32, a loose one by size and name;
+- WHDLoad games on an Amiga that can't run them (`hiddengames.WHDLoadFailsOn`,
+  the rule `fogcast/whdload.go` also uses to refuse the launch);
+- files that were tested and failed there (`hiddengames.KnownFailures`). An
+  entry names one exact copy, never a title, because another copy may work: a
+  file in a ZIP by size and CRC-32, a loose one by size and name;
 - games the player hid on that core from the Y menu.
 
 The response's `hidden` counts them, and `show_hidden=1` lists them with
 `hidden_why`. `PUT /api/v1/library/hidden-games/{id}` takes the player's word
-(`{"core_id", "hidden"}`) and keeps it in the user library's `hidden_game`
-table; `hidden: false` lists a game whatever FES knows of it. Other lists (Home,
-search, collections) are not filtered. FesOS's own host does not hide games yet
-(#2004).
+(`{"core_id", "hidden"}`); `hidden: false` lists a game whatever FES knows of
+it. On Linux (`fogcast/hidden_games.go`), choices are stored in the user
+library's `hidden_game` table. On FesOS
+(`platform/embedded/fesos/nativefabric/program_backend_hidden.go`, wired by
+`cmd/fpgaload/tenfoot.go`), choices are stored in `FES/HIDDEN.JSON` on the boot
+FAT volume, serialized across concurrent PUTs, and rolled back on save error;
+`GET /api/v1/games/window` filters individual entries before `grouped=game`
+variant grouping and inspects `.zip` central-directory CRC-32s without
+decompression. Other lists (Home, search, collections) are not filtered.
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same

@@ -188,3 +188,42 @@ func TestHiddenGamesWindowAndPutRoute(t *testing.T) {
 		t.Fatalf("after overrides = (total=%d hidden=%v games=%+v)", after.Total, after.Hidden, after.Games)
 	}
 }
+
+func TestHiddenGamesFilteredBeforeGrouping(t *testing.T) {
+	ctx := context.Background()
+	f := newProgramMenuFixtureContext(t, ctx, "")
+
+	saved := hiddengames.KnownFailures
+	badData := []byte("bad-variant")
+	hiddengames.KnownFailures = []hiddengames.KnownFailure{
+		{GameCopy: hiddengames.GameCopy{Name: "bad.adf", Size: int64(len(badData)), CRC32: crc32.ChecksumIEEE(badData)}, CoreIDs: []string{"fes.amiga"}, Why: "Needs A1200."},
+	}
+	t.Cleanup(func() { hiddengames.KnownFailures = saved })
+
+	badPath := "fesdata3/games/amiga/bad.adf"
+	goodPath := "fesdata3/games/amiga/good.adf"
+	f.r.f.files.files[badPath] = &fstest.MapFile{Data: badData}
+	f.r.f.files.files[goodPath] = &fstest.MapFile{Data: []byte("good")}
+
+	// Same Title + System so grouped=game collapses them into one entry.
+	b := &ProgramBackend{
+		service: f.s,
+		entries: []ProgramEntry{
+			{ID: "amiga-copy-bad", Title: "Same Game", System: "amiga", Request: packagestore.Request{Tape: packagestore.TapeRequest{Path: badPath, Size: int64(len(badData))}}},
+			{ID: "amiga-copy-good", Title: "Same Game", System: "amiga", Request: packagestore.Request{Tape: packagestore.TapeRequest{Path: goodPath, Size: 4}}},
+		},
+	}
+
+	r := doBackendReq(t, b, http.MethodGet, "/api/v1/games/window?limit=20&grouped=game&hidden_on=fes.amiga", "")
+	var page hostclient.GameWindowPage
+	if err := json.NewDecoder(r.Body).Decode(&page); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Body.Close()
+	if page.Hidden == nil || *page.Hidden != 1 || page.Total != 1 || len(page.Games) != 1 {
+		t.Fatalf("grouped+hidden page = (total=%d hidden=%v games=%+v)", page.Total, page.Hidden, page.Games)
+	}
+	if page.Games[0].ID != "amiga-copy-good" || page.Games[0].VariantCount != 1 {
+		t.Fatalf("surviving grouped game = %+v, want amiga-copy-good with VariantCount=1", page.Games[0])
+	}
+}
