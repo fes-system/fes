@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -158,6 +159,10 @@ func (s *fakeShell) SetCoreOption(_ context.Context, id, value uint) ([]protocol
 		}
 	}
 	return nil, errors.New("unknown option")
+}
+func (s *fakeShell) ReadBackup(context.Context) ([]byte, error) { return []byte("BACKUP"), nil }
+func (s *fakeShell) ReadAudioCapturePCM([]int16, bool) (int, prshell.AudioCaptureStatus) {
+	return 0, prshell.AudioCaptureUnavailable
 }
 func (s *fakeShell) ReadUart(int) ([]byte, bool, error) { return nil, false, nil }
 
