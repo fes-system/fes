@@ -4,6 +4,7 @@ package nativefabric
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,9 +13,15 @@ import (
 	"testing"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+type noopProgramInputPolling struct{}
+
+func (noopProgramInputPolling) PausePolling(context.Context) error  { return nil }
+func (noopProgramInputPolling) ResumePolling(context.Context) error { return nil }
 
 func TestSessionRoutesValidationAndLivePersistence(t *testing.T) {
 	ctx, r, target, pcxtPort, _, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
@@ -188,5 +195,87 @@ func TestSessionRoutesValidationAndLivePersistence(t *testing.T) {
 	}
 	if r.f.s.state.mediaUnits[0].mounted {
 		t.Fatalf("expected live-media/clear to eject unit 0")
+	}
+}
+
+func TestSessionCdInsertClosesDiscWhenInputPauseFails(t *testing.T) {
+	ctx, r, target, _, _, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+	floppy := bytes.Repeat([]byte{0x42}, int(cg.FesComputerPcxtFloppyBytes))
+	floppySum := fmt.Sprintf("%x", sha256.Sum256(floppy))
+	romIn, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: pcxtPkg,
+		ROM:     pcxtROM,
+		InitialMedia: &corepackage.InitialMedia{
+			GameID:      "pcxt-cd-close",
+			BaseMediaID: floppySum,
+			Unit:        0,
+			Bytes:       floppy,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stLoad, apiErr := target.LoadLibraryCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), pcxtPkgID)
+	if apiErr != nil || stLoad.State != protocol.StateActive || stLoad.CorePackage == nil {
+		t.Fatalf("LoadLibraryCore failed: st=%+v err=%v", stLoad, apiErr)
+	}
+
+	iso := bytes.Repeat([]byte{0x5a}, 2048)
+	sourceKey := fmt.Sprintf("%x", sha256.Sum256([]byte("cd-insert-close-source")))
+	status, err := r.f.s.state.store.StageDiscImage(ctx, sourceKey, int64(len(iso)), bytes.NewReader(iso))
+	if err != nil {
+		t.Fatalf("StageDiscImage: %v", err)
+	}
+	isoPath := r.f.s.state.store.DiskImagePath(status.SHA256)
+
+	b := target.backend
+	b.play = programPlay{
+		ID:         "session-cd-close",
+		Game:       "cd-game",
+		Target:     "de25-nano",
+		TargetID:   "0123456789abcdef",
+		PackageID:  pcxtPkgID,
+		Generation: stLoad.CorePackage.Generation,
+	}
+	b.entries = []ProgramEntry{{
+		ID: "cd-game",
+		Request: packagestore.Request{
+			Disk: packagestore.TapeRequest{
+				Path:   isoPath,
+				Format: packagestore.AtapiCdFormat,
+				SHA256: status.SHA256,
+				Size:   int64(len(iso)),
+			},
+		},
+	}}
+	// Force withInputPaused to return an error without invoking its callback.
+	b.inputPolling = noopProgramInputPolling{}
+	b.inputBoundary = ^uint64(0)
+
+	req := httptest.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/cd/insert",
+		bytes.NewBufferString(`{"game_id":"cd-game","media_id":"`+status.SHA256+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	mb := protocol.MediaUnitBinding{
+		PackageID:  pcxtPkgID,
+		Generation: b.play.Generation,
+		Unit:       protocol.AtapiCdUnit,
+		Target:     b.play.Target,
+		TargetID:   b.play.TargetID,
+	}
+	mb.SetHeaders(req.Header)
+	req.Header.Set(protocol.HostSessionIDHeader, b.play.ID)
+
+	resp, err := b.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip error: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("cd/insert with exhausted inputBoundary: status = %d, want 409", resp.StatusCode)
+	}
+
+	// If disc was not closed, openBasePaths still holds isoPath and StageDiscImage returns ErrBusy.
+	if _, err := r.f.s.state.store.StageDiscImage(ctx, sourceKey, int64(len(iso)), bytes.NewReader(iso)); err != nil {
+		t.Fatalf("StageDiscImage after failed cd/insert returned %v (disc backing file leaked)", err)
 	}
 }

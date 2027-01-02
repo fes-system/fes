@@ -198,6 +198,11 @@ func (b *ProgramBackend) handleSessionCdInsert(r *http.Request) (*http.Response,
 		return programError(r, http.StatusConflict, "SOURCE_UNAVAILABLE", "storage unavailable")
 	}
 	var disc *atapicd.Disc
+	defer func() {
+		if disc != nil {
+			_ = disc.Close()
+		}
+	}()
 	if err := b.service.RunWithStorage(r.Context(), func(rCtx context.Context) error {
 		openFn := b.service.state.store.OpenBaseImage
 		if strings.HasPrefix(cdReq.Path, SMBMountPrefix+"/") {
@@ -218,7 +223,9 @@ func (b *ProgramBackend) handleSessionCdInsert(r *http.Request) (*http.Response,
 		return programError(r, http.StatusBadGateway, "SOURCE_UNAVAILABLE", err.Error())
 	}
 	if err := b.withInputPaused(r.Context(), func() error {
-		return b.service.SwapATAPICD(r.Context(), b.session, disc, req.MediaID, int(cdReq.Size))
+		d := disc
+		disc = nil
+		return b.service.SwapATAPICD(r.Context(), b.session, d, req.MediaID, int(cdReq.Size))
 	}); err != nil {
 		if errors.Is(err, atapicd.ErrTrayLocked) {
 			return programError(r, http.StatusConflict, string(protocol.CodeBusy), protocol.CDTrayLockedMessage)
