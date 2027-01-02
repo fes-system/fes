@@ -682,8 +682,8 @@ module pc386_system(
 endmodule
 module fes_build_id_rom #(
     parameter DEVICE_FAMILY = ""
-) (input wire clk, output wire [127:0] build_id);
-    assign build_id = 128'd0;
+) (input wire clk, input wire [1:0] word, output wire [31:0] data);
+    assign data = 32'd0;
 endmodule
 module fes_de25_min_session_display #(
     parameter [127:0] BUILD_ID = 128'd0,

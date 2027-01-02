@@ -154,15 +154,27 @@ BUILD_ID_ROMS = 2
 
 
 def build_id_rom_scanout(source):
-    """The shared scanout reading its build ID from a memory in place of its parameter."""
+    """The shared scanout reading its build ID from a memory in place of its parameter.
+
+    The memory registers its address, so its word is on the bus in the clock
+    the scanout's own read data register would have held it."""
     text = source.decode()
-    if text.count("BUILD_ID[") != 4:
+    arms = re.findall(r"`FES_DE25_SCANOUT_BUILD_ID(\d)_OFFSET: +readdata <= BUILD_ID\[(\d+):(\d+)\];", text)
+    if text.count("BUILD_ID[") != 4 or arms != [(str(n), str(32 * n + 31), str(32 * n)) for n in range(4)]:
         raise ValueError("DE25 scanout build identity readback changed")
-    text = text.replace("BUILD_ID[", "rom_build_id[")
+    text = re.sub(r"(?<!avm_)\breaddata <= ", "register_readdata <= ", text)
+    text = re.sub(r"BUILD_ID\[\d+:\d+\]", "32'd0", text)
+    text = replace_once(text, "output reg  [31:0]  readdata = 32'd0,", "output wire [31:0]  readdata,")
     return replace_once(text, "\n);\n", """
 );
-    wire [127:0] rom_build_id;
-    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (.clk(clk_sys), .build_id(rom_build_id));
+    reg [31:0] register_readdata = 32'd0;
+    reg build_id_read = 1'b0;
+    wire [31:0] build_id_word;
+    wire [31:0] build_id_offset = {25'd0, address} - `FES_DE25_SCANOUT_BUILD_ID0_OFFSET;
+    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (
+        .clk(clk_sys), .word(build_id_offset[3:2]), .data(build_id_word));
+    always @(posedge clk_sys) build_id_read <= build_id_offset < 32'd16 && address[1:0] == 2'd0;
+    assign readdata = build_id_read ? build_id_word : register_readdata;
 """).encode()
 
 

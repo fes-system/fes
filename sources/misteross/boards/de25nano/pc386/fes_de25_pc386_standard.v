@@ -250,12 +250,15 @@ module fes_de25_pc386_standard (
     end
     // The package's build ID, outside the fit; the scanout reads its own copy
     // in clk_sys (machine/board.py build_id_rom_scanout).
-    wire [127:0] build_id;
-    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (.clk(machine_clk), .build_id(build_id));
+    // The mailbox samples the ID at least two clocks after the request's index
+    // (8 for the ID's top half-word) is on the bus.
+    wire [31:0] build_id_word;
+    fes_build_id_rom #(.DEVICE_FAMILY("Agilex 5")) build_id_rom (
+        .clk(machine_clk), .word(~held_gpo[18:17]), .data(build_id_word));
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(machine_clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_reset_n),
-        .gpo(held_gpo), .build_id(build_id), .gpi(machine_gpi),
+        .gpo(held_gpo), .build_id({4{build_id_word}}), .gpi(machine_gpi),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(), .sample(), .sample_left(audio_left), .sample_right(audio_right), .status(), .debug_valid(), .debug_byte(),

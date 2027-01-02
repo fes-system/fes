@@ -10,19 +10,21 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from scripts import quartus_tools  # noqa: F401  (its import makes every Quartus launch hold the lease)
+
 RTL = "cores/fes-common/rtl/fes_build_id_rom.v"
 MIF = "fes-build-id.mif"
-# Every column of its eight words holds both a 0 and a 1, so synthesis can
-# trim no output of the RAM as a constant.
+# Every column of its four words holds both a 0 and a 1, so synthesis can trim
+# no output of the RAM as a constant.
 PLACEHOLDER = "5aa53cc396690ff0a55ac33c6996f00f"
 
 
 def mif(build_id: str) -> str:
-    """The memory file for a build ID of 32 lowercase hexadecimal digits."""
+    """The memory file for a build ID of 32 lowercase hexadecimal digits, its lowest word first."""
     if not isinstance(build_id, str) or re.fullmatch(r"[0-9a-f]{32}", build_id) is None:
         raise ValueError("build ID must be 32 lowercase hexadecimal characters")
-    words = "".join(f"{n} : {build_id[4 * n:4 * n + 4]};\n" for n in range(8))
-    return f"DEPTH = 8;\nWIDTH = 16;\nADDRESS_RADIX = DEC;\nDATA_RADIX = HEX;\nCONTENT BEGIN\n{words}END;\n"
+    words = "".join(f"{n} : {build_id[24 - 8 * n:32 - 8 * n]};\n" for n in range(4))
+    return f"DEPTH = 4;\nWIDTH = 32;\nADDRESS_RADIX = DEC;\nDATA_RADIX = HEX;\nCONTENT BEGIN\n{words}END;\n"
 
 
 def write(project: Path, build_id: str) -> None:
