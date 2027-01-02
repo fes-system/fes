@@ -184,9 +184,13 @@ static void log_agilex5_f2s_state(const char *tag, phys_addr_t phys, size_t byte
 
 /*
  * Requires g_dev.lock held and fes_de25_coherent_arena confirmed HELD|DRAINED.
- * Cold boot from MENU leaves SYSMGR.MPFE_CONFIG[f2soc_intfcsel] = 0; per
- * Altera Advisory 353497 / Bug ID 14025769411 it must be set to 1 while
+ * Pre-#1660 DE25 HPS-first QSPI boot flash images leave
+ * SYSMGR.MPFE_CONFIG[f2soc_intfcsel] (0x10d12228 bit 0) = 0; per Altera
+ * Advisory 353497 / Bug ID 14025769411 it must be set to 1 while
  * RSTMGR.BRGMODRST[fpga2soc] is asserted before releasing fpga2soc reset.
+ * u-boot.itb is identical across affected and working kits, and toggling
+ * fpga2soc from EL1 crashes the SoC, so this check stays strictly read-only
+ * and directs operators to the post-#1660 Quartus Pro 26.3 QSPI flash (#1905).
  */
 static int ensure_agilex5_f2soc_ready(void)
 {
@@ -210,7 +214,7 @@ static int ensure_agilex5_f2soc_ready(void)
 	if (!(mpfe_before & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) ||
 	    (brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC) ||
 	    !(f2s_before & AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_EN)) {
-		pr_err("fes_de25_coherent: f2soc not ready (mpfe_cfg=0x%08x brgmodrst=0x%08x f2s_ctrl=0x%08x); requires EL3/u-boot.itb with mpfe_config[0]=1\n",
+		pr_err("fes_de25_coherent: f2soc not ready (mpfe_cfg=0x%08x brgmodrst=0x%08x f2s_ctrl=0x%08x); requires post-#1660 Quartus Pro 26.3 QSPI boot flash with SYSMGR.MPFE_CONFIG[0]=1 (0x10d12228)\n",
 		       mpfe_before, brg_before, f2s_before);
 		ret = -EOPNOTSUPP;
 	}
