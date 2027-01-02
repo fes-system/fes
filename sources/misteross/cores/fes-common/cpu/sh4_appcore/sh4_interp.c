@@ -38,13 +38,41 @@ static inline void sh4_store_u32_le(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
 
-static inline void sh4_mark_code_dirty(sh4_state_t *st, uint32_t ram_off) {
-    if (st->code_dirty_pages && st->code_dirty_count > 0u) {
-        uint32_t page = ram_off >> 12;
-        if (page < st->code_dirty_count) {
-            st->code_dirty_pages[page] = 1u;
+static inline void sh4_mark_code_dirty_span(sh4_state_t *st, uint32_t ram_off, uint32_t bytes) {
+    if (st->code_dirty_pages && st->code_dirty_count > 0u && bytes > 0u) {
+        uint32_t end_off = ram_off + bytes - 1u;
+        uint32_t p0 = ram_off >> 12;
+        uint32_t p1 = end_off >> 12;
+        if (p0 >= st->code_dirty_count) {
+            return;
         }
+        if (p1 >= st->code_dirty_count) {
+            p1 = st->code_dirty_count - 1u;
+        }
+        if (st->jit_code_lines && st->jit_code_lines_words > 0u) {
+            uint32_t l0 = ram_off >> 6;
+            uint32_t l1 = end_off >> 6;
+            uint32_t hit = 0u;
+            for (uint32_t ln = l0; ln <= l1; ++ln) {
+                uint32_t w = ln >> 5;
+                if (w < st->jit_code_lines_words && (st->jit_code_lines[w] & (1u << (ln & 31u)))) {
+                    hit = 1u;
+                    break;
+                }
+            }
+            if (!hit) {
+                return;
+            }
+        }
+        for (uint32_t p = p0; p <= p1; ++p) {
+            st->code_dirty_pages[p] = 1u;
+        }
+        st->jit_smc_pending = 1u;
     }
+}
+
+static inline void sh4_mark_code_dirty(sh4_state_t *st, uint32_t ram_off) {
+    sh4_mark_code_dirty_span(st, ram_off, 4u);
 }
 
 void sh4_reset(sh4_state_t *st) {
@@ -58,6 +86,8 @@ void sh4_reset(sh4_state_t *st) {
     fes_sh4_coherent_t *coh = st->coherent;
     uint8_t *dirty = st->code_dirty_pages;
     uint32_t dirty_cnt = st->code_dirty_count;
+    uint32_t *clines = st->jit_code_lines;
+    uint32_t clines_words = st->jit_code_lines_words;
     sh4_bus_read_fn rcb = st->read_cb;
     sh4_bus_write_fn wcb = st->write_cb;
     sh4_sq_flush_fn scb = st->sq_flush_cb;
@@ -79,6 +109,8 @@ void sh4_reset(sh4_state_t *st) {
     st->coherent = coh;
     st->code_dirty_pages = dirty;
     st->code_dirty_count = dirty_cnt;
+    st->jit_code_lines = clines;
+    st->jit_code_lines_words = clines_words;
     st->read_cb = rcb;
     st->write_cb = wcb;
     st->sq_flush_cb = scb;
@@ -421,6 +453,14 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
     uint32_t qacr = bank ? st->qacr1 : st->qacr0;
     uint32_t dst = ((qacr & 0x1Cu) << 24) | (addr & 0x03FFFFE0u);
     const uint32_t *words = st->sq[bank];
+    if (dst >= SH4_RAM_BASE && dst + 32u <= (SH4_RAM_BASE + st->ram_size) && st->ram) {
+        uint32_t roff = dst - SH4_RAM_BASE;
+        for (uint32_t w = 0u; w < 8u; ++w) {
+            sh4_store_u32_le(st->ram + roff + w * 4u, words[w]);
+        }
+        sh4_mark_code_dirty_span(st, roff, 32u);
+        return;
+    }
     /* Push only Holly TA polygon/YUV bursts (0x10xxxxxx / 0x12xxxxxx) to the
      * coherent L3 ring; direct VRAM/LMMODE destinations go straight to sq_flush_cb. */
     uint32_t area = (dst >> 24) & 0x1Fu;
@@ -428,11 +468,17 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
 
     if (is_ta && st->coherent) {
         if (fes_sh4_sq_try_push(st->coherent, dst, words) != 0 && st->sq_flush_cb) {
-            st->sq_flush_cb(st->bus_user, dst, words);
-            uint32_t head = __atomic_load_n(&st->coherent->sq_head, __ATOMIC_RELAXED);
-            uint32_t tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
-            if ((head - tail) < FES_SH4_SQ_RING_CAPACITY) {
-                (void)fes_sh4_sq_try_push(st->coherent, dst, words);
+            uint32_t prev_tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
+            for (uint32_t retry = 0u; retry < 64u; ++retry) {
+                st->sq_flush_cb(st->bus_user, dst, words);
+                uint32_t cur_tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
+                if (cur_tail == prev_tail) {
+                    break;
+                }
+                prev_tail = cur_tail;
+                if (fes_sh4_sq_try_push(st->coherent, dst, words) == 0) {
+                    break;
+                }
             }
         }
     }

@@ -154,6 +154,9 @@ typedef struct sh4_state {
     uint32_t            bdrb;
     uint32_t            bdmrb;
     uint32_t            brcr;
+    uint32_t           *jit_code_lines;
+    uint32_t            jit_code_lines_words;
+    uint32_t            jit_smc_pending;
 } sh4_state_t;
 
 /* Strict-aliasing-safe float<->uint32 helpers (zero libc dependency). */

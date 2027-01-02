@@ -2219,7 +2219,7 @@ class Runner:
                                 and dec_b.get("disp_w") == 640
                                 and dec_b.get("disp_h") == 480
                                 and dec_b.get("live_loads", 0) >= 1
-                                and dec_b.get("live_frames", 0) >= 8
+                                and dec_b.get("live_frames", 0) >= 18
                             ):
                                 vis_b = summarize_png_visible_display(raw_bd)
                                 if vis_b is not None and vis_b["unique_colors"] >= 4:
@@ -2234,8 +2234,8 @@ class Runner:
                     bios_vis2 = None
                     bios_png2 = b""
                     if bios_m1 is not None and bios_vis1 is not None:
-                        time.sleep(6.5)
-                        menu_deadline = time.time() + 20.0
+                        time.sleep(12.0)
+                        menu_deadline = time.time() + 25.0
                         while time.time() < menu_deadline:
                             try:
                                 st_bd2, _hdrs_bd2, raw_bd2 = self.http_req(

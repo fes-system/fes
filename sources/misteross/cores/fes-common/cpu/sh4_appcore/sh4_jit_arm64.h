@@ -22,7 +22,7 @@ extern "C" {
  * Block cache metadata and dirty-page tracking live inside ctx->scratch_mem.
  */
 
-#define SH4_JIT_CACHE_ENTRIES   4096u /* Power of two */
+#define SH4_JIT_CACHE_ENTRIES   8192u /* Power of two */
 #define SH4_JIT_CACHE_MASK      (SH4_JIT_CACHE_ENTRIES - 1u)
 #define SH4_JIT_MAX_BLOCK_INSNS 64u
 #define SH4_JIT_MAX_EMIT_WORDS  1024u
@@ -43,6 +43,9 @@ typedef struct sh4_jit_ctx {
     sh4_jit_entry_t   *table;      /* SH4_JIT_CACHE_ENTRIES entries */
     uint8_t           *dirty_pages;
     uint32_t           dirty_count;
+    uint32_t          *code_lines;
+    uint32_t           code_lines_words;
+    sh4_state_t       *cpu;
     uint32_t           jit_cursor; /* Next free byte offset in jit_rw */
     uint32_t           jit_cap;    /* Total bytes in jit_rw / jit_rx */
     uint32_t           blocks_compiled;
@@ -51,10 +54,12 @@ typedef struct sh4_jit_ctx {
     uint32_t           last_cache_flush_seq;
 } sh4_jit_ctx_t;
 
-/* Minimum scratch_mem required to host the JIT metadata table + dirty bitmap. */
+/* Minimum scratch_mem required to host the JIT metadata table + dirty bitmap + 64B line bitmap. */
 static inline uint64_t sh4_jit_scratch_bytes(uint32_t ram_size) {
-    uint32_t pages = (ram_size + 4095u) >> 12;
-    return (uint64_t)sizeof(sh4_jit_entry_t) * SH4_JIT_CACHE_ENTRIES + (uint64_t)pages;
+    uint64_t pages = ((uint64_t)ram_size + 4095ULL) >> 12;
+    uint64_t dirty_aligned = (pages + 3ULL) & ~3ULL;
+    uint64_t line_words = ((((uint64_t)ram_size + 63ULL) >> 6) + 31ULL) >> 5;
+    return (uint64_t)sizeof(sh4_jit_entry_t) * SH4_JIT_CACHE_ENTRIES + dirty_aligned + line_words * 4ULL;
 }
 
 /* AArch64 instruction encoder helpers (exposed for host unit verification). */

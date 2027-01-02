@@ -344,6 +344,20 @@ static void test_sq_coherent_ring(uint8_t *ram) {
     sh4_pref(&st, 0xE0000000u);
     CHECK(coh->sq_drops == 1u);
 
+    /* Main RAM Store Queue burst (QACR0 = 0x0C) writes 32 B into st->ram without hitting TA ring. */
+    uint32_t prev_flushes = mb.sq_flush_calls;
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x0Cu);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        sh4_write32(&st, 0xE0000000u + i * 4u, 0xCAFE0000u + i);
+    }
+    sh4_pref(&st, 0xE0050000u);
+    CHECK(mb.sq_flush_calls == prev_flushes);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        uint32_t got = 0u;
+        memcpy(&got, ram + 0x050000u + i * 4u, 4u);
+        CHECK(got == (0xCAFE0000u + i));
+    }
+
     free(coh);
 }
 
@@ -399,10 +413,28 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     CHECK(ent->insn_count == 4u);
     CHECK(jctx.blocks_compiled == 1u);
 
-    /* Writing into the same 4 KiB RAM page marks it dirty and invalidates the block. */
-    sh4_write16(&st, start_pc, 0xE109u);
+    /* Writing to a non-code 64-byte line on the same 4 KiB page must NOT trigger SMC invalidation. */
+    sh4_write32(&st, start_pc + 0x200u, 0x12345678u);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 0u);
+    CHECK(ent->jit_bytes > 0u);
+
+    /* Main RAM Store Queue burst (QACR0 = 0x0C) on the compiled 64-byte line MUST invalidate it. */
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x0Cu);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        sh4_write32(&st, 0xE0000000u + i * 4u, 0xE109E109u);
+    }
+    sh4_pref(&st, 0xE0000000u | (start_pc & 0x00FFFFE0u));
     sh4_jit_invalidate_dirty(&jctx);
     CHECK(jctx.smc_invalidations == 1u);
+    CHECK(ent->jit_bytes == 0u);
+
+    /* Recompile and confirm direct 16-bit write onto the compiled line also invalidates. */
+    ent = sh4_jit_lookup_or_compile(&jctx, &st);
+    CHECK(ent != NULL);
+    sh4_write16(&st, start_pc, 0xE109u);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 2u);
     CHECK(ent->jit_bytes == 0u);
 
     /* Verify sh4_state_t.fr and xf are 16-byte aligned and LDR Q0/Q4 encode exact offsets. */
@@ -1040,8 +1072,24 @@ static void test_real_dc_bios_boot(uint8_t *ram) {
     st.bus_user = h;
     sh4_reset(&st);
 
+    uint64_t sbytes = sh4_jit_scratch_bytes(SH4_RAM_SIZE);
+    uint8_t *jit_scratch = (uint8_t *)calloc(1u, (size_t)sbytes);
+    uint8_t *jit_buf = (uint8_t *)calloc(1u, 4u * 1024u * 1024u);
+    CHECK(jit_scratch != NULL && jit_buf != NULL);
+    fes_host_api_v1_t host_api;
+    memset(&host_api, 0, sizeof(host_api));
+    fes_routine_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.host = &host_api;
+    actx.jit_rw = jit_buf;
+    actx.jit_rx = jit_buf;
+    actx.jit_bytes = 4u * 1024u * 1024u;
+    sh4_jit_ctx_t bjctx;
+    CHECK(sh4_jit_init(&bjctx, &actx, &st, jit_scratch, sbytes) == 0);
+
     const uint64_t max_steps = 120000000ULL;
     uint64_t step = 0u;
+    uint64_t next_jit_check = 0u;
     int rc = SH4_STEP_OK;
     for (; step < max_steps; ++step) {
         h->last_pc = st.pc;
@@ -1079,6 +1127,12 @@ static void test_real_dc_bios_boot(uint8_t *ram) {
             }
             bios_host_update_irq(h, &st);
         }
+        if (step >= next_jit_check && !st.in_delay_slot && !st.sleeping) {
+            sh4_jit_entry_t *ent = sh4_jit_lookup_or_compile(&bjctx, &st);
+            if (ent) {
+                next_jit_check = step + ent->insn_count;
+            }
+        }
         rc = sh4_step_one(&st);
         if (rc == SH4_STEP_SLEEP) {
             st.cycles += 64u;
@@ -1098,21 +1152,26 @@ static void test_real_dc_bios_boot(uint8_t *ram) {
     }
     printf("real dc_boot.bin trace: steps=%llu pc=0x%08x rc=%d g1_reset=%u gd_pkts=%u "
            "modem=%u modem_stage=%u aica_en=%u aica_fault=%u maple_info=%u ta_init=%u ta_sq=%u "
-           "startrender=%u fb_r_ctrl=0x%08x fb_r_size=0x%08x sof1=0x%08x sof2=0x%08x vbl=%u\n",
+           "startrender=%u fb_r_ctrl=0x%08x fb_r_size=0x%08x sof1=0x%08x sof2=0x%08x vbl=%u "
+           "jit_compiled=%u jit_smc=%u\n",
            (unsigned long long)step, st.pc, rc,
            h->periph.gdrom.g1_reset_seen, h->periph.gdrom.pkt_cmds,
            h->periph.modem.accessed, h->periph.modem.stage,
            h->periph.aica.arm.enabled, h->periph.aica.arm.fault,
            h->periph.maple_devinfo_count, h->ta_list_init_count, h->ta_sq_bursts,
-           h->startrender_count, h->fb_r_ctrl, h->fb_r_size, h->fb_r_sof1, h->fb_r_sof2, h->vblank_count);
+           h->startrender_count, h->fb_r_ctrl, h->fb_r_size, h->fb_r_sof1, h->fb_r_sof2, h->vblank_count,
+           bjctx.blocks_compiled, bjctx.smc_invalidations);
     CHECK(rc != SH4_STEP_UNHANDLED);
     CHECK(h->periph.aica.arm.fault == 0u);
     CHECK(h->periph.gdrom.g1_reset_seen >= 1u);
     CHECK(h->periph.gdrom.pkt_cmds >= 1u);
     CHECK(h->periph.maple_devinfo_count >= 1u);
+    CHECK(h->ta_sq_bursts >= 2000u);
     CHECK(h->startrender_count >= 5u);
     CHECK((h->fb_r_ctrl & 1u) != 0u);
 
+    free(jit_buf);
+    free(jit_scratch);
     free(h);
     free(flash);
     free(aica_ram);

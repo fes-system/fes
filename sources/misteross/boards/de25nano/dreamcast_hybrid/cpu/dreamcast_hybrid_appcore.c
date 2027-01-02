@@ -125,9 +125,18 @@
 #define SB_SDST_PHYS      0x005F6818u
 #define SB_LMMODE0_PHYS   0x005F6884u
 #define SB_LMMODE1_PHYS   0x005F6888u
+#define SB_FFST_PHYS      0x005F688Cu
 #define ASIC_ISTNRM_PHYS  0x005F6900u
 #define ASIC_ISTERR_PHYS  0x005F6908u
+#define ASIC_IML2NRM_PHYS 0x005F6910u
+#define ASIC_IML2EXT_PHYS 0x005F6914u
+#define ASIC_IML2ERR_PHYS 0x005F6918u
+#define ASIC_IML4NRM_PHYS 0x005F6920u
+#define ASIC_IML4EXT_PHYS 0x005F6924u
+#define ASIC_IML4ERR_PHYS 0x005F6928u
 #define ASIC_IML6NRM_PHYS 0x005F6930u
+#define ASIC_IML6EXT_PHYS 0x005F6934u
+#define ASIC_IML6ERR_PHYS 0x005F6938u
 #define SB_MDSTAR_PHYS    0x005F6C04u
 #define SB_MDTSEL_PHYS    0x005F6C10u
 #define SB_MDEN_PHYS      0x005F6C14u
@@ -371,9 +380,7 @@ static void hyb_vram_write32(uint32_t area_addr, uint32_t val, int interleaved64
     uint32_t boff = hyb_vram_bank_off(area_addr, interleaved64);
     volatile uint32_t *dst = (volatile uint32_t *)(g_vram_ptr + boff);
     *dst = val;
-    if (interleaved64) {
-        g_tex_cache_dirty = 1u;
-    }
+    g_tex_cache_dirty = 1u;
 }
 
 static uint32_t hyb_vram_read32(uint32_t area_addr, int interleaved64) {
@@ -520,8 +527,12 @@ static void hyb_handle_ch2_dma(hyb_bus_t *b) {
         uint32_t bdst = dst + pos;
         if (is_ta && b->coh) {
             if (fes_sh4_sq_try_push(b->coh, bdst, words) != 0) {
-                bus_sq_flush_cb(b, bdst, words);
-                (void)fes_sh4_sq_try_push(b->coh, bdst, words);
+                for (uint32_t retry = 0u; retry < 64u; ++retry) {
+                    bus_sq_flush_cb(b, bdst, words);
+                    if (fes_sh4_sq_try_push(b->coh, bdst, words) == 0) {
+                        break;
+                    }
+                }
             }
             bus_sq_flush_cb(b, bdst, words);
         } else {
@@ -592,6 +603,7 @@ static uint32_t bus_read_cb(void *user, uint32_t phys_addr, uint32_t size) {
     }
     if (p29 == SB_LMMODE0_PHYS) return g_lmmode0;
     if (p29 == SB_LMMODE1_PHYS) return g_lmmode1;
+    if (p29 == SB_FFST_PHYS)    return 0u;
     if (p29 == SB_MDSTAR_PHYS)  return g_mdstar;
     if (p29 == SB_MDTSEL_PHYS)  return g_mdtsel;
     if (p29 == SB_MDEN_PHYS)    return g_mden;
@@ -724,10 +736,10 @@ static void bus_write_cb(void *user, uint32_t phys_addr, uint32_t val, uint32_t 
     if (!b || !b->mmio || !bus_wait_idle(b->mmio)) {
         return;
     }
-    /* Invalidate Holly texture cache via direct_flush before STARTRENDER when textures changed. */
+    /* Invalidate Holly texture cache + vram_window 1-line cache via direct_flush before STARTRENDER. */
     if (p29 == (PVR_STARTRENDER & 0x1FFFFFFFu) && g_tex_cache_dirty) {
-        uint32_t v0 = bus_raw_read32(b->mmio, 0xA4000000u);
-        bus_raw_write32(b->mmio, 0xA4000000u, v0);
+        uint32_t v0 = bus_raw_read32(b->mmio, 0xA57FFFF0u);
+        bus_raw_write32(b->mmio, 0xA57FFFF0u, v0);
         g_tex_cache_dirty = 0u;
     }
     uint32_t sz_bits = (size == 1u) ? FES_SH4_MMIO_CTRL_SIZE_B :
@@ -766,8 +778,13 @@ static void bus_sq_flush_cb(void *user, uint32_t dst_addr, const uint32_t words[
     uint32_t head = __atomic_load_n(&b->coh->sq_head, __ATOMIC_ACQUIRE);
     b->mmio[FES_SH4_MMIO_COH_KICK / 4u] = head;
     /* Backpressure when the coherent L3 SQ ring is nearly full so high-polygon
-     * frames (e.g. Holly Breakout 3D ~200 bursts/frame) never drop packets. */
-    for (uint32_t spins = 0u; spins < 262144u; ++spins) {
+     * frames (e.g. Holly Breakout 3D ~200 bursts/frame, BIOS Menu ~1,174 bursts/frame)
+     * never drop packets. */
+    for (uint32_t spins = 0u; spins < 4000000u; ++spins) {
+        if ((spins & 0xFFFu) == 0xFFFu && g_app_ctx && g_app_ctx->stop_req &&
+            __atomic_load_n(g_app_ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+            break;
+        }
         uint32_t tail = __atomic_load_n(&b->coh->sq_tail, __ATOMIC_ACQUIRE);
         if ((head - tail) < (FES_SH4_SQ_RING_CAPACITY - 4u)) {
             break;
@@ -1021,16 +1038,14 @@ static int hyb_probe_live_media(const fes_routine_ctx_t *ctx, uint32_t *out_byte
                 off += got;
             }
         } else {
-            /* Sample 16 evenly spaced 4 KiB windows plus 0x100 and tail for huge images. */
-            uint32_t offs[18];
-            uint32_t n = 0u;
-            offs[n++] = 0u;
-            offs[n++] = 0x100u;
-            for (uint32_t k = 1u; k <= 15u; ++k) {
-                offs[n++] = (uint32_t)(((uint64_t)(sz - HYB_MEDIA_BOUNCE_SIZE) * k) / 16u);
-            }
-            offs[n++] = sz - HYB_MEDIA_BOUNCE_SIZE;
-            for (uint32_t w = 0u; w < n; ++w) {
+            /* Sample 4 page-aligned 4 KiB windows for large images (>1 MiB). */
+            uint32_t offs[4] = {
+                0u,
+                0x1000u,
+                ((sz / 2u) & ~0xFFFu),
+                ((sz - HYB_MEDIA_BOUNCE_SIZE) & ~0xFFFu),
+            };
+            for (uint32_t w = 0u; w < 4u; ++w) {
                 uint32_t got = 0u;
                 int crc = hyb_media_sync(ctx, HYB_MEDIA_UNIT_LIVE, offs[w], HYB_MEDIA_BOUNCE_SIZE, &got);
                 if (crc != 0 || got == 0u) {
@@ -1577,6 +1592,51 @@ static void log_game_status(const fes_routine_ctx_t *ctx, const dc_hyb_state_t *
     hyb_log(ctx, msg, (uint32_t)(p - msg));
 }
 
+static void hyb_reset_fpga_for_guest(volatile uint32_t *mmio) {
+    if (!mmio) {
+        return;
+    }
+    mmio[FES_SH4_MMIO_HOLLY_EXT_LEVEL / 4u] = 0u;
+
+    /* Reset SH7091 TMU & INTC left active by self-test/Breakout. */
+    hyb_bus_t tb = { mmio, 0 };
+    bus_write_cb(&tb, TMU_TSTR, 0u, 1u);
+    bus_write_cb(&tb, TMU_TCR0, 0u, 2u);
+    bus_write_cb(&tb, 0xFFD8001Cu, 0u, 2u); /* TMU_TCR1 */
+    bus_write_cb(&tb, 0xFFD80028u, 0u, 2u); /* TMU_TCR2 */
+    bus_write_cb(&tb, INTC_IPRA, 0u, 2u);
+    bus_write_cb(&tb, 0xFFD00008u, 0u, 2u); /* INTC_IPRB */
+    bus_write_cb(&tb, 0xFFD0000Cu, 0u, 2u); /* INTC_IPRC */
+
+    /* Clear Holly ASIC interrupt masks and stale latches. */
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML2NRM_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML2EXT_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML2ERR_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML4NRM_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML4EXT_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML4ERR_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML6NRM_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML6EXT_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_IML6ERR_PHYS, 0u);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_ISTNRM_PHYS, 0x003FFFFFu);
+    bus_raw_write32(mmio, 0xA0000000u | ASIC_ISTERR_PHYS, 0xFFFFFFFFu);
+
+    /* Reset Holly PVR registers modified by Breakout to hardware power-on defaults. */
+    bus_raw_write32(mmio, PVR_SOFTRESET, 7u);
+    bus_raw_write32(mmio, PVR_SOFTRESET, 0u);
+    bus_raw_write32(mmio, PVR_FB_R_CTRL, 0u);
+    bus_raw_write32(mmio, PVR_PARAM_BASE, 0u);
+    bus_raw_write32(mmio, PVR_REGION_BASE, 0u);
+    bus_raw_write32(mmio, 0xA05F8030u, 0u);           /* SPAN_SORT_CFG */
+    bus_raw_write32(mmio, 0xA05F807Cu, 0x0007DF77u);  /* FPU_PARAM_CFG */
+    bus_raw_write32(mmio, 0xA05F8080u, 0x00000007u);  /* HALF_OFFSET */
+    bus_raw_write32(mmio, 0xA05F8098u, 0x00402000u);  /* ISP_FEED_CFG */
+    bus_raw_write32(mmio, 0xA05F80E4u, 0u);           /* TEXT_CONTROL */
+    bus_raw_write32(mmio, 0xA05F8108u, 0u);           /* PAL_RAM_CTRL */
+    bus_raw_write32(mmio, 0xA05F811Cu, 0x000000FFu);  /* PT_ALPHA_REF */
+    mmio[FES_SH4_MMIO_IRQ_ACK / 4u] = 1u;
+}
+
 static void hyb_start_bios_mode(const fes_routine_ctx_t *ctx, dc_hyb_state_t *st, uint32_t probe_sig, const char *src_tag) {
     sh4_jit_flush(&g_jit);
     g_live_active = 1u;
@@ -1597,14 +1657,16 @@ static void hyb_start_bios_mode(const fes_routine_ctx_t *ctx, dc_hyb_state_t *st
         dc_flash_seed_default(g_flash_ptr);
     }
     dc_periph_init(&g_periph, g_aica_ram, g_flash_ptr);
-    for (uint32_t i = 0u; i < 0x10000u; ++i) g_ram_ptr[i] = 0u;
-    if (ctx->mmio_core) {
-        ctx->mmio_core[FES_SH4_MMIO_HOLLY_EXT_LEVEL / 4u] = 0u;
-        bus_raw_write32(ctx->mmio_core, PVR_SOFTRESET, 7u);
-        bus_raw_write32(ctx->mmio_core, PVR_SOFTRESET, 0u);
-        bus_raw_write32(ctx->mmio_core, PVR_FB_R_CTRL, 0u);
-        ctx->mmio_core[FES_SH4_MMIO_IRQ_ACK / 4u] = 1u;
+    /* Clear all 16 MiB Main RAM and 8 MiB VRAM so no Breakout artifacts collide with 0x00200000. */
+    if (g_ram_ptr) {
+        uint64_t *rp = (uint64_t *)g_ram_ptr;
+        for (uint32_t i = 0u; i < (HYB_RAM_SIZE / 8u); ++i) rp[i] = 0u;
     }
+    if (g_vram_ptr) {
+        uint64_t *vp = (uint64_t *)g_vram_ptr;
+        for (uint32_t i = 0u; i < (0x00800000u / 8u); ++i) vp[i] = 0u;
+    }
+    hyb_reset_fpga_for_guest(ctx->mmio_core);
     sh4_reset(&g_cpu);
     g_cpu.ram = g_ram_ptr;
     g_cpu.ram_size = HYB_RAM_SIZE;
@@ -1682,9 +1744,7 @@ static void hyb_start_live_media(const fes_routine_ctx_t *ctx, dc_hyb_state_t *s
     g_c2dst = 0u;
     g_chcr2 = 0u;
     g_last_ext_irq = 0u;
-    if (ctx->mmio_core) {
-        ctx->mmio_core[FES_SH4_MMIO_HOLLY_EXT_LEVEL / 4u] = 0u;
-    }
+    hyb_reset_fpga_for_guest(ctx->mmio_core);
     dc_periph_init(&g_periph, g_aica_ram, g_flash_ptr);
     g_live_bytes = hyb_load_live_elf_or_bin(ctx);
     g_live_sig = probe_sig;
@@ -1780,7 +1840,8 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
         g_maple_pad = sample_maple_pad(ctx);
 
         /* Periodically check MediaRing unit 0 for hot-loaded or ejected BIOS/ELF32/.bin media. */
-        if ((slice_cnt % 15u) == 0u) {
+        const uint32_t probe_period = g_live_active ? 64u : 15u;
+        if ((slice_cnt % probe_period) == 0u) {
             uint32_t ps = 0u;
             uint32_t pz = 0u;
             if (hyb_probe_live_media(ctx, &pz, &ps) == 0) {
@@ -1819,6 +1880,9 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
         if (g_live_active) {
             /* Live BIOS or homebrew owns its main loop; preserve CPU state across slices.
              * Real 59.94 Hz VBlanks & Holly IRQs come natively from FPGA pvr_display + root_bus. */
+            static uint32_t s_last_vb_seq = 0u;
+            static uint32_t s_bios_diag_cnt = 0u;
+            static uint32_t s_bios_diag_slice = 0u;
             ok = 1;
             fes_sh4_coherent_t *coh = (fes_sh4_coherent_t *)ctx->coherent_mem;
             hyb_poll_holly_irq(mmio, coh);
@@ -1834,6 +1898,15 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
                 if ((steps & 0x7Fu) == 0u) {
                     dc_periph_tick(&g_periph, g_cpu.cycles, 1u);
                     hyb_sync_ext_irq(mmio);
+                    if (mmio) {
+                        uint32_t cur_vb = mmio[FES_SH4_MMIO_DISP_VBLANK_SEQ / 4u];
+                        if (cur_vb != s_last_vb_seq) {
+                            s_last_vb_seq = cur_vb;
+                            if ((g_mden & 1u) && (g_mdtsel & 1u)) {
+                                hyb_handle_maple_dma(mmio);
+                            }
+                        }
+                    }
                 }
                 int rc = sh4_jit_step_block(&g_jit, &g_cpu);
                 if (rc == SH4_STEP_SLEEP) {
@@ -1844,6 +1917,33 @@ static void run_breakout_loop(fes_routine_ctx_t *ctx, dc_hyb_state_t *st) {
                     ok = 0;
                     break;
                 }
+            }
+            if (g_bios_mode) {
+                if ((s_bios_diag_slice++ % 120u) == 0u && s_bios_diag_cnt < 24u) {
+                    s_bios_diag_cnt++;
+                    char dmsg[288];
+                    char *dp = app_str(dmsg, "DC_HYBRID_BIOS_DIAG pc=");
+                    dp = app_hex32(dp, g_cpu.pc);
+                    dp = app_str(dp, " cyc=");      dp = app_u64(dp, g_cpu.cycles);
+                    dp = app_str(dp, " lf=");       dp = app_u64(dp, live_frames);
+                    dp = app_str(dp, " jit=");      dp = app_u64(dp, g_jit.blocks_compiled);
+                    dp = app_str(dp, " g1=");       dp = app_u64(dp, g_periph.gdrom.g1_reset_seen);
+                    dp = app_str(dp, " gdp=");      dp = app_u64(dp, g_periph.gdrom.pkt_cmds);
+                    dp = app_str(dp, " mdm=");      dp = app_u64(dp, g_periph.modem.stage);
+                    dp = app_str(dp, " aica=");     dp = app_u64(dp, g_periph.aica.arm.enabled);
+                    dp = app_str(dp, " map=");      dp = app_u64(dp, g_periph.maple_devinfo_count);
+                    dp = app_str(dp, " fbc=");      dp = app_hex32(dp, st ? st->fb_r_ctrl : 0u);
+                    dp = app_str(dp, " fbs=");      dp = app_hex32(dp, st ? st->fb_r_size : 0u);
+                    dp = app_str(dp, " s1=");       dp = app_hex32(dp, st ? st->fb_r_sof1 : 0u);
+                    dp = app_str(dp, " s2=");       dp = app_hex32(dp, st ? st->fb_r_sof2 : 0u);
+                    dp = app_str(dp, " hst=");      dp = app_hex32(dp, mmio ? mmio[FES_SH4_MMIO_HOLLY_STAT / 4u] : 0u);
+                    dp = app_str(dp, " vbl=");      dp = app_u64(dp, mmio ? mmio[FES_SH4_MMIO_DISP_VBLANK_SEQ / 4u] : 0u);
+                    *dp++ = '\n';
+                    hyb_log(ctx, dmsg, (uint32_t)(dp - dmsg));
+                }
+            } else {
+                s_bios_diag_slice = 0u;
+                s_bios_diag_cnt = 0u;
             }
         } else {
             /* Bundled Holly Breakout 3D frame ABI: one full frame returning to 0x8C00FFFC. */
@@ -2042,6 +2142,16 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
                 uint32_t bezel = bios_on ? (0xFF000000u | (vo_info & 0x00FFFFFFu)) : 0xFF060C18u;
 
                 uint32_t interlaced = (y_lines <= 250u) ? 1u : 0u;
+                if (interlaced && (fb_sof2 < fb_sof1 || (fb_sof2 - fb_sof1) > field_pitch)) {
+                    uint32_t s1 = st ? (__atomic_load_n(&st->fb_r_sof1, __ATOMIC_ACQUIRE) & 0x007FFFFCu) : 0u;
+                    uint32_t s2 = st ? (__atomic_load_n(&st->fb_r_sof2, __ATOMIC_ACQUIRE) & 0x007FFFFCu) : 0u;
+                    if (s2 >= s1 && (s2 - s1) <= field_pitch && s1 + field_pitch * (y_lines - 1u) + rw * bpp_bytes <= 0x00800000u) {
+                        fb_sof1 = s1;
+                        fb_sof2 = s2;
+                    } else {
+                        fb_sof2 = fb_sof1 + (field_pitch >> 1);
+                    }
+                }
                 uint32_t max_base   = (interlaced && fb_sof2 > fb_sof1) ? fb_sof2 : fb_sof1;
 
                 if ((fb_ctrl & 1u) && rw == 640u && y_lines >= 200u && y_lines <= 480u &&

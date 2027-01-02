@@ -1749,7 +1749,7 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                     self.assertEqual(bb["disp_w"], 640)
                     self.assertEqual(bb["disp_h"], 480)
                     self.assertEqual(bb["live_loads"], 1)
-                    self.assertEqual(bb["live_frames_swirl"], 10)
+                    self.assertEqual(bb["live_frames_swirl"], 18)
                     self.assertEqual(bb["live_frames_menu"], 24)
                     self.assertNotEqual(bb["visible_sha256_swirl"], bb["visible_sha256_menu"])
                     self.assertGreaterEqual(bb["unique_colors_swirl"], 4)
