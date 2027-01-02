@@ -422,8 +422,9 @@ or normal-kit acceptance gate.
 The explicitly approved exception accepts only the missing-input-delay
 findings on `HDMI_I2C_SDA` and `HDMI_TX_INT`. After each compilation,
 `async_inputs.py` runs `async_inputs.tcl` on a query tree of the final fitted
-project: directories are private, TimeQuest report caches are private writable
-copies, and every other fitted file is a read-only hardlink of the original. It checks the exact raw-input/first-stage fanout, intended controller
+project: directories are private, TimeQuest report caches and EDA diagnostic
+databases are private writable copies, and every other fitted file is a
+read-only hardlink of the original. It checks the exact raw-input/first-stage fanout, intended controller
 consumers, same-tile two-stage chain, timed 50 MHz stage setup/hold and the
 included MTBF calculation at Quartus's default 6.25 million transitions/second.
 Both modeled worst-case MTBF values must exceed the tool's one-billion-year

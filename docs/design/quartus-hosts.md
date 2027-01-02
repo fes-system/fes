@@ -433,10 +433,12 @@ directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and
 `{cache}` becomes that host's toolchain cache. DE25 producers keep `vendor.zip`
 as a read-only hardlink of a content-hash cache under
 `/data/projects/fes-quartus/share-cache` (or `{cache}/run-share` when that
-directory is on the same filesystem). Fitted signoff reviews open a query tree
-whose directories are private; TimeQuest report caches are private writable
-copies, and every other fitted file is a read-only hardlink of the original
-fit. Output never goes to `/tmp`:
+directory is on the same filesystem). Direct producer runs without those
+caches use a host-level fallback such as `$XDG_CACHE_HOME/fes/run-share`,
+never a directory inside the run. Fitted signoff reviews open a query tree
+whose directories are private; TimeQuest report caches and the EDA diagnostic
+databases `runlog.db` and `golden_top.eda.qmsgdb` are private writable copies,
+and every other fitted file is a read-only hardlink of the original fit. Output never goes to `/tmp`:
 Powerboat's `/tmp` is a shared 32 GB tmpfs. After each host-side `run`, the
 wrapper best-effort prunes `/data/projects/fes-quartus/runs`. The default
 policy keeps the newest 10 completed runs and every completed run younger than

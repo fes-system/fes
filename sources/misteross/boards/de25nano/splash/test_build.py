@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,6 +29,12 @@ class SplashBuildTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="de25-splash-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        cache = self.root / "share-cache"
+        cache.mkdir()
+        previous = os.environ.get("FES_RUN_SHARE_CACHE")
+        os.environ["FES_RUN_SHARE_CACHE"] = str(cache)
+        self.addCleanup(lambda: os.environ.__setitem__("FES_RUN_SHARE_CACHE", previous)
+                        if previous is not None else os.environ.pop("FES_RUN_SHARE_CACHE", None))
         self.hps_tests = _load(HERE.parent / "hps/test_build.py", "splash_hps_fixture")
         display_tests = _load(HERE.parent / "display/test_build.py", "splash_display_fixture")
         display_fx = display_tests.DisplayBuildTests()
