@@ -28,18 +28,22 @@ static void test_timer(bool fast) {
         byte(0xa1); word(address);      // mov eax, [timer]
         byte(0xa3); word(0xd0000104);   // mov [BAR + 104h], eax
     };
+    auto status = [&]() {
+        byte(0xa1); word(0xd0000000);
+        byte(0xa3); word(0xd000010c);
+    };
     auto swap = [&]() { byte(0xa3); word(0xd0000128); };
     auto loop = [&]() { byte(0x49); byte(0x75); }; // dec ecx, jnz rel8
     auto delay = [&]() { byte(0xb9); word(1080000); loop(); byte(0xfd); };
 
     // The crossing FIFO can accept 1,024 words and prefetch one. Block
     // the first swap across two wall-clock ticks, then release the FIFO.
-    sample();
+    sample(); status();
     byte(0xbf); word(0xd0000108);
-    byte(0xb9); word(1024);
+    byte(0xb9); word(1023);
     byte(0x89); byte(7); loop(); byte(0xfb);
-    swap(); sample();
-    delay(); sample(); swap();
+    swap(); status(); sample();
+    delay(); status(); sample(); swap();
     delay(); sample(); swap();
     sample(); swap(); sample();
     delay(); sample(); swap();
@@ -61,7 +65,7 @@ static void test_timer(bool fast) {
     Vtb_timer d;
     unsigned submitted = 0, delivered = 0, stall = 0, markers = 0, service = 0;
     uint64_t clocks = 0;
-    unsigned phase = 29;
+    unsigned phase = 29, reports = 0, queued_at_swap = 0;
     std::vector<uint32_t> samples;
     std::vector<unsigned> costs;
     std::deque<uint64_t> posts;
@@ -82,7 +86,11 @@ static void test_timer(bool fast) {
         phase += 188;
         if (phase >= 375) {
             phase -= 375;
-            d.ready = clocks >= 4350000 && cycles % 7 != 0;
+            // Pause delivery again after accepting the first swap.
+            // A status read must finish even if its own result post
+            // cannot be sent yet. No snapshot word consumes a credit.
+            d.ready = clocks >= 4350000 && cycles % 7 != 0 &&
+                      !(submitted == 1 && clocks < 4351800);
             d.cpu_ack = d.cpu_request && cycles % 5 != 0;
             if (d.cpu_ack) {
                 check(!d.cpu_store, "unexpected store");
@@ -121,6 +129,13 @@ static void test_timer(bool fast) {
                 check(!d.completed, "stalled swap advanced");
             }
             if (d.accepted) {
+                if (d.post_addr == 0x10c) {
+                    const uint32_t expected[] = {
+                        0x0fffe23f, 0x1000023f | ((65535u - queued_at_swap) << 12), 0x0ffff03f
+                    };
+                    check(reports < 3 && d.post_data == expected[reports], "posted status");
+                    ++reports;
+                }
                 if (d.post_addr == 0x104) {
                     check(d.post_data == expect(), "guest read the wrong tick");
                     samples.push_back(d.post_data);
@@ -130,6 +145,7 @@ static void test_timer(bool fast) {
             }
             if (d.completed) {
                 ++submitted;
+                if (submitted == 1) queued_at_swap = posts.size();
                 // Only the DDR window remains in this fixed-credit design.
                 // Require both former credit-change bits to stay clear.
                 costs.push_back(service >= (125000000 / 60) * 9 / 16 ? 4u : 0u);
@@ -143,6 +159,7 @@ static void test_timer(bool fast) {
         d.cpu_clk = 0; d.eval();
         if (exec) check_time();
     }
+    check(reports == 3 && queued_at_swap > 1000, "missing posted status coverage");
     check(stall > 4100000 && clocks > 10416667, "missing stall or timer wrap");
     check(submitted == 5 && delivered == 5 && posts.empty(), "missing swaps");
     std::vector<uint32_t> want = fast

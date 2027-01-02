@@ -368,7 +368,7 @@ module fes_de25_voodoo #(
     wire dma_idle, dma_fault, dma_valid, dma_ready, dma_enable, dma_start;
     wire dma_granted = grant_valid && !window_hold;
     wire [63:0] dma_word;
-    wire app_idle, app_valid, app_ready, app_run;
+    wire app_idle, app_valid, app_ready, app_run, app_delivered, app_delivered_swap;
     wire [56:0] app_word, posted_word;
     wire posted_ready, posted_valid;
     wire cpu_request, cpu_store, cpu_ack;
@@ -376,11 +376,12 @@ module fes_de25_voodoo #(
     wire [255:0] cpu_payload, cpu_reply;
     fes_ia32_host guest (
         .clk(machine_clk), .cpu_clk, .reset(!machine_reset_n), .run(app_run), .idle(app_idle), .status,
+        .delivered(app_delivered), .delivered_swap(app_delivered_swap),
         .cpu_request, .cpu_store, .cpu_line, .cpu_payload, .cpu_ack, .cpu_reply,
         .valid(posted_valid), .ready(posted_ready), .word(posted_word)
     );
     fes_sst1_managed replay (
-        .app_idle, .app_valid, .app_word, .app_run, .app_ready,
+        .app_idle, .app_valid, .app_word, .app_run, .app_ready, .app_delivered, .app_delivered_swap,
         .dma_granted, .dma_idle, .dma_fault, .dma_valid, .dma_word, .dma_ready, .dma_enable, .dma_start,
         .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .feed_address(feed_command[40:36]), .feed_read(feed_pending && feed_command[42]),

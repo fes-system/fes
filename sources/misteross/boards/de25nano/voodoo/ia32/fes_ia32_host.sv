@@ -8,6 +8,7 @@ module fes_ia32_host #(
     input wire clk, cpu_clk, reset, run,
     output wire idle,
     input wire [31:0] status,
+    input wire delivered, delivered_swap,
     output wire cpu_request, cpu_store,
     output wire [20:0] cpu_line,
     output wire [255:0] cpu_payload,
@@ -25,12 +26,16 @@ module fes_ia32_host #(
     wire cpu_reset, ack, store, request, bar_read;
     wire [19:0] block;
     wire [255:0] payload, reply;
+    // A BAR read is mutually exclusive with cache writeback. Send
+    // the posting position in its unused data field, through the same
+    // held request bundle. Neither counter advances during the read.
+    wire [31:0] position;
     fes_ia32_link link (
-        .clk,.cpu_clk,.reset,.run,.idle,.status,
+        .clk,.cpu_clk,.reset,.run,.idle,.status,.delivered,.delivered_swap,
         .cpu_request,.cpu_store,.cpu_line,.cpu_payload,.cpu_ack,.cpu_reply,
         .cpu_reset,.request(booting || request),.store(!booting && store),.bar_read,
         .address(booting ? {1'b0,18'h3ffff,index} : {1'b1,block}),
-        .data(payload),.done(ack),.result(reply)
+        .data(bar_read ? {224'd0,position} : payload),.done(ack),.result(reply)
     );
 
     wire [31:0] pc, bar_data;
@@ -65,6 +70,7 @@ module fes_ia32_host #(
     logic [31:0] elapsed, instructions, decodes, misses, fp, bus, blocked, writes;
     logic [31:0] hash_a, hash_b;
     logic [12:0] number;
+    assign position = {number,writes[18:0]};
     logic [3:0] packet;
     logic [383:0] sample;
     logic [55:0] saved;

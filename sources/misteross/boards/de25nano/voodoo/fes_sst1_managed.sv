@@ -8,7 +8,7 @@ module fes_sst1_managed #(
     output wire dma_ready, dma_enable, dma_start,
     input wire app_idle, app_valid,
     input wire [56:0] app_word,
-    output wire app_run, app_ready,
+    output wire app_run, app_ready, app_delivered, app_delivered_swap,
     input  wire [4:0] feed_address,
     input  wire feed_read, feed_write,
     input  wire [3:0] feed_byteenable,
@@ -110,6 +110,11 @@ module fes_sst1_managed #(
         .response(feed_response), .valid(live_valid), .ready(host_ready),
         .addr(live_addr), .data(live_data)
     );
+    // Count only guest writes accepted at the card, after the DDR
+    // ring, snapshots and stream FIFO. Setup is over before app_run.
+    assign app_delivered = app_run && published && !halted && live_valid && host_ready;
+    assign app_delivered_swap = app_delivered && live_addr[23:22] == 0 &&
+        (live_addr[13:10] == 0 || live_addr[10]) && live_addr[9:0] == 10'h128;
     fes_sst1_cartridge cartridge (
         .clk, .reset, .media_state, .write_enable, .write_addr, .write_data, .fetch, .index,
         .length, .invalid, .addr(host_addr), .data(host_data)

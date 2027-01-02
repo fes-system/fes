@@ -9,13 +9,13 @@ TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
     **pilot.SOURCES, **window.SOURCES,
     'boards/de25nano/voodoo/fes_de25_voodoo.sv':
-        'a6b6a247b33910567100e3adbaaebda3e748152de1a024ce1e7bac63aa5593a0',
+        '5e1c7e7f3ea6a0fdce8dca5697dfbadc25e6e75b0250d3b68b08e33830a788a2',
     'boards/de25nano/voodoo/ia32/fes_ia32_fifo.sv':
         '47a16bb5afc718e1603ec7372ef1987e66546cfefd6f3aa46c6dc00a171d729b',
     'boards/de25nano/voodoo/ia32/fes_ia32_link.sv':
-        '9439e9f69df8a39334f5c4b4e9fe5cf6af084e5cfd07acf846935a722fd87164',
+        'e8f671b9a11214ede9b722be63065cca326b8be0d55bf46772678b67b9b0d20d',
     'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
-        '85f0c66058cf2da328a260e79168c7e9563a9bc1a92ed827a13e3ae6b305b9ee',
+        '960c195efb12966d6589201043166b46325fd4b520e08bb4d4dbb91dce9a7f17',
     'boards/de25nano/voodoo/ia32/fes_ia32.sv':
         'a387dcc085af0143399f7f2c1129e56db8a9bf0a79d14179efe7873c065fc7c9',
     'boards/de25nano/voodoo/ia32/fes_ia32_cache.sv':

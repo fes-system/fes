@@ -8,6 +8,7 @@ module fes_ia32_link (
     input wire clk, run, reset,
     output wire idle,
     input wire [31:0] status,
+    input wire delivered, delivered_swap,
     output wire cpu_request, cpu_store,
     output wire [20:0] cpu_line,
     output wire [255:0] cpu_payload,
@@ -36,7 +37,28 @@ module fes_ia32_link (
     assign idle = &quiet && !return_sync[1];
     assign cpu_reset = !active_sync[1];
 
+    // Register reads bypass the posted stream. Take one snapshot
+    // before this clock's card acceptance. A write moves from these
+    // counts into the card status on the same edge, never both.
+    // 19 bits cover the 262144-entry DDR ring plus all local queues.
+    // A session posts at most 4096 swaps. Saturate guest fields so
+    // neither a long backlog nor a counter wrap can look empty.
+    logic [18:0] received;
+    logic [12:0] received_swaps;
+    wire [18:0] queued = cpu_payload[18:0] - received;
+    wire [12:0] swaps = cpu_payload[31:19] - received_swaps + {10'd0,status[30:28]};
+    wire [15:0] free_words = |queued[18:16] ? 16'd0 : ~queued[15:0];
+    wire [31:0] snapshot = {status[31], |swaps[12:3] ? 3'd7 : swaps[2:0],
+                            free_words,status[11:10],status[9] || |queued,status[8:0]};
+
     always_ff @(posedge clk) begin
+        if (!run || reset) begin
+            received <= 0;
+            received_swaps <= 0;
+        end else begin
+            if (delivered) received <= received + 1'b1;
+            if (delivered_swap) received_swaps <= received_swaps + 1'b1;
+        end
         active <= !reset && run;
         return_sync <= {return_sync[0],active_sync[1]};
         tag_sync <= {tag_sync[0],tag};
@@ -51,7 +73,7 @@ module fes_ia32_link (
                 pending <= 1;
             end
         end else if (reading_status || cpu_ack) begin
-            reply <= reading_status ? {224'd0,status} : cpu_reply;
+            reply <= reading_status ? {224'd0,snapshot} : cpu_reply;
             answer <= tag_sync[1];
             pending <= 0;
         end
