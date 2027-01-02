@@ -1224,16 +1224,19 @@ int main(int argc, char **argv) {
         rig.bus_write(0xA05F8200u, 0x0000ABCDu, 4u);
         rig.bus_write(0xA05F83FCu, 0x00005678u, 4u);
         const uint32_t pal0 = rig.bus_read(0xA05F9000u, 4u);
+        rig.bus_write(0xA05F9001u, 0xEEu, 1u);
+        rig.bus_write(0xA05F9002u, 0xABCDu, 2u);
+        const uint32_t pal0_masked = rig.bus_read(0xA05F9000u, 4u);
         const uint32_t palN = rig.bus_read(0xA05F9FFCu, 4u);
         const uint32_t fog0 = rig.bus_read(0xA05F8200u, 4u);
         const uint32_t fogN = rig.bus_read(0xA05F83FCu, 4u);
         const uint32_t vram_check = rig.bus_read(0xA5000000u, 4u);
         (void)sentinel_vram_addr;
-        if (pal0 != 0x11223344u || palN != 0x55667788u ||
+        if (pal0 != 0x11223344u || pal0_masked != 0xABCDEE44u || palN != 0x55667788u ||
             (fog0 & 0xFFFFu) != 0xABCDu || (fogN & 0xFFFFu) != 0x5678u ||
             vram_check != sentinel_val) {
-            std::fprintf(stderr, "FAIL: [8/8] pal=(%x,%x) fog=(%x,%x) vram=%x\n",
-                         pal0, palN, fog0, fogN, vram_check);
+            std::fprintf(stderr, "FAIL: [8/8] pal=(%x,%x,%x) fog=(%x,%x) vram=%x\n",
+                         pal0, pal0_masked, palN, fog0, fogN, vram_check);
             return false;
         }
 
