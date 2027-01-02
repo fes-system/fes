@@ -333,9 +333,9 @@ static void split_eviction() {
         code.resize(b); store(0x4001c,0x76543210);
         code.insert(code.end(),{0xb8,0,0,0,0, 0xa3}); word(0xc0004);
         code.push_back(0xe9); word(a - Word(code.size()) - 4);
-        // Three initial instructions, five at A, four at B, the
+        // Three initial entries, four at A (store pairs with DEC), four at B, the
         // repeated store at A and the terminating trap all miss.
-        test(code, 2, {{4,0xabcdef01},{4,0xabcdef01}}, 0x202, false, 14);
+        test(code, 2, {{4,0xabcdef01},{4,0xabcdef01}}, 0x202, false, 13);
     }
 }
 
@@ -353,7 +353,7 @@ static void four_banks() {
     };
     jump(sites[0]);
     code.resize(0x800 - offset);
-    code.insert(code.end(),{0x40,0x49,0x0f,0x85});  // inc eax, dec ecx, jnz
+    code.insert(code.end(),{0x40,0x49,0x0f,0x85});  // paired inc eax + dec ecx, jnz
     jump(sites[0]);
     code.insert(code.end(),{0xa3,4,0,0,0xd0, 0x0f,0x0b});
     for (unsigned i=0; i<7; ++i) {
@@ -361,7 +361,7 @@ static void four_banks() {
         code.push_back(0xe9);
         jump(sites[i+1]);
     }
-    test(code, 2, {{4,4}}, 0x202, false, 14);
+    test(code, 2, {{4,4}}, 0x202, false, 13);
 }
 
 // Cover all 256 scale/index/base bytes with each memory displacement
@@ -596,7 +596,7 @@ static void early_lookup() {
     // a same-line read after a store must forward the updated word.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,3,2,1,   // ebx, ecx, eax
           0x89,0x03, 0x8b,0x13, 0x8b,0x33, 0x8b,0x7b,4,
-          0x40, 0x49, 0x75,0xf3,                        // inc eax, dec ecx, jnz
+          0x40, 0x49, 0x75,0xf3,                        // paired inc eax + dec ecx, jnz
           0x89,0x15,4,0,0,0xd0, 0x89,0x35,8,0,0,0xd0,
           0x89,0x3d,12,0,0,0xd0, 0x0f,0x0b},
          2, {{4,0x01020343},{8,0x01020343},{12,0}}, 0x202, false, 0, 0, 7);
