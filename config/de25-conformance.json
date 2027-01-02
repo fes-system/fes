@@ -4918,7 +4918,7 @@
           "name": "player_1_axis_high",
           "axis": [0, "left-y", 24000],
           "settle": 2,
-          "expect": {"capture": true}
+          "expect": {"capture": true, "pong_paddle": 1}
         },
         {
           "name": "player_2_axis_low",
@@ -4930,7 +4930,7 @@
           "name": "player_2_axis_high",
           "axis": [1, "left-y", 24000],
           "settle": 2,
-          "expect": {"capture": true}
+          "expect": {"capture": true, "pong_paddle": 2}
         },
         {
           "name": "game_plays",

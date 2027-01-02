@@ -6,10 +6,11 @@ is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
 FogCast CLI commands (a fixture:<name> argument is that fixture's path, and a
-game:<name> argument a file of the core's staged test game), pad buttons, and
+game:<name> argument a file of the core's staged test game), pad buttons and
+stick axes, and
 host API steps, which read a path or put a JSON body to it.  A step
-passes on its command result and, when it says so, on the HDMI capture: a
-pixel change against the frame taken just before the step, text that
+passes on its command result and, when it says so, on the frame capture: a
+pixel change or the motion of a Pong paddle against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
 layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
@@ -1076,7 +1077,7 @@ def load_spec(path: Path = SPEC) -> dict:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
         names = set()
         tapes_read = False
-        for step in entry["steps"]:
+        for index, step in enumerate(entry["steps"]):
             name = step.get("name")
             if "requires_interface" in step:
                 required = step["requires_interface"]
@@ -1116,11 +1117,23 @@ def load_spec(path: Path = SPEC) -> dict:
                 if arg.startswith("fixture:") and arg[len("fixture:"):] not in FIXTURES:
                     raise ValueError(f"{core}: unknown fixture {arg}")
             expect = step.get("expect", {})
-            if set(expect) - {"idle_max", "change", "capture", "ocr", "audio", "units", "shelf_kept", "saved_tape",
+            if set(expect) - {"idle_max", "change", "capture", "pong_paddle", "ocr", "audio", "units", "shelf_kept", "saved_tape",
                                "saved_tapes_now", "boot_screen"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
             if "capture" in expect and expect["capture"] is not True:
                 raise ValueError(f"{core}: capture expectation must be true")
+            if "pong_paddle" in expect:
+                player = expect["pong_paddle"]
+                previous = entry["steps"][index - 1] if index else {}
+                before_axis, after_axis = previous.get("axis"), step.get("axis")
+                if (core != "mister.pong" or type(player) is not int or player not in (1, 2)
+                        or not isinstance(before_axis, list) or not isinstance(after_axis, list)
+                        or len(before_axis) != 3 or len(after_axis) != 3
+                        or before_axis[:2] != [player - 1, "left-y"] or after_axis[:2] != before_axis[:2]
+                        or type(before_axis[2]) is not int or before_axis[2] >= 0
+                        or type(after_axis[2]) is not int or after_axis[2] <= 0
+                        or previous.get("expect", {}).get("capture") is not True or expect.get("capture") is not True):
+                    raise ValueError(f"{core}: pong_paddle needs captured low/high left-y steps for that player")
             if "boot_screen" in expect and (expect["boot_screen"] is not True
                                             or core not in de25_boot_screen.CHECKS):
                 raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
@@ -1135,7 +1148,7 @@ def load_spec(path: Path = SPEC) -> dict:
                 tapes_read = True
             if "saved_tape" in expect and not tapes_read:
                 raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
-            if set(expect) & {"change", "capture", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
+            if set(expect) & {"change", "capture", "pong_paddle", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
@@ -1251,6 +1264,47 @@ def picture_change(before: Path, after: Path) -> tuple[float | None, str]:
         return frame_delta(rgb(before), rgb(after)), ""
     note = f" ({old[0]}x{old[1]} to {new[0]}x{new[1]})"
     return frame_delta(rgb(before, RESIZED_GRID), rgb(after, RESIZED_GRID)), note
+
+
+def pong_paddle_change(before: Path, after: Path, player: int) -> tuple[bool, str]:
+    """Find a tall paddle moving down on its own side of two raw Pong frames."""
+    size = png_dimensions(before)
+    if not size or size != png_dimensions(after) or player not in (1, 2):
+        return False, "paddle frames missing, resized or invalid player"
+    width, height = size
+    old, new = rgb(before), rgb(after)
+    if len(old) != width * height * 3 or len(new) != len(old):
+        return False, "paddle frame pixels could not be decoded"
+    x0, x1 = ((0.08, 0.35) if player == 1 else (0.65, 0.92))
+    minimum = max(5, round(height * 0.035))
+
+    def spans(bits):
+        result, start = [], None
+        for y, bit in enumerate([*bits, False]):
+            if bit and start is None:
+                start = y
+            elif not bit and start is not None:
+                if y - start >= minimum:
+                    result.append((start, y - 1))
+                start = None
+        return result
+
+    matches = []
+    for x in range(round(width * x0), round(width * x1)):
+        old_only, new_only = [], []
+        for y in range(height):
+            i = (y * width + x) * 3
+            a, b = sum(old[i:i + 3]), sum(new[i:i + 3])
+            old_only.append(a > 384 and b < 192)
+            new_only.append(b > 384 and a < 192)
+        for start, end in spans(old_only):
+            for dest, last in spans(new_only):
+                if (dest + last - start - end) / 2 >= height * 0.25:
+                    matches.append((x, (start, end), (dest, last)))
+    for a, b in zip(matches, matches[1:]):
+        if b[0] == a[0] + 1 and a[1:] == b[1:]:
+            return True, f"player {player} paddle x={a[0]}..{b[0]} y={a[1]} to {a[2]} ({width}x{height})"
+    return False, f"player {player} paddle movement not found ({width}x{height})"
 
 
 def normalise(text: str) -> str:
@@ -1910,6 +1964,11 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                 if expect.get("capture"):
                     ok = ok and grabbed
                     detail.append("frame captured" if grabbed else "frame capture failed")
+                if "pong_paddle" in expect:
+                    moved, note = (pong_paddle_change(before, after, expect["pong_paddle"])
+                                   if grabbed else (False, "paddle frame capture failed"))
+                    ok = ok and moved
+                    detail.append(note)
                 if "change" in expect:
                     delta, resized = picture_change(before, after) if grabbed else (None, "")
                     ok = ok and delta is not None and delta >= expect["change"]

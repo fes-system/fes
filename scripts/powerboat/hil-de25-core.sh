@@ -548,8 +548,10 @@ new_video = """
     # covers are recorded as pending rather than passed.
     tool = os.environ.get("C_CONFORMANCE_TOOL", "")
     if tool and os.path.isfile(tool):
+        conformance_video = (ORIGIN + "/api/v1/session/frame?source=raw&format=png"
+                             if os.environ.get("C_CORE_ID") == "mister.pong" else VID)
         cf_cmd = [sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
-            "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
+            "--api", ORIGIN, "--fogcast", FOGCAST, "--video", conformance_video, "--out", str(OUT / "conformance"),
             "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
         if os.path.isdir(os.environ.get("C_GAMES", "")):
             cf_cmd += ["--games", os.environ["C_GAMES"]]

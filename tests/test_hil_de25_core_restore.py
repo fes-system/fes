@@ -1733,6 +1733,34 @@ python3(){
         self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
+    def test_pong_conformance_uses_raw_frames_even_with_hdmi_selected(self) -> None:
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = ast.parse(source[start:source.index("\nPY\n", start)])
+        assignment = next(n for n in patcher.body if isinstance(n, ast.Assign)
+                          and any(isinstance(t, ast.Name) and t.id == "new_video" for t in n.targets))
+        code = ast.literal_eval(assignment.value)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            tool = out / "conformance.py"
+            tool.touch()
+            for core, expected in (("mister.pong", "http://kit/api/v1/session/frame?source=raw&format=png"),
+                                   ("mister.ultratank", "/dev/video0")):
+                with self.subTest(core=core):
+                    proc = mock.Mock()
+                    proc.run.return_value = mock.Mock(returncode=3, stdout="", stderr="")
+                    scope = {"os": os, "sys": sys, "subprocess": proc, "json": json,
+                             "PKG": out / "test.fcore", "ORIGIN": "http://kit", "FOGCAST": "fogcast",
+                             "VID": "/dev/video0", "OUT": out, "pid": "p1", "R": {},
+                             "ok": True, "s1": {}, "s2": {}, "check": mock.Mock()}
+                    exec("def invoke():\n" + code, scope)
+                    with mock.patch.dict(os.environ, {"C_CORE_ID": core, "C_CONFORMANCE_TOOL": str(tool),
+                                                     "C_KIT": "D25"}, clear=True):
+                        scope["invoke"]()
+                    argv = proc.run.call_args.args[0]
+                    self.assertEqual(argv[argv.index("--video") + 1], expected)
+
     def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
         import urllib.request
 

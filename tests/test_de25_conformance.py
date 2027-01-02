@@ -1002,6 +1002,23 @@ class Spec(unittest.TestCase):
                 conf.load_spec(self.write({"mister.pong": {"steps": [{"name": "axis", "axis": [0, "left-y", 1],
                                                                       "expect": {"capture": capture}}]}}))
 
+    def test_pong_paddle_requires_a_captured_low_high_pair(self):
+        low = {"name": "low", "axis": [0, "left-y", -24000], "expect": {"capture": True}}
+        high = {"name": "high", "axis": [0, "left-y", 24000],
+                "expect": {"capture": True, "pong_paddle": 1}}
+        self.assertEqual(conf.load_spec(self.write({"mister.pong": {"steps": [low, high]}}))
+                         ["cores"]["mister.pong"]["steps"], [low, high])
+        bad = [
+            ("mister.pong", [high]),
+            ("mister.pong", [low, {**high, "expect": {"capture": True, "pong_paddle": 2}}]),
+            ("mister.pong", [{**low, "expect": {}}, high]),
+            ("mister.pong", [low, {**high, "axis": [0, "left-y", -1]}]),
+            ("fes.other", [low, high]),
+        ]
+        for core, steps in bad:
+            with self.subTest(core=core, steps=steps), self.assertRaises(ValueError):
+                conf.load_spec(self.write({core: {"steps": steps}}))
+
     def test_pending_lists_uncovered_media_and_mouse(self):
         steps = [{"covers": ["fes.media.atari-st-floppy"]}]
         interfaces = ["fes.keyboard.hid", "fes.media.atari-st-floppy", "fes.media.atari-st-floppy-write",
@@ -1218,6 +1235,36 @@ class Units(unittest.TestCase):
 
 
 class Frames(unittest.TestCase):
+    def test_pong_paddle_requires_a_tall_moving_shape_on_the_correct_side(self):
+        width, height = 100, 100
+
+        def frame(left_y, right_y, ball_y):
+            raw = bytearray(width * height * 3)
+            for x0, y0, w, h in ((12, left_y, 3, 10), (81, right_y, 3, 10),
+                                 (78, 4, 3, 20), (20, ball_y, 3, 3)):
+                for y in range(y0, y0 + h):
+                    for x in range(x0, x0 + w):
+                        i = (y * width + x) * 3
+                        raw[i:i + 3] = b"\xff\xff\xff"
+            return bytes(raw)
+
+        low, left, both, ball = (frame(15, 15, 40), frame(70, 15, 45),
+                                 frame(70, 70, 50), frame(15, 15, 60))
+
+        def check(a, b, player):
+            with mock.patch("scripts.de25_conformance.png_dimensions", return_value=(width, height)), \
+                 mock.patch("scripts.de25_conformance.rgb", side_effect=[a, b]):
+                return conf.pong_paddle_change(Path("before"), Path("after"), player)[0]
+
+        self.assertTrue(check(low, left, 1))
+        self.assertFalse(check(low, left, 2))
+        self.assertTrue(check(left, both, 2))
+        self.assertFalse(check(left, both, 1))
+        self.assertFalse(check(low, low, 1))
+        self.assertFalse(check(low, ball, 1))
+        self.assertFalse(check(left, low, 1), "movement in the wrong direction must fail")
+        with mock.patch("scripts.de25_conformance.png_dimensions", side_effect=[(width, height), (99, 100)]):
+            self.assertFalse(conf.pong_paddle_change(Path("before"), Path("after"), 1)[0])
     def test_text_rows_finds_and_splits_rows(self):
         width, height = 64, 60
         raw = bytearray(width * height * 3)
@@ -2147,6 +2194,28 @@ class Main(unittest.TestCase):
                                   [], host, "http://127.0.0.1/frame", Path(tmp))
             host.axis.assert_not_called()
             self.assertEqual(report["verdict"], "FAIL")
+
+    def test_pong_paddle_result_is_required_and_axes_are_neutralised(self):
+        steps = [
+            {"name": "low", "axis": [0, "left-y", -24000], "expect": {"capture": True}},
+            {"name": "high", "axis": [0, "left-y", 24000], "expect": {"capture": True, "pong_paddle": 1}},
+        ]
+        for moved in (True, False):
+            with self.subTest(moved=moved), tempfile.TemporaryDirectory() as tmp:
+                host = mock.MagicMock()
+                host.input_session.return_value = "s1"
+                host.axis.return_value = {}
+                with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                     mock.patch("scripts.de25_conformance.pong_paddle_change", return_value=(moved, "paddle")) as check, \
+                     mock.patch("scripts.de25_conformance.time.sleep"):
+                    report = conf.run("mister.pong", steps, [], host, "http://127.0.0.1/frame", Path(tmp))
+                self.assertEqual(check.call_args.args[0].name, "f00-low.png")
+                self.assertEqual(check.call_args.args[1].name, "f01-high.png")
+                self.assertEqual(check.call_args.args[2], 1)
+                self.assertEqual([call.args for call in host.axis.call_args_list],
+                                 [(0, "left-y", -24000), (0, "left-y", 0),
+                                  (0, "left-y", 24000), (0, "left-y", 0)])
+                self.assertEqual(report["verdict"], "PASS" if moved else "FAIL")
 
     def test_game_missing_from_the_library_fails(self) -> None:
         self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")
