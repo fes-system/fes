@@ -919,7 +919,9 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
         for (int i = 0; i < 6000; ++i) rig.tick();
 
         uint32_t slot = 0;
-        const uint32_t hdr[8] = {0x80800000u, 0xC0000000u, 0x20000000u, 0u, 0u, 0u, 0u, 0u};
+        const uint64_t pvr_acc0 = rig.pvr_accept_count;
+        const uint64_t win_wr0  = rig.win_write_count;
+        const uint32_t hdr[8] = {0x80840002u, 0xC0000000u, 0x20000000u, 0u, 0u, 0u, 0u, 0u};
         emit_sq(hdr, slot++);
         // Brick spanning multiple tiles (x: 16..112, y: 16..48)
         emit_quad(16.0f, 16.0f, 112.0f, 48.0f, 1.0f, 0xFFFF3030u, 0xFFFF9020u, slot);
@@ -936,9 +938,13 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
         // Interlock on SQ drain and let Holly binner finish writing OPB/ISP to VRAM.
         (void)sh4_read32(&st, PVR_ID);
         for (int i = 0; i < 40000; ++i) rig.tick();
+        const uint64_t pvr_acc = rig.pvr_accept_count - pvr_acc0;
+        const uint64_t win_wr  = rig.win_write_count - win_wr0;
 
         const uint64_t done0 = rig.holly_frame_done_count;
         const uint64_t rows0 = rig.dut.vram_row_count;
+        const uint64_t rds0  = rig.dut.vram_rd_count;
+        const uint64_t hits0 = rig.dut.vram_cache_hits;
         sh4_write32(&st, PVR_FB_W_SOF1, fb_bases[f]);
         sh4_write32(&st, PVR_STARTRENDER, 1u);
 
@@ -974,9 +980,20 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
         }
         csum_frames[f] = csum;
         tiles_hit[f] = static_cast<uint32_t>(__builtin_popcount(hit_mask)) + (tiles_hit[f] ? 1u : 0u);
-        std::printf("  frame %u: rows=%llu nz=%llu tiles_hit>=%u csum=0x%08x\n",
-                    f, (unsigned long long)rows_frames[f], (unsigned long long)nz_frames[f],
-                    tiles_hit[f], csum_frames[f]);
+        uint32_t ol0 = 0, ol1 = 0, ol11 = 0, isp0 = 0, isp1 = 0, isp3 = 0;
+        std::memcpy(&ol0,  &rig.vram[ol_base + 0u], 4u);
+        std::memcpy(&ol1,  &rig.vram[ol_base + 4u], 4u);
+        std::memcpy(&ol11, &rig.vram[ol_base + 11u * opb_stride], 4u);
+        std::memcpy(&isp0, &rig.vram[0x00100000u], 4u);
+        std::memcpy(&isp1, &rig.vram[0x00100004u], 4u);
+        std::memcpy(&isp3, &rig.vram[0x0010000Cu], 4u);
+        std::printf("  frame %u: rows=%llu rd=%llu hits=%llu nz=%llu tiles_hit>=%u csum=0x%08x pvr_acc=%llu win_wr=%llu sq_tail=%u ol=[%08x,%08x,t11:%08x] isp=[%08x,%08x,%08x]\n",
+                    f, (unsigned long long)rows_frames[f],
+                    (unsigned long long)(rig.dut.vram_rd_count - rds0),
+                    (unsigned long long)(rig.dut.vram_cache_hits - hits0),
+                    (unsigned long long)nz_frames[f], tiles_hit[f], csum_frames[f],
+                    (unsigned long long)pvr_acc, (unsigned long long)win_wr, rig.coh()->sq_tail,
+                    ol0, ol1, ol11, isp0, isp1, isp3);
     }
 
     if (nz_frames[0] < 1000u || nz_frames[1] < 1000u || tiles_hit[0] < 4u ||
