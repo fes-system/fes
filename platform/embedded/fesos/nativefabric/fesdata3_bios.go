@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -46,6 +47,56 @@ func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
 	return FESData3MountPrefix + "/" + rel, rel, true
 }
 
+var (
+	extraBIOSRootsMu sync.RWMutex
+	extraBIOSRoots   []string
+)
+
+// SetExtraBIOSRoots registers player-picked BIOS folder roots (relative to
+// FESDATA3, or prefixed with "smb0/" for mounted network shares) for both
+// inventory scans and launch-time firmware loaders.
+func SetExtraBIOSRoots(roots []string) {
+	cleaned := make([]string, 0, len(roots))
+	for _, raw := range roots {
+		r := path.Clean(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if !fs.ValidPath(r) || r == "." || slices.Contains(cleaned, r) {
+			continue
+		}
+		cleaned = append(cleaned, r)
+	}
+	extraBIOSRootsMu.Lock()
+	extraBIOSRoots = cleaned
+	extraBIOSRootsMu.Unlock()
+}
+
+// ExtraBIOSRoots returns a snapshot of the registered extra BIOS folder roots.
+func ExtraBIOSRoots() []string {
+	extraBIOSRootsMu.RLock()
+	out := append([]string(nil), extraBIOSRoots...)
+	extraBIOSRootsMu.RUnlock()
+	return out
+}
+
+func dreamcastBIOSDirs() []string {
+	dirs := []string{
+		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
+		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
+		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
+	}
+	for _, rel := range ExtraBIOSRoots() {
+		base := FESData3MountPrefix + "/" + rel
+		if strings.HasPrefix(rel, SMBMountPrefix+"/") {
+			base = rel
+		}
+		for _, cand := range []string{base + "/dc", base + "/dreamcast", base} {
+			if !slices.Contains(dirs, cand) {
+				dirs = append(dirs, cand)
+			}
+		}
+	}
+	return dirs
+}
+
 // readDreamcastFirmware reads Dreamcast's BIOS or flash of size bytes: a plain
 // file or one in a ZIP, in its BIOS folders (games/dc/BIOS, BIOS/dc,
 // games/BIOS/dc) or at legacyPath. Of several it takes the one of the highest
@@ -71,11 +122,7 @@ func readDreamcastFirmware(ctx context.Context, store *packagestore.Store, size 
 		_, err = store.ActiveReceipt()
 		return err
 	}
-	for _, dir := range []string{
-		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
-		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
-		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
-	} {
+	for _, dir := range dreamcastBIOSDirs() {
 		entries, err := store.ReadDataDir(ctx, dir)
 		if err != nil {
 			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
@@ -134,7 +181,15 @@ func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[strin
 		return nil, nil
 	}
 	shared := make(map[protocol.System][]string)
-	for _, root := range []string{"BIOS", "games/BIOS"} {
+	extra := ExtraBIOSRoots()
+	roots := make([]string, 0, 2+len(extra))
+	roots = append(roots, "BIOS", "games/BIOS")
+	for _, r := range extra {
+		if !slices.Contains(roots, r) {
+			roots = append(roots, r)
+		}
+	}
+	for _, root := range roots {
 		classified, err := systems.SortBIOSFolderFS(fsys, root)
 		if err != nil {
 			continue
@@ -166,6 +221,17 @@ func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[strin
 	}
 	for sys := range shared {
 		addSys(sys)
+	}
+	// Player-picked folders may also hold BIOS files directly at the top level.
+	for _, root := range extra {
+		if info, statErr := fs.Stat(fsys, root); statErr != nil || !info.IsDir() {
+			continue
+		}
+		for _, sys := range allSystems {
+			if !slices.Contains(shared[sys], root) {
+				shared[sys] = append(shared[sys], root)
+			}
+		}
 	}
 
 	out := make(map[string][]int64)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -30,6 +31,30 @@ func TestEncodeDecodeBIOSFolders(t *testing.T) {
 	}
 	if _, err := EncodeBIOSFolders([]string{"/etc/passwd"}); err == nil {
 		t.Fatal("expected non-media path rejection")
+	}
+	if display, rel, ok := NormalizeBIOSFolderPath("/smb0/EmuHD/BIOS"); !ok || display != "/smb0/EmuHD/BIOS" || rel != "smb0/EmuHD/BIOS" {
+		t.Fatalf("NormalizeBIOSFolderPath(smb0) = (%q, %q, %t), want (/smb0/EmuHD/BIOS, smb0/EmuHD/BIOS, true)", display, rel, ok)
+	}
+}
+
+func TestExtraBIOSRootsFeedInventoryAndDreamcastDirs(t *testing.T) {
+	t.Cleanup(func() { SetExtraBIOSRoots(nil) })
+	SetExtraBIOSRoots([]string{"custom/bios", "smb0/EmuHD/BIOS"})
+
+	fsys := fstest.MapFS{
+		"custom/bios/scph5501.bin":       &fstest.MapFile{Data: make([]byte, 512<<10)},
+		"smb0/EmuHD/BIOS/neogeo/sp-s2.sp1": &fstest.MapFile{Data: make([]byte, 128<<10)},
+	}
+	sizes, _ := ScanFESData3BIOSSizesAndMissing(context.Background(), fsys)
+	if !slices.Contains(sizes["psx"], 512<<10) {
+		t.Fatalf("expected psx BIOS size from custom card folder, got %+v", sizes["psx"])
+	}
+	if !slices.Contains(sizes["neogeo"], 128<<10) {
+		t.Fatalf("expected neogeo BIOS size from smb0 folder, got %+v", sizes["neogeo"])
+	}
+	dirs := dreamcastBIOSDirs()
+	if !slices.Contains(dirs, "fesdata3/custom/bios") || !slices.Contains(dirs, "smb0/EmuHD/BIOS") {
+		t.Fatalf("dreamcastBIOSDirs missing extra roots: %+v", dirs)
 	}
 }
 

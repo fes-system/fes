@@ -52,16 +52,16 @@ func newNativeBIOSFoldersProvider(
 }
 
 func (p *nativeBIOSFoldersProvider) applyRootsLocked() {
-	if p.biosStore == nil {
-		return
-	}
 	rels := make([]string, 0, len(p.folders))
 	for _, full := range p.folders {
 		if _, rel, ok := nativefabric.NormalizeBIOSFolderPath(full); ok && rel != "" {
 			rels = append(rels, rel)
 		}
 	}
-	p.biosStore.SetExtraBIOSRoots(rels)
+	nativefabric.SetExtraBIOSRoots(rels)
+	if p.biosStore != nil {
+		p.biosStore.SetExtraBIOSRoots(rels)
+	}
 }
 
 func (p *nativeBIOSFoldersProvider) persist(ctx context.Context, folders []string) error {

@@ -49,7 +49,7 @@ func NormalizeBIOSFolderPath(raw string) (display string, dataRel string, ok boo
 		return "", "", false
 	}
 	if smbClean, _, isSMB := cleanSMBPath(trimmed); isSMB {
-		return smbClean, "", true
+		return smbClean, strings.TrimPrefix(smbClean, "/"), true
 	}
 	if !strings.HasPrefix(trimmed, "/") {
 		trimmed = "/" + trimmed
