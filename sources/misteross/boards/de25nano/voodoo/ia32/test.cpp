@@ -712,6 +712,29 @@ static void floating_stores() {
         code.insert(code.end(),{0xd9,0x1d}); word(0xd0000008); // fstp
         output.emplace_back(8,x ^ 0x80000000u);
     }
+    // Round doubles just below 2.0 and the smallest normal single.
+    // The subnormal spacing below the latter is twice the spacing
+    // obtained by extrapolating a normalized significand.
+    for (Word rc=0; rc<4; ++rc) {
+        code.insert(code.end(),{0xc7,5}); word(0x80008); word(0x37f | (rc << 10));
+        code.insert(code.end(),{0xd9,0x2d}); word(0x80008); // fldcw
+        for (Word sign=0; sign<2; ++sign) {
+            for (bool tiny : {false,true}) {
+                uint64_t edge = uint64_t(tiny ? 897 : 1024) << 52;
+                Word half = 1u << (tiny ? 29 : 28);
+                for (Word delta : {1u, half-1, half, half+1, 2*half}) {
+                    uint64_t raw = (uint64_t(sign) << 63) | (edge - delta);
+                    code.insert(code.end(),{0xc7,5}); word(0x80000); word(Word(raw));
+                    code.insert(code.end(),{0xc7,5}); word(0x80004); word(Word(raw >> 32));
+                    code.insert(code.end(),{0xdd,5}); word(0x80000); // fld qword
+                    code.insert(code.end(),{0xd9,0x1d}); word(0xd0000004); // fstp dword
+                    bool up = rc == 0 ? delta <= half : rc == (sign ? 1u : 2u) && delta < 2*half;
+                    Word limit = tiny ? 0x00800000u : 0x40000000u;
+                    output.emplace_back(4, (sign << 31) | (limit - !up));
+                }
+            }
+        }
+    }
     code.insert(code.end(),{0x0f,0x0b});
     test(code,2,output);
     // FLD dword followed by an invalid FSTP. No BAR writes may escape.
