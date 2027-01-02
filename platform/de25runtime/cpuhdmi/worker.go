@@ -484,7 +484,21 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 	w.mu.Unlock()
 
-	go w.runLoop(cfg, mapping, initial, scaler, deint, doneCh)
+	go func() {
+		defer close(doneCh)
+		// Linux schedules the calling thread. FesOS assigns dedicated cores
+		// through the slot session instead.
+		if thread, ok := sess.(interface {
+			ConfigureThread(Config) (int, bool, func())
+		}); ok {
+			cpu, rt, release := thread.ConfigureThread(cfg)
+			defer release()
+			w.mu.Lock()
+			w.status.CPU, w.status.RealtimeActive = cpu, rt
+			w.mu.Unlock()
+		}
+		w.runLoop(cfg, mapping, initial, scaler, deint)
+	}()
 	return nil
 }
 
@@ -513,7 +527,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, deint *deinterlacer, doneCh chan struct{}) {
+func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, deint *deinterlacer) {
 	cropSupported := true
 	cropArmed := false
 	var ndsArranged []uint32
@@ -533,7 +547,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		scaler.Close()
 		deint.Close()
 		w.backend.Close()
-		close(doneCh)
 	}()
 
 	var (
@@ -865,34 +878,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			break
 		}
 
-		// Switch layouts and update the keyboard on a back slot. Normal
-		// surrounds retain their existing direct beam path.
-		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
-		useBeamDirect := cfg.Mode == ModeBeam && !wholeFrame && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
-			useCrop == activeSlotCropped && !dockChanged
-		var targetSlot uint8
-		if useBeamDirect {
-			targetSlot = activeSlot
-		} else {
-			slot, err := w.backend.BackSlot()
-			if err != nil {
-				failureMessage = err.Error()
-				break
-			}
-			if int(slot) >= ScanoutSlotCount {
-				failureMessage = fmt.Sprintf("invalid scanout back slot %d", slot)
-				break
-			}
-			targetSlot = slot
-		}
-
-		var dstStrideWords uint64 = OutWidth
-		var dstXOffset uint64 = PictureLeft
-		if useCrop {
-			dstStrideWords = PictureWidth
-			dstXOffset = 0
-		}
-		needPillarboxes := !useCrop && (slotPillarboxVersion[targetSlot] != pillarboxVersion)
 		capStride := CaptureStrideWords(frame.format)
 		var activePalette *[256]uint32
 		if frame.format == FormatIndex8 {
@@ -975,10 +960,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 					failureMessage = "cpuhdmi: interlaced field decode failed"
 					break
 				}
-				if w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
-					w.mu.Lock()
-					w.status.SlotRaces++
-					w.mu.Unlock()
+				if w.slotReused(frame, false) {
 					continue
 				}
 				wovenH, ok := deint.Process(frame.sequence, frame.width, frame.height, frame.fieldOdd, deint.scratchField())
@@ -1005,7 +987,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				failureMessage = "cpuhdmi: invalid arcade capture"
 				break
 			}
-			if w.slotReused(frame, overlayOnlyRefresh) {
+			if !lastInterlaced && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 			if !arcade.orient(scaleW, scaleH, rotation, scaleFmt, scalePal) {
@@ -1014,6 +996,36 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			}
 			scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal = arcade.source, arcade.stride, arcade.width, arcade.height, FormatBGRX8888, nil
 		}
+		// Copy and reconstruct while the previous flip is pending. Only
+		// progressive stripes can update the active slot behind the beam.
+		// Switch layouts and update the keyboard on a back slot. Normal
+		// surrounds retain their existing direct beam path.
+		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
+		useBeamDirect := cfg.Mode == ModeBeam && !wholeFrame && !frame.interlaced && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
+			useCrop == activeSlotCropped && !dockChanged
+		var targetSlot uint8
+		if useBeamDirect {
+			targetSlot = activeSlot
+		} else {
+			slot, err := w.backend.BackSlot()
+			if err != nil {
+				failureMessage = err.Error()
+				break
+			}
+			if int(slot) >= ScanoutSlotCount {
+				failureMessage = fmt.Sprintf("invalid scanout back slot %d", slot)
+				break
+			}
+			targetSlot = slot
+		}
+
+		var dstStrideWords uint64 = OutWidth
+		var dstXOffset uint64 = PictureLeft
+		if useCrop {
+			dstStrideWords = PictureWidth
+			dstXOffset = 0
+		}
+		needPillarboxes := !useCrop && (slotPillarboxVersion[targetSlot] != pillarboxVersion)
 		if wholeFrame || overlayOnlyRefresh || frame.interlaced || direct {
 			var err error
 			if direct {
@@ -1033,7 +1045,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
 			w.backend.WriteFence()
 
-			if !rotated && w.slotReused(frame, overlayOnlyRefresh) {
+			if !rotated && !lastInterlaced && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 

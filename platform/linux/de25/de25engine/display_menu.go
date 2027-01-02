@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -156,6 +157,34 @@ func (e *Engine) HandleCPUHDMI(ctx context.Context, req Request) Response {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if session, ok := e.arcadeDisplay.(interface{ Presenter() *cpuhdmi.Worker }); ok {
+		w := session.Presenter()
+		var err error
+		switch req.Operation {
+		case "cpu_hdmi_start":
+			settings := protocol.CpuHdmiRequest{Action: "start", Mode: opts.Mode, Scale: opts.Scale, CRT: opts.CRT, Stripes: opts.Stripes, PollUS: opts.PollUS, Realtime: req.Realtime}
+			if opts.HasCPU {
+				settings.CPU = &opts.CPU
+			}
+			cfg, parseErr := cpuhdmi.ConfigFromRequest(settings)
+			if parseErr != nil {
+				return e.snapshotLocked(&ErrorPayload{Code: "invalid_request", Message: parseErr.Error(), Phase: "request"})
+			}
+			if !opts.HasCPU {
+				cfg.CPU = -1
+			}
+			err = w.Start(ctx, cfg)
+		case "cpu_hdmi_stop":
+			err = w.Stop(ctx)
+		}
+		if err != nil {
+			return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "display"})
+		}
+		resp := e.snapshotLocked(nil)
+		st := cpuhdmi.ProtocolStatus(w.Status())
+		resp.CPUHDMI = &st
+		return resp
+	}
 	if e.cfg.CPUHDMI == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "cpu_hdmi is unavailable", Phase: "compatibility"})
 	}

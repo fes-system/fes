@@ -211,14 +211,21 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	}
 	s.backend = &presenter{window: s.window, grant: s.grant, display: d.Display(), hz: hz}
 	s.worker = cpuhdmi.NewWorker(nil, s.backend)
-	s.worker.SetSlotSession(NEON{})
+	s.worker.SetSlotSession(&NEON{})
 	s.worker.SetArcadeTurn(turn)
-	if err = s.worker.Start(ctx, cpuhdmi.DefaultConfig()); err != nil {
+	cfg := cpuhdmi.DefaultConfig()
+	cfg.Mode = cpuhdmi.ModeBeam
+	cfg.CPU = -1
+	if err = s.worker.Start(ctx, cfg); err != nil {
 		return nil, err
 	}
 	started = true
 	return s, nil
 }
+
+// Presenter returns the active worker. Engine operations serialize changes
+// to the worker with media loads and teardown of the session grants.
+func (s *Session) Presenter() *cpuhdmi.Worker { return s.worker }
 
 func (s *Session) Close() error {
 	var err error

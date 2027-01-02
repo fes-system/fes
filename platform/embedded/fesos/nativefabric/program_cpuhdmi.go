@@ -95,7 +95,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 				PollUS:  def.PollUS,
 			}, nil
 		}
-		return toProtocolCpuHdmiStatus(w.Status()), nil
+		return cpuhdmi.ProtocolStatus(w.Status()), nil
 
 	case "stop":
 		lockedP, lockedView, bErr := s.begin(ctx)
@@ -159,10 +159,10 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 			p.sessionDisplay.mu.Unlock()
 		}
 		p.cpuHdmi.mu.Unlock()
-		return toProtocolCpuHdmiStatus(w.Status()), nil
+		return cpuhdmi.ProtocolStatus(w.Status()), nil
 
 	case "start":
-		cfg, err := parseCpuHdmiConfig(req)
+		cfg, err := cpuhdmi.ConfigFromRequest(req)
 		if err != nil {
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
 		}
@@ -209,7 +209,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 	if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg, prDesc); err != nil {
 		return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
 	}
-	return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
+	return cpuhdmi.ProtocolStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
 		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
@@ -891,88 +891,6 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-func parseCpuHdmiConfig(req protocol.CpuHdmiRequest) (cpuhdmi.Config, error) {
-	cfg := cpuhdmi.DefaultConfig()
-	mode, err := cpuhdmi.ParsePresentMode(req.Mode)
-	if err != nil {
-		return cfg, err
-	}
-	scale, err := cpuhdmi.ParseScaleMode(req.Scale)
-	if err != nil {
-		return cfg, err
-	}
-	crt, err := cpuhdmi.ParseCRTMode(req.CRT)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Mode = mode
-	cfg.Scale = scale
-	cfg.CRT = crt
-	if req.Stripes != 0 {
-		cfg.Stripes = req.Stripes
-	}
-	if req.PollUS != 0 {
-		cfg.PollUS = req.PollUS
-	}
-	if req.CPU != nil {
-		cfg.CPU = *req.CPU
-	}
-	if req.Realtime != nil {
-		cfg.Realtime = *req.Realtime
-	}
-	return cfg, nil
-}
-
-func toProtocolCpuHdmiStatus(s cpuhdmi.Status) protocol.CpuHdmiStatus {
-	convertStats := func(st cpuhdmi.StageStats) protocol.CpuHdmiStageStats {
-		return protocol.CpuHdmiStageStats{
-			Calls:   st.Calls,
-			TotalNS: st.TotalNS,
-			MinNS:   st.MinNS,
-			MaxNS:   st.MaxNS,
-		}
-	}
-	return protocol.CpuHdmiStatus{
-		State:                  s.State,
-		Error:                  s.Error,
-		Scale:                  s.Scale,
-		Mode:                   s.Mode,
-		Stripes:                s.Stripes,
-		CRT:                    s.CRT,
-		CPU:                    s.CPU,
-		RealtimeActive:         s.RealtimeActive,
-		HardwareStripeProgress: s.HardwareStripeProgress,
-		HardwareRasterBeacon:   s.HardwareRasterBeacon,
-		PollUS:                 s.PollUS,
-		SourceWidth:            s.SourceWidth,
-		SourceHeight:           s.SourceHeight,
-		DeinterlacedEven:       s.DeinterlacedEven,
-		DeinterlacedOdd:        s.DeinterlacedOdd,
-		WallNS:                 s.WallNS,
-		FramesPresented:        s.FramesPresented,
-		SourceFramesObserved:   s.SourceFramesObserved,
-		SourceFramesSkipped:    s.SourceFramesSkipped,
-		SlotRaces:              s.SlotRaces,
-		Underflows:             s.Underflows,
-		StripesRendered:        s.StripesRendered,
-		BeamWaits:              s.BeamWaits,
-		MinBeamMarginLines:     s.MinBeamMarginLines,
-		LastSourceSequence:     s.LastSourceSequence,
-		LastDisplayedSequence:  s.LastDisplayedSequence,
-		LastRasterV:            s.LastRasterV,
-		CaptureWait:            convertStats(s.CaptureWait),
-		ScaleWrite:             convertStats(s.ScaleWrite),
-		Publish:                convertStats(s.Publish),
-		ScanoutWait:            convertStats(s.ScanoutWait),
-		CaptureToPublish:       convertStats(s.CaptureToPublish),
-		CaptureToDisplayed:     convertStats(s.CaptureToDisplayed),
-		FrameInterval:          convertStats(s.FrameInterval),
-		StripeWait:             convertStats(s.StripeWait),
-		BeamWait:               convertStats(s.BeamWait),
-		StripeToScanout:        convertStats(s.StripeToScanout),
-	}
 }
 
 type scanoutCPUIO struct {

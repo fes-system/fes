@@ -266,6 +266,23 @@ func decodeCaptureFieldBGRX(
 	if base == 0 || width <= 0 || width > kernels.CpuHdmiMaxSrcWidth || height <= 0 || len(dst) < width*height {
 		return false
 	}
+	// Read each packed word from the uncached capture window once. Convert
+	// from a cacheable row and replicate high bits for full-range RGB.
+	if format == FormatRGB565 {
+		var packed [(kernels.CpuHdmiMaxSrcWidth + 1) / 2]uint32
+		n := (width + 1) / 2
+		for y := 0; y < height; y++ {
+			addr := uint64(base) + uint64(y)*CaptureStrideWords(format)*4
+			copy(packed[:n], unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), n))
+			row := dst[y*width : (y+1)*width]
+			for x := range row {
+				v := (packed[x>>1] >> ((x & 1) * 16)) & 0xffff
+				c := (v&31)<<3 | (v&0x7e0)<<5 | (v&0xf800)<<8
+				row[x] = c | ((c >> 5) & 0x070007) | ((c >> 6) & 0x300)
+			}
+		}
+		return true
+	}
 	if format != FormatBGR888 {
 		return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
 	}
