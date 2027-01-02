@@ -308,3 +308,43 @@ func TestPrestageSMBMediaATAUsesSizeOverlayAndDeferredOpen(t *testing.T) {
 		t.Fatalf("RunWithStorage deferred ATA check: %v", err)
 	}
 }
+
+func TestSMBATAScanFingerprintsDistinctByPath(t *testing.T) {
+	ctx := context.Background()
+	var entries []ProgramEntry
+	newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		loader, err := f.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pcSpec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+		pcReq, pcFiles, _, _ := standardPackageFixture(t, loader, pcSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		for k, data := range pcFiles {
+			f.r.f.files.files[k] = &fstest.MapFile{Data: data}
+		}
+		// Two same-sized images with identical first 64 KiB but different tail data.
+		imgA := make([]byte, packagestore.MinAtaDiskBytes)
+		imgB := make([]byte, packagestore.MinAtaDiskBytes)
+		imgA[len(imgA)-1] = 0x11
+		imgB[len(imgB)-1] = 0x22
+		f.r.f.files.files[SMBMountPrefix+"/Games/pc386/disk-a.img"] = &fstest.MapFile{Data: imgA}
+		f.r.f.files.files[SMBMountPrefix+"/Games/pc386/disk-b.img"] = &fstest.MapFile{Data: imgB}
+
+		initial := []ProgramEntry{
+			{ID: "pc386", Title: "PC386", System: "pc386", Request: pcReq},
+		}
+		entries, _, err = ReadSMBGamesLibrary(ctx, f.r.f.store, initial, []string{"/smb0/Games"})
+		if err != nil {
+			t.Fatalf("ReadSMBGamesLibrary: %v", err)
+		}
+	})
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 entries (base + 2 disks), got %d: %+v", len(entries), entries)
+	}
+	if entries[1].ID == entries[2].ID {
+		t.Fatalf("expected distinct IDs, both got %q", entries[1].ID)
+	}
+	if entries[1].Request.Disk.SHA256 == entries[2].Request.Disk.SHA256 {
+		t.Fatalf("expected distinct scan fingerprints, both got %q", entries[1].Request.Disk.SHA256)
+	}
+}

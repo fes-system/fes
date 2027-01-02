@@ -538,10 +538,11 @@ func TestStageSMBDreamcastDiscCacheAndPrepare(t *testing.T) {
 	gdi1Desc := []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 0\n")
 	trackC := make([]byte, 2048)
 	copy(trackC, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
-	wfs.MapFS[gdi1Path] = &fstest.MapFile{Data: gdi1Desc}
-	wfs.MapFS[gdi1Dir+"a.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x11}, 2048)}
-	wfs.MapFS[gdi1Dir+"b.raw"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x22}, 2352)}
-	wfs.MapFS[gdi1Dir+"c.bin"] = &fstest.MapFile{Data: trackC}
+	trackMTime := time.Unix(1700000000, 0)
+	wfs.MapFS[gdi1Path] = &fstest.MapFile{Data: gdi1Desc, ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"a.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x11}, 2048), ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"b.raw"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x22}, 2352), ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"c.bin"] = &fstest.MapFile{Data: trackC, ModTime: trackMTime}
 
 	// First stage copies all sibling tracks + GDI + manifest into cache.
 	staged1, err := stageSMBDreamcastDisc(ctx, store, gdi1Path, gdi1Desc)
@@ -563,6 +564,19 @@ func TestStageSMBDreamcastDiscCacheAndPrepare(t *testing.T) {
 	}
 	if opens := wfs.smbOpens[gdi1Dir+"a.bin"]; opens != 1 {
 		t.Fatalf("cache hit re-read SMB track a.bin (%d opens)", opens)
+	}
+
+	// Patching a track with the same size and a newer mtime invalidates the cache.
+	wfs.MapFS[gdi1Dir+"a.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x99}, 2048), ModTime: trackMTime.Add(time.Second)}
+	staged1Patched, err := stageSMBDreamcastDisc(ctx, store, gdi1Path, gdi1Desc)
+	if err != nil || staged1Patched != wantStaged1 {
+		t.Fatalf("patched track stage = (%q, %v), want (%q, nil)", staged1Patched, err, wantStaged1)
+	}
+	if opens := wfs.smbOpens[gdi1Dir+"a.bin"]; opens != 2 {
+		t.Fatalf("expected patched track to re-stage (2 opens), got %d", opens)
+	}
+	if got := wfs.MapFS[dreamcastSMBCacheDir+"/a.bin"].Data; len(got) != 2048 || got[0] != 0x99 {
+		t.Fatalf("expected updated track bytes in cache, got len=%d first=0x%x", len(got), got[0])
 	}
 
 	// prepareDreamcast accepts staged path even after smb0 source disappears.

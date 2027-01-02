@@ -29,10 +29,15 @@ const (
 	dreamcastSMBCacheManifest = dreamcastSMBCacheDir + "/manifest.json"
 )
 
+type dreamcastSMBCacheTrack struct {
+	Size            int64 `json:"size"`
+	ModTimeUnixNano int64 `json:"mod_time_unix_nano"`
+}
+
 type dreamcastSMBCacheDoc struct {
-	SourceGDI string           `json:"source_gdi"`
-	GDISHA256 string           `json:"gdi_sha256"`
-	Tracks    map[string]int64 `json:"tracks"`
+	SourceGDI string                            `json:"source_gdi"`
+	GDISHA256 string                            `json:"gdi_sha256"`
+	Tracks    map[string]dreamcastSMBCacheTrack `json:"tracks"`
 }
 
 func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPath string, descriptor []byte) (string, error) {
@@ -44,7 +49,7 @@ func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPa
 		return "", errors.New("Dreamcast requires a non-empty .gdi descriptor")
 	}
 	srcDir := path.Dir(gdiPath)
-	trackSizes := make(map[string]int64)
+	tracks := make(map[string]dreamcastSMBCacheTrack)
 	remaining := int64(dc.MaxImageBytes - dc.HeaderSize - dc.BIOSSize - dc.FlashSize)
 	if _, err := dc.ParseGDI(descriptor, func(base string) (int64, error) {
 		f, err := store.StatDataFile(ctx, path.Join(srcDir, base))
@@ -55,7 +60,11 @@ func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPa
 			return 0, fmt.Errorf("invalid Dreamcast track %q", base)
 		}
 		remaining -= f.Size()
-		trackSizes[base] = f.Size()
+		var mtime int64
+		if !f.ModTime().IsZero() {
+			mtime = f.ModTime().UnixNano()
+		}
+		tracks[base] = dreamcastSMBCacheTrack{Size: f.Size(), ModTimeUnixNano: mtime}
 		return f.Size(), nil
 	}); err != nil {
 		return "", fmt.Errorf("Dreamcast GDI: %w", err)
@@ -70,17 +79,18 @@ func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPa
 		if json.Unmarshal(manifestRaw, &cached) == nil &&
 			cached.SourceGDI == gdiPath &&
 			cached.GDISHA256 == gdiSHA &&
-			len(cached.Tracks) == len(trackSizes) {
+			len(cached.Tracks) == len(tracks) {
 			hit := true
 			if gdiInfo, sErr := store.StatDataFile(ctx, stagedGDI); sErr != nil || !gdiInfo.Mode().IsRegular() || gdiInfo.Size() != int64(len(descriptor)) {
 				hit = false
 			}
-			for base, sz := range trackSizes {
-				if !hit || cached.Tracks[base] != sz {
+			for base, src := range tracks {
+				ct, ok := cached.Tracks[base]
+				if !hit || !ok || src.ModTimeUnixNano == 0 || ct.Size != src.Size || ct.ModTimeUnixNano != src.ModTimeUnixNano {
 					hit = false
 					break
 				}
-				if info, sErr := store.StatDataFile(ctx, path.Join(dreamcastSMBCacheDir, base)); sErr != nil || !info.Mode().IsRegular() || info.Size() != sz {
+				if info, sErr := store.StatDataFile(ctx, path.Join(dreamcastSMBCacheDir, base)); sErr != nil || !info.Mode().IsRegular() || info.Size() != src.Size {
 					hit = false
 					break
 				}
@@ -109,15 +119,15 @@ func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPa
 		}
 	}
 
-	bases := make([]string, 0, len(trackSizes))
-	for base := range trackSizes {
+	bases := make([]string, 0, len(tracks))
+	for base := range tracks {
 		bases = append(bases, base)
 	}
 	sort.Strings(bases)
 	for _, base := range bases {
 		src := path.Join(srcDir, base)
 		dst := path.Join(dreamcastSMBCacheDir, base)
-		if err := store.StageDataFile(ctx, src, dst, trackSizes[base]); err != nil {
+		if err := store.StageDataFile(ctx, src, dst, tracks[base].Size); err != nil {
 			return "", fmt.Errorf("Dreamcast SMB stage %q: %w", base, err)
 		}
 	}
@@ -127,7 +137,7 @@ func stageSMBDreamcastDisc(ctx context.Context, store *packagestore.Store, gdiPa
 	manifestBytes, err := json.Marshal(dreamcastSMBCacheDoc{
 		SourceGDI: gdiPath,
 		GDISHA256: gdiSHA,
-		Tracks:    trackSizes,
+		Tracks:    tracks,
 	})
 	if err != nil {
 		return "", err

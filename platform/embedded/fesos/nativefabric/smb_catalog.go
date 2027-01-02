@@ -275,6 +275,11 @@ func ReadSMBGamesLibrary(
 					}
 					var digestHex string
 					if rule.slot == fesMediaSlotAtaDisk {
+						// Fast scan-only fingerprint including fullPath so distinct
+						// same-sized SMB disk images with identical boot sectors get
+						// distinct IDs. SMB ATA disks run with non-persistent RAM
+						// overlays (no SD delta store), so this value is never keyed
+						// to persistent ATA delta storage.
 						prefix, prefErr := store.ReadDataPrefix(ctx, fullPath, 64<<10)
 						if prefErr != nil {
 							if _, activeErr := store.ActiveReceipt(); activeErr != nil {
@@ -283,7 +288,7 @@ func ReadSMBGamesLibrary(
 							continue
 						}
 						h := sha256.New()
-						_, _ = h.Write([]byte("fes-smb-ata-v1\x00" + strconv.FormatInt(sz, 10) + "\x00"))
+						_, _ = h.Write([]byte("fes-smb-ata-v1\x00" + fullPath + "\x00" + strconv.FormatInt(sz, 10) + "\x00"))
 						_, _ = h.Write(prefix)
 						digestHex = hex.EncodeToString(h.Sum(nil))
 					} else {
