@@ -164,6 +164,11 @@ system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/elevator.zip", to = "mame/elevator.zip" }]
 mra = { repo = "Arcade-TaitoSystemSJ_MiSTer", commit = "291ab995e2642a94aef3fb94d9b706b9bc2083ca", path = "releases/Elevator Action.mra", sha256 = "019efef7363dfdda3fe0b1e50e78335de0223b47d0cdd66ffb6379be274a8cb3" }
 
+[cores."mister.druaga"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/todruaga.zip", to = "mame/todruaga.zip" }]
+mra = { repo = "Arcade-Druaga_MiSTer", commit = "0fa9162333f539def03c5f54c47b90b1e71c5fc6", path = "releases/The Tower of Druaga.mra", sha256 = "65db529aa825a8550b914a33b5ae8f72e06c48fd4f37c96f4d72ec907410d36e" }
+
 # Native Step 1.0 arcade family; FogCast refuses bare core-entry launches
 # without a verified Step 1.0 ROM set.
 [cores."fes.model3"]

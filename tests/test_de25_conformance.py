@@ -1052,7 +1052,7 @@ class Spec(unittest.TestCase):
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
                 "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18",
                 "jtoutrun", "jtharier", "jtshanon",
-                "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
+                "pacman", "pengo", "druaga", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
