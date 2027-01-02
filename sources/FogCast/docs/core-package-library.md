@@ -1365,7 +1365,8 @@ they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is
-refused with that message until it has an override. Select the image with the
+refused with that message until it has an override. The kit's setup page also
+shows it after the import. Select the image with the
 usual `PUT .../core-entries/{game_id}/media` and `media_role:"hard-disk"`, then
 override the geometry for the next launch, here for a 64 MiB image written
 with 8 heads and 32 sectors per track:
