@@ -230,7 +230,14 @@ python3 scripts/de25_boot_contract.py --image-output out/de25-nano-linux \
   `socfpga_agilex5_de25_nano.dtb`, root `/dev/mmcblk0p2`) and requires a
   microSD card >= 8 GB with MSEL in AS mode. Managed kit cards use the shared
   2 GiB FAT + 32 MiB read-only bootstrap ext4 layout and HPS-first QSPI
-  bootstrap ([de25-reboot-bootstrap.md](de25-reboot-bootstrap.md)).
+  bootstrap ([de25-reboot-bootstrap.md](de25-reboot-bootstrap.md)). Tier B
+  coherent DMA (`fes_de25_coherent.ko`) additionally requires the post-#1660
+  Quartus Pro 26.3 HPS-first QSPI boot flash (for example `ab81608dbcd1…`,
+  followed by a physical power cycle) so `SYSMGR.MPFE_CONFIG[0]` (`0x10d12228`,
+  `f2soc_intfcsel`) boots as `1` (Altera Advisory 353497 / Bug ID 14025769411;
+  #1905). Older pre-#1660 flash images (`a7f33375…`) boot with `0x3a` even on
+  the same `u-boot.itb` (`14e909c7…`), and `fes_de25_coherent.ko` refuses them
+  read-only with `-EOPNOTSUPP`.
 - **U-Boot boot splash (default sealed core, `--boot-splash`, `--no-boot-splash` / `APPLIANCE_NO_BOOT_SPLASH`):**
   [`scripts/appliance_media.py`](../scripts/appliance_media.py) and
   [`scripts/de25_appliance.py`](../scripts/de25_appliance.py) stage the sealed
