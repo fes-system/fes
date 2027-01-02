@@ -304,15 +304,15 @@ def build_code() -> bytes:
     a.or_r(2, 3)
     a.label("ra_not_last")
     a.movl_st(3, 4, 0)        # word 0: tile control
-    a.movl_st(5, 4, 1)        # word 1: opaque OPB
+    a.movl_st(5, 4, 1)        # word 1: opaque OPB (ol_base + idx * 32)
     a.movl_lit(0x80000000, 2)
     a.movl_st(2, 4, 2)        # word 2: opaque modifier (empty)
-    a.mov_r(5, 1)
-    a.add_i(32, 1)
-    a.movl_st(1, 4, 3)        # word 3: translucent OPB
+    a.movl_lit(TILES_X * TILES_Y * 32, 1)
+    a.add_r(5, 1)
+    a.movl_st(1, 4, 3)        # word 3: translucent OPB (ol_base + 300*32 + idx * 32)
     a.movl_st(2, 4, 4)        # word 4: translucent modifier (empty)
     a.add_i(20, 4)
-    a.add_i(64, 5)
+    a.add_i(32, 5)
     a.add_i(1, 7)
     a.mov_i(TILES_X, 0)
     a.cmp_eq_r(7, 0)

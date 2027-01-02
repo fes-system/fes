@@ -1047,15 +1047,17 @@ static bool test_holly_textured_translucent_and_display_regs(CohRig &rig) {
     }
 
     // Build 10x8 region array with BOTH opaque (list 0) and translucent (list 2) OPBs.
+    // Real Holly binner (fes_holly_bin.sv) groups initial OPB heads contiguously by list.
+    const uint32_t tr_ol_base = ol_base + (10u * 8u * 32u);
     for (uint32_t ty = 0; ty < 8u; ++ty) {
         for (uint32_t tx = 0; tx < 10u; ++tx) {
             uint32_t idx = ty * 10u + tx;
             uint32_t addr = region_base + idx * 20u;
             uint32_t last = (ty == 7u && tx == 9u) ? 0x80000000u : 0u;
             put_vram(addr + 0x00u, last | 0x20000000u | (ty << 8) | (tx << 2));
-            put_vram(addr + 0x04u, ol_base + idx * 64u);
+            put_vram(addr + 0x04u, ol_base + idx * 32u);
             put_vram(addr + 0x08u, 0x80000000u);
-            put_vram(addr + 0x0Cu, ol_base + idx * 64u + 32u);
+            put_vram(addr + 0x0Cu, tr_ol_base + idx * 32u);
             put_vram(addr + 0x10u, 0x80000000u);
         }
     }
