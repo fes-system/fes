@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type fakeSource struct {
@@ -37,12 +39,12 @@ func TestCaptureFrameBGRX8888WithPaddedStride(t *testing.T) {
 		0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
 		0x70, 0x80, 0x90, 0xA0, 0xB0, 0xC0,
 	}
-	fixedNow := time.Unix(100, 555)
+	const fixedMono uint64 = 123456789
 	tap := New(Config{
 		Display: &fakeSource{fn: func(context.Context) (SourceSnapshot, error) {
 			return SourceSnapshot{Format: "bgrx8888", Width: 2, Height: 2, Stride: 12, Sequence: 9, Pixels: src}, nil
 		}},
-		Now: func() time.Time { return fixedNow },
+		MonotonicNS: func() uint64 { return fixedMono },
 	})
 	meta, rgb, errPayload := tap.CaptureFrame(context.Background(), "auto")
 	if errPayload != nil {
@@ -50,11 +52,32 @@ func TestCaptureFrameBGRX8888WithPaddedStride(t *testing.T) {
 	}
 	if meta.Source != "display" || meta.CaptureFormat != "bgrx8888" || meta.PixelFormat != "rgb24" ||
 		meta.Width != 2 || meta.Height != 2 || meta.Stride != 6 || meta.ByteCount != len(wantRGB) ||
-		meta.Sequence != 9 || meta.MonotonicNS != uint64(fixedNow.UnixNano()) {
+		meta.Sequence != 9 || meta.MonotonicNS != fixedMono {
 		t.Fatalf("meta=%+v", meta)
 	}
 	if !bytes.Equal(rgb, wantRGB) {
 		t.Fatalf("rgb=%x want %x", rgb, wantRGB)
+	}
+
+	// Default clock must sample CLOCK_MONOTONIC (not wall-clock UnixNano).
+	var before, after unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &before); err != nil {
+		t.Fatal(err)
+	}
+	monoTap := New(Config{
+		Display: &fakeSource{fn: func(context.Context) (SourceSnapshot, error) {
+			return SourceSnapshot{Format: "rgb24", Width: 1, Height: 1, Stride: 3, Sequence: 1, Pixels: []byte{1, 2, 3}}, nil
+		}},
+	})
+	meta, _, errPayload = monoTap.CaptureFrame(context.Background(), "display")
+	if errPayload != nil {
+		t.Fatalf("monoTap err: %+v", errPayload)
+	}
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &after); err != nil {
+		t.Fatal(err)
+	}
+	if meta.MonotonicNS < uint64(before.Nano()) || meta.MonotonicNS > uint64(after.Nano()) {
+		t.Fatalf("MonotonicNS=%d outside CLOCK_MONOTONIC [%d, %d]", meta.MonotonicNS, before.Nano(), after.Nano())
 	}
 }
 

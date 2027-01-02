@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/linux/de25/de25engine"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -48,31 +49,43 @@ type FrameSource interface {
 
 // Config configures a Tap instance.
 type Config struct {
-	Raw        FrameSource
-	Display    FrameSource
-	Now        func() time.Time
-	RetryDelay time.Duration
-	MaxRetries int
+	Raw         FrameSource
+	Display     FrameSource
+	MonotonicNS func() uint64
+	RetryDelay  time.Duration
+	MaxRetries  int
 }
 
 // Tap satisfies de25engine.FrameCapturer by reading from Raw/Display sources,
 // retrying torn snapshots, and returning tightly packed RGB24 frames.
 type Tap struct {
-	mu         sync.RWMutex
-	raw        FrameSource
-	display    FrameSource
-	now        func() time.Time
-	retryDelay time.Duration
-	maxRetries int
+	mu          sync.RWMutex
+	raw         FrameSource
+	display     FrameSource
+	monotonicNS func() uint64
+	retryDelay  time.Duration
+	maxRetries  int
 }
 
 var _ de25engine.FrameCapturer = (*Tap)(nil)
 
-// New constructs a Tap with safe defaults for clock and torn-frame retries.
+func readMonotonicNS() uint64 {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		return 0
+	}
+	if n := ts.Nano(); n > 0 {
+		return uint64(n)
+	}
+	return 0
+}
+
+// New constructs a Tap with safe defaults for CLOCK_MONOTONIC timestamps and
+// torn-frame retries.
 func New(cfg Config) *Tap {
-	now := cfg.Now
-	if now == nil {
-		now = time.Now
+	mono := cfg.MonotonicNS
+	if mono == nil {
+		mono = readMonotonicNS
 	}
 	delay := cfg.RetryDelay
 	if delay <= 0 {
@@ -83,11 +96,11 @@ func New(cfg Config) *Tap {
 		retries = defaultMaxRetries
 	}
 	return &Tap{
-		raw:        cfg.Raw,
-		display:    cfg.Display,
-		now:        now,
-		retryDelay: delay,
-		maxRetries: retries,
+		raw:         cfg.Raw,
+		display:     cfg.Display,
+		monotonicNS: mono,
+		retryDelay:  delay,
+		maxRetries:  retries,
 	}
 }
 
@@ -272,10 +285,6 @@ func (t *Tap) CaptureFrame(ctx context.Context, source string) (de25engine.Frame
 			Phase:   "capture",
 		}
 	}
-	var ns uint64
-	if ts := t.now().UnixNano(); ts > 0 {
-		ns = uint64(ts)
-	}
 	return de25engine.FrameCapture{
 		Source:        chosen,
 		CaptureFormat: snap.Format,
@@ -285,6 +294,6 @@ func (t *Tap) CaptureFrame(ctx context.Context, source string) (de25engine.Frame
 		Stride:        snap.Width * 3,
 		ByteCount:     len(rgb24),
 		Sequence:      snap.Sequence,
-		MonotonicNS:   ns,
+		MonotonicNS:   t.monotonicNS(),
 	}, rgb24, nil
 }
