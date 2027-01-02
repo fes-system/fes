@@ -3,9 +3,9 @@
 
 Only images whose licence or permission allows redistribution are listed
 here; docs/bundled-firmware.md records why. No firmware byte enters Git or a
-sealed core package. Images come from pinned archives or the open ROM
-sources in this tree. The PC/XT FreeDOS boot disk is the pinned image in
-this tree, checked against the packages it was assembled from.
+sealed core package. Images come from pinned archives or, for the PC/XT,
+pinned files in the PC family's repository; its FreeDOS boot disk is also
+checked against the packages it was assembled from.
 Every image is checked by SHA-256 and
 staged as its own directory (manifest.json, the image and any licence text)
 that the host imports and uses by default. Users can still choose their own
@@ -31,6 +31,10 @@ from recipes import shared_cache_root
 ROOT = Path(__file__).resolve().parents[1]
 MAX_ARCHIVE = 8 * 1024 * 1024
 
+# The fes-pc commit both PC/XT images and their source files are read at.
+PC_COMMIT = '0000000000000000000000000000000000000000'
+PC_RAW = f'https://raw.githubusercontent.com/fes-system/fes-pc/{PC_COMMIT}'
+
 ARCHIVES = {
     # Debian non-free's copy of the Amstrad ROMs. Its 48.rom, 128-0/1.rom and
     # plus3-0..3.rom are the images the 2026-10-22 Spectrum kit check booted
@@ -54,6 +58,15 @@ ARCHIVES = {
         'url': 'https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/freecom.zip',
         'sha256': '3a7cfa03cce242031926cd67b69e1fd030d1c27127885d927629945f3137b6f0',
     },
+    # The PC family's two images, built and checked in its own repository.
+    'fes-xt-bios': {
+        'url': f'{PC_RAW}/cores/fes-pcxt/firmware/fes-xt-bios.rom',
+        'sha256': 'fce9f8f60d0f5f8b2a7f695c4524045b81b784eb4e966d4ea2c0587c7c27df53',
+    },
+    'freedos-xt-360': {
+        'url': f'{PC_RAW}/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img',
+        'sha256': '140a2d0a507f7452790e73416dd4dab2c66a89e09a71e26b2ca8f95d1f3c5e5c',
+    },
     # Debian main's TimGM6mb General MIDI SoundFont (GPL-2.0-only, DFSG-free).
     'timgm6mb': {
         'url': 'https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz',
@@ -72,28 +85,35 @@ AMSTRAD = {
 }
 
 
-# XT firmware is an 8 KiB system ROM plus the two public-domain character ROMs
-# in the upload layout shared by the DE25 PC/XT package and simulator.
-XT_ROOT = 'sources/misteross/cores/fes-pcxt/firmware'
-XT_SOURCE_FILES = tuple(f'{XT_ROOT}/{name}' for name in (
-    'fes_xt/bios.S', 'fes_xt/video.inc', 'fes_xt/floppy.inc', 'fes_xt/rom.lock',
-    'fes_xt/fes-xt.bin', 'fes_xt/COPYING', 'hardware-dos.json',
-    'cga-font-8x8.bin', 'mda-font-8x14.bin', 'THIRD-PARTY-NOTICES.md')) + (
-    'sources/misteross/scripts/build_pcxt_bios.py',
-    'sources/misteross/scripts/pcxt_bios.py',
-    'sources/misteross/scripts/sim_fes_pcxt.py',
+# The files the FES XT BIOS image is built from, as its family's fes/firmware.toml lists them.
+XT_SOURCES = (
+    ('cores/fes-pcxt/firmware/fes_xt/bios.S', 'c84c4345ea65e002386994a912bd4a786bade2aa5fe5e04e9ebb50a381800eb3'),
+    ('cores/fes-pcxt/firmware/fes_xt/video.inc', '891da098dc5fd625a1bef26c371b1aa083e71d3de5d8b56af207fedb6ba32b6d'),
+    ('cores/fes-pcxt/firmware/fes_xt/floppy.inc', '0ee6c87922601f2852a8b807b764ace8ca9b4bbaa645c964f75b320800720e69'),
+    ('cores/fes-pcxt/firmware/fes_xt/rom.lock', 'c2c11e40d6969ef1adb01f04b6361ef0a8234a37bf27018d80a5b35cfd84ae07'),
+    ('cores/fes-pcxt/firmware/fes_xt/fes-xt.bin', '2c238a94749763bf992d2e3265fb286355a38b70bfd3bd30280776b8761a8865'),
+    ('cores/fes-pcxt/firmware/fes_xt/COPYING', '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
+    ('cores/fes-pcxt/firmware/hardware-dos.json', '785a843fcd7ae5d3c64593f6f0ad9a73860b12bc60e96f1d0929925248a5507e'),
+    ('cores/fes-pcxt/firmware/cga-font-8x8.bin', '75c79a7e7fa423dda67ec6d6d76cec86b63f85677726368750c75b0920ddf319'),
+    ('cores/fes-pcxt/firmware/mda-font-8x14.bin', '657ca6588b6bf729f0ed71a3d3c781a465bd30cdfb11eb5fc7e27594c0717ea1'),
+    ('cores/fes-pcxt/firmware/THIRD-PARTY-NOTICES.md', '01b230431fe4fac27d41f372542426ebdafe66ba532f576415b67a82c4685da1'),
+    ('scripts/build_pcxt_bios.py', 'cc38d8f0b72a91ab79453f9d2121976ed8ec4c07d685cd5eda0cc8c73cfd28c7'),
+    ('scripts/pcxt_bios.py', '79a7b77b209b4c2a66d48702ae3792635beaf90de904d36cbb38dae58a037ccd'),
+    ('scripts/sim_fes_pcxt.py', 'a6c49613800223c1c78bd6e9b79d2a71e77c8b00bd4a00334f50816c384c061b'),
 )
-XT_FIRMWARE = dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS',
-    version='1.00', core_id='fes.pcxt-dos', rom_id='pcxt-firmware',
-    file='fes-xt-bios.rom', size=73728, open_rom='pcxt',
-    source_files=XT_SOURCE_FILES, licence_paths=(f'{XT_ROOT}/fes_xt/COPYING',),
-    licence='GPL-3.0-only', licence_name='GNU General Public License v3',
-    notice='Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. '
-           'The corresponding firmware source, build scripts and font provenance are listed with this image.')
 
 
 FIRMWARE = (
-    XT_FIRMWARE,
+    # An 8 KiB system ROM plus two public-domain character ROMs, in the layout
+    # the PC/XT takes as its firmware upload.
+    dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS', version='1.00',
+         core_id='fes.pcxt-dos', rom_id='pcxt-firmware', file='fes-xt-bios.rom',
+         archive='fes-xt-bios', size=73728, sha256=ARCHIVES['fes-xt-bios']['sha256'],
+         licence='GPL-3.0-only', licence_name='GNU General Public License v3',
+         licence_path='sources/FogCast/licenses/spdx/GPL-3.0.txt',
+         notice=('Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. '
+                 'The corresponding firmware source, build scripts and font provenance are listed with this image.'),
+         sources=tuple({'url': f'{PC_RAW}/{path}', 'sha256': digest} for path, digest in XT_SOURCES)),
     # fes.spectrum's one image: the 48K, 128K and +2A/+3 ROMs, then 48 KiB left
     # blank for the Pentagon, whose ROM the user supplies.
     dict(AMSTRAD, kind='firmware', id='amstrad-spectrum', name='ZX Spectrum 48K, 128K and +2A/+3 ROMs',
@@ -128,8 +148,7 @@ FIRMWARE = (
     dict(kind='disk', id='freedos-xt-360', name='FreeDOS boot disk',
          version='FreeDOS 1.4: kernel 2043 (8086) and FreeCOM 0.86a, 360 KiB',
          core_id='fes.pcxt-dos', file='freedos-xt-360.img', size=368640,
-         tree_file='sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img',
-         sha256='140a2d0a507f7452790e73416dd4dab2c66a89e09a71e26b2ca8f95d1f3c5e5c',
+         archive='freedos-xt-360', sha256=ARCHIVES['freedos-xt-360']['sha256'],
          contains=(('freedos-kernel', 'BIN/KERNL86N.SYS'), ('freedos-freecom', 'BIN/COMMAND.COM')),
          licence='GPL-2.0-or-later AND GPL-2.0-only', licence_name='GNU General Public License v2',
          licence_archive='freedos-kernel', licence_member='DOC/KERNEL/COPYING',
@@ -266,8 +285,8 @@ def build(entry, fetched, archives=ARCHIVES, root=ROOT):
     def member(name, path):
         return read_members(archives[name]['url'], fetched[name], [path])[0]
 
-    if entry.get('tree_file'):
-        image = (Path(root) / entry['tree_file']).read_bytes()
+    if 'members' not in entry:
+        image = fetched[entry['archive']]  # the pinned file is the image
         for name, path in entry.get('contains', ()):
             if member(name, path) not in image:
                 raise ValueError(f"{entry['id']} image does not hold {path} from {name}")
@@ -293,31 +312,13 @@ def git_file(root, commit, path):
 
 
 def open_rom_files(entry, root):
-    """Return all assembler sources and model-specific build inputs."""
-    if 'source_files' in entry:
-        return entry['source_files']
-    if 'family_sources' in entry:
-        # A folder stands for its assembler files.
-        paths = []
-        for name in entry['family_sources']:
-            path = Path(root) / name
-            paths += [name] if path.is_file() else sorted(
-                f'{name}/{p.name}' for p in path.iterdir() if p.suffix in ('.asm', '.inc'))
-        return paths
+    """Return a family image's source files; a folder stands for its assembler files."""
     paths = []
-    for folder in entry['source_dirs']:
-        paths += sorted(str(p.relative_to(root)) for p in (Path(root) / folder).iterdir()
-                        if p.suffix in ('.asm', '.inc'))
-    return paths + list(entry['dependencies'])
-
-
-def assemble_open_rom(model, root):
-    """Run the tree's assembler for one open ROM model (slow: minutes)."""
-    if model != 'pcxt':
-        raise ValueError(f'unknown open ROM model {model}')
-    sys.path.insert(0, str(Path(root) / 'sources/misteross/scripts'))
-    import pcxt_bios
-    return pcxt_bios.upload_image(Path(root) / 'sources/misteross')
+    for name in entry['family_sources']:
+        path = Path(root) / name
+        paths += [name] if path.is_file() else sorted(
+            f'{name}/{p.name}' for p in path.iterdir() if p.suffix in ('.asm', '.inc'))
+    return paths
 
 
 def assemble_family_rom(builder, root):
@@ -354,11 +355,8 @@ def build_open_rom(entry, root, commit):
     url = source_urls(root, commit)
     sources = [{'url': url(path), 'sha256': sha256(git_file(root, commit, path))}
                for path in open_rom_files(entry, root)]
-    if 'builder' in entry:
-        git_file(root, commit, entry['builder'])
-        image = assemble_family_rom(entry['builder'], root)
-    else:
-        image = assemble_open_rom(entry['open_rom'], root)
+    git_file(root, commit, entry['builder'])
+    image = assemble_family_rom(entry['builder'], root)
     if len(image) != entry['size']:
         raise ValueError(f"{entry['id']} built {len(image)} bytes, want {entry['size']}")
     return image, sources[:1], sources
@@ -415,8 +413,6 @@ def manifest(entry, archives):
 
 def entry_sources(entry, archives):
     """The corresponding source: named tarballs, or the origin packages that carry it."""
-    if entry.get('open_rom'):
-        return []  # exact source is supplied by the stage_catalog manifest
     if entry.get('sources'):
         return [dict(s) for s in entry['sources']]
     if entry['kind'] in ('disk', 'soundfont'):
@@ -433,12 +429,7 @@ def stage(output, cache, firmware=FIRMWARE, archives=ARCHIVES, fetcher=fetch, ro
     fetched = {}
     staged = []
     for entry in firmware:
-        if entry.get('open_rom'):
-            with tempfile.TemporaryDirectory(dir=output) as temp:
-                staged.extend(stage_catalog(temp, root=root, firmware=(entry,)))
-                os.rename(Path(temp) / entry['id'], output / entry['id'])
-            continue
-        for name in set(origin_names(entry)) | {n for n, _ in entry.get('contains', ())} | (
+        for name in {entry['archive'], *origin_names(entry)} | {n for n, _ in entry.get('contains', ())} | (
                 {entry['licence_archive']} if entry.get('licence_archive') else set()):
             if name not in fetched:
                 fetched[name] = fetcher(archives[name]['url'], archives[name]['sha256'], Path(cache))

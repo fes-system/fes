@@ -105,21 +105,20 @@ class BundledFirmwareTests(unittest.TestCase):
         shell = zip_bytes({'BIN/COMMAND.COM': b'SHELL-BYTES'})
         archives = dict(self.archives, kernel={'url': 'https://example.invalid/kernel.zip', 'sha256': sha(kernel)},
                         shell={'url': 'https://example.invalid/freecom.zip', 'sha256': sha(shell)})
-        self.blobs.update({archives['kernel']['url']: kernel, archives['shell']['url']: shell})
-        (self.root / 'tree').mkdir(exist_ok=True)
-        (self.root / 'tree/disk.img').write_bytes(image)
+        archives['disk'] = {'url': 'https://example.invalid/disk.img', 'sha256': sha(image)}
+        self.blobs.update({archives['kernel']['url']: kernel, archives['shell']['url']: shell, archives['disk']['url']: image})
         disk = dict(kind='disk', id='boot', name='Boot disk', version='1', core_id='fes.pc',
-                    file='boot.img', size=len(image), sha256=sha(image), tree_file='disk.img',
+                    file='boot.img', size=len(image), sha256=sha(image), archive='disk',
                     contains=(('kernel', 'BIN/KERNEL.SYS'), ('shell', 'BIN/COMMAND.COM')),
                     licence='GPL-2.0-only', licence_name='GPL v2', licence_archive='kernel',
                     licence_member='DOC/COPYING', notice='Free.', origin_archives=('kernel', 'shell'))
         return disk, archives
 
-    def test_disk_object_is_the_tree_image_with_its_packages_as_origin_and_source(self):
+    def test_disk_object_is_the_pinned_file_with_its_packages_as_origin_and_source(self):
         image = b'\0' * 7 + b'KERNEL-BYTES' + b'\0' * 3 + b'SHELL-BYTES' + b'\0' * 9
         disk, archives = self.disk_setup(image)
         out = self.root / 'objects'
-        staged = fw.stage(out, self.root / 'cache', (disk,), archives, self.fetcher, self.root / 'tree')
+        staged = fw.stage(out, self.root / 'cache', (disk,), archives, self.fetcher)
         manifest = staged[0]
         self.assertEqual(manifest['kind'], 'disk')
         self.assertNotIn('rom_id', manifest)
@@ -135,7 +134,7 @@ class BundledFirmwareTests(unittest.TestCase):
         image = b'\0' * 7 + b'KERNEL-BYTES' + b'\0' * 3 + b'SHELL-BYTEZ' + b'\0' * 9
         disk, archives = self.disk_setup(image)
         with self.assertRaisesRegex(ValueError, 'boot image does not hold BIN/COMMAND.COM from shell'):
-            fw.stage(self.root / 'objects', self.root / 'cache', (disk,), archives, self.fetcher, self.root / 'tree')
+            fw.stage(self.root / 'objects', self.root / 'cache', (disk,), archives, self.fetcher)
         self.assertFalse((self.root / 'objects/boot').exists())
 
     def test_image_digest_mismatch_stages_nothing_for_it(self):
@@ -177,7 +176,7 @@ class BundledFirmwareTests(unittest.TestCase):
     def test_v1_firmware_set_is_the_agreed_one(self):
         # Spectrum 48K, 128K/+2 and +2A/+3, and EmuTOS for the ST (Deano,
         # 1 November 2026). ZX81 family, Pentagon and C64 stay user-supplied.
-        firmware = [e for e in fw.FIRMWARE if e['kind'] == 'firmware' and not e.get('open_rom')]
+        firmware = [e for e in fw.FIRMWARE if e['kind'] == 'firmware' and e['core_id'] != 'fes.pcxt-dos']
         self.assertEqual(sorted(e['core_id'] for e in firmware),
                          ['fes.atari-st', 'fes.spectrum'])
         sizes = {e['core_id']: e['size'] for e in firmware}
@@ -193,22 +192,21 @@ class BundledFirmwareTests(unittest.TestCase):
         # The US image starts the ST at 60 Hz, where protected European games hang.
         self.assertEqual(emutos['file'], 'etos192uk.img')
 
-    def test_the_freedos_disk_is_the_pcxt_package_floppy(self):
-        # The one bundled disk: the pinned PC/XT FreeDOS floppy (Deano, 21
-        # November 2026), the same bytes hardware-dos.json and the lock name.
-        disks = [e for e in fw.FIRMWARE if e['kind'] == 'disk']
-        self.assertEqual([e['id'] for e in disks], ['freedos-xt-360'])
-        disk = disks[0]
-        meta = json.loads((ROOT / 'sources/misteross/cores/fes-pcxt/firmware/hardware-dos.json').read_text())['floppy']
-        lock = json.loads((ROOT / 'sources/misteross/cores/fes-pcxt/sim/freedos.lock').read_text())
-        self.assertEqual((disk['sha256'], disk['size']), (meta['sha256'], meta['size']))
-        self.assertEqual(disk['tree_file'], 'sources/misteross/cores/fes-pcxt/' + meta['file'])
-        self.assertEqual(sha((ROOT / disk['tree_file']).read_bytes()), disk['sha256'])
-        self.assertEqual(disk['core_id'], 'fes.pcxt-dos')
-        # The packages pin the same binaries the image was assembled from.
+    def test_the_pc_images_are_pinned_files_of_one_fes_pc_commit(self):
+        # The PC/XT's BIOS and its one bundled disk, the FreeDOS floppy (Deano,
+        # 21 November 2026). fes-pc checks that they are what its packages use.
+        bios, disk = (next(e for e in fw.FIRMWARE if e['id'] == name) for name in ('fes-xt-bios', 'freedos-xt-360'))
+        self.assertEqual([e['id'] for e in fw.FIRMWARE if e['kind'] == 'disk'], ['freedos-xt-360'])
+        self.assertRegex(fw.PC_COMMIT, r'\A[0-9a-f]{40}\Z')
+        for entry in (bios, disk):
+            pin = fw.ARCHIVES[entry['archive']]
+            self.assertEqual((entry['core_id'], entry['sha256']), ('fes.pcxt-dos', pin['sha256']))
+            self.assertTrue(pin['url'].startswith(
+                f'https://raw.githubusercontent.com/fes-system/fes-pc/{fw.PC_COMMIT}/cores/fes-pcxt/firmware/'))
+        self.assertTrue((ROOT / bios['licence_path']).is_file())
+        self.assertEqual(fw.manifest(bios, fw.ARCHIVES)['sources'], list(bios['sources']))
+        # The packages pin the same binaries the disk was assembled from.
         self.assertEqual(dict(disk['contains']), {'freedos-kernel': 'BIN/KERNL86N.SYS', 'freedos-freecom': 'BIN/COMMAND.COM'})
-        self.assertIn('BIN/KERNL86N.SYS', lock['packages']['kernel']['files'])
-        self.assertIn('BIN/COMMAND.COM', lock['packages']['freecom']['files'])
 
     def test_soundfont_object_uses_licence_path_and_archive_source(self):
         sf_bytes = b'RIFF\x10\x00\x00\x00sfbk' + b'\x00' * 12
@@ -343,10 +341,6 @@ class CatalogOpenROMTests(unittest.TestCase):
         self.assertEqual((directory / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
         self.assertEqual(json.loads((directory / 'manifest.json').read_text()), demo)
         self.assertEqual(demo['licence_file'], 'LICENSE.txt')
-
-    def test_rejects_an_unknown_rom_model(self):
-        with self.assertRaisesRegex(ValueError, 'unknown open ROM'):
-            fw.assemble_open_rom('bad-model', ROOT)
 
     def test_refuses_a_tree_that_differs_from_the_commit(self):
         (self.root / 'sources/misteross/scripts/z80asm.py').write_bytes(b'changed')

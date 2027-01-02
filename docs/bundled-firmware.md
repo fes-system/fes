@@ -55,10 +55,11 @@ starts FreeDOS.
 | `freedos-xt-360` | `fes.pcxt-dos` | 360 KiB FAT12 boot floppy | `140a2d0a…5e5c` | GPL-2.0-or-later (kernel) and GPL-2.0 (FreeCOM) |
 
 It is the pinned image the PC/XT core names in
-`cores/fes-pcxt/firmware/hardware-dos.json`, which
+[`hardware-dos.json`](https://github.com/fes-system/fes-pc/blob/main/cores/fes-pcxt/firmware/hardware-dos.json), which
 `build_pcxt_freedos_image.py` assembled from the FreeDOS 1.4 kernel's boot
-code and `KERNL86N.SYS` and FreeCOM 0.86a's `COMMAND.COM`. The image is in
-this tree, so staging takes it from there. Its origins are the official
+code and `KERNL86N.SYS` and FreeCOM 0.86a's `COMMAND.COM`. Staging reads it at
+a pinned commit of [fes-pc](https://github.com/fes-system/fes-pc), the PC
+family's repository. Its origins are the official
 FreeDOS 1.4 [`kernel.zip`](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/kernel.zip)
 (SHA-256 `43ed55fe…06d6`) and [`freecom.zip`](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/freecom.zip)
 (SHA-256 `3a7cfa03…b6f0`) packages. Staging refuses the image unless both
@@ -298,6 +299,9 @@ each object and the first listing remains subject to ADR 0014.
 
 ### FES XT BIOS
 
+The PC family declares the FES XT BIOS in its
+[`fes/firmware.toml`](https://github.com/fes-system/fes-pc/blob/main/fes/firmware.toml). Kit
+software also ships it, from the same pinned fes-pc commit as the FreeDOS disk.
 The DE10 XT package contains the locked, original 8 KiB FES XT BIOS.
 DE25 uses the same ROM through its firmware-upload interface, as the
 73,728-byte FES XT BIOS object (system ROM window, CGA and MDA fonts).

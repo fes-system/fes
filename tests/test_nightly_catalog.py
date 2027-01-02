@@ -134,7 +134,7 @@ dir = "/store/extra"
         identity = "a" * 64
         obj = store / "objects" / identity
         obj.mkdir(parents=True)
-        (store / "state.json").write_text(json.dumps({"cells": {"de10-nano/fes.pc386": {"object": identity}}}))
+        (store / "state.json").write_text(json.dumps({"cells": {"de10-nano/fes.pc386": {"object": identity, "native": {}}}}))
         request = {"board": "de10-nano", "core": "fes.pc386", "package_id": "p",
                    "prepared_sha256": "d", "main": "m",
                    "hil": {"check": nightly_catalog.nq.DE10_PC386_CHECK_PATH, "sha256": "f" * 64}}
@@ -338,6 +338,10 @@ class LiveChannelTest(unittest.TestCase):
         result = self.stage(cells, firmware=["staged/fes-open-c64"])
         self.assertEqual(result["firmware"], [record])
 
+    def declared(self, name):
+        """A family of this checkout that declares one firmware object."""
+        return patch.object(nightly_catalog.bundled_firmware, "family_firmware", return_value=[dict(id=name)])
+
     def test_build_only_declared_firmware_in_private_stage(self):
         pin = "b" * 40
         (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
@@ -358,7 +362,8 @@ class LiveChannelTest(unittest.TestCase):
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
                  ("de10_nano", "fes.pcxt-dos"), ("de25_nano", "fes.pcxt-dos")]
-        with patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
+        with self.declared("fes-xt-bios"), \
+                patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
             result = self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         builder.assert_called_once()
@@ -386,7 +391,8 @@ class LiveChannelTest(unittest.TestCase):
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         import native_core
-        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-xt-bios"))]), \
+        with self.declared("fes-xt-bios"), \
+                patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-xt-bios"))]), \
                 self.assertRaisesRegex(ValueError, "two declarations"):
             self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
@@ -402,7 +408,7 @@ class LiveChannelTest(unittest.TestCase):
         known = "generated-firmware/fes-xt-bios"
         for paths, problem in (([known], "pinned FES checkout"), ([known, known], "duplicate"),
                                (["generated-firmware/unknown"], "unknown"), ([known+"/other"], "unknown")):
-            with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, problem):
+            with self.subTest(paths=paths), self.declared("fes-xt-bios"), self.assertRaisesRegex(ValueError, problem):
                 self.stage(cells, firmware=paths)
             self.assertFalse((self.work / "feed").is_symlink())
             self.assertFalse(self.history.exists())
