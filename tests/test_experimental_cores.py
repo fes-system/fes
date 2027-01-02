@@ -17,8 +17,7 @@ OLD, NEW, NEWER = "a" * 40, "b" * 40, "c" * 40
 TIMER = Path(__file__).resolve().parents[1] / "scripts/powerboat/systemd/fes-experimental-cores.timer"
 
 
-def setUpModule():
-    family_recipes.register(experimental.recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: experimental.recipes)
 
 
 def target(core="fes.pcxt-dos", commit=NEW, repo="", pinned=OLD):

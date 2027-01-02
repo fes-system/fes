@@ -18,8 +18,7 @@ import core_dev
 from tests import family_recipes
 
 
-def setUpModule():
-    family_recipes.register(core_dev.recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: core_dev.recipes)
 
 
 def sha(data):

@@ -11,6 +11,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import core_dev_accept as accept
+from tests import family_recipes
+
+setUpModule, tearDownModule = family_recipes.registered(lambda: sys.modules["recipes"])
 
 
 class PreparedAcceptanceTest(unittest.TestCase):

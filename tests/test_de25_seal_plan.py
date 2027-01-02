@@ -19,14 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def setUpModule():
     """Plan a tree that a family repository is assembled into."""
+    global ASSEMBLED
     load = recipes.load_recipes
 
     def assembled(*path, board, **options):
         found = load(*path, board=board, **options)
         return found if path else {**found, **family_recipes.rows(recipes, board)}
-    patcher = mock.patch.object(sp, 'load_recipes', assembled)
-    patcher.start()
-    unittest.addModuleCleanup(patcher.stop)
+    ASSEMBLED = mock.patch.object(sp, 'load_recipes', assembled)
+    ASSEMBLED.start()
+
+
+def tearDownModule():
+    ASSEMBLED.stop()
 
 
 def ids(design='d', toolchain='t', firmware_generator=None):
@@ -403,16 +407,12 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
-        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
-        self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
-        self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/ramtest/build.py']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-pc386', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
         self.assertIsNone(hilq.de25_producer(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
-        self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-pc386/rtl/cpu.v'], ['lane:lander']))
-        self.assertIsNone(hilq.de25_producer(['sources/misteross/cores/fes-pc386/rtl/cpu.v'], ['lane:lander']))
 
     def test_poller_does_not_rearm_when_seal_result_exists(self):
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')

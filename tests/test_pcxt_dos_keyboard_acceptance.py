@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 from scripts import pcxt_dos_hil_acceptance as visual
 from scripts import pcxt_dos_keyboard_acceptance as acceptance
+from tests import pcxt_core_tree
+
+setUpModule, tearDownModule = pcxt_core_tree.installed(visual)
 
 
 WIDTH, HEIGHT = 1280, 720

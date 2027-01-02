@@ -17,6 +17,9 @@ from unittest import mock
 from scripts import pcxt_dos_application_acceptance as app
 from scripts import pcxt_dos_hil_acceptance as visual
 from tests.test_pcxt_dos_keyboard_acceptance import frame
+from tests import pcxt_core_tree
+
+setUpModule, tearDownModule = pcxt_core_tree.installed(app.visual)
 
 
 class PythonCacheIsolationTest(unittest.TestCase):

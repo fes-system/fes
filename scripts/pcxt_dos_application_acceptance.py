@@ -482,12 +482,13 @@ def source_provenance(args, font):
              'scripts/pcxt_digger_readiness.py', 'scripts/package_acceptance.py',
              'scripts/diagnostic_identity.py', 'scripts/input_diagnostic.py',
              'scripts/pcxt_dos_hil_acceptance.py', 'sources/misteross/scripts/core_package.py',
-             'sources/misteross/scripts/rfc3986_validator.py',
-             'sources/misteross/cores/fes-pcxt/firmware/hardware-dos.json',
-             'sources/misteross/cores/fes-pcxt/sim/bios.lock']
-    hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in paths}
-    bios_config = json.loads((root/paths[-2]).read_text())['bios']
-    bios_path = root/'sources/misteross/cores/fes-pcxt'/bios_config['file']
+             'sources/misteross/scripts/rfc3986_validator.py']
+    core = 'sources/misteross/cores/fes-pcxt'
+    core_paths = [core+'/firmware/hardware-dos.json', core+'/sim/bios.lock']
+    hashes = {name: hashlib.sha256((tree/name).read_bytes()).hexdigest()
+              for tree, names in ((root, paths), (visual.CORE_TREE, core_paths)) for name in names}
+    bios_config = json.loads((visual.CORE_TREE/core_paths[0]).read_text())['bios']
+    bios_path = visual.CORE_TREE/core/bios_config['file']
     bios_sha = hashlib.sha256(bios_path.read_bytes()).hexdigest()
     if bios_sha != bios_config['sha256']:
         raise pa.AcceptanceError('BIOS differs from the package lock')

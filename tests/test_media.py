@@ -25,6 +25,12 @@ except ImportError:
     media = None
 
 
+from tests import family_recipes
+
+
+setUpModule, tearDownModule = family_recipes.registered(lambda: sys.modules['recipes'])
+
+
 class FakeRunner:
     def __init__(self):
         self.fail = False

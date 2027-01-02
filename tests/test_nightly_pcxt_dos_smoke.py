@@ -9,11 +9,25 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import nightly_qualification as nq  # noqa: E402
+from tests import family_recipes, pcxt_core_tree  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "nightly_pcxt_dos_smoke", ROOT / "scripts/powerboat/nightly-pcxt-dos-smoke.py")
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
+set_up_tree, tear_down_tree = pcxt_core_tree.installed(smoke.visual)
+set_up_recipes, tear_down_recipes = family_recipes.registered(lambda: nq.recipes)
+
+
+def setUpModule():
+    set_up_tree()
+    set_up_recipes()
+
+
+def tearDownModule():
+    tear_down_recipes()
+    tear_down_tree()
+
 
 PROMPT = "A:\\>"
 READY = [PROMPT + "fescom", "", smoke.READY]

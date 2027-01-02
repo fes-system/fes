@@ -19,8 +19,7 @@ from tests import family_recipes
 from environment import build_environment, owned_package_environment_names
 
 
-def setUpModule():
-    family_recipes.register(recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: recipes)
 
 
 def make_package_generation(root, label, package_ids):

@@ -43,8 +43,7 @@ GROUPS = {
         package_acceptance_isolated pcxt_capture_fanout pcxt_diagnostic_acceptance
         pcxt_digger_readiness pcxt_dos_application_acceptance
         pcxt_dos_hil_acceptance pcxt_dos_keyboard_acceptance pcxt_floppy_diagnostic_acceptance
-        pcxt_floppy_persistence_acceptance pcxt_game_audio_capture pcxt_gameplay_capture
-        pcxt_gameplay_probe pcxt_health_evidence pcxt_main_application_acceptance
+        pcxt_game_audio_capture pcxt_gameplay_capture pcxt_gameplay_probe
         ramtest_notices target_acceptance'''),
 }
 
@@ -91,9 +90,9 @@ PARENT_INPUT_GROUPS['tests/test_v1_firmware_licensing_doc.py'] = frozenset({'pol
 PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cache hil_de25_core_restore
     de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_conformance de25_hil_games de25_hilq
     de25_pc386_smoke de25_physical_memory_evidence de25_seal_plan de25_zx81_hardware_evidence
-    pc386_bundle_evidence pc386_native_capture pc386_native_capture_reader
+    pc386_native_capture pc386_native_capture_reader
     pc386_native_capture_receiver pc386_pitch_record pc386_si_reload_record
-    pcxt_selected_source spectrum_game_acceptance nativefabric_phases
+    spectrum_game_acceptance nativefabric_phases
     fesos_build_agent fesos_build_network fesos_hdmi_build fesos_watchdog_build
     embedded_board_profile embedded_cpu_features embedded_entry embedded_firmware
     embedded_nano_handoff embedded_opt_in embedded_qmp

@@ -161,7 +161,7 @@ class CellFamiliesTest(unittest.TestCase):
                                     (board, core) in nightly.BOARD_SIMULATION_FAMILIES)
                     families = nightly.simulation_families(recipe, TARGETS)
                     self.assertTrue(families)
-                    self.assertLessEqual(set(families), {*TARGETS, *LONG_SIMULATIONS})
+                    self.assertLessEqual(set(families), set(TARGETS))
 
     def test_unlisted_core_needs_every_family(self):
         recipe = recipes.recipe_for('fes.menu')

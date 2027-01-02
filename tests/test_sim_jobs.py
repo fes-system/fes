@@ -32,14 +32,11 @@ class SimJobsTests(unittest.TestCase):
         self.addCleanup(hosts.stop)
 
     def test_expand_targets_from_cores_and_explicit(self):
-        smoke = sim_jobs.expand_targets(["pcxt"], [], tier="smoke")
-        self.assertIn("sim-fes-pcxt-smoke", smoke)
-        self.assertNotIn("sim-fes-pcxt-dos", smoke)
+        self.assertEqual(sim_jobs.expand_targets(["sdram"], [], tier="smoke"), ["sim-fes-sdram-smoke"])
 
-        full = sim_jobs.expand_targets(["pcxt"], ["sim-fes-de25-x87", "sim-fes-pcxt-dos"], tier="full")
-        self.assertIn("sim-fes-pcxt-dos", full)
+        full = sim_jobs.expand_targets(["sdram"], ["sim-fes-de25-x87", "sim-fes-sdram"], tier="full")
         self.assertIn("sim-fes-de25-x87", full)
-        self.assertEqual(full.count("sim-fes-pcxt-dos"), 1)
+        self.assertEqual(full.count("sim-fes-sdram"), 1)
 
         with self.assertRaises(SystemExit):
             sim_jobs.expand_targets([], ["bad;target"])
@@ -136,7 +133,7 @@ class SimJobsTests(unittest.TestCase):
                     mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/fes-system/fes\n"), \
                     mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(0)) as launched, \
                     mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
-                rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke", allow_burst=True)
+                rc = sim_jobs.remote("auto", "HEAD", ["sdram"], [], tier="smoke", allow_burst=True)
 
             self.assertEqual(rc, 0)
             wake_mock.assert_called_once()
@@ -190,12 +187,12 @@ class SimJobsTests(unittest.TestCase):
 
     def test_plan_parallelism_budgets_cpus_and_ram(self):
         gib = 1024 ** 2
-        pc386_full = sim_jobs.expand_targets(["pc386"], [], tier="full")
+        pc386_full = [f"sim-fes-pc386-{name}" for name in ("ata", "audio", "dma", "fpu", "ide", "ps2", "sdram", "vga")]
         self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 56 * gib), (2, 8))
         self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 20 * gib), (1, 16))
         self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 56 * gib, jobs=8), (8, 2))
 
-        pcxt_full = sim_jobs.expand_targets(["pcxt"], [], tier="full")
+        pcxt_full = [f"sim-fes-pcxt-{name}" for name in ("dos", "floppy", "com", "video")]
         self.assertEqual(sim_jobs.plan_parallelism(pcxt_full, 16, 56 * gib), (4, 4))
 
         self.assertEqual(sim_jobs.plan_parallelism(["sim-fes-pong"], 16, 56 * gib), (1, 16))

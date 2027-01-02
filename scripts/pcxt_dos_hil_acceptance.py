@@ -44,9 +44,9 @@ def _median_color(samples):
     return tuple(result)
 
 
-def load_font(root=CORE_TREE):
+def load_font():
     """Return the package's locked 256-character 8x8 CGA font, 16 bytes per character."""
-    core = Path(root) / 'sources/misteross/cores/fes-pcxt'
+    core = CORE_TREE / 'sources/misteross/cores/fes-pcxt'
     font = json.loads((core / 'firmware/hardware-dos.json').read_text())['font']
     data = (core / font['file']).read_bytes()
     if len(data) != font['size'] or hashlib.sha256(data).hexdigest() != font['sha256']:

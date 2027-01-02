@@ -3,6 +3,9 @@ import unittest
 import zlib
 
 from scripts import pcxt_dos_hil_acceptance as acceptance
+from tests import pcxt_core_tree
+
+setUpModule, tearDownModule = pcxt_core_tree.installed(acceptance)
 
 
 WIDTH, HEIGHT = 1280, 720

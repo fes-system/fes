@@ -14,8 +14,7 @@ import recipes
 from tests import family_recipes
 
 
-def setUpModule():
-    family_recipes.register(recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: recipes)
 
 
 def cells():

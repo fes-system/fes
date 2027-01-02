@@ -28,8 +28,7 @@ REAL_SUBPROCESS_CHECK_OUTPUT = subprocess.check_output
 REAL_PATH = os.environ.get("PATH", os.defpath)
 
 
-def setUpModule():
-    family_recipes.register(nq.recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: nq.recipes)
 
 
 class SimulatedClock:

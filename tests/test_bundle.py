@@ -16,9 +16,7 @@ from tests import family_recipes
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/bundle.py"
 
 
-def setUpModule():
-    import recipes
-    family_recipes.register(recipes)
+setUpModule, tearDownModule = family_recipes.registered(lambda: sys.modules['recipes'])
 
 
 class BundleTest(unittest.TestCase):
