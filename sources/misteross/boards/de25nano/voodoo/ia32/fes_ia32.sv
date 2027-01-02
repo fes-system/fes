@@ -283,22 +283,43 @@ module fes_ia32 (
     // In particular a POP ESP can install an arbitrary stack address.
     wire pushing = (preview.op == PUSH || preview.op == CALL) && !preview.src_mem;
     wire decrement = valid && (u.op == PUSH || u.op == PUSH_SEG || u.op == CALL);
-    wire increment = valid && (u.op == POP || u.op == POP_SEG);
+    wire increment = valid && (u.op == POP || u.op == POP_SEG || u.op == RET);
     wire [31:0] predicted_sp = decrement ? esp - 4 : increment ? esp + 4 : esp;
     logic [31:0] expected_sp;
-    assign proposed = pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
+    // A pointer load can supply the next base before the register
+    // file changes. Use the aligned lane directly, without waiting
+    // for the load's tag, alignment, or writeback mux. A wrong guess
+    // can only lose a preview. Check all 32 bits at issue below.
+    wire [31:0] hit_value = line[32*lane_offset[4:2] +: 32];
+    wire pointer_move = u.op == MOV && !u.dst_mem && !u.immediate &&
+                        u.width == DWORD && preview.base == u.rd;
+    wire stack_base = preview.base == 4 && (decrement || increment);
+    wire forward_base = preview.use_base && !preview.use_index &&
+                        (pointer_move || stack_base);
+    wire [31:0] guess = stack_base ? predicted_sp :
+                        u.src_mem ? hit_value : gpr[u.rs];
+    logic forwarded_base;
+    logic [31:0] expected_base;
+    // The string source advances by the preceding transfer width.
+    // The preview never authorizes a transfer by itself, including
+    // after a zero-count REP or a stack return with extra cleanup.
+    wire [31:0] next_source = esi + string_step;
+    assign proposed = preview.op == MOVS ? (u.op == MOVS ? next_source : esi) :
+                      pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
                       preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
-                      preview_address;
+                      forward_base ? guess + preview.disp : preview_address;
     logic previewed;
     logic [31:0] probed;
     logic [7:0] changed;
     wire push_reg = (u.op == PUSH || u.op == CALL) && !u.src_mem;
-    wire stable_base = u.op == LEAVE ? !changed[5] :
+    wire stable_base = u.op == MOVS ? probed == esi :
+                       u.op == LEAVE ? !changed[5] :
                        stack_read || push_reg ? expected_sp == esp :
+                       forwarded_base ? expected_base == gpr[u.base] :
                        !u.use_base || !changed[u.base];
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
     wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
-    wire operand_hit = previewed && preview_hit && stable_index && u.op != MOVS &&
+    wire operand_hit = previewed && preview_hit && stable_index &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
     // Bypass the byte rotator for a naturally aligned dword. The
     // cache line includes the preceding store's merged data. Compute
@@ -307,7 +328,6 @@ module fes_ia32 (
     // refill. Share the issue bypass on completion too. An aligned
     // dword or a single byte cannot span two lines.
     wire ram_operand = consume || (state == LOAD && cache_done);
-    wire [31:0] hit_value = line[32*lane_offset[4:2] +: 32];
     wire direct = u.width == DWORD && lane_offset[1:0] == 0;
     // An aligned adjacent lane never crosses a page or a protection
     // boundary within RAM. Skip the entire timer line conservatively.
@@ -359,6 +379,8 @@ module fes_ia32 (
     always_ff @(posedge clk) begin
         probed <= proposed;
         expected_sp <= predicted_sp;
+        forwarded_base <= forward_base;
+        expected_base <= guess;
         previewed <= !reset && preview_valid;
     end
     // Scoreboard every write, including implicit stack, string and
@@ -708,7 +730,7 @@ module fes_ia32 (
             end
             if (advance_string) begin
                 if (u.repeat_string) put_reg(1, ecx - 1);
-                if (u.op == MOVS) put_reg(6, esi + string_step);
+                if (u.op == MOVS) put_reg(6, next_source);
                 put_reg(7, edi + string_step);
             end
         end
