@@ -360,7 +360,7 @@ func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, 
 	for _, candidate := range library.Entries {
 		if candidate.CoreID == setup.CoreID && candidate.Title == strings.TrimSpace(title) {
 			if candidate.PackageID != setup.PackageID || !sameMedia(candidate.Media, media) || candidate.FirmwareRequired != firmwareRequired {
-				return entry, fmt.Errorf("this title already has different selections; choose another title")
+				return entry, titleTaken(candidate.Title)
 			}
 			entry = candidate
 			break
@@ -398,7 +398,7 @@ func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, 
 		id := roms[rom.ID]
 		if binding.MediaID != "" {
 			if binding.ROMID != rom.ID || binding.MediaID != id {
-				return entry, fmt.Errorf("the existing ROM differs; choose another title")
+				return entry, titleTaken(entry.Title)
 			}
 			continue
 		}
@@ -414,4 +414,9 @@ func (c *Client) CreateInstalledCoreEntry(ctx context.Context, setup CoreSetup, 
 		}
 	}
 	return entry, nil
+}
+
+// titleTaken is shown to the player, in the host's own words for it.
+func titleTaken(title string) error {
+	return fmt.Errorf("Your library already has %q with other settings. Choose another name.", title)
 }

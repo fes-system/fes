@@ -709,6 +709,87 @@ Error FesGp::ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
 	}
 }
 
+Error FesGp::SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size_t length,
+	std::uint64_t deadline)
+{
+	if (bytes == nullptr || length == 0 || length > 512)
+		return Io("invalid FES GP byte run");
+	const std::size_t count = (length + 1) / 2;
+	const auto argument = [&](std::size_t n) {
+		return static_cast<std::uint16_t>(bytes[2 * n] |
+			(2 * n + 1 < length ? static_cast<std::uint16_t>(bytes[2 * n + 1]) << 8 : 0));
+	};
+	const Error invalid = Io("invalid FES computer media acknowledgement");
+	// The first word, and every word on the DE10, goes as a whole exchange. On the
+	// DE25 that proves the bridge, the signature and the toggle for the rest.
+	const std::size_t whole = transport_ == FesGpTransport::de10_gp ? count : 1u;
+	for (std::size_t n = 0; n < whole; ++n) {
+		std::uint16_t response = 0;
+		const Error error = Exchange(opcode, static_cast<std::uint8_t>(n), argument(n), deadline, &response);
+		if (!error.ok()) return error;
+		if (response != 0) return invalid;
+	}
+	if (whole == count) return {};
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (poisoned_) return Io("FES GP exchange state is ambiguous");
+	poisoned_ = true;
+	std::uint64_t word_end = 0, last_time = clock_.NowMs();
+	std::uint64_t wall_end = 0;
+	auto timely = [&]() -> Error {
+		const auto now = clock_.NowMs();
+		if (now < last_time || now >= word_end || clock_.MonotonicNs() >= wall_end)
+			return Io("FES GP DE25 completion deadline exceeded");
+		last_time = now;
+		return {};
+	};
+	std::uint32_t word = 0, observed = 0;
+	bool toggle = request_toggle_;
+	for (std::size_t n = 1; n < count; ++n) {
+		if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
+		word_end = std::min(deadline, AddDeadline(last_time, kExchangeTimeoutMs));
+		wall_end = clock_.MonotonicNs() + (word_end - last_time) * 1000000u;
+		toggle = !toggle;
+		word = EncodeField(opcode, FesGpOpcodeMask) |
+			EncodeField(static_cast<std::uint8_t>(n), FesGpIndexMask) |
+			EncodeField(argument(n), FesGpArgumentMask) | (toggle ? FesGpRequestMask : 0u);
+		Error error = mmio_.Write32(command_address_, word);
+		if (!error.ok()) return error;
+		do {
+			error = mmio_.Read32(response_address_, &observed);
+			if (error.ok()) error = timely();
+			if (!error.ok()) return error;
+			if ((observed & kResponseFixedMask) != FesGpSignature)
+				return Io("invalid FES GP response signature or reserved bits");
+		} while (((observed & FesGpAckMask) != 0) != toggle);
+		// A rejected word ends the run; the settled response below says why.
+		if ((observed & (FesGpErrorMask | FesGpResponseMask)) != 0) break;
+	}
+	Error error = ReadSettledResponse(toggle, word_end, &observed);
+	// The atomic bridge keeps a fault until the core is loaded again, so one look
+	// covers the run. It drops every write after the fault, which ends a run too.
+	const bool pr_bridge = transport_ == FesGpTransport::de25_pr_bridge;
+	std::uint32_t status = 0, fault = 0, held = 0;
+	if (error.ok()) error = mmio_.Read32(FesDe25ComputerStatusOffset, &status);
+	if (error.ok() && !pr_bridge) error = mmio_.Read32(FesDe25ComputerFaultOffset, &fault);
+	if (error.ok()) error = mmio_.Read32(command_address_, &held);
+	if (error.ok()) error = timely();
+	if (!error.ok()) return error;
+	if (pr_bridge ? (status & ~0x7u) || !(status & 0x1u) : fault || status != FesDe25ComputerStatusReady)
+		return Io(pr_bridge ? "FES GP DE25 PR bridge slot is frozen or status invalid" :
+			"FES GP DE25 bridge fault or invalid status");
+	if (held != word) return Io("FES GP DE25 completed word changed");
+	const auto response = static_cast<std::uint16_t>(observed & FesGpResponseMask);
+	if ((observed & FesGpErrorMask) &&
+		(response < FesComputerErrorInvalidOpcode || response > FesComputerErrorInvalidState))
+		return Io("FES GP DE25 returned an unknown rejection code");
+	request_toggle_ = toggle;
+	poisoned_ = false;
+	if (observed & FesGpErrorMask)
+		return Io("FES GP command rejected with response " + std::to_string(response));
+	return response != 0 ? invalid : Error{};
+}
+
 Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 	bool* safe_to_quiesce, std::uint32_t* observed_capabilities,
 	std::uint64_t* observed_capabilities64)
@@ -2377,12 +2458,8 @@ Error FesGpCoreDriver::UploadFirmware(const ComputerMediaSnapshot& image, Clock&
 		error = WithPhase(image.Read(offset, bytes.data(), length, clock, deadline), "firmware");
 		// The index is the word ordinal modulo 256; the low byte is stored
 		// first, and the last word of an odd image carries one byte.
-		for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
-			const std::uint16_t word = static_cast<std::uint16_t>(bytes[byte] |
-				(byte + 1 < length ? static_cast<std::uint16_t>(bytes[byte + 1]) << 8 : 0));
-			error = ComputerCommand(FesFirmwareUploadOpcodeData,
-				static_cast<std::uint8_t>((offset + byte) / 2), word, deadline, nullptr, "firmware");
-		}
+		if (error.ok())
+			error = WithPhase(gp_.SendBytes(FesFirmwareUploadOpcodeData, bytes.data(), length, deadline), "firmware");
 		offset += length;
 	}
 	if (error.ok())
@@ -2696,12 +2773,7 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 			error = ComputerCommand(op_chunk,
 				static_cast<std::uint8_t>(unit.unit * FesComputerMediaHeaderStride + word),
 				chunk[word], deadline);
-		for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
-			const std::uint16_t word = static_cast<std::uint16_t>(bytes[byte] |
-				(byte + 1 < length ? static_cast<std::uint16_t>(bytes[byte + 1]) << 8 : 0));
-			error = ComputerCommand(op_data,
-				static_cast<std::uint8_t>(byte / 2), word, deadline);
-		}
+		if (error.ok()) error = gp_.SendBytes(op_data, bytes.data(), length, deadline);
 		offset += length;
 	}
 	if (error.ok())

@@ -862,7 +862,7 @@ def fpga_cores(path):
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
-        if parts[1] == 'quartus_jobs.py':
+        if parts[1] in ('quartus_jobs.py', 'run_owner.py'):
             return (), 'Quartus host dispatch; no RTL consumer'
         if parts[1] in ('verilator_jobs.py', 'verilator_tools.py',
                         'verilator_make_shell', 'verilator_make_shell.py'):

@@ -4,7 +4,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        reset,
     input  logic        invalidate_all,
     input  logic        prepare,
-    input  logic [13:2] prep_index,
+    input  logic [13:2] step_index,
     input  logic        allow_early_load,
     output logic        early_load,
     input  logic        allow_early_store,
@@ -54,9 +54,14 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic metadata_write, finish_store;
     logic forward_dirty, forward_word;
     assign metadata_write = !reset && !invalidate_all && !finish_store && (write_valid || write_dirty);
+    // Capture the lane with the lookup. The live group and the
+    // valid RAM still decide whether the selected line can be reused.
+    // Encode lane zero with a cleared register just like saved_index.
+    (* preserve *) logic [15:0] saved_lane_bits;
+    wire [15:0] saved_lane = saved_lane_bits ^ 16'h0001;
     assign metadata_group_next = (metadata_group_live_q ? metadata_group_q : '0) |
-                                 (16'b1 << saved_index[8:5]);
-    assign metadata_present_q = metadata_group_live_q && metadata_group_q[saved_index[8:5]];
+                                 saved_lane;
+    assign metadata_present_q = metadata_group_live_q && |(metadata_group_q & saved_lane);
     (* ramstyle = "M20K, no_rw_check" *) logic valid_lines [0:511];
     (* ramstyle = "M20K, no_rw_check" *) logic dirty_lines [0:511];
     logic metadata_present_q, line_valid_raw, line_dirty_raw;
@@ -87,12 +92,35 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // successor. On a miss keep the old victim, tag and metadata until
     // completion. The first request without a preparation owns the port.
     wire use_prep = prepare && (!request || prepared);
-    wire [13:2] lookup_index = use_prep ? prep_index : index;
-    assign lookup = ready && ((request && !prepared) ||
-                    (use_prep && (!request || early_load || early_store)));
-    // Only the request following a live preparation may consume the RAM
-    // output. Check physical tag and permissions here, after translation.
-    assign prepared_match = prepared && line_valid_q && tag_q == address[31:10];
+    // A preparation outside an active request uses the normal index.
+    // Only a prepared request can select the stepped successor.
+    wire [13:2] prep_index = request ? step_index : index;
+    (* keep *) wire step_lookup = request && prepare && prepared;
+    wire [13:2] lookup_index = step_lookup ? step_index : index;
+    // Check permission for the next preparation in parallel with
+    // the tag. A miss must retain the saved index of the older request.
+    (* keep *) wire lookup_without_hit = ready &&
+        ((request && !prepared) || (use_prep && !request));
+    (* keep *) wire lookup_if_hit = ready && use_prep && request &&
+        address_cacheable && !array_access && maintenance == 0 &&
+        (wstrb == 0 ? allow_early_load : (allow_early_store && address_copyback));
+    // Compare the physical tag in two independent halves. Qualify
+    // the two consumers in parallel so the lookup enable need not
+    // pass through the CPU's hit output. A miss still holds its index.
+    (* keep *) wire tag_upper = tag_q[21:11] == address[31:21];
+    (* keep *) wire tag_lower = tag_q[10:0] == address[20:10];
+    (* keep *) wire may_reuse = prepared && line_valid_q;
+    (* keep *) wire may_continue = lookup_if_hit && may_reuse;
+    assign lookup = lookup_without_hit || (may_continue && tag_upper && tag_lower);
+    assign prepared_match = may_reuse && tag_upper && tag_lower;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (saved_lane == (16'b1 << saved_index[8:5]));
+        assert (metadata_present_q == (metadata_group_live_q && metadata_group_q[saved_index[8:5]]));
+        assert (prepared_match == (prepared && line_valid_q && tag_q == address[31:10]));
+        assert (lookup == (lookup_without_hit || (lookup_if_hit && prepared_match)));
+    end
+`endif
     wire prepared_hit = prepared_match && address_cacheable && !array_access && maintenance == 0;
     // A prepared clean miss already has the victim metadata. Only
     // normal line fills can bypass CHECK. Cold metadata and tags are
@@ -118,27 +146,62 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [13:2] store_index;
     logic [31:0] retired_data;
     logic retired_dirty;
-    wire pending_line = finish_store && store_index[13:5] == saved_index[13:5];
-    wire pending_word = finish_store && store_index == saved_index;
+    logic [3:0] retired_match;
+    logic retired_store, held_dirty, held_forward;
+    // A prepared store hit consumes saved_index. If prepare is set,
+    // the same edge also installs prep_index. Otherwise the saved
+    // address holds. Compare the two addresses on that edge so the
+    // following load can select the merged bytes immediately.
+    logic store_same_line, store_same_word;
+    always_ff @(posedge clk) begin
+        store_same_line <= !prepare || prep_index[13:5] == saved_index[13:5];
+        store_same_word <= !prepare || prep_index == saved_index;
+    end
+    wire pending_line = finish_store && store_same_line;
+    wire pending_word = finish_store && store_same_word;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && !invalidate_all) begin
+        if (early_store)
+            assert (lookup == prepare && (!lookup || lookup_index == prep_index));
+        assert (pending_line == (finish_store && store_index[13:5] == saved_index[13:5]));
+        assert (pending_word == (finish_store && store_index == saved_index));
+    end
+`endif
     wire [13:2] update_index = finish_store ? store_index : saved_index;
     always_ff @(posedge clk) begin
         finish_store <= !reset && !invalidate_all && early_store;
         if (early_store)
             store_index <= saved_index;
-        // The collision flags belong to this RAM lookup. A failed
-        // successor holds them through CHECK. A more recent retire
-        // on the same line may set dirty independently of the word.
+        // Capture each three-bit equality at the RAM read. Combine the
+        // four groups when using the data, the upper three for dirty.
+        // On a stall keep the previous read and add any newer conflict.
         if (lookup) begin
-            retired_dirty <= finish_store && store_index[13:5] == lookup_index[13:5];
-            forward_word <= finish_store && store_index == lookup_index;
-        end else begin
-            if (pending_line)
-                retired_dirty <= 1'b1;
-            if (pending_word)
-                forward_word <= 1'b1;
+            retired_store <= finish_store;
+            retired_match[3] <= store_index[13:11] == lookup_index[13:11];
+            retired_match[2] <= store_index[10:8] == lookup_index[10:8];
+            retired_match[1] <= store_index[7:5] == lookup_index[7:5];
+            retired_match[0] <= store_index[4:2] == lookup_index[4:2];
         end
+        held_dirty <= !lookup && (pending_line || held_dirty);
+        held_forward <= !lookup && (pending_word || held_forward);
     end
+    assign retired_dirty = held_dirty || (retired_store && &retired_match[3:1]);
+    assign forward_word = held_forward || (retired_store && &retired_match);
     assign forward_dirty = pending_line || retired_dirty;
+`ifdef VERILATOR
+    logic check_dirty, check_forward, check_valid;
+    always @(posedge clk) begin
+        if (check_valid) begin
+            assert (forward_word == check_forward);
+            assert (retired_dirty == check_dirty);
+        end
+        check_dirty <= lookup ? finish_store && store_index[13:5] == lookup_index[13:5] :
+                                pending_line || check_dirty;
+        check_forward <= lookup ? finish_store && store_index == lookup_index :
+                                  pending_word || check_forward;
+        check_valid <= !reset && !invalidate_all && (lookup || check_valid);
+    end
+`endif
 
     // A prepared hit can open the port for the next lookup late in
     // this cycle. Sample the data unconditionally and let only one
@@ -258,7 +321,12 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                          !write_access && !bus_r_last && match_word;
 `ifdef VERILATOR
     always @(posedge clk) if (!reset && !invalidate_all) begin
-        if (state == CHECK) assert (line_word == 0);
+        if (state == CHECK) begin
+            assert (line_word == 0);
+            if (STREAM_WRAM_REFILL && gather_line)
+                assert (!saved_array && line_maintenance == 0 && !hit &&
+                        (write_back == (line_valid_q && line_dirty_q)));
+        end
         if (state == REQUEST && fills_line) assert (!write_access || copyback);
         if (bus_writeback && line_victim)
             assert (line_word == 7 && (bus_wstrb == 4'hf) && !saved_array && !alias_hit);
@@ -278,10 +346,21 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // idle read port can collect the first victim group. Only a
     // qualified full-line writeback advances past that group.
     wire read_victim = state == WB_READ || state == CHECK;
-    assign ram_read_addr = read_victim ? {saved_index[13:5], line_word} : lookup_index;
+    (* keep *) wire read_normal = !read_victim && !step_lookup;
+    wire [13:2] alternate_addr = read_victim ? {saved_index[13:5], line_word} : step_index;
+    assign ram_read_addr = read_normal ? index : alternate_addr;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (lookup_index == (use_prep ? prep_index : index));
+        assert (ram_read_addr == (read_victim ? {saved_index[13:5], line_word} : lookup_index));
+    end
+`endif
 `ifdef VERILATOR
     logic [13:2] prepared_index;
     always @(posedge clk) begin
+        if (!reset)
+            assert (lookup == (ready && ((request && !prepared) ||
+                    (use_prep && (!request || early_load || early_store)))));
         if (lookup)
             prepared_index <= ram_read_addr;
         if (!reset && request && ready && prepared)
@@ -391,6 +470,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
         prepared <= !reset && !invalidate_all && lookup && use_prep;
         if (lookup) begin
             saved_index <= lookup_index;
+            saved_lane_bits <= (16'b1 << lookup_index[8:5]) ^ 16'h0001;
             tag_q <= tags[lookup_index[13:5]];
             metadata_group_q <= metadata_groups[lookup_index[13:9]];
             metadata_group_live_q <= metadata_group_live[lookup_index[13:9]];
@@ -472,6 +552,11 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                         state <= CHECK;
                 end
                 CHECK: begin
+                    // CHECK enters at word zero. A gathered victim is
+                    // necessarily a non-aliasing cache miss, so only its
+                    // valid and dirty bits remain to qualify the first pair.
+                    line_word <= STREAM_WRAM_REFILL && gather_line && line_valid_q && line_dirty_q ?
+                                 3'd2 : 3'd0;
                     if (saved_array) begin
                         if (!write_access) begin
                             rdata <= saved_data_array ? prepared_word : {3'b0, tag_q[18:0], 8'b0,
@@ -501,8 +586,6 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                     end else if (use_cache && hit && copyback) begin
                         state <= UPDATE;
                     end else if (write_back) begin
-                        if (STREAM_WRAM_REFILL && gather_line)
-                            line_word <= 3'd2;
                         state <= WB_READ;
                     end else begin
                         if (discard_line) begin

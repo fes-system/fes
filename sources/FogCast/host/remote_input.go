@@ -325,7 +325,7 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 		r.failLocked("attach_failed")
 		return ErrRemoteInputInvalid
 	}
-	if err := r.connectLocked(ctx); err != nil {
+	if err := r.connectInitialLocked(ctx); err != nil {
 		r.stopBridgeLocked(context.Background())
 		r.failLocked("attach_failed")
 		return remoteInputStartError(err)
@@ -334,6 +334,35 @@ func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAtta
 	r.ready = true
 	r.startHeartbeatLocked()
 	return nil
+}
+
+// connectInitialLocked retries the initial input stream dial briefly on
+// transient ErrRemoteInputNoStream (for example right after a core load when
+// the target's listener is still draining stale connections). Ownership/lease
+// refusals and context cancellation return immediately without retrying.
+func (r *RemoteInput) connectInitialLocked(ctx context.Context) error {
+	const maxAttempts = 4
+	backoff := 150 * time.Millisecond
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		err := r.connectLocked(ctx)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !errors.Is(err, ErrRemoteInputNoStream) || attempt == maxAttempts {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return lastErr
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	return lastErr
 }
 
 // Detach closes the authenticated transport before stopping the bridge. The

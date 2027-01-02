@@ -3,9 +3,12 @@
 
 ADR 0017: a commit on a core's published branch reaches this feed once its
 build passes timing and seal. It needs no pin PR, nightly or kit test. One
-`run` looks at every DE25 core, builds the ones that moved, a fresh push first,
-and publishes each as it finishes. `scripts/powerboat/experimental-cores.sh` and
-its timer call it again and again.
+`run` looks at every DE25 core, builds every core whose commit or inputs moved
+since its last result, a fresh push first, and publishes each as it finishes.
+`scripts/powerboat/experimental-cores.sh` and its timer call a pass on a fixed
+schedule. A core whose last result is for the same commit and inputs is left
+alone. A failed commit is recorded and not tried again until those inputs
+change, except one retry of a clearly transient infrastructure error.
 
 What is watched:
 - each repository `config/cores.toml` pins: a port's `fes` branch, a family's
@@ -13,6 +16,8 @@ What is watched:
 - a core still built from fes: the files it owns (`core_ownership`) on fes main.
 
 A core that nightly already lists at the same commit is not built again.
+Each core is sealed on its own Quartus job; one core's seal does not rebuild
+another.
 """
 import argparse
 import collections
@@ -42,11 +47,30 @@ LIVE_NAME = "experimental-cores"
 KEEP_GENERATIONS = 3
 HOME = Path.home() / ".local/share/fes-catalog/experimental"
 BOARD, PLATFORM = cores.BOARD, cores.PLATFORM
-# At most as many builds at a time as the nightly. Only a fresh push may take the last free slot.
+# At most as many builds at a time as the nightly, so a pass leaves a Quartus slot.
 BUILDS = nq.BUILDS[BOARD]
-TRIES = 3
-RETRY_SECONDS = 3600
+# First attempt plus one retry, and only for a transient infrastructure error.
+TRANSIENT_TRIES = 2
+# The timer is four times a day; this also stops a leftover short-interval timer.
+MIN_GAP_SECONDS = 5 * 3600
 ERRORS = (*nq.CELL_ERRORS, KeyError)
+# Timing, seal and producer failures stay failed until the inputs change.
+PERMANENT_MARKERS = (
+    "timing not met", "timing failed", "setup timing", "hold timing",
+    "seal failed", "not sealed", "seal check", "unsealed",
+    "already incompatible", "diagnostic core", "producer selected",
+)
+# Host, network, disk and queue faults that can succeed on a later try.
+TRANSIENT_MARKERS = (
+    "no space left on device", "disk quota exceeded", "gib free, under",
+    "connection refused", "connection reset", "connection timed out",
+    "connection closed", "network is unreachable", "no route to host",
+    "temporary failure in name resolution", "name or service not known",
+    "could not resolve hostname", "host is unreachable", "broken pipe",
+    "kex_exchange_identification", "ssh_exchange_identification",
+    "operation timed out", "i/o timeout", "resource temporarily unavailable",
+    "could not place a dispatch claim", "other-host-ready",
+)
 
 
 @dataclass(frozen=True)
@@ -127,17 +151,46 @@ def targets(home, sha, registry, commits, unread):
 
 
 def moved(target, base):
-    """Whether the core's source changed since base, a commit it was built (or tried) at."""
+    """Whether the core's commit or inputs changed since base, a recorded result."""
     if base.get("repo", "") != target.repo:
+        return True
+    recipe = core_ownership.recipe_digest(target.recipe)
+    if base.get("recipe") not in (None, recipe):
         return True
     if target.repo:
         return base["commit"] != target.commit
-    if base.get("recipe") not in (None, core_ownership.recipe_digest(target.recipe)):
-        return True
     return bool(core_ownership.owned_changes(target.recipe, base["commit"], target.commit))
 
 
-def wanted(target, cell, nightly, now):
+def error_text(error):
+    """The failure without a trailing build-log path, so log text cannot reclassify it."""
+    text = str(error)
+    marker = "; build log "
+    if marker in text:
+        text = text.split(marker, 1)[0]
+    return text
+
+
+def is_transient(error):
+    """Whether this failure is a host, network, disk or queue fault, not a core result."""
+    if isinstance(error, (TimeoutError, ConnectionError, subprocess.TimeoutExpired)):
+        return True
+    if isinstance(error, subprocess.CalledProcessError) and error.returncode in (255, 76):
+        return True
+    # build_package wraps a remote nonzero exit as ValueError and keeps returncode.
+    if getattr(error, "returncode", None) in (255, 76):
+        return True
+    text = error_text(error).lower()
+    if any(marker in text for marker in PERMANENT_MARKERS):
+        return False
+    if text in ("build ended with 255", "build ended with 76"):
+        return True
+    if isinstance(error, OSError) and getattr(error, "errno", None) in {28, 11, 110, 101, 104, 111, 113}:
+        return True
+    return any(marker in text for marker in TRANSIENT_MARKERS)
+
+
+def wanted(target, cell, nightly):
     """Whether to build target now. nightly is the core's row in the live nightly, if any."""
     base = cell.get("built")
     if base is None and nightly is not None:
@@ -149,7 +202,7 @@ def wanted(target, cell, nightly, now):
     tried = cell.get("tried")
     if tried is None or moved(target, tried):
         return True
-    return tried["count"] < TRIES and now - tried["at"] >= RETRY_SECONDS
+    return bool(tried.get("transient")) and tried.get("count", 1) < TRANSIENT_TRIES
 
 
 def note_pushes(cells, found):
@@ -167,7 +220,7 @@ def in_order(due, cells):
     """The cores to build, in order, and how many of them were just pushed.
 
     A fresh push goes first. Then come the cores that were already waiting when
-    the job was first run, and last another try at a commit that failed. In each
+    the job was first run, and last the one retry of a transient failure. In each
     group repositories take turns, so a family of many cores can't hold up the rest.
     """
     def group(target):
@@ -183,15 +236,6 @@ def in_order(due, cells):
         seen[place] += 1
     ordered = sorted(due, key=lambda t: (groups[t.core], last_try(cells.get(t.core, {})), turn[t.core], t.core))
     return ordered, sum(group == 0 for group in groups.values())
-
-
-def spare_slots():
-    """How many builds can start now on the local Quartus hosts and still leave a slot free."""
-    answer = json.loads(subprocess.check_output(
-        [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "pick", "--edition", "pro",
-         "--needs-vendor", "de25", "--json"], cwd=nq.ROOT, text=True, timeout=600))
-    # A host that can't take a DE25 build, or has no memory for one, reports none.
-    return max(0, sum(probe.get("fits", 0) for probe in answer["probes"]) - 1)
 
 
 def catalog_row(target, official):
@@ -216,7 +260,8 @@ def build(home, sha, target, row):
         root = Path(tmp) / "package"
         pin = (target.repo, target.commit) if target.port else None
         nq.build_checked(sha, target.recipe, root, home / "logs" / (target.core + ".log"),
-                         nq.REMOTE_BUILD_SECONDS, target.native, pin)
+                         nq.REMOTE_BUILD_SECONDS, target.native, pin,
+                         label="experimental-" + target.core)
         provenance = {}
         candidate_arguments(root / "prepared.json", provenance, board=BOARD, native=target.native)
         # The spec's own files may change under a later checkout, so keep copies.
@@ -272,10 +317,13 @@ class Feed:
         cell = self.cell(target.core)
         tried = cell.get("tried")
         count = tried["count"] + 1 if tried and not moved(target, tried) else 1
+        transient = is_transient(error)
         cell["tried"] = dict(repo=target.repo, commit=target.commit, count=count, at=time.time(),
-                             recipe=core_ownership.recipe_digest(target.recipe), error=str(error)[-2000:])
+                             recipe=core_ownership.recipe_digest(target.recipe),
+                             transient=transient, error=str(error)[-2000:])
         self.save()
-        say(f"{target.core} {target.commit[:12]}: try {count} of {TRIES} failed: {error}")
+        kind = "transient" if transient else "failed"
+        say(f"{target.core} {target.commit[:12]}: {kind} ({count}): {error}")
 
     def sign(self, builds, output):
         """A signed and checked feed of these builds."""
@@ -333,7 +381,17 @@ class Feed:
                 remove(path)
 
 
-def run(home, feed, live_nightly=catalog.LIVE, jobs=BUILDS, retry=(), dry_run=False):
+def too_soon(state, now, force):
+    last = state.get("last_pass_at")
+    return not force and last is not None and now - last < MIN_GAP_SECONDS
+
+
+def run(home, feed, live_nightly=catalog.LIVE, jobs=BUILDS, retry=(), dry_run=False, force=False):
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
+    if not dry_run and too_soon(feed.state, time.time(), force or bool(retry)):
+        say("last pass finished too recently; next pass waits for the schedule")
+        return
     sha = nq.git("rev-parse", "HEAD")
     with tempfile.TemporaryDirectory(dir=home) as tmp:
         registry = Path(tmp) / "cores.toml"
@@ -359,48 +417,64 @@ def run(home, feed, live_nightly=catalog.LIVE, jobs=BUILDS, retry=(), dry_run=Fa
             if row["compatibility"]["platform"] == PLATFORM}
         for core in retry:
             feed.cell(core).pop("tried", None)
-        now = time.time()
         due = [target for core, target in found.items()
-               if wanted(target, feed.state["cells"].get(core, {}), nightly.get(core), now)]
+               if wanted(target, feed.state["cells"].get(core, {}), nightly.get(core))]
         note_pushes(feed.state["cells"], found)
-        due, pushed = in_order(due, feed.state["cells"])
+        due, _pushed = in_order(due, feed.state["cells"])
         say(f"fes {sha[:12]}: {len(found)} cores, {len(due)} to build: " + ", ".join(t.core for t in due))
         if dry_run:
             return
         feed.drop(found, unread)
         feed.publish()  # What an earlier upload failure left behind.
-        if pushed < min(jobs, len(due)):
-            # The rest can wait: they leave a slot for other work.
-            starts = max(pushed, min(jobs, spare_slots()))
-            if starts < min(jobs, len(due)):
-                say(f"other work needs the Quartus slots: {starts} builds this time")
-            due = due[:starts]
+        pending = list(due)
+        retried = set()
+        unsent = None
+
+        def queue_retry(target):
+            tried = feed.cell(target.core).get("tried") or {}
+            if (target.core not in retried and tried.get("transient")
+                    and tried.get("count", 0) < TRANSIENT_TRIES):
+                retried.add(target.core)
+                pending.append(target)
+                say(f"{target.core} {target.commit[:12]}: transient failure, one retry this pass")
+
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             running = {}
-            for target in due[:jobs]:
-                try:
-                    row = catalog_row(target, official)
-                    if row["standing"] == "diagnostic":
-                        raise ValueError("a diagnostic core is not published")
-                except ERRORS as error:
-                    feed.failed(target, error)
-                    continue
-                say(f"{target.core} {target.commit[:12]}: building")
-                running[pool.submit(build, home, sha, target, row)] = target
-            unsent = None
-            for done in concurrent.futures.as_completed(running):
-                target = running[done]
-                try:
-                    built = done.result()
-                except ERRORS as error:
-                    feed.failed(target, error)
-                    continue
-                try:
-                    feed.publish(target, built)
-                except ERRORS as error:
-                    unsent = error
+
+            def start_ready():
+                while pending and len(running) < jobs:
+                    target = pending.pop(0)
+                    try:
+                        row = catalog_row(target, official)
+                        if row["standing"] == "diagnostic":
+                            raise ValueError("a diagnostic core is not published")
+                    except ERRORS as error:
+                        feed.failed(target, error)
+                        queue_retry(target)
+                        continue
+                    say(f"{target.core} {target.commit[:12]}: building")
+                    running[pool.submit(build, home, sha, target, row)] = target
+
+            start_ready()
+            while running:
+                done, _ = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    target = running.pop(future)
+                    try:
+                        built = future.result()
+                    except ERRORS as error:
+                        feed.failed(target, error)
+                        queue_retry(target)
+                        continue
+                    try:
+                        feed.publish(target, built)
+                    except ERRORS as error:
+                        unsent = error
+                start_ready()
         feed.prune()
         prune_assemblies(home, registry)
+        feed.state["last_pass_at"] = time.time()
+        feed.save()
         if unsent:
             raise unsent
 
@@ -428,13 +502,15 @@ def main():
     parser.add_argument("--host", required=True, help="the catalog origin, by SSH")
     parser.add_argument("--jobs", type=int, default=BUILDS, help="cores built at a time (default: %(default)s)")
     parser.add_argument("--retry", action="append", default=[], metavar="CORE",
-                        help="try a core again that failed too often at its commit")
+                        help="try a core again after a recorded failure at its commit")
+    parser.add_argument("--force", action="store_true",
+                        help="run even if the last pass finished inside the minimum gap")
     parser.add_argument("--dry-run", action="store_true", help="only say what would be built")
     args = parser.parse_args()
     args.home.mkdir(parents=True, exist_ok=True)
     home = args.home.resolve()
     feed = Feed(home, args.key.resolve(), args.channel_key.resolve(), args.root_pubkey, args.host)
-    run(home, feed, jobs=args.jobs, retry=args.retry, dry_run=args.dry_run)
+    run(home, feed, jobs=args.jobs, retry=args.retry, dry_run=args.dry_run, force=args.force)
     return 0
 
 

@@ -77,11 +77,22 @@ re-picks among the remaining ready local hosts. Exit 76 is
 
 `remote` writes a short-lived dispatch claim (TTL 600 seconds) on the chosen
 host, creates a new run directory under `/data/projects/fes-verilator`, writes
-an `OWNER` file with owner, purpose and expiry before checking the pushed
-commit out, puts a detected Verilator install on `PATH` (including
-`/data/fes-verilator/bin` and `/usr/local/bin`), and runs COMMAND there under
-`run`. The claim counts as a used slot until `run` holds a real slot or the
-TTL expires. `chip-30x0-ai-dev` and `fes-build-3090` are the same listed host.
+an `OWNER` file with owner, purpose and `expires:` (an ISO date two days
+ahead) before checking the pushed commit out, puts a detected Verilator
+install on `PATH` (including `/data/fes-verilator/bin` and
+`/usr/local/bin`), and runs COMMAND there under `run`. The claim counts as a
+used slot until `run` holds a real slot or the TTL expires.
+`chip-30x0-ai-dev` and `fes-build-3090` are the same listed host.
+
+After each host-side `run`, the wrapper best-effort prunes
+`/data/projects/fes-verilator/runs` with the same OWNER rules as Quartus:
+unowned finished runs expire after 6 hours unless they are among the newest
+10, an `OWNER` `expires:` date is honoured, and an `OWNER` file with no
+`expires:` is kept for 7 days and reported. Queued or running jobs, and any
+run named by a retained or baseline record, are left alone.
+`python3 scripts/verilator_jobs.py prune --dry-run --json` shows the
+candidates and the total bytes. Set `FES_VERILATOR_AUTO_PRUNE=0` to disable
+automatic pruning.
 
 See also [Quartus hosts](quartus-hosts.md),
 [toolchains](../ops/toolchains-and-d12.md#toolchains) and

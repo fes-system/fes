@@ -17,6 +17,12 @@ import (
 // last snapshot it read instead of showing the computer as unavailable. With
 // no change of ours in flight, a failed read still reports its error.
 func TestRoomHardwareKeepsLastStatusDuringOwnLibraryChange(t *testing.T) {
+	for _, path := range []string{"/api/v1/library/core-entries", "/api/v1/session/disc"} {
+		t.Run(path, func(t *testing.T) { testRoomHardwareDuringChange(t, path) })
+	}
+}
+
+func testRoomHardwareDuringChange(t *testing.T, path string) {
 	var busy atomic.Bool
 	release := make(chan struct{})
 	arrived := make(chan struct{}, 1)
@@ -29,7 +35,7 @@ func TestRoomHardwareKeepsLastStatusDuringOwnLibraryChange(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"machines":[],"computers":[{"core_id":"fes.atari-st","ready":true}],"expansion_selection":true}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/core-entries":
+		case r.Method == http.MethodPost && r.URL.Path == path:
 			arrived <- struct{}{}
 			<-release
 			w.Header().Set("Content-Type", "application/json")
@@ -57,7 +63,7 @@ func TestRoomHardwareKeepsLastStatusDuringOwnLibraryChange(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/library/core-entries", http.NoBody)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+path, http.NoBody)
 		resp, err := client.HTTPClient().Do(req)
 		if err == nil {
 			resp.Body.Close()
@@ -84,7 +90,8 @@ func TestRoomHardwareKeepsLastStatusDuringOwnLibraryChange(t *testing.T) {
 	}
 }
 
-// Session control and UI events are not library changes.
+// Session control, except for the copy of a disc, and UI events are not library
+// changes.
 func TestIsLibraryChange(t *testing.T) {
 	for _, c := range []struct {
 		method, path string
@@ -94,6 +101,8 @@ func TestIsLibraryChange(t *testing.T) {
 		{http.MethodDelete, "/api/v1/library/core-entries/fpga-x", true},
 		{http.MethodPost, "/api/v1/core-media", true},
 		{http.MethodGet, "/api/v1/library/hardware", false},
+		{http.MethodPost, "/api/v1/session/disc", true},
+		{http.MethodGet, "/api/v1/session/disc", false},
 		{http.MethodPost, "/api/v1/session/stop", false},
 		{http.MethodPost, "/api/v1/debug/ui-events", false},
 		{http.MethodPost, "/api/v1/session/input/event", false},

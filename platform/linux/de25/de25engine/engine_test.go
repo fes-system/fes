@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -85,6 +86,7 @@ type fakeShell struct {
 	osdCalls    int
 	started     bool
 	quiesced    bool
+	discStops   int
 	cartridge   mistershell.Cartridge
 	extension   string
 	arcadeCalls int
@@ -102,6 +104,9 @@ func (s *fakeShell) WaitVideoReady(context.Context) error { return nil }
 func (s *fakeShell) Quiesce(context.Context) error {
 	s.quiesced = true
 	return s.quiesceErr
+}
+func (s *fakeShell) StopDisc() {
+	s.discStops++
 }
 func (s *fakeShell) SetButtons(_ context.Context, mask uint16) error {
 	s.buttons = mask
@@ -158,6 +163,10 @@ func (s *fakeShell) SetCoreOption(_ context.Context, id, value uint) ([]protocol
 		}
 	}
 	return nil, errors.New("unknown option")
+}
+func (s *fakeShell) ReadBackup(context.Context) ([]byte, error) { return []byte("BACKUP"), nil }
+func (s *fakeShell) ReadAudioCapturePCM([]int16, bool) (int, prshell.AudioCaptureStatus) {
+	return 0, prshell.AudioCaptureUnavailable
 }
 func (s *fakeShell) ReadUart(int) ([]byte, bool, error) { return nil, false, nil }
 

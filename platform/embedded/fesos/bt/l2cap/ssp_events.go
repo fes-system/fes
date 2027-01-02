@@ -153,10 +153,14 @@ func (m *Manager) handleEvent(ev []byte) {
 		m.tr.CancelACL(handle)
 		if conn := m.findConnByHandle(handle); conn != nil {
 			addr := conn.addr
+			wasLE := conn.isLE
 			m.clearPasskey(addr, false)
 			*conn = aclConn{}
 			if m.OnDisconnect != nil {
 				m.OnDisconnect(handle, addr)
+			}
+			if wasLE {
+				m.syncLEScan()
 			}
 		}
 		m.resumeInquiryIfPairing()
@@ -437,6 +441,10 @@ func (m *Manager) handleEvent(ev []byte) {
 		}
 		m.requestEncryption(conn)
 
+	case hci.EventLEMeta:
+		m.handleLEMetaEvent(params)
+		m.syncTransportPolling()
+
 	case hci.EventEncryptionChange:
 		defer m.syncTransportPolling()
 		// [0]=status [1..2]=handle [3]=encryption_enabled
@@ -447,6 +455,10 @@ func (m *Manager) handleEvent(ev []byte) {
 		conn := m.findConnByHandle(handle)
 		m.tracef("l2cap: enc_change status=%#02x handle=%#04x enc=%d", params[0], handle, params[3])
 		if conn == nil || conn.secFailed {
+			return
+		}
+		if conn.isLE {
+			m.onLEEncryptionChange(conn, params[0], params[3])
 			return
 		}
 		if params[0] != 0 || params[3] == 0 {

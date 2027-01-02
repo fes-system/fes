@@ -271,6 +271,7 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	// a valid room ZIP, and a valid TOML theme.
 	recipeForFCore, fcoreBytes, fcoreIns := makeTestFCore(t, "fes.zx81", "ZX81", "1.0.0", "zx81")
 	fcoreEntry := recipeForFCore
+	fcoreEntry.MediaProfile.Extensions = []string{".p", ".o"}
 	fcoreEntry.Artifact = corecatalog.ArtifactV2{
 		Kind:      corecatalog.ArtifactFCore,
 		URL:       "blobs/zx81.fcore",
@@ -441,6 +442,12 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	}
 	if len(snap.Cores) != 2 {
 		t.Fatalf("got %d cores, want 2 (de10_nano filtered out): %+v", len(snap.Cores), snap.Cores)
+	}
+	// The setup rooms match the games found to a core by its file types.
+	for _, c := range snap.Cores {
+		if c.CoreID == "fes.zx81" && strings.Join(c.Extensions, " ") != ".p .o" {
+			t.Fatalf("ZX81 file types = %q", c.Extensions)
+		}
 	}
 
 	// Install .fcore core.

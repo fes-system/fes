@@ -10,9 +10,13 @@ a fes tree; an in-tree family file has none. The registry names each family file
 the FES root), so a producer reads named files and never lists directories.
 Readers merge the family recipes with the registry's and refuse duplicates.
 
+``members`` (optional) names the machines of a family that holds several, such
+as the PC family's PC/XT and 386. Each member owns the same paths a family of
+that name would (``member_names``), so a machine keeps its directories.
+
 ``hdmi_pr_personas`` (optional) names the family's DE25 HDMI+PR shell persona
-modules, as paths from sources/misteross under the family's own
-``boards/de25nano/<family>/hdmi_pr_persona/`` directory. The shell build
+modules, as paths from sources/misteross under the
+``boards/de25nano/<family or member>/hdmi_pr_persona/`` directory. The shell build
 reads them from here and still builds every persona in one sealed project.
 
 ``[de25]`` (optional) tells the DE25 seal gate what fes would otherwise keep in
@@ -20,7 +24,8 @@ tables keyed by core id (ADR 0015: fes names no core it does not hold):
 ``producer``, the family's DE25 package producer; ``input_profile``, the
 input review profile its packages use (``computer`` or ``scanout``); and
 ``signoff_bases`` (optional), its reviewed Design Assistant basis table. They
-apply to every core the family lists.
+apply to every core the family lists. A family whose cores differ writes one
+such table per core instead: ``[de25."fes.<name>"]``.
 
 ``advisory_recipes`` (optional) holds nextpnr rows for cores whose DE10
 producer is Quartus. They have the shape of an OSS ``recipes`` row and keep the
@@ -33,7 +38,7 @@ import tomllib
 
 _LISTED = re.compile(r"sources/misteross/cores/fes-([a-z0-9][a-z0-9-]*)/fes/core\.toml")
 FIELDS = {"version", "family", "cores", "recipes", "simulations"}
-OPTIONAL = {"hdmi_pr_personas", "fes_ref", "de25", "advisory_recipes"}
+OPTIONAL = {"hdmi_pr_personas", "fes_ref", "de25", "advisory_recipes", "members"}
 REGISTRY = "config/core-recipes.toml"
 INPUT_PROFILES = ("computer", "scanout")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -83,6 +88,7 @@ def load(path, data=None):
         raise FamilyError(f"{path}: family must be a lower-case name")
     if path.parent.name != "fes" or path.parent.parent.name != "fes-" + family:
         raise FamilyError(f"{path}: the file belongs in cores/fes-{family}/fes/core.toml")
+    names = member_names(family, document.get("members", []), path)
     cores = document["cores"]
     if (not isinstance(cores, list) or not cores or len(set(cores)) != len(cores)
             or any(not isinstance(core, str) or not _CORE_ID.fullmatch(core) for core in cores)):
@@ -106,13 +112,21 @@ def load(path, data=None):
     personas = document.get("hdmi_pr_personas", [])
     if (not isinstance(personas, list) or len(set(map(str, personas))) != len(personas)
             or any(not isinstance(item, str) or not (match := _PERSONA.fullmatch(item))
-                   or match.group(1) != family for item in personas)):
+                   or match.group(1) not in names for item in personas)):
         raise FamilyError(f"{path}: hdmi_pr_personas must list distinct "
-                          f"boards/de25nano/{family}/hdmi_pr_persona/persona_<id>.py modules")
-    return {"family": family, "cores": tuple(cores), "recipes": recipes, "simulations": sims,
+                          f"boards/de25nano/<{'|'.join(names)}>/hdmi_pr_persona/persona_<id>.py modules")
+    return {"family": family, "names": names, "cores": tuple(cores), "recipes": recipes, "simulations": sims,
             "advisory_recipes": _advisory(document.get("advisory_recipes", []), recipes, path),
             "hdmi_pr_personas": tuple(personas), "fes_ref": document.get("fes_ref"),
-            "de25": _de25(document.get("de25"), family, path)}
+            "de25": _de25_tables(document.get("de25"), names, cores, path)}
+
+
+def member_names(family, members, path="fes/core.toml"):
+    """The names whose paths a family owns: its own and each member's."""
+    if (not isinstance(members, list) or any(not isinstance(item, str) or not _NAME.fullmatch(item) for item in members)
+            or len({family, *members}) != len(members) + 1 or "common" in members):
+        raise FamilyError(f"{path}: members must list distinct lower-case machine names other than {family}")
+    return (family, *members)
 
 
 def _advisory(rows, recipes, path):
@@ -129,28 +143,45 @@ def _advisory(rows, recipes, path):
     return rows
 
 
-def _de25(table, family, path):
-    if table is None:
-        return None
+def _de25_tables(document, names, cores, path):
+    """{core id: its DE25 table}, from one table for every core or one table per core."""
+    if document is None:
+        return {}
     where = f"{path}: de25"
+    if isinstance(document, dict) and document and all(key.startswith("fes.") for key in document):
+        if not set(document) <= set(cores):
+            raise FamilyError(f"{where} names cores the family does not list: {sorted(set(document) - set(cores))}")
+        return {core: _de25(table, names, f'{where}."{core}"') for core, table in document.items()}
+    table = _de25(document, names, where)
+    return {core: table for core in cores}
+
+
+def _de25(table, names, where):
     if not isinstance(table, dict) or not {"producer", "input_profile"} <= set(table) <= {
             "producer", "input_profile", "signoff_bases"}:
         raise FamilyError(where + " needs producer and input_profile, and may have signoff_bases")
     producer = table["producer"]
     if (not isinstance(producer, str) or not re.fullmatch(r"boards/de25nano/producers/build_[a-z0-9_]+_package\.py", producer)
-            or not _named(PurePosixPath(producer).name, family)):
-        raise FamilyError(where + f".producer must be boards/de25nano/producers/build_<{family}>_package.py")
+            or not named_for(PurePosixPath(producer).name, names)):
+        raise FamilyError(where + f".producer must be boards/de25nano/producers/build_<{'|'.join(names)}>_package.py")
     if table["input_profile"] not in INPUT_PROFILES:
         raise FamilyError(where + f".input_profile must be one of {list(INPUT_PROFILES)}")
     bases = table.get("signoff_bases")
-    if bases is not None and bases != f"boards/de25nano/{family}/signoff_bases.py":
-        raise FamilyError(where + f".signoff_bases must be boards/de25nano/{family}/signoff_bases.py")
+    if bases is not None and bases not in [f"boards/de25nano/{name}/signoff_bases.py" for name in names]:
+        raise FamilyError(where + f".signoff_bases must be boards/de25nano/<{'|'.join(names)}>/signoff_bases.py")
     return {"producer": producer, "input_profile": table["input_profile"], "signoff_bases": bases}
 
 
-def _named(name, family):
-    stems = {re.escape(family), re.escape(family.replace("-", "_"))}
+def named_for(name, names):
+    """Whether a file name carries one of the names, e.g. build_spectrum_package.py for spectrum."""
+    stems = {re.escape(form) for item in names for form in (item, item.replace("-", "_"))}
     return re.search(r"(^|[_-])(" + "|".join(sorted(stems)) + r")([_.-]|$)", name) is not None
+
+
+def core_name(core, names):
+    """The family or member name whose cores/fes-<name> holds a core: fes.pcxt-dos belongs to pcxt."""
+    return max((name for name in names if core == "fes." + name or core.startswith(f"fes.{name}-")),
+               key=len, default=names[0])
 
 
 def recipes(registry, fes_root, reader=None):
@@ -191,10 +222,7 @@ def de25_cores(fes_root, reader=None):
         raise FamilyError(f"cannot read {REGISTRY}: {error}") from error
     result = {}
     for path in paths(registry, fes_root):
-        family = load(path, read(path))
-        if family["de25"] is not None:
-            for core in family["cores"]:
-                result[core] = family["de25"]
+        result.update(load(path, read(path))["de25"])
     return result
 
 

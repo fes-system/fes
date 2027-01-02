@@ -48,6 +48,11 @@ Only these roots are allowed:
 - `boards/<board>/<family>/`
 - files named for the family under `boards/<board>/producers/`, `scripts/` and `tests/`
 
+A family of several machines lists them as `members` in `fes/core.toml`. Each
+member has the same roots as a family of that name, so the machines of the PC
+family can keep `cores/fes-pcxt/`, `cores/fes-pc386/` and so on in one
+repository. There is still one contract, one `fes/core.mk` and one pin.
+
 Assembly fails on any other path, and on any path that the fes tree at
 `fes_ref` also has. A family can never shadow a fes file.
 
@@ -58,6 +63,8 @@ version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
 cores = ["fes.spectrum"]
+# optional: the machines of a family that holds several (see Layout above)
+# members = ["pcxt", "pc386"]
 # optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
@@ -66,6 +73,8 @@ hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.p
 producer = "boards/de25nano/producers/build_spectrum_package.py"
 input_profile = "computer"                              # or "scanout"
 signoff_bases = "boards/de25nano/spectrum/signoff_bases.py"   # optional
+# When the cores differ, write one such table for each DE25 core instead:
+# [de25."fes.pcxt-dos"]
 
 [[recipes]]        # the family's rows, moved from config/core-recipes.toml
 core_id = "fes.spectrum"
@@ -120,7 +129,8 @@ bit, a different combination of bits or a mismatch stops export.
 
 A family's [core settings](core-options.md) stay with its core, in
 `cores/fes-<family>/fes/options.json`. `scripts/nightly_catalog.py stage`
-reads that file from the family repository at its pin.
+reads that file from the family repository at its pin. A member's cores use
+`cores/fes-<member>/fes/options.json`: `fes.pcxt-dos` belongs to `pcxt`.
 
 ## `fes/firmware.toml`
 
@@ -229,8 +239,10 @@ cores from its assembled tree:
   and keeps the tree in the qualification store. `fes_ref` must be on the
   nightly main.
 - The family's recipes come from that tree's registry. A core that fes main
-  also builds is refused, and so is a family recipe with its own HIL check
-  (not supported yet).
+  also builds is refused.
+- A family recipe's `hil_check` names a check in fes, which runs at the nightly
+  main. A check that needs files of the core, such as its font or test disk,
+  reads them from the family's assembled tree (`FES_NIGHTLY_CORE_TREE`).
 - The cell is prepared by the tree's own `scripts/core_dev.py`, so the
   producers at `fes_ref` build it. The package records the family repository
   and the assembled commit. The assembled commit can be reproduced exactly
@@ -443,7 +455,7 @@ non-empty, one `native-simulation (<simulation>, <target>)` job per
 full target. Each job assembles the family at its pin and runs
 `make -C <assembled>/sources/misteross <target>`. Qualification then
 builds the family's cores from the assembled tree. `fes_ref` must be
-on the nightly main. A family recipe with its own HIL check is refused.
+on the nightly main. A family recipe's HIL check must exist on fes main.
 A core that fes main also builds is refused. If `native-plan` fails,
 the families are missing from the receipt and their cells are held
 back.

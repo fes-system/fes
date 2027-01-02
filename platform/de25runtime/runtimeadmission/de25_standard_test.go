@@ -293,6 +293,34 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.media.atari-st-floppy-tracks lets the Atari ST drive take raw tracks too.
+	// It is optional, adds no capability and needs fes.media.atari-st-floppy-geometry.
+	atariSt, _ := FindDE25StandardCore("fes.atari-st")
+	stBase := standardDescriptorFor(t, atariSt, 196608)
+	stBase.Interfaces = slices.DeleteFunc(slices.Clone(stBase.Interfaces), func(i corepackage.Interface) bool { return i.ID == corepackage.AtariStTracksInterfaceID })
+	_, stBaseCaps, ok := DE25StandardCoreDescriptorCapabilities(stBase)
+	if !ok {
+		t.Fatal("fes.atari-st base capabilities unavailable")
+	}
+	stTracks := stBase
+	stTracks.Interfaces = append(slices.Clone(stBase.Interfaces), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+	if err := CheckDE25StandardComputerContract(stTracks); err != nil {
+		t.Fatalf("atari-st-floppy-tracks: %v", err)
+	}
+	if _, gotCaps, ok := DE25StandardCoreDescriptorCapabilities(stTracks); !ok || gotCaps != stBaseCaps {
+		t.Fatalf("atari-st-floppy-tracks capabilities %#x, want %#x", gotCaps, stBaseCaps)
+	}
+	for _, bad := range [][]corepackage.Interface{
+		append(slices.Clone(stBase.Interfaces), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1, Required: true}),
+		append(slices.DeleteFunc(slices.Clone(stBase.Interfaces), func(i corepackage.Interface) bool { return i.ID == c.FesComputerInterfaceMediaAtariStFloppyGeometryID }), corepackage.Interface{ID: corepackage.AtariStTracksInterfaceID, Major: 1}),
+	} {
+		d := stBase
+		d.Interfaces = bad
+		if got := ErrorCode(CheckDE25StandardComputerContract(d)); got != "unsupported_interface" {
+			t.Fatalf("atari-st-floppy-tracks got %s want unsupported_interface", got)
+		}
+	}
+
 	// fes.media.pc-floppy-tracks lets those drives take raw tracks too. It is
 	// optional, adds no capability and needs fes.media.pc-floppy-adf.
 	tracks := adf
@@ -605,6 +633,28 @@ func TestDE25MisterShellContract(t *testing.T) {
 	sticks.Interfaces[len(sticks.Interfaces)-1].Required = false
 	if got := ErrorCode(CheckDE25MisterShellContract(sticks)); got != "unsupported_interface" {
 		t.Fatalf("optional sticks got %s want unsupported_interface", got)
+	}
+
+	// The arcade contract supplements the shell, alongside media and analog input.
+	rotation := corepackage.Interface{ID: protocol.ArcadeRotationInterfaceID, Major: 1, Required: true}
+	arcade := misterShellDescriptor(12, true, true)
+	arcade.Interfaces = append(arcade.Interfaces, rotation, corepackage.Interface{ID: GamepadAnalogInterfaceID, Major: 1, Required: true})
+	if err := CheckDE25MisterShellContract(arcade); err != nil {
+		t.Fatal(err)
+	}
+	if err := compat.checkDescriptor(arcade); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []corepackage.Interface{
+		{ID: rotation.ID, Major: 1},
+		{ID: rotation.ID, Major: 2, Required: true},
+		{ID: rotation.ID, Major: 1, Minor: 1, Required: true},
+	} {
+		core := misterShellDescriptor(12, true, true)
+		core.Interfaces = append(core.Interfaces, bad)
+		if got := ErrorCode(CheckDE25MisterShellContract(core)); got != "unsupported_interface" {
+			t.Fatalf("bad arcade declaration %+v: %s", bad, got)
+		}
 	}
 
 	// Format-6 declarative slots are admitted on both MiSTer shell and standard computer contracts.

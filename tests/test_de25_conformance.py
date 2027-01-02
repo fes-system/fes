@@ -576,7 +576,7 @@ class Fixtures(unittest.TestCase):
             self.fail("never reached the idle loop")
 
         pad = steps["pad_and_tone"]
-        self.assertEqual(pad["pad"], ["a"])
+        self.assertEqual(pad["pad"], ["b"])  # I, a PC Engine pad's right button
         tiles, (boot, pressed) = conf._nes_text_tiles(
             [steps["rom_runs"]["expect"]["ocr"], pad["expect"]["ocr"]])
         self.assertNotEqual(boot, pressed)
@@ -1020,7 +1020,7 @@ class Spec(unittest.TestCase):
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
                 "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18",
-                "jtoutrun", "jtharier",
+                "jtoutrun", "jtharier", "jtshanon",
                 "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.

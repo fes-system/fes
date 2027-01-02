@@ -189,7 +189,22 @@ module fes_sh7091_scif (
     end
     assign irq = {control[7] && status[5], (control[6] || control[3]) && (status[4] || overrun),
                   control[6] && (status[1] || status[0]), (control[6] || control[3]) && status[7]};
-    assign dma_ready = {rx_count != 0 && !fifo_control[1], tx_count < 16 && !fifo_control[2]};
+    // Publish DMA eligibility on the FIFO count edge. The CPU port and
+    // instruction fetch then see a single registered bit per direction.
+    // On release of a FIFO reset its count is still cleared on this edge.
+    wire tx_reset_next = (write_word && index == 6) ? wdata[2] : fifo_control[2];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            dma_ready <= 2'b01;
+        end else begin
+            dma_ready[1] <= !reset_rx_fifo && next_rx_count != 0;
+            dma_ready[0] <= !tx_reset_next && (reset_tx_fifo || next_tx_count < 16);
+        end
+    end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        dma_ready == {rx_count != 0 && !fifo_control[1], tx_count < 16 && !fifo_control[2]});
+`endif
     assign dma_request = {control[4] && (status[1] || status[0]), control[5] && status[5]};
 
     fes_sh7091_serial_async shift (

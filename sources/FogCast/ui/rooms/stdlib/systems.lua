@@ -27,10 +27,10 @@ local function clear(t) for k in pairs(t) do t[k] = nil end end
 local by_family = {}
 -- A catalog presentation may name no mark (MiSTer ports have none yet); the
 -- tiles then show the core id's short name, as extra cores do: mister.nes
--- reads NES.
-local function default_mark(id)
-  local mark = string.upper(string.sub(string.gsub(id or "", "^[%a]+%.", ""), 1, 4))
-  return mark ~= "" and mark or "CORE"
+-- reads NES and mister.fes-pce reads PCE.
+function M.default_mark(id)
+  local short = string.gsub(string.gsub(id or "", "^%a+%.", ""), "^fes%-", "")
+  return short ~= "" and string.upper(string.sub(short, 1, 4)) or "CORE"
 end
 
 -- An arcade core is one board, picked by its name, so each gets a family of
@@ -47,7 +47,7 @@ end
 local function add(row)
   local board = row.core_class == "arcade"
   if board then name_board(row) end
-  if type(row.mark) ~= "string" or row.mark == "" then row.mark = default_mark(row.id) end
+  if type(row.mark) ~= "string" or row.mark == "" then row.mark = M.default_mark(row.id) end
   M.rows[#M.rows+1] = row
   M.by_id[row.id] = row
   local group_id = not board and row.family_id or row.id

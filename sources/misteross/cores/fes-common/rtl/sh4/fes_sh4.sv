@@ -25,7 +25,7 @@ module fes_sh4 #(
     output logic        mem_lock,
     output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
-    input  logic        mem_ready, mem_sq_ready,
+    input  logic        mem_ready, mem_dcache_ready, mem_sq_ready,
     input  logic        sq_draining, sq_bus_edge,
     input  logic [3:0]  sq_tap_index,
     output logic [31:0] sq_tap_data,
@@ -40,6 +40,9 @@ module fes_sh4 #(
     input  logic [31:0] mem_rdata,
     output logic        retired,
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+    output logic [14:0] retire_sample,
+`endif
     output logic [31:0] mvc_pc,
     output logic [1:0] mvc_gate,
     output logic [3:0] soul_cpu_sample,
@@ -123,9 +126,8 @@ module fes_sh4 #(
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [1:0] vbr_carry_prefix;
-    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram, fetch_region_wrap;
+    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
     logic fetch_region_mmu_allowed, fetch_region_uncached;
-    logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
@@ -185,6 +187,7 @@ module fes_sh4 #(
     logic exception_present, exception_tlb_multiple;
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
+    logic critical_operand, overlap_operand;
     logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
 `ifdef FES_DC_NO_USER_BREAK
     logic exception_from_trap, exception_tlb_miss;
@@ -199,15 +202,18 @@ module fes_sh4 #(
     logic [3:0] dec_n, dec_m;
     logic [31:0] decode_pc;
     logic decode_edge, overlap, dec_fp_system;
-    logic pipe_issue, pipe_commit, pipe_load, pipe_fr, pipe_test;
+    logic pipe_issue, pipe_commit, pipe_load, pipe_fr;
     logic pipe_compare, pipe_causes, pipe_matrix;
     logic [3:0] pipe_number;
     logic [4:0] execute_dst, execute_base;
     // The retirement monitor samples this opcode on pipelined commits.
     op_t write_op;
     wire [5:0] unused_retire_opcode = write_op;
-    logic use_carry, use_equal, use_unsigned_gt, use_signed_gt, use_zero;
-    logic use_left, use_right, use_immediate, use_integer, use_byte;
+    logic use_carry, use_equal, use_greater, use_zero;
+    logic wb_direct_t, use_integer, use_byte;
+`ifdef VERILATOR
+    logic use_left, use_right, wb_set_t, wb_shift_left_t, wb_shift_right_t;
+`endif
     logic [31:0] captured_a, captured_b;
     logic prior_a, prior_b;
     // A buffered successor can read operands on the COMMIT edge. Leave
@@ -261,11 +267,14 @@ module fes_sh4 #(
     logic [31:0] wb_common_value, wb_arith_value;
     logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
-    logic commit_next, issue_capture_next;
-    logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
+`ifdef VERILATOR
+    logic commit_next;
+`endif
+    logic issue_capture_next;
+    logic wb_arith_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_compare_bytes, wb_test_immediate;
-    logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
+    logic wb_cmp_gt;
 `ifdef FES_DC_NO_USER_BREAK
     // This build keeps the user break registers and has no comparator,
     // probe wait or break exception.
@@ -314,7 +323,7 @@ module fes_sh4 #(
     logic [31:0] fetch_pc, fetch_read_addr;
     logic fetch_read_line, bus_reply_last;
     logic [15:0] fetch_instruction;
-    logic pc_advance;
+    logic pc_advance, cache_turn;
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response, data_bus_read_line;
@@ -1263,23 +1272,30 @@ module fes_sh4 #(
     // COMMIT selects the T result using the held opcode and write permission.
     // The register-file outputs no longer feed a full-width compare followed
     // by the status writeback mux on the same edge.
+    // Bias just the most significant byte for signed order. The same
+    // lexicographic reduction can then serve GE/GT and HS/HI in COMMIT.
+    wire signed_order = op inside {GT, GE};
     for (genvar lane = 0; lane < 4; ++lane) begin : compare_flags
         wire [7:0] lhs = a[lane*8+:8];
         wire [7:0] rhs = b[lane*8+:8];
+        wire [7:0] bias = {lane == 3 && signed_order, 7'b0};
         always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
             wb_cmp_equal[lane] <= lhs == rhs;
-            wb_cmp_greater[lane] <= lhs > rhs;
+            wb_cmp_greater[lane] <= (lhs ^ bias) > (rhs ^ bias);
             wb_test_zero[lane] <= (lhs & rhs) == 0;
         end
     end
     always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
         wb_arith_t <= arithmetic[32] ^ arith_subtract;
-        wb_cmp_lhs_negative <= a[31];
         wb_compare_bytes <= alu_compare_bytes;
         wb_test_immediate <= alu_test_immediate;
-        wb_cmp_rhs_negative <= b[31];
+        // Forward the selected single-bit result to the next branch.
+        wb_direct_t <= (op == SHLL && a[31]) || ((op inside {SHLR, SHAR}) && a[0]) ||
+                       (op == SET_T && direct_b[0]);
+`ifdef VERILATOR
         wb_shift_left_t <= a[31];
         wb_shift_right_t <= a[0];
+`endif
     end
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE) || in_stage(stage, INTEGER_RESULT))
@@ -1287,25 +1303,25 @@ module fes_sh4 #(
         if (in_stage(stage, BYTE_MODIFY))
             wb_byte_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
     end
-    assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
+    assign wb_cmp_gt = wb_cmp_greater[3] ||
         (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
         (&wb_cmp_equal[3:1] && wb_cmp_greater[0]);
-    assign wb_cmp_signed_greater = wb_cmp_lhs_negative != wb_cmp_rhs_negative ?
-                                   !wb_cmp_lhs_negative : wb_cmp_unsigned_greater;
     // A following BT/BF can use the forwarded flag in EXECUTE.
     assign wb_t_value =
         (use_carry && wb_arith_t) ||
         (use_equal && (&wb_cmp_equal)) ||
-        (use_unsigned_gt && wb_cmp_unsigned_greater) ||
-        (use_signed_gt && wb_cmp_signed_greater) ||
+        (use_greater && wb_cmp_gt) ||
         (use_zero && (&wb_test_zero)) ||
-        (use_left && wb_shift_left_t) ||
-        (use_right && wb_shift_right_t) ||
-        (use_immediate && direct_b[0]) ||
+        wb_direct_t ||
         (use_integer && (wb_integer_t || (wb_compare_bytes && (|wb_cmp_equal)) ||
                          (wb_test_immediate && (&wb_test_zero)))) ||
         (use_byte && wb_byte_t);
 `ifdef VERILATOR
+    logic wb_cmp_unsigned_greater, wb_cmp_signed_greater;
+    always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
+        wb_cmp_unsigned_greater <= a > b;
+        wb_cmp_signed_greater <= $signed(a) > $signed(b);
+    end
     logic reference_t;
     always_comb begin
         case (write_op)
@@ -1416,6 +1432,12 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (decode_edge) begin
             op <= fp_format_error ? BAD : resolved_op;
+            // Bind the reply classes to the decoded operation. Keep the
+            // actual request, slot and cache state live at completion.
+            critical_operand <= !fp_format_error && resolved_op == LOAD &&
+                                !dec_sys_load && !dec_control_transfer && !(dec_fp_mem && dec_fp_pair);
+            overlap_operand <= !fp_format_error && (resolved_op == LOAD || resolved_op == STORE) &&
+                               !dec_sys_load && !dec_system_store;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
             // Keep the opcode comparison off the registered FR read path.
@@ -1530,8 +1552,17 @@ module fes_sh4 #(
     // On the last write the low pair is already resident. A floating
     // successor can sample another pair on that edge. The second operand
     // is read in EXECUTE, strictly after the upper write and FPSCR update.
-    wire matrix_handoff = matrix_high && fetch_instruction[15:12] == 4'hf &&
-                          fr_candidate != {matrix_target, 1'b1};
+    // Compare the source pair in parallel with decoding its selector.
+    // FTRV reads the upper pair, FIPR the lower pair. Other subop D
+    // instructions use Rn, and the remaining instructions use Rm.
+    // With subop D already selected, ED reads the lower pair and
+    // 1FD always reads the upper one. Otherwise bit 9 selects it.
+    (* keep *) wire matrix_n_upper = fetch_instruction[9] ?
+            fetch_instruction[7:4] != 4'he : &fetch_instruction[8:4];
+    wire matrix_hits_n = fetch_instruction[11:10] == matrix_target && matrix_n_upper;
+    wire matrix_hits_m = fetch_instruction[7:5] == {matrix_target, 1'b1};
+    wire matrix_hits = fetch_instruction[3:0] == 4'hd ? matrix_hits_n : matrix_hits_m;
+    wire matrix_handoff = matrix_high && fetch_instruction[15:12] == 4'hf && !matrix_hits;
     wire matrix_block = matrix_pending && !matrix_next_ok && !matrix_handoff && !matrix_scalar;
     always_ff @(posedge clk) begin
         if (core_reset || matrix_high)
@@ -1696,9 +1727,17 @@ module fes_sh4 #(
                              {ir[11:10], fp_vector_matrix ? {in_stage(stage, COMMIT), 1'b0} : 2'b11} : n;
     wire matrix_upper_write = matrix_high ||
         (!matrix_pending && (pipe_commit ? pipe_matrix : fp_matrix_op && in_stage(stage, COMMIT)));
+    // Select the matrix data from the registered offers. Keep the
+    // reset-qualified reply on the state and write strobes.
+    wire matrix_low_data = matrix_port && !matrix_upper_due &&
+                           &(fp_matrix_rows_done | (fp_matrix_first_done & fp_dot_presented));
+`ifdef VERILATOR
+    always @(posedge clk) if (!core_reset)
+        assert (matrix_low_data == matrix_low);
+`endif
     assign fp_write_value = matrix_upper_write ? {fp_vector_value[2], fp_vector_value[3]} :
-                            (!matrix_low && (pipe_commit || op != FLOAT_VECTOR)) ? fp_result :
-                            (matrix_low || fp_vector_matrix) ? {fp_vector_value[0], fp_vector_value[1]} :
+                            (!matrix_low_data && (pipe_commit || op != FLOAT_VECTOR)) ? fp_result :
+                            (matrix_low_data || fp_vector_matrix) ? {fp_vector_value[0], fp_vector_value[1]} :
                                                {32'b0, fp_vector_value[0]};
     always_ff @(posedge clk)
         if (decode_edge) fp_system <= dec_fp_system;
@@ -2147,15 +2186,14 @@ module fes_sh4 #(
     assign redirect = in_stage(stage, COMMIT) && redirect_pending;
     assign privilege_write = in_stage(stage, COMMIT) && writes_sr;
     assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
-    // Hold only address classification with fetch_pc. Privilege and cache
-    // controls must still be applied live when checking that address.
+    // The fetch PC already registers the complete region. Local branches
+    // and slot prefetches keep those high bits. Apply access controls live.
     function automatic logic [4:0] fetch_region(input logic [5:0] high_bits);
         return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111,
                 !high_bits[5] || high_bits[5:3] == 3'b110, high_bits[5:3] == 3'b101};
     endfunction
-    // Save the region carry with the current fetch PC. Sequential fetch
-    // uses this predicate instead of rechecking the whole low word.
-    assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, fetch_region_wrap};
+    assign {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+            fetch_region_mmu_allowed, fetch_region_uncached} = fetch_region(fetch_pc[31:26]);
     assign bad_fetch_region = (!fetch_supervisor && fetch_region_high) || fetch_region_p4 ||
                               (oc_enable && oc_ram_mode && fetch_region_operand_ram);
     assign sq_region = data_region.store_queue;
@@ -2172,7 +2210,19 @@ module fes_sh4 #(
         if (POST_TA_SQ && sq_bus_edge)
             sq_following <= sq_words[sq_next_tap];
     assign sq_tap_data = |sq_tap_index[2:0] ? sq_following : mem_wdata;
-    wire sq_bank_available = !POST_TA_SQ || !sq_draining || sq_tap_index[3] != data_addr[5];
+    // On the shared edge reserving word zero, the tap names the bank
+    // being posted. Each later beat keeps that same bank through the
+    // final acknowledgement. Sample the bank with the look-ahead word
+    // so the live CPU address is only on the tap reader, not the interlock.
+    logic drain_bank;
+    always_ff @(posedge clk)
+        if (POST_TA_SQ && sq_bus_edge)
+            drain_bank <= sq_tap_index[3];
+    wire sq_bank_available = !POST_TA_SQ || !sq_draining || drain_bank != data_addr[5];
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && POST_TA_SQ && sq_draining)
+        assert (drain_bank == sq_tap_index[3]);
+`endif
     wire direct_sq_store = sq_bank_available && !mmu_enabled && !ubc_enabled && sq_region &&
                            op == STORE && size == LONGWORD;
     // All queue stores use the registered effective address. The direct
@@ -2406,10 +2456,11 @@ gapc_cpu_roles gapc_roles (
     // During a verified load tail only an ordinary computation or
     // its exact streamed successor can issue. PREF has a separate
     // interlock for the already buffered independent FTRV.
-    wire serial_consume = fetch_valid && !ubc_trap && !ubc_wait && !matrix_block &&
+    (* keep *) wire serial_offer = fetch_valid && !ubc_trap && !ubc_wait &&
         ((in_stage(stage, ISSUE) && (data_ready || refill_issue) && !fetch_issue_fault && !interrupt_pending) ||
          (in_stage(stage, COMMIT) && (data_ready || refill_issue || op == PREF) && !ubc_enabled &&
           !redirect && !serialize_fetch && !irq_ready && !nmi_ready));
+    wire serial_consume = serial_offer && !matrix_block;
     assign fetch_consume = pipe_issue || serial_consume;
     // Each 32-byte victim or gathered SQ packet targets one I-cache
     // index. Cover words 0/1, 2/3, 4/5 and 6 on four held clocks.
@@ -2575,7 +2626,7 @@ gapc_cpu_roles gapc_roles (
         .instruction_valid(fetch_valid), .instruction(fetch_instruction),
         // The instruction cache cancels the lookup on its own reset
         // edge. Keep reset out of its data selection before that edge.
-        .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(pc_advance || branch_restart),
+        .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(cache_turn),
         .branch_lookup, .branch_redirect, .branch_target(branch_halfword[11:0]),
         .sequential_pc(sequential_fetch),
         .read_valid(fetch_read), .read_line(fetch_read_line), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
@@ -2645,10 +2696,9 @@ gapc_cpu_roles gapc_roles (
     wire next_fmov = (ir & 16'hf00f) == 16'hf009 && (fetch_instruction & 16'hf00e) == 16'hf008 && !fpscr[20];
     wire next_mov = ir[15:12] == 4'h5 && n != ir[7:4] && fetch_instruction[15:12] == 4'h5 &&
                     ir[3:0] != 15 && fetch_instruction[3:0] == ir[3:0] + 4'd1;
-    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && op == LOAD &&
+    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && critical_operand &&
         !ubc_enabled && !mmu_enabled && !oc_ram_mode && !oc_index_mode && oc_enable &&
-        !in_slot && !(fp_mem && fp_pair) && !control_transfer && !sys_load &&
-        data_wait_memory;
+        !in_slot && data_wait_memory;
     assign data_complete = dc_complete || critical_load;
     wire adjacent = dc_address[4:2] != 3'd7 && ir[7:4] == fetch_instruction[7:4] && (next_fmov || next_mov);
     wire refill_next = (critical_load || refill_chain) && data_bus_response && adjacent;
@@ -2675,6 +2725,7 @@ gapc_cpu_roles gapc_roles (
         end
     end
 `endif
+`ifdef VERILATOR
     // Only the fetched opcode can enter an overlapped slot. Classify that
     // opcode directly, in parallel with full decode and the current ALU.
     // These are the non-memory instructions allowed during a line fill.
@@ -2698,6 +2749,7 @@ gapc_cpu_roles gapc_roles (
             default: return 1'b0;
         endcase
     endfunction
+`endif
     // An indexed access samples R0 at decode. Both the executing
     // instruction and an older retirement can still replace it. Check
     // both possible write addresses even for a non-writer, in either
@@ -2742,7 +2794,28 @@ gapc_cpu_roles gapc_roles (
                          (&fetch_instruction[11:10]));
     (* keep *) wire serial_indexed = indexed_zero || indexed_float || displaced_r0 || indexed_gbr;
     wire fetch_serial = serial_required || (serial_indexed && r0_busy);
-    wire fill_simple = refill_candidate(fetch_instruction);
+    // Decode the major families in parallel. Only the matching family
+    // can release a non-memory successor during a line fill.
+    (* keep *) wire fill_0 = group0 && (
+        (fetch_instruction[11:0] inside {12'h000,12'h009,12'h019,12'h048,12'h058}) ||
+        (fetch_instruction[7:0] inside {8'h29,8'h3a,8'hfa}) ||
+        (next_minor == 2 && (next_subop[3] || read_control)));
+    (* keep *) wire fill_4 = group4 && ((next_minor inside {4'hc,4'hd}) ||
+        (next_subop <= 2 && (next_minor inside {4'h0,4'h1,4'h4,4'h5,4'h8,4'h9}) &&
+         fetch_instruction[7:0] != 8'h14));
+    (* keep *) wire fill_23 = (next_major == 4'h2 && next_minor >= 7 && next_minor <= 13) ||
+        (next_major == 4'h3 && !(next_minor inside {4'h1,4'h5,4'h9,4'ha,4'hd,4'he}));
+    (* keep *) wire fill_67 = (next_major == 4'h6 && (next_minor == 3 || next_minor >= 7)) ||
+        next_major == 4'h7 || next_major == 4'he;
+    (* keep *) wire fill_8c = fetch_instruction[15:8] == 8'h88 || fetch_instruction[15:10] == 6'b110010;
+    (* keep *) wire fill_f = next_major == 4'hf &&
+        (next_minor <= 5 || (next_minor inside {4'hc,4'he}) ||
+         (next_minor == 4'hd && (next_subop <= 11 || next_subop == 14 ||
+          (next_subop == 15 && fetch_instruction[8] && !(&fetch_instruction[10:9])))));
+    wire fill_simple = fill_0 || fill_4 || fill_23 || fill_67 || fill_8c || fill_f;
+`ifdef VERILATOR
+    always @(posedge clk) assert (fill_simple == refill_candidate(fetch_instruction));
+`endif
 `ifdef VERILATOR
     function automatic logic serialize_candidate(input logic [15:0] insn, input logic busy);
         casez (insn)
@@ -2880,11 +2953,11 @@ gapc_cpu_roles gapc_roles (
     wire dc_offer = issuing_operand && !ic_array && !refill_chain;
     // The existing scalar issuer chains only adjacent loads or stores.
     // The cache checks the data and tag of dc_lookup_index independently.
-    wire [13:2] dc_prep_index = dc_offer ?
-        {dc_address[13:5], dc_address[4:2] + (op == STORE ? 3'd7 : 3'd1)} : dc_lookup_index;
+    wire [13:2] dc_step_index =
+        {dc_address[13:5], dc_address[4:2] + (op == STORE ? 3'd7 : 3'd1)};
     fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(dc_offer), .ready(data_ready),
-        .prep_index(dc_prep_index),
+        .step_index(dc_step_index),
         .allow_early_load(op == LOAD && !ubc_enabled && !sys_load && !control_transfer),
         .allow_early_store(op == STORE && !ubc_enabled && !data_pair_pending),
         .early_load, .early_store, .prepared_match, .prepared_word(dc_prepared_word),
@@ -2911,7 +2984,11 @@ gapc_cpu_roles gapc_roles (
         {mem_read_line && !bus_fetch && !bus_sq, 14'd0} : dc_preview;
     assign bus_reply_last = !mem_read_line || mem_r_last;
     assign mem_valid = !reset && bus_state == BUS_SEND;
-    assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
+    assign data_bus_ready = mem_valid && mem_dcache_ready && !bus_fetch && !bus_sq;
+`ifdef VERILATOR
+    always @(posedge clk)
+        assert (data_bus_ready == (mem_valid && mem_ready && !bus_fetch && !bus_sq));
+`endif
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
     assign fetch_read_ready = bus_state == BUS_IDLE && !data_bus_request && !(in_stage(stage, SQ_WORD) || in_stage(stage, SQ_SEND)) && !mem_lock;
     assign fetch_response = bus_state == BUS_REPLY && mem_rvalid && bus_fetch;
@@ -3132,8 +3209,8 @@ gapc_cpu_roles gapc_roles (
     // For ordinary direct cached accesses, a completed miss has the
     // same writeback contract as a hit. DONE releases the cache on the
     // same edge and a successor can use the RAMs in EXECUTE.
-    wire overlap_wait = in_stage(stage, DATA_WAIT) && data_cacheable && data_wait_memory &&
-                        !sys_load && (op == LOAD || op == STORE) && !system_store;
+    wire overlap_wait = in_stage(stage, DATA_WAIT) && data_cacheable &&
+                        data_wait_memory && overlap_operand;
     wire pipe_done = overlap_wait && data_complete;
     assign pipe_load = !(fp_mem && fp_pair) &&
                        (pipe_done || chain_load || chain_store || sq_writeback);
@@ -3142,12 +3219,11 @@ gapc_cpu_roles gapc_roles (
     // enables of the following decode. These operations have no address,
     // privilege or slot tests besides the global interlocks below.
     // A simple issue has no secondary integer or FP operation.
-    // The branch class is already registered. Bit 9 distinguishes
-    // BT from BF, so test fall-through directly against the bypass.
-    assign pipe_test = (in_stage(stage, EXECUTE) &&
-                         (simple_integer || (op == INTEGER && alu_direct) ||
-                          (br_local_plain && t == ir[9]))) ||
-                       (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
+    // Check fall-through separately. The forwarded T bit is needed
+    // only at the final decision to consume the successor.
+    wire integer_class = (in_stage(stage, EXECUTE) &&
+                         (simple_integer || (op == INTEGER && alu_direct))) ||
+                         (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
     // A register move already has its result in EXECUTE. For arithmetic
     // the masked trap decision, target FR and next reader are all known
     // before the FPU signals completion. Keep moves to FPUL/FPSCR serial.
@@ -3194,7 +3270,7 @@ gapc_cpu_roles gapc_roles (
     // classes the adjacent refill beat can qualify the result of the
     // instruction and hazard checks on the final issue gate.
     (* keep *) wire resident_candidate = issue_window && resident_request && !(fp_mem && fp_pair);
-    wire other_class = pipe_load || pipe_test || scalar_move || pipe_branch;
+    wire other_class = pipe_load || integer_class || scalar_move || pipe_branch;
     (* keep *) wire other_candidate = issue_window && (other_class || pipe_vector);
 
     // Keep reset off the path from the dot packer through the last-row
@@ -3202,25 +3278,41 @@ gapc_cpu_roles gapc_roles (
     // fetch, interrupt and translation eligibility for both matrix cases.
     // The final decode enable still vetoes every piped capture on reset.
     wire rows_present = &(fp_matrix_rows_done | (fp_matrix_first_done & fp_dot_presented));
+    wire presented_error = fp_retire_causes[5] ||
+        (fp_dot_presented[0] && fp_dot_causes[5]) ||
+        (fp_dot_presented[1] && fp_dot_high_causes[5]);
     wire vector_decode = in_stage(stage, FP_WAIT) && masked_matrix &&
-        (rows_present ? (!matrix_error && !fr_source && !fetch_fp_system)
+        (rows_present ? (!presented_error && !fr_source && !fetch_fp_system)
                       : (!in_slot && matrix_next_ok));
     (* keep *) wire decode_candidate = issue_window && (other_class || vector_decode);
     // Check both late replies in parallel. Neither a tag lookup nor
     // the last normalization step gates the other issue classes.
+    // FP_WAIT excludes the DATA_WAIT critical word. A prior refill
+    // may still occupy the cache, so retain its exact release rules.
+    (* keep *) wire background_ready = data_ready || (refill_busy && (fill_simple || dc_complete)) ||
+                                       (refill_chain && data_bus_response && adjacent);
     (* keep *) wire scalar_ready = scalar_wait && issue_window && opcode_ready &&
-                                   fr_available && (normal_ready || refill_next);
+                                   fr_available && background_ready;
     wire issue_resident = resident_candidate && fr_available && opcode_ready;
     wire other_ready = fr_available && opcode_ready && (normal_ready || refill_next);
-    wire issue_other = other_candidate && other_ready;
+    // Resolve the local branch condition before the line-fill gate.
+    (* keep *) wire plain_candidate = in_stage(stage, EXECUTE) && br_local_plain &&
+                                      issue_window && (t == ir[9]);
+    wire issue_plain = plain_candidate && other_ready;
+    wire issue_other = (other_candidate || plain_candidate) && other_ready;
     wire issue_scalar = scalar_ready && fp_arith_done;
-    wire pipe_step = issue_other || issue_scalar || (issue_resident && prepared_match);
+    wire issue_hit = issue_resident && prepared_match;
+    wire pipe_step = issue_other || issue_scalar || issue_hit;
     assign pipe_issue = !core_reset && pipe_step;
     (* keep *) wire decode_early = in_stage(stage, DECODE) || serial_capture ||
                                   (!core_reset && decode_candidate && other_ready);
     assign decode_edge = decode_early || (!core_reset &&
-                         (issue_scalar || (issue_resident && prepared_match)));
+                         (issue_plain || issue_scalar || (issue_resident && prepared_match)));
 `ifdef VERILATOR
+    wire pipe_test = (in_stage(stage, EXECUTE) &&
+                      (simple_integer || (op == INTEGER && alu_direct) ||
+                       (br_local_plain && t == ir[9]))) ||
+                     (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
     wire pipe_scalar = !fetch_fp_system &&
                        ((in_stage(stage, FP_WAIT) && scalar_final && scalar_to_fr) ||
                         (in_stage(stage, EXECUTE) && !fp_pair && op == FLOAT_OP && fp_commit_register));
@@ -3230,6 +3322,7 @@ gapc_cpu_roles gapc_roles (
     always @(posedge clk) begin
         if (!core_reset) begin
             assert (fp_dot_presented == {fp_dot_high_done,fp_dot_low_done});
+            assert (presented_error == matrix_error);
             assert (decode_candidate == other_candidate);
         end
         assert (decode_edge == (in_stage(stage, DECODE) || instruction_capture));
@@ -3241,6 +3334,76 @@ gapc_cpu_roles gapc_roles (
     // Fetch registers below are already in the !core_reset arm. Their
     // enable need not wait for reset to qualify the branch direction.
     assign pc_advance = pipe_step || serial_consume;
+    // Keep the prepared hit as the last input to the cache consume.
+    // Interrupts and serial captures still use the real issue window.
+    (* keep *) wire turn_without_tag = issue_other || issue_scalar || serial_consume || branch_restart;
+    assign cache_turn = turn_without_tag || (issue_resident && prepared_match);
+`ifdef VERILATOR
+    always @(posedge clk) assert (cache_turn == (pc_advance || branch_restart));
+`endif
+
+    // The prepared tag selects a write enable only. Resolve reset, fault,
+    // branch and sequential target in parallel with that RAM read.
+    wire vector_target = in_stage(stage, EXCEPTION) && !(in_stage(stage, COMMIT) && !ubc_trap);
+    // The address register already has an unconditional restart path.
+    // Use the pre-reset vector offer from decode for its enable only.
+    // Keep the accepted reply on consume, issue and every row write.
+    // Every sequential path waits for the same matrix interlock.
+    // Collect the non-matrix permissions before applying that veto.
+    (* keep *) wire step_ready = !execute_fpu_disabled && !fetch_serial && fr_available;
+    wire step_decode = (decode_candidate || plain_candidate) && (normal_ready || refill_next);
+    wire step_scalar = scalar_wait && issue_window && background_ready && fp_arith_done;
+    (* keep *) wire advance_untagged = serial_offer || (step_ready && (step_decode || step_scalar));
+    (* keep *) wire advance_resident = resident_candidate && step_ready;
+    wire restart_fetch = core_reset || vector_target || redirect || branch_restart;
+    wire update_fetch = restart_fetch ||
+        (!matrix_block && (advance_untagged || (advance_resident && prepared_match)));
+    wire [31:0] fetch_target = core_reset ? RESET_PC : vector_target ? vector_pc :
+                               redirect ? next_pc :
+                               (branch_restart || (pipe_branch && taken)) ? branch_fetch_pc :
+                               prefetch_slot_target ? delay_target : fetch_pc + 32'd2;
+    always_ff @(posedge clk)
+        if (update_fetch)
+            fetch_pc <= fetch_target;
+`ifdef VERILATOR
+    logic [4:0] checked_region;
+    logic checked_wrap, checked_t;
+    always_ff @(posedge clk) begin
+        if (!core_reset) begin
+            assert (checked_region == {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+                                       fetch_region_mmu_allowed, fetch_region_uncached});
+            assert (checked_wrap == (&fetch_pc[25:1]));
+            if (checked_t)
+                assert (wb_direct_t == ((use_left && wb_shift_left_t) ||
+                                        (use_right && wb_shift_right_t) || wb_set_t));
+        end
+        if (core_reset) begin
+            checked_t <= 1'b0;
+            checked_wrap <= &RESET_PC[25:1];
+            checked_region <= fetch_region(RESET_PC[31:26]);
+        end else begin
+            if (in_stage(stage, EXECUTE)) checked_t <= 1'b1;
+            if (in_stage(stage, EXCEPTION) && !(in_stage(stage, COMMIT) && !ubc_trap)) begin
+                checked_wrap <= &vector_pc[25:1];
+                checked_region <= fetch_region(vector_pc[31:26]);
+            end else if (redirect) begin
+                checked_wrap <= &next_pc[25:1];
+                checked_region <= fetch_region(next_pc[31:26]);
+            end else if (branch_restart || pc_advance) begin
+                if (branch_restart || (pipe_branch && taken))
+                    checked_wrap <= &branch_fetch_pc[25:1];
+                else if (prefetch_slot_target)
+                    checked_wrap <= &delay_target[25:1];
+                else begin
+                    checked_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
+                    checked_region <= fetch_region(fetch_pc[31:26] + {5'b0, checked_wrap});
+                end
+            end
+        end
+    end
+    always @(posedge clk)
+        assert (update_fetch == (core_reset || vector_target || redirect || branch_restart || pc_advance));
+`endif
 
     // A same-page lookup is already in EXECUTE, in an untranslated
     // cacheable region. A delayed branch must actually issue its slot.
@@ -3282,6 +3445,14 @@ gapc_cpu_roles gapc_roles (
                     assert (!fp_pair && op != FLOAT_VECTOR && fp_write_number[0] != fp_decode_register[0]);
             end
             assert (prev_matches == (pipe_number[3:1] == fr_candidate));
+            assert (matrix_hits == (fr_candidate == {matrix_target, 1'b1}));
+            if (in_stage(stage, DATA_WAIT)) begin
+                assert (critical_operand == (op == LOAD && !sys_load && !control_transfer &&
+                                             !(fp_mem && fp_pair)));
+                assert (overlap_operand == ((op == LOAD || op == STORE) && !sys_load && !system_store));
+            end
+            if (in_stage(stage, FP_WAIT))
+                assert (background_ready == (normal_ready || refill_next));
             assert (current_matches == (n[3:1] == fr_candidate || n[3:1] == fetch_instruction[11:9] ||
                                         fetch_instruction[3:0] == 4'he || fetch_vector));
         end
@@ -3458,12 +3629,13 @@ gapc_cpu_roles gapc_roles (
             // and GE also select equality. Hold through memory stalls.
             use_carry <= op inside {ADDC, SUBC};
             use_equal <= op inside {EQ, HS, GE};
-            use_unsigned_gt <= op inside {HI, HS};
-            use_signed_gt <= op inside {GT, GE};
+            use_greater <= op inside {HI, HS, GT, GE};
             use_zero <= op == TST;
+`ifdef VERILATOR
             use_left <= op == SHLL;
             use_right <= op inside {SHLR, SHAR};
-            use_immediate <= op == SET_T;
+            wb_set_t <= op == SET_T && direct_b[0];
+`endif
             use_integer <= op == INTEGER;
             use_byte <= op inside {TAS, MEMORY_BYTE};
             // Of the operations decoded by integer_extra, only DT selects
@@ -3675,7 +3847,10 @@ gapc_cpu_roles gapc_roles (
     // Combine the legal COMMIT predecessors in parallel. Each
     // predecessor retains its own exception/handshake authority
     // without gating a store-queue or ALU result by fetch faults.
-    assign commit_next = !core_reset && !ubc_trap &&
+    // Qualify the SQ grant separately so the system-clock reply
+    // need not propagate through the other commit classes.
+    wire sq_finish_allowed = !core_reset && !ubc_trap && in_stage(stage, SQ_SEND) && sq_last_grant;
+    wire commit_without_sq = !core_reset && !ubc_trap &&
         ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && (!execute_memory || refill_chain) &&
             !(op inside {FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, MULTIPLY}) && (op != INTEGER || alu_direct)) ||
          (in_stage(stage, FP_WAIT) && fp_direct_commit) ||
@@ -3692,15 +3867,28 @@ gapc_cpu_roles gapc_roles (
          (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && sq_bank_available && !data_pair_pending) ||
-         (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_last_grant) ||
          ((early_load || early_store) && !data_pair_pending) ||
          prefetch_ftrv || (in_stage(stage, DATA_WAIT) && data_reply_valid &&
             (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
          (in_stage(stage, BYTE_MODIFY) && !byte_writes));
 
+`ifdef VERILATOR
+    assign commit_next = commit_without_sq || (sq_finish_allowed && sq_word_accepted);
+`endif
+
     assign issue_capture_next = core_reset || in_stage(stage, EXCEPTION) || (!ubc_trap &&
         ((in_stage(stage, ISSUE) && !fetch_consume && (ubc_wait || !(fetch_issue_fault || take_interrupt))) ||
          (in_stage(stage, COMMIT) && (op != SLEEP || ubc_commit_hit) && !fetch_consume)));
+
+    // A prepared resident may veto a serial commit when its tag arrives.
+    // Resolve every other reason to veto in parallel with that lookup.
+    // commit_next already includes the reset and trap qualifications.
+    (* keep *) wire pending_commit = commit_without_sq && !issue_other && !issue_scalar;
+    (* keep *) wire sq_commit_allowed = sq_finish_allowed && !issue_other && !issue_scalar;
+    wire serial_commit = (pending_commit || (sq_commit_allowed && sq_word_accepted)) && !issue_hit;
+`ifdef VERILATOR
+    always @(posedge clk) assert (serial_commit == (commit_next && !pipe_issue));
+`endif
 
     // These are prospective write enables, not authority to write the
     // architectural state. A canceled operation cannot reach COMMIT and a
@@ -3761,10 +3949,6 @@ gapc_cpu_roles gapc_roles (
             {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {RESET_CCR[8], RESET_CCR[2:0]};
             {ic_index_mode, oc_index_mode, oc_ram_mode} <= {RESET_CCR[15], RESET_CCR[7], RESET_CCR[5]};
             pc <= RESET_PC;
-            fetch_pc <= RESET_PC;
-            fetch_region_wrap <= &RESET_PC[25:1];
-            {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-             fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(RESET_PC[31:26]);
             pr <= 32'b0;
             gbr <= 32'b0;
             dbr <= 32'b0;
@@ -3813,26 +3997,6 @@ gapc_cpu_roles gapc_roles (
             if (ccr_write) begin
                 {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {data_wdata[8], data_wdata[2:0]};
                 {ic_index_mode, oc_index_mode, oc_ram_mode} <= {data_wdata[15], data_wdata[7], data_wdata[5]};
-            end
-
-            if (redirect) begin
-                fetch_pc <= next_pc;
-                fetch_region_wrap <= &next_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
-            end else if (branch_restart || pc_advance) begin
-                if (branch_restart || (pipe_branch && taken)) begin
-                    fetch_pc <= branch_fetch_pc;
-                    fetch_region_wrap <= &branch_fetch_pc[25:1];
-                end else if (prefetch_slot_target) begin
-                    fetch_pc <= delay_target;
-                    fetch_region_wrap <= &delay_target[25:1];
-                end else begin
-                    fetch_pc <= fetch_pc + 32'd2;
-                    fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
-                    {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                     fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(stepped_fetch_region);
-                end
             end
 
             if (fetch_flush || fetch_consume)
@@ -3948,10 +4112,6 @@ gapc_cpu_roles gapc_roles (
                     pr <= pre_slot_pr;
                 in_slot <= 0;
                 pc <= vector_pc;
-                fetch_pc <= vector_pc;
-                fetch_region_wrap <= &vector_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
 `ifndef FES_DC_NO_USER_BREAK
             end else if (ubc_trap) begin
@@ -4128,11 +4288,16 @@ gapc_cpu_roles gapc_roles (
                 in_stage(stage, SQ_WORD): begin
                     stage <= stage_code(SQ_SEND);
                 end
-                in_stage(stage, SQ_SEND): if (sq_collect) begin
-                    sq_word_index <= sq_word_index + 3'd1;
-                end else if (sq_word_accepted) begin
-                    sq_word_index <= sq_word_index + 3'd1;
-                    stage <= sq_last_grant ? stage_code(COMMIT) : stage_code(SQ_SEND);
+                in_stage(stage, SQ_SEND): begin
+                    if (sq_collect || sq_word_accepted)
+                        sq_word_index <= sq_word_index + 3'd1;
+                    // The independent SQ_SEND and COMMIT bits below own
+                    // the response. Every other phase stays clear even
+                    // when the write waits for a grant.
+                    if (ONE_HOT_STAGE)
+                        stage <= stage_code(SQ_SEND);
+                    else if (!sq_collect && sq_word_accepted)
+                        stage <= sq_last_grant ? stage_code(COMMIT) : stage_code(SQ_SEND);
                 end
                 in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= (early_load || early_store) ?
@@ -4198,12 +4363,32 @@ gapc_cpu_roles gapc_roles (
 
             // The instruction capture strobe follows only ISSUE/COMMIT.
             // Reuse the local COMMIT equation rather than the global mux.
-            stage[STAGE_COMMIT_BIT] <= commit_next && !pipe_issue;
-            stage[STAGE_CAPTURE_BIT] <= (commit_next && !pipe_issue) || issue_capture_next;
+            stage[STAGE_COMMIT_BIT] <= serial_commit;
+            stage[STAGE_CAPTURE_BIT] <= serial_commit || issue_capture_next;
         end
     end
 `ifdef FES_DC_LEAN_TELEMETRY
     assign mvc_pc = pc;
+`ifdef FES_DC_PLAYABLE
+    // Private measurement only. Retired and retired_pc qualify the same edge.
+    // The result is meaningful on a GPR destination write. The bus lanes
+    // describe the operand registers, not another request at the bus port.
+    logic sample_dst;
+    logic [31:0] sample_result;
+    logic [3:0] sample_strobes;
+    logic [1:0] sample_offset;
+    logic [15:0] sample_store;
+    always_ff @(posedge clk) begin
+        sample_dst <= gpr_write_dst;
+        sample_result <= wb_value;
+        sample_strobes <= data_wstrb;
+        sample_offset <= data_addr[3:2];
+        sample_store <= data_wdata[15:0];
+    end
+    assign retire_sample = {sample_dst, |sample_result[31:9], sample_result[8],
+                            |sample_result[7:2], sample_result[1:0], sample_strobes,
+                            |sample_store[15:2], sample_store[1:0], sample_offset};
+`endif
     // Keep retirement independent. The three wait buckets are disjoint.
     wire soul_sq_wait = in_stage(stage, SQ_SEND) && !sq_word_accepted;
     wire soul_data_wait = bus_state != BUS_IDLE && !bus_fetch && !bus_sq;

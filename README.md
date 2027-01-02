@@ -22,8 +22,8 @@ In short:
 - **DE10-Nano is the lite option.** It stays supported, the nightly builds and
   kit-tests its cores, and `make` still builds its image by default.
 - **Cores are native or MiSTer ports.** Native cores (`fes.*`) are moving to
-  `fes-system/fes-<family>` repositories, the Spectrum first
-  ([how](docs/native-core-repos.md)). Ports (`mister.*`) are pinned forks on
+  `fes-system/fes-<family>` repositories; the newer machines and most of the
+  home computers are there ([how](docs/native-core-repos.md)). Ports (`mister.*`) are pinned forks on
   the DE25 MiSTer shell ([porter guide](docs/mister-ports.md)).
 - **[fes-distribution](https://github.com/fes-system/fes-distribution) lists
   what ships.** It holds the pins, catalog spec and nightly qualification

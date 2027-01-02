@@ -30,7 +30,8 @@ JT_SIX = [*JT_FIVE, 'mister.jts18']
 # git ls-tree returns project directories in lexical order.
 JT_SEVEN = [*JT_THREE, 'mister.jtoutrun', *JT_SIX[3:]]
 JT_EIGHT = [*JT_THREE, 'mister.jtharier', *JT_SEVEN[3:]]
-JT_CORE_SETS = (JT_CORES, JT_THREE, JT_FOUR, JT_FIVE, JT_SIX, JT_SEVEN, JT_EIGHT)
+JT_NINE = [*JT_EIGHT, 'mister.jtshanon']
+JT_CORE_SETS = (JT_CORES, JT_THREE, JT_FOUR, JT_FIVE, JT_SIX, JT_SEVEN, JT_EIGHT, JT_NINE)
 
 # What a finished trial keeps: result files, these folders, and copies of these reports.
 KEEP_DIRS = {'logs', 'package-out', 'quartus-lease'}

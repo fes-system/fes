@@ -57,7 +57,7 @@ func ParseBDAddr(s string) (BDAddr, error) {
 	return a, nil
 }
 
-// BondRecord persists one SSP-paired Classic Bluetooth controller.
+// BondRecord persists one SSP-paired Classic Bluetooth or SMP-paired BLE device.
 type BondRecord struct {
 	Addr      BDAddr
 	LinkKey   [16]byte
@@ -67,6 +67,11 @@ type BondRecord struct {
 	Version   uint16
 	Kind      controllers.Kind
 	Slot      uint8
+	Transport string   // "" / "bredr" for Classic BR/EDR, "le" for BLE
+	AddrType  uint8    // LE address type (0=public, 1=random)
+	LTK       [16]byte // LE Long-Term Key
+	EDIV      uint16   // LE Encrypted Diversifier
+	Rand      [8]byte  // LE Random value
 }
 
 type bondJSON struct {
@@ -78,6 +83,11 @@ type bondJSON struct {
 	Version   uint16 `json:"version,omitempty"`
 	Kind      uint8  `json:"kind,omitempty"`
 	Slot      uint8  `json:"slot,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	AddrType  uint8  `json:"addr_type,omitempty"`
+	LTK       string `json:"ltk,omitempty"`
+	EDIV      uint16 `json:"ediv,omitempty"`
+	Rand      string `json:"rand,omitempty"`
 }
 
 type bondsFileJSON struct {
@@ -128,6 +138,19 @@ func (s *BondStore) Upsert(rec BondRecord) error {
 			} else if rec.Version == 0 && rec.VendorID == s.records[i].VendorID && rec.ProductID == s.records[i].ProductID {
 				rec.Version = s.records[i].Version
 			}
+			if rec.Transport == "" {
+				rec.Transport = s.records[i].Transport
+			}
+			if rec.Transport == "le" {
+				if rec.LTK == ([16]byte{}) {
+					rec.LTK = s.records[i].LTK
+					rec.EDIV = s.records[i].EDIV
+					rec.Rand = s.records[i].Rand
+				}
+				if rec.AddrType == 0 && s.records[i].AddrType != 0 {
+					rec.AddrType = s.records[i].AddrType
+				}
+			}
 			s.records[i] = rec
 			s.dirty = true
 			return nil
@@ -177,6 +200,19 @@ func (s *BondStore) ClearDirty() {
 	}
 }
 
+// HasLEBonds reports whether at least one BLE bond is stored.
+func (s *BondStore) HasLEBonds() bool {
+	if s == nil {
+		return false
+	}
+	for _, r := range s.records {
+		if r.Transport == "le" && r.LTK != ([16]byte{}) {
+			return true
+		}
+	}
+	return false
+}
+
 // MarshalJSON encodes the bond store as a bounded, deterministic JSON object.
 func (s *BondStore) MarshalJSON() ([]byte, error) {
 	file := bondsFileJSON{Version: 1, Bonds: make([]bondJSON, 0, len(s.records))}
@@ -185,7 +221,7 @@ func (s *BondStore) MarshalJSON() ([]byte, error) {
 		return bytes.Compare(a.Addr[:], b.Addr[:])
 	})
 	for _, r := range sorted {
-		file.Bonds = append(file.Bonds, bondJSON{
+		entry := bondJSON{
 			Addr:      r.Addr.String(),
 			LinkKey:   hex.EncodeToString(r.LinkKey[:]),
 			Name:      r.Name,
@@ -194,7 +230,15 @@ func (s *BondStore) MarshalJSON() ([]byte, error) {
 			Version:   r.Version,
 			Kind:      uint8(r.Kind),
 			Slot:      r.Slot,
-		})
+			Transport: r.Transport,
+			AddrType:  r.AddrType,
+			EDIV:      r.EDIV,
+		}
+		if r.Transport == "le" || r.LTK != ([16]byte{}) {
+			entry.LTK = hex.EncodeToString(r.LTK[:])
+			entry.Rand = hex.EncodeToString(r.Rand[:])
+		}
+		file.Bonds = append(file.Bonds, entry)
 	}
 	raw, err := json.Marshal(file)
 	if err != nil {
@@ -236,6 +280,25 @@ func (s *BondStore) UnmarshalJSON(data []byte) error {
 		}
 		var lk [16]byte
 		copy(lk[:], keyBytes)
+		var ltk [16]byte
+		if b.LTK != "" {
+			ltkBytes, err := hex.DecodeString(b.LTK)
+			if err != nil || len(ltkBytes) != 16 {
+				return fmt.Errorf("bt/l2cap: invalid LTK for %s", b.Addr)
+			}
+			copy(ltk[:], ltkBytes)
+		}
+		var randVal [8]byte
+		if b.Rand != "" {
+			randBytes, err := hex.DecodeString(b.Rand)
+			if err != nil || len(randBytes) != 8 {
+				return fmt.Errorf("bt/l2cap: invalid Rand for %s", b.Addr)
+			}
+			copy(randVal[:], randBytes)
+		}
+		if b.Transport != "" && b.Transport != "bredr" && b.Transport != "le" {
+			return fmt.Errorf("bt/l2cap: unsupported transport %q for %s", b.Transport, b.Addr)
+		}
 		next = append(next, BondRecord{
 			Addr:      addr,
 			LinkKey:   lk,
@@ -245,6 +308,11 @@ func (s *BondStore) UnmarshalJSON(data []byte) error {
 			Version:   b.Version,
 			Kind:      controllers.Kind(b.Kind),
 			Slot:      b.Slot,
+			Transport: b.Transport,
+			AddrType:  b.AddrType,
+			LTK:       ltk,
+			EDIV:      b.EDIV,
+			Rand:      randVal,
 		})
 	}
 	s.records = next

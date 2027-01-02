@@ -132,8 +132,29 @@ def has_window(spec, model=None):
     return bool(getattr(spec, "WINDOW", False))
 
 
+def window_on_appcore_mmio(spec):
+    return bool(getattr(spec, "WINDOW_ON_APPCORE_MMIO", False))
+
+
 def has_coherent_arena(spec):
     return bool(getattr(spec, "COHERENT_ARENA", False))
+
+
+def appcore_mmio_component(spec):
+    return getattr(spec, "APPCORE_MMIO_COMPONENT", "fes_appcore_mmio_page")
+
+
+def coherent_arena_files(spec):
+    if appcore_mmio_component(spec) != "fes_appcore_mmio_page":
+        return tuple(
+            name for name in COHERENT_ARENA_FILES
+            if name not in (
+                "fes_appcore_mmio_page.v",
+                "fes_appcore_mmio_avalon.v",
+                "fes_appcore_mmio_page_hw.tcl",
+            )
+        )
+    return COHERENT_ARENA_FILES
 
 
 COHERENT_ARENA_FILES = (
@@ -193,7 +214,7 @@ def capture(spec, revision=None, *, model=None):
                   BOARD + "shared-rtl/fes_de25_hps_window_control.v",
                   COMMON + "rtl/fes_hps_ddr_guard.v"}
     if has_coherent_arena(spec):
-        paths |= {BOARD + "shared-rtl/" + name for name in COHERENT_ARENA_FILES}
+        paths |= {BOARD + "shared-rtl/" + name for name in coherent_arena_files(spec)}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
@@ -221,7 +242,7 @@ def component_files(spec, sources, *, model=None):
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
     if has_coherent_arena(spec):
-        for name in COHERENT_ARENA_FILES:
+        for name in coherent_arena_files(spec):
             files[name] = sources[BOARD + "shared-rtl/" + name]
     return files, derived, display
 
@@ -397,20 +418,24 @@ WINDOW_BRIDGE = {"DATA_WIDTH": 128, "SYMBOL_WIDTH": 8, "ADDRESS_WIDTH": 32, "USE
                  "PIPELINE_ENABLE": 0}
 
 
-def window_script(offset):
+def window_script(offset, *, on_appcore=False):
     values = " ".join(f"{name} {value}" for name, value in WINDOW_BRIDGE.items())
-    return ("add_connection fes_scanout_system_reset.out_reset fes_scanout.machine_reset\n"
-            "add_connection pb_cpu_0.m0 fes_scanout.window\n"
-            f"set_connection_parameter_value pb_cpu_0.m0/fes_scanout.window baseAddress {offset:#x}\n"
+    owner = "fes_appcore_mmio" if on_appcore else "fes_scanout"
+    s0_clk = "periph_clk.out_clk" if on_appcore else "fes_machine_clk.out_clk"
+    machine_rst = ("" if on_appcore else
+                   "add_connection fes_scanout_system_reset.out_reset fes_scanout.machine_reset\n")
+    return (machine_rst +
+            f"add_connection pb_cpu_0.m0 {owner}.window\n"
+            f"set_connection_parameter_value pb_cpu_0.m0/{owner}.window baseAddress {offset:#x}\n"
             "add_instance fes_win_cdc mm_ccb 19.4.1\n"
             f"foreach {{name value}} [list {values} ADDRESS_UNITS SYMBOLS] {{\n"
             "    set_instance_parameter_value fes_win_cdc $name $value\n}\n"
-            "add_connection fes_machine_clk.out_clk fes_win_cdc.s0_clk\n"
+            f"add_connection {s0_clk} fes_win_cdc.s0_clk\n"
             "add_connection periph_clk.out_clk fes_win_cdc.m0_clk\n"
             "add_connection fes_scanout_system_reset.out_reset fes_win_cdc.s0_reset\n"
             "add_connection fes_scanout_system_reset.out_reset fes_win_cdc.m0_reset\n"
-            "add_connection fes_scanout.win fes_win_cdc.s0\n"
-            "set_connection_parameter_value fes_scanout.win/fes_win_cdc.s0 baseAddress 0\n"
+            f"add_connection {owner}.win fes_win_cdc.s0\n"
+            f"set_connection_parameter_value {owner}.win/fes_win_cdc.s0 baseAddress 0\n"
             "add_interface fes_win_mem avalon start\n"
             "set_interface_property fes_win_mem EXPORT_OF fes_win_cdc.m0\n")
 
@@ -530,7 +555,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
                       f"set_interface_property fes_scanout_{name} EXPORT_OF fes_scanout.{name}\n"
                       for name in conduits)
-    if is_window:
+    if is_window and not window_on_appcore_mmio(spec):
         exports += window_script(window_offset(sources))
     if is_coherent:
         exports += (
@@ -541,7 +566,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_connection periph_rst_in.out_reset fes_coherent_arena.core_reset_n\n"
             "add_connection pb_cpu_0.m0 fes_coherent_arena.avs\n"
             f"set_connection_parameter_value pb_cpu_0.m0/fes_coherent_arena.avs baseAddress {COHERENT_ARENA_CONTROL_OFFSET:#x}\n"
-            "add_instance fes_appcore_mmio fes_appcore_mmio_page 1.0\n"
+            f"add_instance fes_appcore_mmio {appcore_mmio_component(spec)} 1.0\n"
             "add_connection periph_clk.out_clk fes_appcore_mmio.clk\n"
             "add_connection periph_rst_in.out_reset fes_appcore_mmio.reset_n\n"
             "add_interface fes_appcore_mmio_avs avalon end\n"
@@ -552,6 +577,10 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_interface fes_coherent_hold conduit end\n"
             "set_interface_property fes_coherent_hold EXPORT_OF fes_appcore_mmio.hold_in\n"
         )
+        if is_window and window_on_appcore_mmio(spec):
+            exports += window_script(window_offset(sources), on_appcore=True)
+        if bool(getattr(spec, "APPCORE_AUDIO", False)):
+            exports += "add_connection fes_appcore_mmio.appcore_audio fes_scanout.appcore_audio\n"
     script = replace_once(script, anchor, exports + anchor)
     anchor = ("add_interface fes_scanout_video conduit end\n"
               "set_interface_property fes_scanout_video EXPORT_OF subsys_periph.fes_scanout_video\n")
@@ -670,14 +699,17 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     return output, scanout, combined, hps, display
 
 
-def window_routes(offset, machine_hz):
-    return (("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.window", offset),
-            ("avalon", "subsys_periph_fes_scanout.win", "subsys_periph_fes_win_cdc.s0", 0),
-            ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_win_cdc.s0_clk", machine_hz),
+def window_routes(offset, machine_hz, *, on_appcore=False):
+    owner = "subsys_periph_fes_appcore_mmio" if on_appcore else "subsys_periph_fes_scanout"
+    s0_clk = "subsys_periph_periph_clk.out_clk" if on_appcore else "subsys_periph_fes_machine_clk.out_clk"
+    s0_hz = 100000000 if on_appcore else machine_hz
+    return (("avalon", "subsys_periph_pb_cpu_0.m0", f"{owner}.window", offset),
+            ("avalon", f"{owner}.win", "subsys_periph_fes_win_cdc.s0", 0),
+            ("clock", s0_clk, "subsys_periph_fes_win_cdc.s0_clk", s0_hz),
             ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_win_cdc.m0_clk", 100000000))
 
 
-def verify_window_reset(project, modules, connections):
+def verify_window_reset(project, modules, connections, *, on_appcore=False):
     for module in ("subsys_hps", "subsys_hps.agilex_hps"):
         interfaces = modules[module].findall("interface[@name='h2f_reset'][@kind='reset_source']")
         if len(interfaces) != 1 or [
@@ -701,19 +733,21 @@ def verify_window_reset(project, modules, connections):
     if ("always @(posedge system_clk or negedge top_reset_n)" not in scanout or
             "assign scanout_reset_n = first_lock_seen;" not in scanout):
         raise ValueError("window FIFO reset no longer follows the common fabric reset")
-    for start, end in (
+    reset_paths = (
         ("rst_in.out_reset", "subsys_periph_periph_rst_in.in_reset"),
         ("rst_in.out_reset", "subsys_hps_f2sdram_adapter.reset"),
         ("rst_in.out_reset", "subsys_hps_agilex_hps.f2sdram_axi_reset"),
         ("fes_scanout_top_reset.out_reset", "subsys_periph_fes_scanout_system_reset.in_reset"),
+    ) + (() if on_appcore else (
         ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_scanout.machine_reset"),
-    ):
+    ))
+    for start, end in reset_paths:
         if ("reset", start, end) not in connections:
             raise ValueError("generated window reset path differs: " + end)
     return "HPS Reset Manager output into common fabric reset"
 
 
-def verify_window(project, modules, endpoint, connections, hps, scanout):
+def verify_window(project, modules, endpoint, connections, hps, scanout, *, on_appcore=False):
     """The window's master, control slave and bridge, as window_script made them."""
     master = {"address": ("Output", 32), "burstcount": ("Output", 8), "read": ("Output", 1), "write": ("Output", 1),
               "writedata": ("Output", 128), "byteenable": ("Output", 16), "waitrequest": ("Input", 1),
@@ -739,7 +773,7 @@ def verify_window(project, modules, endpoint, connections, hps, scanout):
     return {"master_ports": {role: list(port) for role, port in master.items()},
             "bridge": {"parameters": checked, "logical_view": source},
             "interconnect_latency": latency,
-            "reset": verify_window_reset(project, modules, connections)}
+            "reset": verify_window_reset(project, modules, connections, on_appcore=on_appcore)}
 
 
 def latency_values(project):
@@ -811,12 +845,13 @@ def verify(spec, output, scanout, hps, display):
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
     is_window = has_window(spec, model)
     is_coherent = has_coherent_arena(spec)
+    on_appcore = is_window and window_on_appcore_mmio(spec)
     routes = (
         ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
         ("clock", "subsys_periph_fes_pixel_clk.out_clk", "subsys_periph_fes_scanout.pixel_clk", 74250000),
         ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_scanout.machine_clk", clocks(spec, model)[0]),
         ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", OFFSET),
-    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if is_window else ())
+    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0], on_appcore=on_appcore) if is_window else ())
     if is_coherent:
         if ".fes_coherent_hold_hold(standard_exec_reset)," not in (project / "golden_top.v").read_text():
             raise ValueError("coherent arena lifecycle hold is disconnected from standard_exec_reset")
@@ -841,7 +876,8 @@ def verify(spec, output, scanout, hps, display):
     if (display.pll_parameters((project / "fes_mailbox/machine_pll.ip").read_bytes()) !=
             selected["machine_pll"]["parameters"]):
         raise ValueError("generation changed the machine PLL")
-    window = verify_window(project, modules, endpoint, connections, hps, scanout) if is_window else None
+    win_endpoint = modules.get("subsys_periph.fes_appcore_mmio") if on_appcore else endpoint
+    window = verify_window(project, modules, win_endpoint, connections, hps, scanout, on_appcore=on_appcore) if is_window else None
     return {"build_identity": build_identity, "standard_sdc_sha256": selected["standard_sdc_sha256"],
             **({"window": window} if window is not None else {}),
             **({"coherent_arena": selected["coherent_arena"]} if is_coherent else {}),

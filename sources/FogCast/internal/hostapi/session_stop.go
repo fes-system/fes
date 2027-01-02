@@ -424,17 +424,57 @@ func (s *sessionCoordinator) restoreNativeStoppedIdle(nativeStoppedIdle bool) {
 	s.mu.Unlock()
 }
 
+type attachRollbackError struct {
+	msg string
+	err error
+}
+
+func (e *attachRollbackError) Error() string { return e.msg }
+func (e *attachRollbackError) Unwrap() error { return e.err }
+
 func (s *sessionCoordinator) stopAfterFailedAttach(execution string) error {
 	_ = s.detachInputBounded("input_attach_failed")
 	mediaErr := s.stopMediaBounded(execution)
 	_, stopErr := s.stopServiceBounded()
-	if mediaErr != nil {
-		return mediaErr
+	if mediaErr == nil && stopErr == nil {
+		return remoteInputError()
 	}
-	if stopErr != nil {
-		return stopErr
+	msg := "remote input bridge is unavailable (stopping the started core also failed)"
+	if mediaErr != nil && stopErr != nil {
+		msg = "remote input bridge is unavailable (stopping the started core and media also failed)"
+	} else if mediaErr != nil {
+		msg = "remote input bridge is unavailable (stopping the started media also failed)"
 	}
-	return remoteInputError()
+	var apiErr *protocol.APIError
+	if stopErr != nil && errors.As(stopErr, &apiErr) && apiErr.Code != "" {
+		err := error(&protocol.APIError{
+			Code:    apiErr.Code,
+			Message: msg,
+			Phase:   "input",
+			ForUser: true,
+		})
+		if stage := fogcast.StopStage(stopErr); stage != "" {
+			err = fogcast.WithStopStage(err, stage)
+		}
+		return err
+	}
+	if mediaErr != nil && errors.As(mediaErr, &apiErr) && apiErr.Code != "" {
+		err := error(&protocol.APIError{
+			Code:    apiErr.Code,
+			Message: msg,
+			Phase:   "input",
+			ForUser: true,
+		})
+		if stage := fogcast.StopStage(stopErr); stage != "" {
+			err = fogcast.WithStopStage(err, stage)
+		}
+		return err
+	}
+	cause := stopErr
+	if cause == nil {
+		cause = mediaErr
+	}
+	return &attachRollbackError{msg: msg, err: cause}
 }
 
 func (s *sessionCoordinator) detachInputBounded(reason string) error {

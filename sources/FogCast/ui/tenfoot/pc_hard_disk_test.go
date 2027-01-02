@@ -15,16 +15,21 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 		nextStart    bool
+		refusal      string
+		status       string
 	}{
-		{"next start local file", "file", true},
-		{"initial setup host drive", "host", false},
-		{"next start local drive", "drive", true},
+		{"next start local file", "file", true, "", "Media saved for the next start. Back returns to the room."},
+		{"initial setup host drive", "host", false, "", "File imported. Review selections before adding the game."},
+		{"next start local drive", "drive", true, "", "Media saved for the next start. Back returns to the room."},
+		{"next start bad partition table", "file", true, "no geometry fits", "Kept. To start it, set its disk geometry in the web library."},
+		{"initial setup bad partition table", "file", false, "no geometry fits", "Kept. To start it, set its disk geometry in the web library."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const size = int64(64 << 20)
@@ -67,7 +72,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 					if n, err := io.Copy(io.Discard, r.Body); err != nil || n != size {
 						t.Errorf("streamed %d bytes: %v", n, err)
 					}
-					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size})
+					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size, GeometryError: tc.refusal})
 				case "/api/v1/library/core-entries/pc/media":
 					json.NewDecoder(r.Body).Decode(&selected)
 					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: next}}})
@@ -108,6 +113,9 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 			defer a.mu.Unlock()
 			if imports != 1 {
 				t.Fatalf("imports=%d state=%+v", imports, a.coreLibrary)
+			}
+			if a.coreLibrary.Status != tc.status {
+				t.Fatalf("status %q, want %q", a.coreLibrary.Status, tc.status)
 			}
 			if tc.source == "host" && reads != 1 {
 				t.Fatalf("host reads=%d", reads)
@@ -150,5 +158,26 @@ func TestPCHardDiskPickerRefusesInvalidSizesWithoutWideningOrdinaryFiles(t *test
 	if f, _, _, err := openPickerFile(context.Background(), nil, nil, path, storage.MaxFileBytes); err == nil {
 		f.Close()
 		t.Fatal("ordinary file allowance was widened")
+	}
+}
+
+// The setup page has two lines for its status, so what a hard disk still
+// needs is drawn to its last word. Seen on a DE25, where the host's whole
+// reason ended in "...".
+func TestBadPartitionTableStatusFitsTheSetupPage(t *testing.T) {
+	status := importedMediaStatus(hostclient.CoreMedia{GeometryError: "no geometry fits"}, "done")
+	for _, size := range [][2]int{{1920, 1080}, {1280, 720}, {1024, 600}, {800, 480}} {
+		var screen Screen
+		screen.Layout(size[0], size[1])
+		snap := Snapshot{Screen: screen, FirmwarePicker: FirmwarePickerSnapshot{Open: true, Path: "/", Status: status}}
+		panel, ok := firmwarePickerPanel(snap)
+		if !ok {
+			t.Fatal("no panel")
+		}
+		l := retroLookFor(snap)
+		lines := gfx.WrapTextWeight(status, l.px(firmwareCardText, l.pal.bodyFace), panel.W-16*l.s, 2, l.pal.bodyFace)
+		if got := strings.Join(lines, " "); got != status {
+			t.Errorf("%dx%d: %q is drawn as %q", size[0], size[1], status, lines)
+		}
 	}
 }

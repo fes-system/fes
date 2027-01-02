@@ -19,12 +19,12 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 ## Work folders and disk space
 
 1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
-2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go. It always has an `expires:` date. You may add a `when:` condition such as "PR 948 merged", but the date is still required.
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go. It always has an `expires:` date (`YYYY-MM-DD`, kept through that UTC day, or an ISO datetime). You may add a `when:` condition such as "PR 948 merged", but the date is still required. The prune on the Quartus and Verilator hosts reads only `expires:`. It keeps a run whose `OWNER` has no `expires:` until the host owner age cap (default 7 days) and lists it in the prune report.
 3. While you still need the folder, move `expires:` forward before it passes. Once the date has passed, a clean-up may delete the folder after the checks in rule 6, whoever made it. For a folder that scripts keep using (caches, vendor files, kit backups), add `renew: 30 days` and list it in the renewal list on that machine (on Powerboat, `~/fes-scratch/.project-sweep/renew`, read daily by `~/bin/fes-owner-renew`). Take it off the list when nothing uses it any more.
 4. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
 5. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
 6. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
-7. Never delete or edit a folder whose `OWNER` names someone else, unless its `expires:` date has passed (rule 3). If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+7. Never delete or edit a folder whose `OWNER` names someone else, unless its `expires:` date has passed (rule 3). If there is no `OWNER` file, it is not yours: report it, and don't delete it. The Quartus and Verilator run pruners are the exception for finished job directories under their `runs/` roots: an unowned finished run expires after the host unowned age (default 6 hours).
 8. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
 
 Example `OWNER` file:
@@ -90,6 +90,12 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 2. Add `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, on the branch PRs merge into. `make port-init` writes both for a MiSTer fork. For another repository, copy the ones from the closest repository above and correct the base branch, the checks and the kit-test rule.
 3. Add a row to the table above if it is a new kind of repository.
+
+Every repository's README and GitHub description say what it is today (Deano, 2 January 2027):
+
+- A PR that changes what a user or builder would read there updates the README in the same PR.
+- A fork's own README starts with what it is for, where it comes from and what we changed. In a MiSTer fork, `fes/README.md` has the full list with reasons. Keep upstream's text below.
+- The description names FES and, for a fork, its upstream: `gh repo edit <owner>/<name> --description "..."`. A cloud session can't change it, so it says what the description should be in its handoff.
 
 ### Review
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.

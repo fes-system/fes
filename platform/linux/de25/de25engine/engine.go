@@ -16,6 +16,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -28,24 +29,26 @@ const (
 
 // Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
 type Engine struct {
-	mu              sync.Mutex
-	cfg             Config
-	instance        string
-	state           string
-	execution       string
-	generation       uint64
-	activeOverlay    string
-	activePackage    *ActivePackage
-	activeCore       *string
-	activeInterfaces []Interface
-	shell            ShellSession
-	keyboard         mistershell.Keyboard
-	kbDrainRunning   bool
-	kbDrainCancel    context.CancelFunc
-	lastAnalog       [4][4]int8
-	lastError        *ErrorPayload
-	rebootRequired  bool
-	hasActiveBitmap bool
+	mu                sync.Mutex
+	cfg               Config
+	instance          string
+	state             string
+	execution         string
+	generation        uint64
+	activeOverlay     string
+	activePackage     *ActivePackage
+	activeCore        *string
+	activeInterfaces  []Interface
+	mediaUnits        []protocol.MediaUnitStatus
+	shell             ShellSession
+	keyboard          mistershell.Keyboard
+	kbDrainRunning    bool
+	kbDrainCancel     context.CancelFunc
+	lastAnalog        [4][4]int8
+	lastError         *ErrorPayload
+	rebootRequired    bool
+	hasActiveBitmap   bool
+	specializedActive bool
 }
 
 // New constructs and validates an Engine instance.
@@ -135,6 +138,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	if len(e.activeInterfaces) > 0 {
 		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
 	}
+	if len(e.mediaUnits) > 0 {
+		caps.MediaUnits = append([]protocol.MediaUnitStatus(nil), e.mediaUnits...)
+	}
 	resp := Response{
 		RuntimeInstance: &inst,
 		Protocol:        ProtocolVersion,
@@ -186,6 +192,12 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.Status(ctx)
 	case "stop":
 		return e.Stop(ctx)
+	case "recover_idle":
+		return e.RecoverIdle(ctx)
+	case "clear_media":
+		return e.ClearMedia(ctx, req)
+	case "replace_live_media":
+		return e.ReplaceLiveMedia(ctx, req)
 	case "load_development_rbf":
 		if req.ProgrammingProfile != containedDevProfile {
 			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
@@ -205,10 +217,75 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetCoreOption(ctx, req)
 	case "set_controller":
 		return e.SetController(ctx, req)
+	case "set_keyboard":
+		return e.SetKeyboard(ctx, req)
+	case "send_mouse_relative":
+		return e.SendMouseRelative(ctx, req)
+	case "set_nds_touch":
+		return e.SetNDSTouch(ctx, req)
 	case "set_keyboard_hid":
 		return e.SetKeyboardHID(ctx, req)
+	case "capture_zx81_tape":
+		return e.CaptureZX81Tape(ctx, req)
+	case "acknowledge_zx81_tape":
+		return e.AcknowledgeZX81Tape(ctx, req)
 	case "set_osd":
 		return e.SetOSD(ctx, req)
+	case "capture_audio":
+		resp, _ := e.CaptureAudio(ctx, req)
+		return resp
+	case "capture_frame":
+		resp, _ := e.CaptureFrame(ctx, req)
+		return resp
+	case "display_edid":
+		return e.DisplayEDID(ctx)
+	case "insert_media":
+		return e.InsertMedia(ctx, req)
+	case "eject_media":
+		return e.EjectMedia(ctx, req)
+	case "save_media":
+		return e.SaveMedia(ctx, req)
+	case "inspect_media_data":
+		return e.InspectMediaData(ctx, req)
+	case "discard_media_data":
+		return e.DiscardMediaData(ctx, req)
+	case "export_media_data":
+		return e.ExportMediaData(ctx, req)
+	case "inspect_core_data":
+		return e.InspectCoreData(ctx, req)
+	case "update_core_settings":
+		return e.UpdateCoreSettings(ctx, req)
+	case "load_dreamcast_core":
+		return e.LoadDreamcastCore(ctx, req)
+	case "load_nds_core":
+		return e.LoadNDSCore(ctx, req)
+	case "load_model3_core":
+		return e.LoadModel3Core(ctx, req)
+	case "dreamcast_framebuffer":
+		resp, _ := e.DreamcastFramebuffer(ctx, req)
+		return resp
+	case "stop_dreamcast":
+		return e.StopDreamcast(ctx)
+	case "native_capture_start", "native_capture_status", "native_capture_stop", "native_capture_abort":
+		return e.HandleNativeCapture(ctx, req)
+	case "cpu_hdmi_start", "cpu_hdmi_status", "cpu_hdmi_stop":
+		return e.HandleCPUHDMI(ctx, req)
+	case "hdmi_pr_shell_status", "hdmi_pr_shell_start", "hdmi_pr_shell_switch", "hdmi_pr_shell_stop_to_idle", "hdmi_pr_shell_shutdown":
+		return e.HandleHDMIPRShell(ctx, req)
+	case "configure_menu":
+		return e.ConfigureMenu(ctx, req)
+	case "menu_frame_grant":
+		return e.MenuFrameGrant(ctx, req)
+	case "menu_frame_begin":
+		return e.MenuFrameBegin(ctx, req)
+	case "menu_frame_commit":
+		return e.MenuFrameCommit(ctx, req)
+	case "menu_audio":
+		return e.MenuAudio(ctx, req)
+	case "session_display":
+		return e.SessionDisplay(ctx, req)
+	case "display_refresh":
+		return e.DisplayRefresh(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -240,6 +317,7 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		e.activePackage = nil
 		e.activeCore = nil
 		e.activeInterfaces = nil
+		e.mediaUnits = nil
 		e.shell = nil
 		e.resetInputLocked()
 		e.state = "reboot_required"
@@ -353,6 +431,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	e.shell = shell
 	e.resetInputLocked()
 	e.generation++
@@ -370,13 +449,22 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	if e.rebootRequired {
 		return e.snapshotLocked(e.lastError)
 	}
-	if !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+	if !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
 	var stopErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			stopErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			stopErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
 	if e.shell != nil {
 		if err := e.shell.Quiesce(ctx); err != nil {
 			stopErr = fmt.Errorf("quiesce shell: %w", err)
@@ -397,6 +485,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
+	e.mediaUnits = nil
 	if stopErr != nil {
 		errPayload := &ErrorPayload{
 			Code:    "idle_failed",
@@ -409,6 +498,86 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		e.lastError = errPayload
 		return e.snapshotLocked(errPayload)
 	}
+	e.state = "idle"
+	e.execution = "none"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
+}
+
+// RecoverIdle tears down any active shell, overlay, and FPGA lease—including
+// after a prior reboot_required fault—and returns to idle when teardown succeeds.
+func (e *Engine) RecoverIdle(ctx context.Context) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.rebootRequired && !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
+		e.state = "idle"
+		e.execution = "none"
+		e.lastError = nil
+		return e.snapshotLocked(nil)
+	}
+	var recErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			recErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			recErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
+	if e.shell != nil {
+		e.shell.StopDisc()
+		if err := e.shell.Quiesce(ctx); err != nil {
+			recErr = fmt.Errorf("quiesce shell: %w", err)
+		}
+		e.shell = nil
+		e.resetInputLocked()
+	}
+	overlay := e.activeOverlay
+	if overlay == "" && e.rebootRequired {
+		overlay = e.cfg.OverlayName
+	}
+	if overlay != "" {
+		leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+		leaseErr := e.cfg.FPGA.AcquireLease(leaseCtx)
+		leaseCancel()
+		if leaseErr != nil {
+			errPayload := &ErrorPayload{
+				Code:    "idle_failed",
+				Message: fmt.Sprintf("acquire FPGA lease: %v", leaseErr),
+				Phase:   "recovery",
+			}
+			e.state = "reboot_required"
+			e.execution = "none"
+			e.rebootRequired = true
+			e.lastError = errPayload
+			return e.snapshotLocked(errPayload)
+		}
+		if err := e.cfg.FPGA.RemoveOverlay(overlay); err != nil && !errors.Is(err, os.ErrNotExist) && recErr == nil {
+			recErr = fmt.Errorf("remove overlay: %w", err)
+		}
+		e.activeOverlay = ""
+	}
+	if err := e.cfg.FPGA.ReleaseLease(); err != nil && recErr == nil {
+		recErr = fmt.Errorf("release FPGA lease: %w", err)
+	}
+	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	if recErr != nil {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: recErr.Error(),
+			Phase:   "recovery",
+		}
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	e.rebootRequired = false
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil
@@ -440,7 +609,8 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	if err := e.shell.SetButtonsForPort(ctx, req.Port, req.Buttons); err != nil {
+	port := uint8(req.Port)
+	if err := e.shell.SetButtonsForPort(ctx, port, req.Buttons); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
 			Message: fmt.Sprintf("set buttons: %v", err),
@@ -459,15 +629,15 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			}
 			next[i] = int8((int32(axis) * 127) / 32767)
 		}
-		if next != e.lastAnalog[req.Port] {
-			if err := e.shell.SetAnalog(ctx, req.Port, next[0], next[1], next[2], next[3]); err != nil {
+		if next != e.lastAnalog[port] {
+			if err := e.shell.SetAnalog(ctx, port, next[0], next[1], next[2], next[3]); err != nil {
 				return e.snapshotLocked(&ErrorPayload{
 					Code:    "io_failed",
 					Message: fmt.Sprintf("set analog: %v", err),
 					Phase:   "input",
 				})
 			}
-			e.lastAnalog[req.Port] = next
+			e.lastAnalog[port] = next
 		}
 	}
 	return e.snapshotLocked(nil)

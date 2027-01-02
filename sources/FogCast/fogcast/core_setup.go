@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -163,7 +164,7 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 	for _, existing := range setup.Entries {
 		if existing.Title == strings.TrimSpace(req.Title) {
 			if existing.PackageID != req.PackageID || !sameSlotMediaSelection(existing.Media, req.Media) || existing.FirmwareRequired != firmwareRequired {
-				return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
+				return catalog.CoreEntry{}, setupTitleTaken(existing.Title)
 			}
 			entry = existing
 			break
@@ -218,7 +219,7 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 			continue
 		}
 		if current.MediaID != "" {
-			return entry, mapCoreEntryError(catalog.ErrCoreEntryConflict)
+			return entry, setupTitleTaken(entry.Title)
 		}
 		if requirement := setup.Descriptor.ROM; requirement != nil && requirement.ID == r.ID && requirement.SourceSize == r.SourceSize {
 			if fw, ok := s.bundledFirmwareFor(entry.CoreID, requirement); ok && id == fw.MediaID {
@@ -231,4 +232,9 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 		}
 	}
 	return entry, nil
+}
+
+func setupTitleTaken(title string) error {
+	return &protocol.APIError{Code: protocol.CodeStaleRevision, Phase: "request", ForUser: true,
+		Message: fmt.Sprintf("Your library already has %q with other settings. Choose another name.", title)}
 }

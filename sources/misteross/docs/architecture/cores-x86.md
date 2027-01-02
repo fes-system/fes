@@ -662,7 +662,7 @@ lease. Factory-image selection and exact-image acceptance are later FES decision
 
 ## FES PC/AT 286
 
-The [PC286 development core](../../cores/fes-pc286/README.md) has two
+The [PC286 core](../../cores/fes-pc286/README.md) has two
 separate simulation paths. The first-party core supplies its own 80286
 address/fetch, bus, instruction decode and execution logic. The 12 MHz SPK286
 speaker control remains available without sharing CPU execution with it.

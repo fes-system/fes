@@ -51,7 +51,7 @@ CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
                 'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL,
-                'fes.appcore-bench': SHARED_PLL, 'fes.cdi': CDI_PLL}
+                'fes.appcore-bench': SHARED_PLL, 'fes.dreamcast-hybrid': SHARED_PLL, 'fes.cdi': CDI_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's. Model 3 is a native core family too (fes-model3), owning its own PLL

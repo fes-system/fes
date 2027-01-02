@@ -79,8 +79,9 @@ type FetchActivity struct {
 type Computer struct {
 	io           IO
 	limits       Limits
-	identity     Identity
-	active       atomic.Bool
+	identity      Identity
+	atariStTracks bool
+	active        atomic.Bool
 	retired      bool
 	retireReason string
 	resetHeld    bool
@@ -341,6 +342,112 @@ func (o *operation) mutate(opcode, index uint32, argument uint16) error {
 		return ErrProtocol
 	}
 	return err
+}
+
+// sendBytes streams up to FesComputerMediaChunkMaxBytes as 16-bit little-endian
+// data words starting at startIndex (wrapping mod 256). Word 0 uses a full
+// checked exchange to prove bridge health, signature, and toggle state; the
+// remaining words write GPO and poll GPI for the ACK toggle, followed by one
+// settled snapshot check covering status, GPO, GPI, and fault.
+func (o *operation) sendBytes(opcode uint32, startIndex uint8, data []byte) error {
+	if len(data) == 0 || len(data) > int(g.FesComputerMediaChunkMaxBytes) {
+		return ErrArgument
+	}
+	count := (len(data) + 1) / 2
+	arg := func(n int) uint16 {
+		v := uint16(data[2*n])
+		if 2*n+1 < len(data) {
+			v |= uint16(data[2*n+1]) << 8
+		}
+		return v
+	}
+	if err := o.mutate(opcode, uint32(startIndex), arg(0)); err != nil {
+		return err
+	}
+	if count == 1 {
+		return nil
+	}
+	c := o.c
+	const fixedMask = ^(g.FesComputerAckMask | g.FesComputerErrorMask | g.FesComputerResponseMask)
+	o.inExchange = true
+	defer func() { o.inExchange = false }()
+	o.opcode = opcode
+	for n := 1; n < count; n++ {
+		idx := uint32(startIndex + uint8(n))
+		o.exchangeStart, o.index, o.polls = o.last, idx, 0
+		o.phase, o.offset = "before-write", g.FesDe25ComputerGpoOffset
+		if err := o.check(); err != nil {
+			return err
+		}
+		word := ((c.gpo ^ g.FesComputerRequestMask) & g.FesComputerRequestMask) |
+			opcode<<24 | idx<<16 | uint32(arg(n))
+		o.writes++
+		if err := o.io.Write32(g.FesDe25ComputerGpoOffset, word); err != nil {
+			return err
+		}
+		c.gpo = word
+		o.phase = "after-write"
+		if err := o.check(); err != nil {
+			return err
+		}
+		wantAck := word&g.FesComputerRequestMask != 0
+		acked := false
+		var observed uint32
+		for poll := uint32(0); poll < c.limits.MaxPolls; poll++ {
+			o.polls = poll + 1
+			gpi, err := o.read(g.FesDe25ComputerGpiOffset)
+			if err != nil {
+				return err
+			}
+			if gpi&fixedMask != g.FesComputerSignature {
+				return ErrProtocol
+			}
+			if (gpi&g.FesComputerAckMask != 0) == wantAck {
+				observed = gpi
+				acked = true
+				break
+			}
+			o.phase = "ack-yield"
+			c.limits.Yield()
+			if err := o.check(); err != nil {
+				return err
+			}
+		}
+		if !acked {
+			o.phase = "ack-polls"
+			return o.limit("ack-polls", o.last)
+		}
+		if observed&(g.FesComputerErrorMask|g.FesComputerResponseMask) != 0 {
+			break
+		}
+	}
+	for poll := uint32(0); poll < c.limits.MaxPolls; poll++ {
+		s, err := o.stable()
+		if err == errChanging {
+			o.phase = "ack-yield"
+			c.limits.Yield()
+			if err := o.check(); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if s.gpo != c.gpo || !acknowledged(s) {
+			return ErrProtocol
+		}
+		if s.gpi&g.FesComputerErrorMask != 0 {
+			code := uint16(s.gpi & g.FesComputerResponseMask)
+			return &gpRejectionError{opcode: opcode, code: code}
+		}
+		if s.gpi&g.FesComputerResponseMask != 0 {
+			return ErrProtocol
+		}
+		return nil
+	}
+	o.phase = "ack-polls"
+	return o.limit("ack-polls", o.last)
 }
 
 // Activity reads one count/address observation without sending a GP command.

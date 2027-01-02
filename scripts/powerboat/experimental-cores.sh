@@ -2,7 +2,7 @@
 # One pass of the experimental cores job (scripts/experimental_cores.py), from
 # clones of its own at the newest main of fes and fes-distribution. A systemd
 # user timer runs it: see docs/nightly-qualification.md, "Experimental cores".
-# --dry-run and --retry CORE go to the Python script.
+# --dry-run, --retry CORE and --force go to the Python script.
 set -euo pipefail
 
 main() {

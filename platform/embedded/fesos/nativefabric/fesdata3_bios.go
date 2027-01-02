@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/contentpage"
@@ -46,6 +49,56 @@ func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
 	return FESData3MountPrefix + "/" + rel, rel, true
 }
 
+var (
+	extraBIOSRootsMu sync.RWMutex
+	extraBIOSRoots   []string
+)
+
+// SetExtraBIOSRoots registers player-picked BIOS folder roots (relative to
+// FESDATA3, or prefixed with "smb0/" for mounted network shares) for both
+// inventory scans and launch-time firmware loaders.
+func SetExtraBIOSRoots(roots []string) {
+	cleaned := make([]string, 0, len(roots))
+	for _, raw := range roots {
+		r := path.Clean(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if !fs.ValidPath(r) || r == "." || slices.Contains(cleaned, r) {
+			continue
+		}
+		cleaned = append(cleaned, r)
+	}
+	extraBIOSRootsMu.Lock()
+	extraBIOSRoots = cleaned
+	extraBIOSRootsMu.Unlock()
+}
+
+// ExtraBIOSRoots returns a snapshot of the registered extra BIOS folder roots.
+func ExtraBIOSRoots() []string {
+	extraBIOSRootsMu.RLock()
+	out := append([]string(nil), extraBIOSRoots...)
+	extraBIOSRootsMu.RUnlock()
+	return out
+}
+
+func dreamcastBIOSDirs() []string {
+	dirs := []string{
+		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
+		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
+		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
+	}
+	for _, rel := range ExtraBIOSRoots() {
+		base := FESData3MountPrefix + "/" + rel
+		if strings.HasPrefix(rel, SMBMountPrefix+"/") {
+			base = rel
+		}
+		for _, cand := range []string{base + "/dc", base + "/dreamcast", base} {
+			if !slices.Contains(dirs, cand) {
+				dirs = append(dirs, cand)
+			}
+		}
+	}
+	return dirs
+}
+
 // readDreamcastFirmware reads Dreamcast's BIOS or flash of size bytes: a plain
 // file or one in a ZIP, in its BIOS folders (games/dc/BIOS, BIOS/dc,
 // games/BIOS/dc) or at legacyPath. Of several it takes the one of the highest
@@ -71,11 +124,7 @@ func readDreamcastFirmware(ctx context.Context, store *packagestore.Store, size 
 		_, err = store.ActiveReceipt()
 		return err
 	}
-	for _, dir := range []string{
-		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
-		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
-		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
-	} {
+	for _, dir := range dreamcastBIOSDirs() {
 		entries, err := store.ReadDataDir(ctx, dir)
 		if err != nil {
 			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
@@ -134,7 +183,15 @@ func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[strin
 		return nil, nil
 	}
 	shared := make(map[protocol.System][]string)
-	for _, root := range []string{"BIOS", "games/BIOS"} {
+	extra := ExtraBIOSRoots()
+	roots := make([]string, 0, 2+len(extra))
+	roots = append(roots, "BIOS", "games/BIOS")
+	for _, r := range extra {
+		if !slices.Contains(roots, r) {
+			roots = append(roots, r)
+		}
+	}
+	for _, root := range roots {
 		classified, err := systems.SortBIOSFolderFS(fsys, root)
 		if err != nil {
 			continue
@@ -166,6 +223,17 @@ func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[strin
 	}
 	for sys := range shared {
 		addSys(sys)
+	}
+	// Player-picked folders may also hold BIOS files directly at the top level.
+	for _, root := range extra {
+		if info, statErr := fs.Stat(fsys, root); statErr != nil || !info.IsDir() {
+			continue
+		}
+		for _, sys := range allSystems {
+			if !slices.Contains(shared[sys], root) {
+				shared[sys] = append(shared[sys], root)
+			}
+		}
 	}
 
 	out := make(map[string][]int64)
@@ -459,4 +527,146 @@ func CoreFirmwareSizes(descriptors []corepackage.Descriptor) map[string]int64 {
 		return nil
 	}
 	return out
+}
+
+const (
+	n64BootBytes     = 2 << 10
+	n64BootROMBytes  = n64BootBytes - 64
+	n64HeaderBytes   = 64
+	n64CountryOffset = 0x3e
+)
+
+type n64BootSpec struct {
+	names []string
+	index uint32
+}
+
+var (
+	n64NTSCBoot = n64BootSpec{names: []string{"boot.rom", "pif.ntsc.rom"}, index: 0x00}
+	n64PALBoot  = n64BootSpec{names: []string{"boot1.rom", "pif.pal.rom"}, index: 0x40}
+)
+
+func n64BIOSDirs() []string {
+	dirs := []string{
+		FESData3GamesRoot + "/n64/" + contentpage.BIOSFolder,
+		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/n64",
+		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/n64",
+	}
+	for _, rel := range ExtraBIOSRoots() {
+		base := FESData3MountPrefix + "/" + rel
+		if strings.HasPrefix(rel, SMBMountPrefix+"/") {
+			base = rel
+		}
+		for _, cand := range []string{base + "/n64", base} {
+			if !slices.Contains(dirs, cand) {
+				dirs = append(dirs, cand)
+			}
+		}
+	}
+	return dirs
+}
+
+func n64CountryCode(header []byte) (byte, error) {
+	if len(header) < n64HeaderBytes {
+		return 0, errors.New("native fabric: N64 cartridge ends in its header")
+	}
+	switch binary.BigEndian.Uint32(header) {
+	case 0x80371240: // .z64
+		return header[n64CountryOffset], nil
+	case 0x37804012: // .v64
+		return header[n64CountryOffset^1], nil
+	case 0x40123780: // .n64
+		return header[n64CountryOffset^3], nil
+	}
+	return 0, errors.New("native fabric: not an N64 cartridge dump (.z64, .v64 or .n64)")
+}
+
+func readN64BootFromStore(ctx context.Context, store *packagestore.Store, spec n64BootSpec) ([]byte, error) {
+	if store == nil {
+		return nil, fs.ErrNotExist
+	}
+	for _, dir := range n64BIOSDirs() {
+		entries, err := store.ReadDataDir(ctx, dir)
+		if err != nil {
+			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+				return nil, activeErr
+			}
+			continue
+		}
+		for _, want := range spec.names {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.EqualFold(entry.Name(), want) {
+					continue
+				}
+				full := dir + "/" + entry.Name()
+				info, statErr := store.StatDataFile(ctx, full)
+				if statErr != nil || !info.Mode().IsRegular() {
+					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+						return nil, activeErr
+					}
+					continue
+				}
+				if info.Size() != n64BootBytes && info.Size() != n64BootROMBytes {
+					return nil, fmt.Errorf("native fabric: N64 boot ROM %s must be %d or %d bytes", entry.Name(), n64BootROMBytes, n64BootBytes)
+				}
+				data, readErr := store.ReadDataFile(ctx, full, info.Size())
+				if readErr != nil {
+					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+						return nil, activeErr
+					}
+					return nil, readErr
+				}
+				return data[:n64BootROMBytes], nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("native fabric: N64 firmware folder needs %s: %w", strings.Join(spec.names, " or "), fs.ErrNotExist)
+}
+
+// prepareMisterN64 ensures program.tape carries the required N64 PIF boot ROM
+// (matching sources/FogCast/catalog/n64.go OpenN64) inside a FESBOOT1 envelope
+// while storage is still active. Cartridges that already include FESBOOT1 boot
+// entries (for example host-streamed launches) are left unchanged.
+func prepareMisterN64(ctx context.Context, store *packagestore.Store, program *selectedProgram) error {
+	if program == nil || len(program.tape) == 0 {
+		return nil
+	}
+	cartridge, err := mistershell.ParseCartridgeLimit(program.tape, mistershell.N64MaximumBytes)
+	if err != nil {
+		return err
+	}
+	if len(cartridge.Game()) != len(program.tape) {
+		return nil
+	}
+	game := cartridge.Game()
+	country, err := n64CountryCode(game)
+	if err != nil {
+		return err
+	}
+	pal := strings.ContainsRune("DFHILPSUWXYZ", rune(country))
+	var entries, roms []byte
+	var count uint32
+	for _, spec := range []n64BootSpec{n64NTSCBoot, n64PALBoot} {
+		data, readErr := readN64BootFromStore(ctx, store, spec)
+		if errors.Is(readErr, fs.ErrNotExist) && pal != (spec.index == n64PALBoot.index) {
+			continue
+		}
+		if readErr != nil {
+			return readErr
+		}
+		entries = binary.LittleEndian.AppendUint32(entries, spec.index)
+		entries = binary.LittleEndian.AppendUint32(entries, uint32(len(data)))
+		roms = append(roms, data...)
+		count++
+	}
+	prefix := binary.LittleEndian.AppendUint32([]byte("FESBOOT1"), count)
+	prefix = append(append(prefix, entries...), roms...)
+	if len(prefix)+len(game) > mistershell.N64MaximumBytes {
+		return fmt.Errorf("native fabric: N64 cartridge with PIF boot ROM exceeds %d bytes", mistershell.N64MaximumBytes)
+	}
+	combined := make([]byte, len(prefix)+len(game))
+	copy(combined, prefix)
+	copy(combined[len(prefix):], game)
+	program.tape = combined
+	return nil
 }

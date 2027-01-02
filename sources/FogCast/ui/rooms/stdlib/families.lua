@@ -142,6 +142,7 @@ local capped = {}      -- family id -> true when its query hit the row limit
 local known = {}       -- family id -> true when its library read succeeded
 local to_scan = {}     -- family id -> family whose scanned cartridges are to be counted
 local scanned = {}     -- family id -> number of them; false until read
+local model_games = {} -- core id -> games of an installed model with a tile of its own
 local overfull = {}    -- family id -> machine entries exceeded the query budget
 local library_err = nil
 local on_change = function() end
@@ -254,10 +255,12 @@ local function count_line(n, more)
   return n .. " games"
 end
 
--- The family's number of titles and whether the count is capped, or nil
+-- The number of titles of a family, or of one model for an entry of
+-- installed_models, and whether the count is capped, or nil
 -- while it is unknown. None is not known before the kit's shelf is: its
 -- cores may start scanned cartridges.
 function M.title_count(f)
+  if f.one_model then return model_games[f.variants[1].id] end
   local cartridges = scanned[f.id]
   if not titles or not known[f.id] or to_scan[f.id] or cartridges == false then return nil end
   local n, more = (titles[f.id] or 0) + (cartridges or 0), capped[f.id] == true
@@ -300,7 +303,7 @@ function M.files_line(checked)
 end
 
 local library_scan = nil -- the scan as Home last read it
-local found_by = {}      -- family id -> games the scan had found then
+local found_by = {}      -- request key -> games the scan had found then
 
 function M.looking(f)
   local played = {}
@@ -468,17 +471,24 @@ function M.removed(f)
   return true
 end
 
--- installed_models lists a family's installed models once there are two or
--- more, each as an entry of its own, so the systems wall shows each by its
--- own name; nil when the family's one tile does. The models share their
--- games, so the entries keep the family's id and with it its game count.
-function M.installed_models(f)
+-- split_variants are a family's installed models once there are two or more,
+-- else nil.
+local function split_variants(f)
   if not f.variants[2] or not installed then return nil end
   local out = {}
   for _, v in ipairs(f.variants) do
     if installed[v.id] then out[#out + 1] = v end
   end
-  if not out[2] then return nil end
+  return out[2] and out or nil
+end
+
+-- installed_models lists a family's installed models once there are two or
+-- more, each as an entry of its own, so the systems wall shows each by its
+-- own name and with the games its own page lists; nil when the family's one
+-- tile does.
+function M.installed_models(f)
+  local out = split_variants(f)
+  if not out then return nil end
   for i, v in ipairs(out) do
     local art = { mark = v.mark, short = v.model or v.mark, ground = f.art.ground }
     out[i] = { id = f.id, label = v.label or v.model or v.mark, variants = { v }, one_model = true, arcade = f.arcade, art = art_for({ v }, art) }
@@ -496,7 +506,6 @@ function M.extra_cores()
       local is_arcade = string.find(core_id, "arcade", 1, true) ~= nil
       local label = (r.name and r.name ~= "") and r.name or core_id
       local short = string.sub(label, 1, 14)
-      local mark = string.upper(string.sub(string.gsub(core_id, "^[%a]+%.", ""), 1, 4))
       local item = {
         core_id = core_id,
         label = label,
@@ -506,7 +515,7 @@ function M.extra_cores()
         block = r.block or "",
         room_id = SYSTEM_VIEW,
         art = {
-          mark = mark ~= "" and mark or "CORE",
+          mark = systems.default_mark(core_id),
           short = short,
           ground = GROUNDS[(M.hash(core_id) % #GROUNDS) + 1],
         },
@@ -586,13 +595,15 @@ local function extras_changed()
   end
 end
 
+local models_due = false -- the shelf answered: count the models' own games
+
 local kit_generation = 0
 local function load_kit()
   kit_generation = kit_generation + 1
   local gen = kit_generation
   kit_rows = nil
   kit_error = false
-  to_scan, scanned = {}, {}
+  to_scan, scanned, model_games, models_due = {}, {}, {}, false
   extras_changed()
   if kit == nil or kit.cores == nil then
     kit_rows = {}
@@ -617,6 +628,7 @@ local function load_kit()
     end
     if added then families_added() end
     extras_changed()
+    models_due = not kit_error
     on_change()
   end)
 end
@@ -684,14 +696,15 @@ end
 local function publish_library(gen)
   if gen ~= library_generation then return end
   for _, req in ipairs(requests) do
-    if not req.answered and not req.systems then return end
+    if not req.read and not req.answered then return end
   end
   local counts, more, answered, oversized, failed = {}, {}, {}, {}, nil
   for _, req in ipairs(requests) do
-    if req.err then
+    if req.read then -- a count of its own, beside the titles
+    elseif req.err then
       failed = failed or req.err
       if req.overfull then oversized[req.family.id] = true end
-    elseif not req.systems then
+    else
       answered[req.family.id] = true
       counts[req.family.id] = req.count
       more[req.family.id] = req.more
@@ -760,9 +773,48 @@ local function scan_family(family, gen)
   end
   if not played[1] then return end
   scanned[family.id] = false
-  local req = { family = family, systems = played, ids = systems.by_core(family) and { family.id } or nil, retries = 0 }
+  local req = { read = query_cartridges, key = family.id, family = family, systems = played, ids = systems.by_core(family) and { family.id } or nil, retries = 0 }
   requests[#requests + 1] = req
   query_cartridges(req, gen)
+end
+
+-- games_query is the library window of the games one model lists: those set up
+-- for it and, with cart (the systems whose scanned games it starts), the
+-- folder games of those systems. Its page and its own tile both ask with it.
+function M.games_query(family, core_id, cart)
+  local q = { platform = "fpga", core_ids = { core_id }, core_entry_kind = "title", editions = true, hidden_on = core_id }
+  if cart and systems.by_core(family) then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
+  elseif cart then
+    q.platform, q.platforms, q.core_systems = nil, { "fpga", unpack(cart) }, cart
+  end
+  return q
+end
+
+local function query_model(req, gen)
+  req.due = nil
+  local q = M.games_query(req.family, req.core_id, req.systems)
+  q.limit = 1 -- only the total is wanted
+  req.cancel = library.window(q, function(page, err, transient)
+    if gen ~= library_generation then return end
+    req.cancel = nil
+    model_games[req.core_id] = not err and (page.total or 0) or nil
+    plan_retry(req, err, transient)
+    on_change()
+  end)
+end
+
+-- count_models queues the counts of the models with a tile of their own.
+local function count_models()
+  models_due = false
+  for _, f in ipairs(list) do
+    for _, v in ipairs(split_variants(f) or {}) do
+      local r = kit_rows[v.id]
+      local played = r and r.cartridge and v.systems or nil
+      requests[#requests + 1] = { read = query_model, key = "model:" .. v.id, family = f, core_id = v.id,
+        systems = played and played[1] and played or nil, retries = 0, queued = true }
+      work_left = true
+    end
+  end
 end
 
 local function start_reload(stagger)
@@ -801,10 +853,10 @@ end
 function M.library_scan(scan)
   library_scan = scan
   for _, req in ipairs(requests) do
-    if req.systems and not req.cancel and not req.due then
+    if req.systems and not req.queued and not req.cancel and not req.due then
       local looking, _, found = M.scan_of(scan, req.systems)
-      if looking and found ~= (found_by[req.family.id] or 0) then query_cartridges(req, library_generation) end
-      found_by[req.family.id] = found
+      if looking and found ~= (found_by[req.key] or 0) then req.read(req, library_generation) end
+      found_by[req.key] = found
     end
   end
   on_change()
@@ -828,12 +880,17 @@ function M.update()
     M.reload()
     return
   end
+  if models_due then
+    count_models()
+    return
+  end
   if work_left then
     local sent = 0
     for _, req in ipairs(requests) do
       if req.queued then
         req.queued = nil
-        query_family(req, library_generation)
+        local read = req.read or query_family
+        read(req, library_generation)
         sent = sent + 1
         if sent == SEND_BATCH then return end
       end
@@ -850,7 +907,7 @@ function M.update()
   if not next_retry or room.time < next_retry then return end
   for _, req in ipairs(requests) do
     if req.due and room.time >= req.due then
-      local read = req.systems and query_cartridges or query_family
+      local read = req.read or query_family
       read(req, library_generation)
       break
     end

@@ -29,7 +29,7 @@ module fes_sh4_bridge #(
     output logic        mem_lock,
     output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
-    input  logic        mem_ready, mem_sq_ready,
+    input  logic        mem_ready, mem_dcache_ready, mem_sq_ready,
     input  logic        sq_draining, sq_bus_edge,
     input  logic [3:0]  sq_tap_index,
     output logic [31:0] sq_tap_data,
@@ -100,7 +100,7 @@ module fes_sh4_bridge #(
     wire unused_ok = &{1'b0,
         RESET_PC[0], RESET_CCR[0], STOP_ON_RESET_EXCEPTION, ONE_HOT_STAGE, STREAM_WRAM_REFILL,
         manual_reset, peripheral_restart_ready, nmi, nmi_while_blocked,
-        standby, standby_ready, sq_bus_edge, sq_tap_index[3], mem_r_last, mem_double, mem_second,
+        standby, standby_ready, mem_dcache_ready, sq_bus_edge, sq_tap_index[3], mem_r_last, mem_double, mem_second,
         irq_above_mask[15]};
 
     // Unused fes_sh4 outputs tied off cleanly.

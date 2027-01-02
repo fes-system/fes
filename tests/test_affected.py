@@ -982,6 +982,9 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         result = plan(['sources/misteross/scripts/quartus_jobs.py'])
         self.assertEqual(result['cores'], [])
         self.assertTrue(result['lanes']['fpga'])
+        result = plan(['sources/misteross/scripts/run_owner.py'])
+        self.assertEqual(result['cores'], [])
+        self.assertTrue(result['lanes']['fpga'])
 
     def test_verilator_host_dispatch_selects_no_cores(self):
         for path in ('scripts/verilator_jobs.py', 'scripts/verilator_tools.py',
