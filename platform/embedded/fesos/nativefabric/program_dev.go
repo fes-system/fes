@@ -15,9 +15,9 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -360,6 +360,10 @@ func buildMediaUnitStatuses(
 			minB = uint32(protocol.AtariStFloppyGeometryMinBytes)
 			maxB = uint32(protocol.AtariStFloppyGeometryMaxBytes)
 		}
+		var saveable *bool
+		if states[protocol.AtariStFloppyUnit].mounted && states[protocol.AtariStFloppyUnit].bytes == int(computer.AtariStTrackImageBytes) {
+			saveable = &falseVal
+		}
 		return []protocol.MediaUnitStatus{{
 			Unit:        protocol.AtariStFloppyUnit,
 			Interface:   contract,
@@ -367,6 +371,7 @@ func buildMediaUnitStatuses(
 			MaxBytes:    maxB,
 			ChunkBytes:  protocol.ComputerMediaChunkBytes,
 			State:       unitState(protocol.AtariStFloppyUnit),
+			Saveable:    saveable,
 			Persistence: persistentMediaStatus(states[protocol.AtariStFloppyUnit]),
 		}}
 	case cg.FesComputerInterfaceMediaPcxtFloppyID:
