@@ -964,7 +964,11 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
             return false;
         }
         uint32_t hit_mask = 0;
-        uint32_t csum = 0;
+        uint32_t csum = 2166136261u;
+        uint16_t px_brick = 0, px_ball = 0, px_pad = 0;
+        std::memcpy(&px_brick, &rig.vram[fb_bases[f] + (24u * 320u + 40u) * 2u], 2u);
+        std::memcpy(&px_ball,  &rig.vram[fb_bases[f] + ((f == 0u ? 108u : 148u) * 320u + (f == 0u ? 48u : 148u)) * 2u], 2u);
+        std::memcpy(&px_pad,   &rig.vram[fb_bases[f] + (210u * 320u + (f == 0u ? 130u : 170u)) * 2u], 2u);
         for (uint32_t y = 0; y < 240u; ++y) {
             for (uint32_t x = 0; x < 320u; ++x) {
                 uint16_t pxv = 0;
@@ -975,25 +979,18 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
                     if (tid < 32u) hit_mask |= (1u << tid);
                     else ++tiles_hit[f]; // count above 32 just to ensure multi-row
                 }
-                csum = ((csum << 1) | (csum >> 31)) ^ pxv;
+                csum = (csum ^ pxv) * 16777619u;
             }
         }
         csum_frames[f] = csum;
         tiles_hit[f] = static_cast<uint32_t>(__builtin_popcount(hit_mask)) + (tiles_hit[f] ? 1u : 0u);
-        uint32_t ol0 = 0, ol1 = 0, ol11 = 0, isp0 = 0, isp1 = 0, isp3 = 0;
-        std::memcpy(&ol0,  &rig.vram[ol_base + 0u], 4u);
-        std::memcpy(&ol1,  &rig.vram[ol_base + 4u], 4u);
-        std::memcpy(&ol11, &rig.vram[ol_base + 11u * opb_stride], 4u);
-        std::memcpy(&isp0, &rig.vram[0x00100000u], 4u);
-        std::memcpy(&isp1, &rig.vram[0x00100004u], 4u);
-        std::memcpy(&isp3, &rig.vram[0x0010000Cu], 4u);
-        std::printf("  frame %u: rows=%llu rd=%llu hits=%llu nz=%llu tiles_hit>=%u csum=0x%08x pvr_acc=%llu win_wr=%llu sq_tail=%u ol=[%08x,%08x,t11:%08x] isp=[%08x,%08x,%08x]\n",
+        std::printf("  frame %u: rows=%llu rd=%llu hits=%llu nz=%llu tiles_hit>=%u csum=0x%08x px=[b:%04x,o:%04x,p:%04x] pvr_acc=%llu win_wr=%llu sq_tail=%u\n",
                     f, (unsigned long long)rows_frames[f],
                     (unsigned long long)(rig.dut.vram_rd_count - rds0),
                     (unsigned long long)(rig.dut.vram_cache_hits - hits0),
                     (unsigned long long)nz_frames[f], tiles_hit[f], csum_frames[f],
-                    (unsigned long long)pvr_acc, (unsigned long long)win_wr, rig.coh()->sq_tail,
-                    ol0, ol1, ol11, isp0, isp1, isp3);
+                    px_brick, px_ball, px_pad,
+                    (unsigned long long)pvr_acc, (unsigned long long)win_wr, rig.coh()->sq_tail);
     }
 
     if (nz_frames[0] < 1000u || nz_frames[1] < 1000u || tiles_hit[0] < 4u ||
