@@ -140,6 +140,9 @@ type programService struct {
 	workerPool         *smp.Pool
 	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
+	loadingMu                 sync.Mutex
+	loadingLastFrame          *stdimage.RGBA
+	loadingPicture            *stdimage.RGBA
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
@@ -1199,6 +1202,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.viewMu.Unlock()
 	p.publish(view)
+	if selection != nil {
+		p.keepLoadingPicture(selection.Inspection().Descriptor)
+	} else {
+		p.clearLoadingPicture()
+	}
 	handoff, err := p.store.Contain(selection)
 	if err != nil {
 		return ProgramSession{}, p.fail(err)

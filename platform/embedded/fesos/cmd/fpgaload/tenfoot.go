@@ -120,6 +120,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialSMBPresent bool
 	var initialSMBPlaces []string
 	var initialBIOSFolders []string
+	var initialHiddenGames map[string]map[string]bool
 	if err == nil && programVolume != nil {
 		var sshErr error
 		sshProv, sshErr = loadProgramSSHProvisioning(programVolume)
@@ -168,6 +169,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		} else if !errors.Is(readErr, fs.ErrNotExist) {
 			fmt.Printf("FES_NATIVE_BIOS_FOLDERS_WARN err=%q\n", readErr)
+		}
+		if rawHidden, readErr := fs.ReadFile(programVolume, nativefabric.HiddenGamesConfigPath); readErr == nil {
+			if decoded, decErr := nativefabric.DecodeHiddenGames(rawHidden); decErr == nil {
+				initialHiddenGames = decoded
+			} else {
+				fmt.Printf("FES_NATIVE_HIDDEN_GAMES_WARN err=%q\n", decErr)
+			}
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_HIDDEN_GAMES_WARN err=%q\n", readErr)
 		}
 	}
 	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
@@ -615,6 +625,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		nativeProgramBackend.SetNetworkShares(shareProvider)
 		nativeProgramBackend.SetGamesPlaces(shareProvider)
 	}
+	var saveHiddenGames func(context.Context, []byte) error
+	if programWritableVol != nil && programService != nil {
+		saveHiddenGames = func(saveCtx context.Context, raw []byte) error {
+			return runWithShellStorage(saveCtx, programService, lease, func(rCtx context.Context) error {
+				return writeShellFATFile(rCtx, nativefabric.HiddenGamesConfigPath, raw)
+			})
+		}
+	}
+	nativeProgramBackend.SetHiddenGamesStore(initialHiddenGames, saveHiddenGames)
 	if iface != nil && cpStorage != nil {
 		var cpShares contentpage.SharesProvider
 		if shareProvider != nil {

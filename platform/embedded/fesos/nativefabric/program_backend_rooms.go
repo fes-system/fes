@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hiddengames"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -198,6 +199,8 @@ type programGameFilter struct {
 	favoritesOnly bool
 	playedOnly    bool
 	byGame        bool
+	hiddenOn      string
+	showHidden    bool
 }
 
 func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
@@ -227,6 +230,8 @@ func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
 		favoritesOnly: queryParamTrue(values.Get("favorites_only")),
 		playedOnly:    queryParamTrue(values.Get("played_only")),
 		byGame:        strings.TrimSpace(values.Get("grouped")) == "game",
+		hiddenOn:      strings.TrimSpace(values.Get("hidden_on")),
+		showHidden:    queryParamTrue(values.Get("show_hidden")),
 	}
 	if f.collection == "" {
 		if f.favoritesOnly {
@@ -262,7 +267,6 @@ func (b *ProgramBackend) filterGamesLocked(f programGameFilter) []hostclient.Gam
 	}
 
 	out := make([]hostclient.Game, 0, len(b.entries))
-	seenGameKey := make(map[string]int)
 	for _, e := range b.entries {
 		kind := programEntryKind(e)
 		if effectiveKind != "" && kind != effectiveKind {
@@ -281,15 +285,25 @@ func (b *ProgramBackend) filterGamesLocked(f programGameFilter) []hostclient.Gam
 		if f.q != "" && !strings.Contains(strings.ToLower(e.Title), f.q) && !strings.Contains(strings.ToLower(e.System), f.q) {
 			continue
 		}
-		g := programEntryToGame(e, rank)
-		if f.byGame {
+		out = append(out, programEntryToGame(e, rank))
+	}
+	return groupAndSortGames(out, f, onlyRecent)
+}
+
+func groupAndSortGames(in []hostclient.Game, f programGameFilter, onlyRecent bool) []hostclient.Game {
+	out := in
+	if f.byGame {
+		grouped := make([]hostclient.Game, 0, len(in))
+		seenGameKey := make(map[string]int, len(in))
+		for _, g := range in {
 			if idx, ok := seenGameKey[g.GameKey]; ok {
-				out[idx].VariantCount++
+				grouped[idx].VariantCount++
 				continue
 			}
-			seenGameKey[g.GameKey] = len(out)
+			seenGameKey[g.GameKey] = len(grouped)
+			grouped = append(grouped, g)
 		}
-		out = append(out, g)
+		out = grouped
 	}
 
 	if onlyRecent && (!f.applySort || f.sortMode == "") {
@@ -393,8 +407,48 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 	letter := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("letter")))
 
 	b.viewMu.RLock()
-	all := b.filterGamesLocked(f)
+	filterForQuery := f
+	var entryByID map[string]ProgramEntry
+	var hides hiddengames.CoreHides
+	if f.hiddenOn != "" {
+		// Filter individual entries before grouping variants so a hidden
+		// representative never hides a visible alternate copy and VariantCount
+		// reflects only surviving entries.
+		onlyRecent := f.collection == "recents" || f.collection == "continue" || f.collection == "played"
+		if filterForQuery.coreEntryKind == "" && filterForQuery.byGame && !onlyRecent {
+			filterForQuery.coreEntryKind = "title"
+		}
+		filterForQuery.byGame = false
+		filterForQuery.applySort = false
+		entryByID = make(map[string]ProgramEntry, len(b.entries))
+		for _, e := range b.entries {
+			entryByID[e.ID] = e
+		}
+		hides = hiddengames.ForCore(f.hiddenOn, b.hiddenChoicesLocked(f.hiddenOn))
+	}
+	all := b.filterGamesLocked(filterForQuery)
 	b.viewMu.RUnlock()
+
+	var hiddenPtr *int
+	if f.hiddenOn != "" {
+		hiddenCount := 0
+		filtered := make([]hostclient.Game, 0, len(all))
+		for _, g := range all {
+			if e, ok := entryByID[g.ID]; ok {
+				if why := b.hiddenReasonForEntry(r.Context(), hides, e); why != "" {
+					hiddenCount++
+					if !f.showHidden {
+						continue
+					}
+					g.HiddenWhy = why
+				}
+			}
+			filtered = append(filtered, g)
+		}
+		onlyRecent := f.collection == "recents" || f.collection == "continue" || f.collection == "played"
+		all = groupAndSortGames(filtered, f, onlyRecent)
+		hiddenPtr = &hiddenCount
+	}
 
 	letterOffsets := make(map[string]int, 27)
 	for i, g := range all {
@@ -427,6 +481,7 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 		Total:         total,
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
+		Hidden:        hiddenPtr,
 	})
 }
 

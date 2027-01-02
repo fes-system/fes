@@ -608,6 +608,7 @@ def nes_text_rom(message: str) -> bytes:
 def pce_text_rom() -> bytes:
     """Original headerless 32 KiB HuCard. I on the first pad changes the
     displayed text permanently, so the capture can follow the button release.
+    I is the pad's right button (FES's B), as on a real PC Engine pad.
     The HuC6280 runs in bank zero at $E000. All VDC writes use immediate
     ST0 (register), ST1 (low byte) and ST2 (high byte) instructions.
     """
