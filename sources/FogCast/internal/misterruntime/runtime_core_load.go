@@ -24,6 +24,7 @@ type CoreActivation struct {
 	SlotComposition   *expansion.SlotComposition
 	MediaStream       *protocol.MediaStreamCapability
 	MediaUnits        []protocol.MediaUnitStatus
+	PadActions        map[string]string
 	PersistenceMode   string
 	PackageID         string
 	RuntimeInstance   string

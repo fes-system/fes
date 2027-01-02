@@ -190,6 +190,8 @@ class BundledFirmwareTests(unittest.TestCase):
         emutos = next(e for e in fw.FIRMWARE if e['core_id'] == 'fes.atari-st')
         self.assertEqual(emutos['licence'], 'GPL-2.0-only')
         self.assertTrue(emutos['sources'][0]['url'].endswith('emutos-src-1.4.tar.gz'))
+        # The US image starts the ST at 60 Hz, where protected European games hang.
+        self.assertEqual(emutos['file'], 'etos192uk.img')
 
     def test_the_freedos_disk_is_the_pcxt_package_floppy(self):
         # The one bundled disk: the pinned PC/XT FreeDOS floppy (Deano, 21

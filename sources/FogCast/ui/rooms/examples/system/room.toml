@@ -1,7 +1,0 @@
-id = "example.system"
-title = "System setup"
-author = "FES"
-description = "Set up a system, choose a model, edition, media and expansion cards, then play."
-version = 1
-main = "main.lua"
-destination_panel = "none"

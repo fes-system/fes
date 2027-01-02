@@ -143,9 +143,9 @@ entry, so a core installed without one shows no rows.
 
 ### Linux MiSTer sessions
 
-During play, press **Guide** or **Select** to open the system workbench,
-then **X** for **Core settings**. On a keyboard use **Home** then **O**.
-Press **B** once to return to the workbench and again to resume play. The kit
+During play, press **Guide** or **F12** for the play menu, or hold **Select**
+on a pad without a Guide button, then choose **Core settings**.
+Press **B** once to return to the play menu and again to resume play. The kit
 offers **This game** when it has confirmed a library cartridge and **Core**
 for the shared defaults. Unavailable settings cannot be changed. Most changes
 apply immediately. The inspector identifies changes that wait until the next

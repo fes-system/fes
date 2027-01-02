@@ -228,6 +228,9 @@ PINNED = {
     # Builds the installation's quartus_<name> paths only to run ldd on them
     # and record their libraries (execution identity); it never runs them.
     "sources/misteross/cores/fes-pc386/tools/pc386_execution.py": "hash-only",
+    # The kit board: looks for these names in other processes' command lines to
+    # show what each build host is doing; it starts no Quartus program.
+    "scripts/powerboat/kit_status.py": "hash-only",
 }
 
 

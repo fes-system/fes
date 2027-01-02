@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +24,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -117,28 +120,48 @@ func TestFESData3BIOSScanSizesAndSkipsBIOSSubdir(t *testing.T) {
 	}
 }
 
-func TestFESData3BIOSDreamcastFirmwareResolution(t *testing.T) {
-	ctx := context.Background()
-	mem := fstest.MapFS{
-		"fesdata3/firmware/dc/dc_boot.bin": {Data: make([]byte, 2<<20)},
+func TestFESData3BIOSDreamcastFirmware(t *testing.T) {
+	bios := func(version string) []byte {
+		data := make([]byte, dc.BIOSSize)
+		copy(data[0x7b0:], "SEGA SEGAKATANA  KABUTO Ver."+version)
+		return data
 	}
-	store, err := packagestore.New(mem, &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}})
+	read := func(files fstest.MapFS) ([]byte, error) {
+		t.Helper()
+		store, err := packagestore.New(files, &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readDreamcastFirmware(context.Background(), store, dc.BIOSSize, dreamcastBIOSPath, dc.BIOSRank)
+	}
+	files := fstest.MapFS{}
+	if _, err := read(files); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("no BIOS: %v", err)
+	}
+	legacy, japanese, other := bios("1.022"), bios("1.004"), bios("1.01d")
+	files["fesdata3/firmware/dc/dc_boot.bin"] = &fstest.MapFile{Data: legacy}
+	if got, err := read(files); err != nil || !bytes.Equal(got, legacy) {
+		t.Fatalf("legacy BIOS: %v", err)
+	}
+	files["fesdata3/games/dc/BIOS/a.bin"] = &fstest.MapFile{Data: japanese}
+	if got, err := read(files); err != nil || !bytes.Equal(got, japanese) {
+		t.Fatalf("uploaded BIOS: %v", err)
+	}
+	var packed bytes.Buffer
+	archive := zip.NewWriter(&packed)
+	member, err := archive.Create("US/boot.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := findDreamcastFirmwarePath(ctx, store, 2<<20, dreamcastBIOSPath)
-	if err != nil || got != dreamcastBIOSPath {
-		t.Fatalf("fallback path = (%q, %v), want %q", got, err, dreamcastBIOSPath)
-	}
-
-	mem["fesdata3/games/dc/BIOS/uploaded_boot.bin"] = &fstest.MapFile{Data: make([]byte, 2<<20)}
-	store2, err := packagestore.New(mem, &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}})
-	if err != nil {
+	if _, err := member.Write(other); err != nil {
 		t.Fatal(err)
 	}
-	got, err = findDreamcastFirmwarePath(ctx, store2, 2<<20, dreamcastBIOSPath)
-	if err != nil || got != "fesdata3/games/dc/BIOS/uploaded_boot.bin" {
-		t.Fatalf("uploaded BIOS path = (%q, %v), want fesdata3/games/dc/BIOS/uploaded_boot.bin", got, err)
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files["fesdata3/BIOS/dc/b.zip"] = &fstest.MapFile{Data: packed.Bytes()}
+	if got, err := read(files); err != nil || !bytes.Equal(got, other) {
+		t.Fatalf("the BIOS in a ZIP: %v", err)
 	}
 }
 

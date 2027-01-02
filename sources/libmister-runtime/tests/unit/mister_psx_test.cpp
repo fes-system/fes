@@ -7,8 +7,10 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -113,6 +115,39 @@ std::unique_ptr<RawCdFile> Disc(std::vector<std::uint8_t>* bios)
 	unlink(path);
 	assert(disc);
 	return disc;
+}
+
+// The agent checked its kept copy while it made it, so only an upload is read
+// whole against the digest.
+void TestTheKeptCopyIsNotReadWholeAgain()
+{
+	std::vector<std::uint8_t> file(16 + 12 + kPsxBiosBytes + 2 * kRawSectorBytes);
+	std::copy_n("FESPSX1", 8, file.begin());
+	file[8] = 1;   // Tracks.
+	file[12] = 2;  // Sectors.
+	file[24] = 1;  // A data track at 0.
+	Sha256 hash;
+	hash.Update(file.data(), file.size());
+	const auto digest = Sha256Hex(hash.Final());
+	file.back() ^= 1;
+	char dir[] = "/tmp/mister_psx_test_XXXXXX";
+	assert(mkdtemp(dir));
+	const auto open_as = [&](const std::string& name, std::size_t size) {
+		const auto path = std::string(dir) + "/" + name;
+		const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+		assert(fd >= 0 && write(fd, file.data(), size) == ssize_t(size));
+		close(fd);
+		FixedClock clock;
+		std::vector<std::uint8_t> bios;
+		std::unique_ptr<RawCdFile> disc;
+		const auto error = RawCdFile::Open(kPsxDiscMagic, kPsxBiosBytes, path, file.size(), digest, clock, 100, &bios, &disc);
+		unlink(path.c_str());
+		return error.ok() && disc;
+	};
+	assert(!open_as("media.bin", file.size()));
+	assert(open_as(digest + ".img", file.size()));
+	assert(!open_as(digest + ".img", file.size() - 1));
+	rmdir(dir);
 }
 
 void TestTheTrackInfoIsMainsDiskT()
@@ -270,6 +305,7 @@ void TestABlankCardIsFormatted()
 
 int main()
 {
+	TestTheKeptCopyIsNotReadWholeAgain();
 	TestTheTrackInfoIsMainsDiskT();
 	TestTheTrackInfoCountsInBcd();
 	TestSectorsFollowTheLeadInAndEndOfDisc();

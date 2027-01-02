@@ -13,6 +13,26 @@ func validProtocol2Response(response Protocol2Response) bool {
 	if response.RuntimeInstance != nil && (!protocol2Instance.MatchString(*response.RuntimeInstance) || *response.RuntimeInstance == "00000000000000000000000000000000") {
 		return false
 	}
+	if len(response.Capabilities.PadActions) > 0 {
+		if response.ActivePackage == nil || !positive(response.Generation) || response.ActivePackage.Descriptor.Target.ProgrammingProfile != protocol.MisterShellProfile {
+			return false
+		}
+		for key, label := range response.Capabilities.PadActions {
+			switch key {
+			case "a", "b", "x", "y", "l", "r", "start", "select":
+			default:
+				return false
+			}
+			if len(label) == 0 || len(label) > 32 {
+				return false
+			}
+			for _, c := range label {
+				if c < 32 || c > 126 {
+					return false
+				}
+			}
+		}
+	}
 	if response.Capabilities.MediaStream != nil {
 		if response.ActivePackage == nil || !positive(response.Generation) {
 			return false

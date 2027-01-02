@@ -19,11 +19,11 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 ## Work folders and disk space
 
 1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
-2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged").
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged"). Job-run prune on the Quartus and Verilator hosts reads `expires:` as an ISO date (`YYYY-MM-DD`, kept through that UTC day) or an ISO datetime. `when:` is free text and is not an expiry. An `OWNER` file with no `expires:` is kept until the host owner age cap (default 7 days) and listed in the prune report.
 3. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
 4. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
 5. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
-6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it. The Quartus and Verilator run pruners are the exception for finished job directories under their `runs/` roots: an unowned finished run expires after the host unowned age (default 6 hours).
 7. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
 
 Example `OWNER` file:
@@ -89,6 +89,12 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 2. Add `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, on the branch PRs merge into. `make port-init` writes both for a MiSTer fork. For another repository, copy the ones from the closest repository above and correct the base branch, the checks and the kit-test rule.
 3. Add a row to the table above if it is a new kind of repository.
+
+Every repository's README and GitHub description say what it is today (Deano, 2 January 2027):
+
+- A PR that changes what a user or builder would read there updates the README in the same PR.
+- A fork's own README starts with what it is for, where it comes from and what we changed. In a MiSTer fork, `fes/README.md` has the full list with reasons. Keep upstream's text below.
+- The description names FES and, for a fork, its upstream: `gh repo edit <owner>/<name> --description "..."`. A cloud session can't change it, so it says what the description should be in its handoff.
 
 ### Review
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.

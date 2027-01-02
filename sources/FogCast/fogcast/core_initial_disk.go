@@ -64,8 +64,8 @@ func snapshotFixedDisk(gameID string, media *coreEntryMedia, size int64, iface p
 // Snapshot the selected immutable disk before any target mutation. The ROM
 // envelope carries explicit library context; the runtime restores saved bytes
 // and commits drive A before releasing execution.
-func snapshotInitialSTDisk(gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
-	if !protocol.AdmitAtariStFloppySize(media.size) {
+func snapshotInitialSTDisk(d corepackage.Descriptor, gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
+	if !corepackage.AdmitsAtariStDisk(d, media.size) {
 		return nil, protocol.DiskMediaRequestError()
 	}
 	data, err := io.ReadAll(io.LimitReader(media, media.size+1))

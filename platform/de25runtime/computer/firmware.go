@@ -101,13 +101,7 @@ func (c *Computer) loadInitialFirmware(ctx context.Context, image []byte, budget
 		send := func(io IO) error {
 			o.io = io
 			defer func() { o.io = c.io }()
-			for i := base; i < end; i += 2 {
-				word := uint16(owned[i]) | uint16(owned[i+1])<<8
-				if err := o.mutate(g.FesFirmwareUploadOpcodeData, uint32(i/2)&0xff, word); err != nil {
-					return err
-				}
-			}
-			return nil
+			return o.sendBytes(g.FesFirmwareUploadOpcodeData, uint8(base/2), owned[base:end])
 		}
 		if err := o.check(); err != nil {
 			return err

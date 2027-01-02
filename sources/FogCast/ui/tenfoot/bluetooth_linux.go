@@ -41,6 +41,7 @@ type btAgentStatusJSON struct {
 	AdapterName        string              `json:"adapter_name"`
 	PairingActive      bool                `json:"pairing_active"`
 	PairingRemainingMS int64               `json:"pairing_remaining_ms"`
+	PairingPasskey     string              `json:"pairing_passkey,omitempty"`
 	ConnectedCount     int                 `json:"connected_count"`
 	Devices            []btAgentDeviceJSON `json:"devices"`
 	PairedAddress      string              `json:"paired_address,omitempty"`
@@ -151,6 +152,7 @@ func (c *linuxBluetoothController) applyWireStatus(wire btAgentStatusJSON) {
 	if wire.PairingActive && wire.PairingRemainingMS > 0 {
 		rem := time.Duration(wire.PairingRemainingMS) * time.Millisecond
 		next.PairingRemaining = rem
+		next.PairingPasskey = wire.PairingPasskey
 		until = time.Now().Add(rem)
 	}
 	if len(wire.Devices) > 0 {
@@ -188,6 +190,7 @@ func (c *linuxBluetoothController) BluetoothStatus() BluetoothStatus {
 		if rem <= 0 {
 			st.PairingActive = false
 			st.PairingRemaining = 0
+			st.PairingPasskey = ""
 		} else {
 			st.PairingRemaining = rem
 		}

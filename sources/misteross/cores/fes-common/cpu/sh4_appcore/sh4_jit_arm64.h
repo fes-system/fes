@@ -48,6 +48,7 @@ typedef struct sh4_jit_ctx {
     uint32_t           blocks_compiled;
     uint32_t           cache_flushes;
     uint32_t           smc_invalidations;
+    uint32_t           last_cache_flush_seq;
 } sh4_jit_ctx_t;
 
 /* Minimum scratch_mem required to host the JIT metadata table + dirty bitmap. */

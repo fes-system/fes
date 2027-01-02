@@ -230,7 +230,7 @@ type App struct {
 	settingsTargetsDirty      bool
 	settingsDraftLibraries    []hostclient.LibraryRoot
 	settingsLibrariesDirty    bool
-	settingsFromRoom   bool
+	settingsFromRoom          bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
@@ -264,12 +264,6 @@ type App struct {
 	attractForcedOff      bool
 	hold                  HoldGate
 	session               hostclient.SessionResult
-	playingSetupSession   hostclient.SessionResult
-	playingSetupCoreID    string
-	playingSetupPending   bool
-	playingSetupRequest   uint64
-	playingSetupCancel    context.CancelFunc
-	playingSetupRoom      *rooms.Instance
 	sessionTitle          string
 	resolvedSessionTitle  string
 	resolvedSessionGameID string
@@ -354,18 +348,20 @@ type App struct {
 	allCores         bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
-	coreInfo            *coreinfo.Store
-	room                *rooms.Instance
-	roomBudget          rooms.Budget
-	roomStack           []*rooms.Instance
-	roomFrame           rooms.Frame
-	roomErr             string
-	roomStartup         roomStartup
-	homeRecovery        homeRecovery
-	roomWasParked       bool
-	roomDuringPlay      bool
-	mediaControlsDirect bool
-	roomSessionNotice   string
+	coreInfo          *coreinfo.Store
+	room              *rooms.Instance
+	roomBudget        rooms.Budget
+	roomStack         []*rooms.Instance
+	roomFrame         rooms.Frame
+	roomErr           string
+	roomStartup       roomStartup
+	homeRecovery      homeRecovery
+	roomWasParked     bool
+	roomDuringPlay    bool
+	playMenu          playMenuState
+	roomSessionNotice string
+	padGuideOpen      bool
+	padGuideID        int
 	// roomAnswer and roomHeld are the last press on the room: what the
 	// launcher said back, and a Confirm waiting for its item to be checked.
 	roomAnswer roomAnswer

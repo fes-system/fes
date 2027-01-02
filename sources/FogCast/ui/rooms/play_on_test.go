@@ -147,6 +147,40 @@ func TestPlayOnPairsASecondSystemsReleases(t *testing.T) {
 	}
 }
 
+// A game no installed core is known for shows its system's name, not its id.
+func TestPlayOnNamesASystemWithoutACore(t *testing.T) {
+	svc := &releaseFakeServices{releases: map[string][]hostclient.Game{"mixed": {
+		{ID: "disc", Title: "Disc", System: "pcecd", GameKey: "mixed", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "set", Title: "Set", System: "model3", GameKey: "mixed", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "odd", Title: "Odd", System: "unheard-of", GameKey: "mixed", Launchable: true, RootOnline: true, State: "available"},
+	}}}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			play_on.load("mixed", function(rows, err)
+				assert(not err, err)
+				local seen = {}
+				for i, row in ipairs(rows) do seen[i] = row.game.id .. ":" .. row.label end
+				table.sort(seen)
+				store.set("done", { rows = table.concat(seen, ",") })
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	r := newRoom(t, memPack(t, "test.play-on-names", script, nil), Options{Services: svc, Width: 640, Height: 480, CorePresentations: gameBoyPresentations})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil || r.Err() != nil })
+	if r.Err() != nil {
+		t.Fatal(r.Err())
+	}
+	want := "disc:PC Engine CD,odd:unheard-of,set:Sega Model 3"
+	if got := r.store.values["done"].(map[string]any)["rows"]; got != want {
+		t.Fatalf("rows = %v\nwant   %v", got, want)
+	}
+}
+
 func TestLibraryReleasesWithoutGroupingReportsError(t *testing.T) {
 	script := `
 		function load()

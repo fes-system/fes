@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm')
+         'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm'})
+                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'fast68k', 'arm', 'floppy'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -804,6 +804,8 @@ def fpga_cores(path):
             return ('m68070',), 'original SCC68070 CPU and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
             return ('arm',), 'shared ARM processor and its bench'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'floppy':
+            return ('floppy',), 'shared floppy parts and their bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'sim' and parts[3] == 'm68020':
             return ('m68020', 'm68882', 'fast68k'), 'bench of the shared 68EC020 and 68EC030, whose programs the fast 680x0 runs too'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'fast68k':
@@ -860,7 +862,7 @@ def fpga_cores(path):
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
-        if parts[1] == 'quartus_jobs.py':
+        if parts[1] in ('quartus_jobs.py', 'run_owner.py'):
             return (), 'Quartus host dispatch; no RTL consumer'
         if parts[1] in ('verilator_jobs.py', 'verilator_tools.py',
                         'verilator_make_shell', 'verilator_make_shell.py'):
@@ -928,6 +930,8 @@ BENCH_INPUTS = {
         'm68000.sv', 'm68000_alu.sv', 'm68000_bus.sv', 'm68000_decode.sv', 'm68000_muldiv.sv',
         'm68000_pkg.sv', 'm68000_ucode.sv')),
     'arm': frozenset({COMMON + 'rtl/arm/fes_arm.sv'}),
+    'floppy': frozenset(COMMON + 'rtl/floppy/' + name for name in (
+        'floppy_clock.sv', 'floppy_reader.sv', 'floppy_separator.sv', 'floppy_tracks.sv')),
     'm68020': frozenset(COMMON + 'rtl/m68020/' + name for name in (
         'm68020.sv', 'm68020_alu.sv', 'm68020_bus.sv', 'm68020_decode.sv', 'm68020_fetch.sv',
         'm68020_muldiv.sv', 'm68020_pkg.sv', 'm68030.sv', 'm68030_bus.sv', 'm68030_clocks.sv',

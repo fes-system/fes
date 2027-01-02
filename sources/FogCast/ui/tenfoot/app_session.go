@@ -144,9 +144,9 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		a.handOffLaunchLocked(dispatch)
 		return
 	}
-	go a.watchDiscProgress(ctx, game.ID)
+	go a.watchDiscProgress(ctx, game)
 	if a.kitHost {
-		go a.prepareDisc(ctx, game.ID, dispatch)
+		go a.prepareDisc(ctx, game, dispatch)
 	} else {
 		dispatch()
 	}
@@ -279,17 +279,6 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 	if a.session.State == "active" && a.session.GameID == "" {
 		a.session.GameID = game.ID
 	}
-	activePackage := ""
-	if a.session.CorePackage != nil {
-		activePackage = a.session.CorePackage.PackageID
-	}
-	expectedPackage := game.PackageID
-	if packageID != "" {
-		expectedPackage = packageID
-	}
-	if a.session.State == "active" && a.session.GameID == game.ID && game.CoreID != "" && activePackage == expectedPackage {
-		a.rememberPlayingSetupLocked(game.CoreID)
-	}
 	a.kickSessionPollLocked()
 }
 
@@ -341,6 +330,7 @@ func (a *App) startStopModeLocked(releaseLease bool) {
 		a.stopCaptured = false
 	}
 	a.closeGuestKeyboardLocked()
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	// Stop can fail while the core still owns this display generation. Keep
 	// its binding and any pending display reply until idle is confirmed;

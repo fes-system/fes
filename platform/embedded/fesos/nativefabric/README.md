@@ -27,8 +27,13 @@ On the shared FESDATA3 volume, supply your own files.
 | Path from the volume root | Contents |
 | --- | --- |
 | `firmware/dc/dc_boot.bin` | Required 2 MiB BIOS |
-| `firmware/dc/dc_flash.bin` | Optional 128 KiB flash seed. Missing flash starts erased. Changes last for the session. |
+| `firmware/dc/dc_flash.bin` | Optional 128 KiB flash seed. Without it, a disc starts with a plain flash of its region. Changes last for the session. |
 | `games/dc/<title>/disc.gdi` | One GDI and its named tracks together in this folder. GDI files directly in `games/dc` also work. |
+
+Both may also be in `games/dc/BIOS`, `BIOS/dc` or `games/BIOS/dc` under any
+name, plain or in a ZIP. BIOS 1.004 starts Japanese discs only, so it is used
+only when there is no other. FesOS gives the flash it loads the region of the
+disc, as the Linux host does, and leaves your file as it is.
 
 Select the game in Tenfoot to play or select the core alone for an empty
 drive. The launcher checks the tracks before leaving MENU and reopens them

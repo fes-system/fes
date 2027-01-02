@@ -1923,6 +1923,7 @@ Capabilities NativeHardware::capabilities() const
 				generated::FesComputerInterfaceMediaAtariStFloppyMajor,
 				generated::FesComputerInterfaceMediaAtariStFloppyMinor},
 			{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0},
+			{kDe25AtariStFloppyTracksInterfaceID, 1, 0},
             {generated::FesComputerInterfaceMediaAtariStFloppyWriteID,
                 generated::FesComputerInterfaceMediaAtariStFloppyWriteMajor,
                 generated::FesComputerInterfaceMediaAtariStFloppyWriteMinor},
@@ -2622,7 +2623,7 @@ Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& 
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	if (info->interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID && !AtariStSizeAdmitted(size, true))
+	if (info->interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID && !AtariStSizeAdmitted(size, true, false))
 		return {ErrorCode::invalid_request, "size is no Atari ST disk layout", "request"};
 	// Unit 1 (e.g. Datassette PLAY) never owns or replaces unit 0's saved disk.
 	if (media_data_file_ && durable_media_.identity.unit != unit)
@@ -3026,6 +3027,7 @@ void NativeHardware::ReportDurableMedia(std::vector<MediaUnitCapability>* units)
         if (unit.unit == durable_media_.identity.unit) {
             unit.persistence_mode="persistent"; unit.game_id=durable_media_.identity.game_id;
             unit.base_media_id=durable_media_.identity.base_media_id; unit.revision=durable_media_.revision;
+            if (RawTracksInserted()) unit.saveable=false;
         }
     }
 }
@@ -3039,9 +3041,15 @@ void NativeHardware::ForgetMediaData()
     media_data_file_.reset(); media_snapshot_.clear(); durable_media_={}; media_base_size_=0; media_data_flushed_=false;
     media_image_uncertain_=false;
 }
+// Nothing writes to an ST disk of raw tracks, so there is nothing to save.
+bool NativeHardware::RawTracksInserted() const
+{
+    return media_data_file_ && durable_media_.layout==MediaDataLayout::atari_st && media_base_size_==kAtariStTrackImageBytes;
+}
 Error NativeHardware::FlushMediaSave()
 {
     if (!media_data_file_ || media_data_flushed_) return {};
+    if (RawTracksInserted()) { media_data_flushed_=true; return {}; }
     auto* driver=ActiveFesGpDriver();
     if(!driver) return {ErrorCode::save_failed,"active media snapshot unavailable","media_data"};
     const auto deadline=Deadline(clock_,timeouts_.media_io_ms);
@@ -3082,7 +3090,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
         DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaC64DiskID);
     const MediaDataLayout layout = c64 ? MediaDataLayout::c64_disk : pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
     if(!driver || !active_context_.descriptor || unit!=0 || binding.unit!=unit ||
-        (c64 ? size != generated::FesComputerC64DiskBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
+        (c64 ? size != generated::FesComputerC64DiskBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver->MediaGeometryCapable(unit),driver->MediaTracksCapable(unit))))
         return {ErrorCode::unsupported_interface,"library disk unit is unavailable","request"};
     MediaDataIdentity identity{active_context_.descriptor->core.id,binding.game_id,binding.base_media_id,unit};
     if(!ValidMediaDataIdentity(identity)) return {ErrorCode::invalid_request,"invalid library disk binding","request"};
@@ -3980,7 +3988,7 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		return {ErrorCode::unsupported_interface, "initial disk requires a supported writable floppy", "admission"};
 	MediaDataIdentity identity{descriptor.core.id, request.binding.game_id, request.binding.base_media_id,
 		request.binding.unit};
-	if ((c64 ? request.size != generated::FesComputerC64DiskBytes : pcxt ? request.size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(request.size, geometry)) || request.binding.unit != 0 || !ValidMediaDataIdentity(identity))
+	if ((c64 ? request.size != generated::FesComputerC64DiskBytes : pcxt ? request.size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(request.size, geometry, De25Declares(descriptor, kDe25AtariStFloppyTracksInterfaceID))) || request.binding.unit != 0 || !ValidMediaDataIdentity(identity))
 		return {ErrorCode::invalid_request, "invalid initial disk identity or geometry", "admission"};
 	std::unique_ptr<PreparedInitialMedia> prepared(new PreparedInitialMedia);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -5484,6 +5492,11 @@ std::string NativeHardware::PausedButton() const
  // Only a running arcade game sets it, so the active driver need not be asked for.
  const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
  return driver?static_cast<const De25MisterShellCoreDriver*>(driver)->PausedButton():std::string();
+}
+PadActions NativeHardware::GamepadActions() const
+{
+ const auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ return driver?driver->GamepadActions():PadActions();
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

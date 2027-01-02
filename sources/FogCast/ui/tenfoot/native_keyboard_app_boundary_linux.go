@@ -36,7 +36,7 @@ func (a *App) nativeKeyboardGuestShortcutLocked(code uint16) bool {
 	if code != 102 || a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock || a.tapePickerOpen || a.firmwarePickerOpen || a.roomDuringPlay {
 		return false
 	}
-	return a.playingHardwareRoomAvailableLocked() || a.nativeUIRaw.ctrlHeld()
+	return a.playMenuAvailableLocked() || a.nativeUIRaw.ctrlHeld()
 }
 
 // nativeKeyboardBindingLocked observes the current App projection, never a

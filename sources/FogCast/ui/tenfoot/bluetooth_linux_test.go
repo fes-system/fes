@@ -197,3 +197,33 @@ func TestStartLinuxBluetoothRespectsSmokeAndSocketPresence(t *testing.T) {
 		bt.Close()
 	}
 }
+
+func TestLinuxBluetoothPasskeyPropagationAndExpiry(t *testing.T) {
+	c := &linuxBluetoothController{}
+	c.applyWireStatus(btAgentStatusJSON{
+		AdapterConnected:   true,
+		PairingActive:      true,
+		PairingRemainingMS: 30000,
+		PairingPasskey:     "042719",
+	})
+	if got := c.BluetoothStatus().PairingPasskey; got != "042719" {
+		t.Fatalf("PairingPasskey while active = %q, want 042719", got)
+	}
+
+	c.mu.Lock()
+	c.pairingUntil = time.Now().Add(-time.Second)
+	c.mu.Unlock()
+	st := c.BluetoothStatus()
+	if st.PairingActive || st.PairingPasskey != "" {
+		t.Fatalf("expired pairing status = (active=%t, passkey=%q), want (false, \"\")", st.PairingActive, st.PairingPasskey)
+	}
+
+	c.applyWireStatus(btAgentStatusJSON{
+		AdapterConnected: true,
+		PairingActive:    false,
+		PairingPasskey:   "042719",
+	})
+	if got := c.BluetoothStatus().PairingPasskey; got != "" {
+		t.Fatalf("PairingPasskey while inactive = %q, want empty", got)
+	}
+}

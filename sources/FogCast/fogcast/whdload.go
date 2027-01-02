@@ -11,6 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hiddengames"
 	"github.com/fes-system/fes/sources/software/whdload"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/romsource"
@@ -46,7 +47,7 @@ func runsWHDLoad(descriptor corepackage.Descriptor) bool {
 // whdloadFailsOn reports whether coreID is an Amiga that no WHDLoad game runs
 // on.
 func whdloadFailsOn(coreID string) bool {
-	return strings.TrimSuffix(coreID, "-ntsc") == "fes.amiga"
+	return hiddengames.WHDLoadFailsOn(coreID)
 }
 
 // needsGuardRAM reports whether the package's image takes whdload.GuardRAM: an

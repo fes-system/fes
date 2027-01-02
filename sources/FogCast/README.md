@@ -85,7 +85,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 
   Home includes the ZX81 and Spectrum families, Atari ST, Commodore 64, PC/XT
   and PC 386; first-run setup lists whatever machines the kit has installed.
-  Both PCs use the shared system workbench for installed packages and saved
+  Both PCs use the shared system view for installed packages and saved
   disk selections. A writable PC/XT title
   starts from its own 360 KiB disk or, without one, the FreeDOS boot disk the
   host bundles; a format-2 package carries its BIOS in the bitstream, and the
@@ -97,13 +97,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   adds the other held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
-- The shared **System setup** groups related
-  models into one family; the installed cores of a family share a **Variant**
-  selector. The ZX81, Spectrum and C64 are one core each, and their **Model** setting
-  picks the machine for each title. **Next system**
-  changes families; title editions remain a separate choice. It chooses
-  installed package versions and sealed ROMs, saves declared media for the next
-  start, and imports/selects expansion cards using the package's real sockets.
+- The system view groups related models into one family, with a tab per model.
+  It starts installed packages, saves declared media for the next start, and
+  opens setup for a core that needs firmware of your own.
   Installed-package setup needs no published catalogue. On a PC
   launcher, **Settings → Systems** and **Browse published systems** also install
   and set up published packages; an FES installs its cores from
@@ -112,7 +108,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   keyboard; BIOS replacement is explicit. ZX81 keeps its specialist expansion
   shelf and starter cassettes. Live media controls follow the active package's
   capabilities and preserve the running session. These software paths do not
-  establish hardware acceptance. See [system workbenches](../../docs/hardware-rooms.md)
+  establish hardware acceptance. See [hardware rooms](../../docs/hardware-rooms.md)
   and [guided core setup](docs/core-package-library.md#tenfoot-guided-core-setup).
 
 - Library `fes.computer` 1.0 and 1.1 packages (`fes.apple2`, `fes.c64`,
@@ -135,7 +131,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   can save a disk and play a C64 `.tap` on unit 1.
   Atari ST uses raw `.st` disks (legacy 737,280 bytes;
   packages requiring `fes.media.atari-st-floppy-geometry` also admit
-  80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes), and
+  80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes, and from a games
+  folder the `.ipf` of an original disk, copy-protected where the package has
+  `fes.media.atari-st-floppy-tracks`), and
   the ZX Spectrum models take a `.tzx`, `.tap`, `.pzx` or `.csw` tape of up to
   32 MiB, which the host converts to the unit's PZX stream.
   `POST /api/v1/session/live-media` swaps or ejects that unit while the

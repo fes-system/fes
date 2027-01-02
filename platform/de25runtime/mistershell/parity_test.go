@@ -264,6 +264,14 @@ func TestMultiPadAnalogSdramShapeAndOsd(t *testing.T) {
 	if err != nil || !ok || arx != 320 || ary != 240 || rot != 2 {
 		t.Fatalf("PictureShape()=(%d,%d,%d,%v,%v), want (320,240,2,true,nil)", arx, ary, rot, ok, err)
 	}
+	if got := d.DisplayTurn(); got != 3 {
+		t.Fatalf("core counterclockwise default: got turn %d", got)
+	}
+	d.arcadeTurn = 1
+	if got := d.DisplayTurn(); got != 1 {
+		t.Fatalf("explicit horizontal override: got turn %d", got)
+	}
+	d.arcadeTurn = 0
 	if err := d.SetOsd(context.Background(), true); err != nil {
 		t.Fatalf("SetOsd(true): %v", err)
 	}
@@ -298,6 +306,14 @@ func TestLoadArcade(t *testing.T) {
 	}
 	if got := d.ArcadeTurn(); got != 2 {
 		t.Fatalf("ArcadeTurn()=%d want 2", got)
+	}
+	actions := d.PadActions()
+	if actions["a"] != "FIRE" || actions["start"] != "START" || actions["select"] != "COIN" {
+		t.Fatalf("MRA labels: %v", actions)
+	}
+	actions["a"] = "edited"
+	if d.PadActions()["a"] != "FIRE" {
+		t.Fatal("PadActions leaked driver state")
 	}
 	// Verify MRA button mapping overrides empty CONF_STR ("-" skips bit 5).
 	if err := d.SetButtons(context.Background(), PadA|PadStart|PadSelect); err != nil {

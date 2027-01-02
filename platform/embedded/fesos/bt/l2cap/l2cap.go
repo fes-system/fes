@@ -13,6 +13,9 @@ import (
 
 const (
 	CIDSignaling    uint16 = 0x0001
+	CIDATT          uint16 = 0x0004
+	CIDLESignaling  uint16 = 0x0005
+	CIDSMP          uint16 = 0x0006
 	PSMHIDControl   uint16 = 0x0011
 	PSMHIDInterrupt uint16 = 0x0013
 
@@ -103,6 +106,10 @@ type aclConn struct {
 	namePending       bool
 	nameRetries       uint8
 	nameRetryAt       time.Time
+	isLE              bool
+	leAddrType        uint8
+	smp               smpState
+	gatt              gattState
 
 	chans   [maxChansPerConn]l2capChannel
 	nextCID uint16
@@ -219,6 +226,17 @@ func (m *Manager) handleACL(handle uint16, pb uint8, payload []byte) {
 }
 
 func (m *Manager) dispatchPDU(conn *aclConn, cid uint16, payload []byte) {
+	if conn.isLE {
+		switch cid {
+		case CIDATT:
+			m.handleATTPDU(conn, payload)
+		case CIDSMP:
+			m.handleSMPPDU(conn, payload)
+		case CIDLESignaling:
+			m.handleLESignaling(conn, payload)
+		}
+		return
+	}
 	if cid == CIDSignaling {
 		m.handleSignaling(conn, payload)
 		return
@@ -254,7 +272,11 @@ func (m *Manager) sendL2CAPPDU(handle, remoteCID uint16, payload []byte) error {
 	binary.LittleEndian.PutUint16(m.txScratch[0:2], uint16(len(payload)))
 	binary.LittleEndian.PutUint16(m.txScratch[2:4], remoteCID)
 	copy(m.txScratch[4:], payload)
-	return m.tr.SendACL(handle, hci.ACLBoundaryFirstAutoFlush, m.txScratch[:4+len(payload)])
+	pb := hci.ACLBoundaryFirstAutoFlush
+	if conn := m.findConnByHandle(handle); conn != nil && conn.isLE {
+		pb = hci.ACLBoundaryFirstNonFlush
+	}
+	return m.tr.SendACL(handle, pb, m.txScratch[:4+len(payload)])
 }
 
 func (m *Manager) sendSig(handle uint16, code, id byte, body []byte) error {

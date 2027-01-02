@@ -982,6 +982,9 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         result = plan(['sources/misteross/scripts/quartus_jobs.py'])
         self.assertEqual(result['cores'], [])
         self.assertTrue(result['lanes']['fpga'])
+        result = plan(['sources/misteross/scripts/run_owner.py'])
+        self.assertEqual(result['cores'], [])
+        self.assertTrue(result['lanes']['fpga'])
 
     def test_verilator_host_dispatch_selects_no_cores(self):
         for path in ('scripts/verilator_jobs.py', 'scripts/verilator_tools.py',
@@ -1450,7 +1453,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
                    'm68882': ['cores/fes-common/sim/m68882/Makefile'],
                    'fast68k': ['cores/fes-common/sim/fast68k/Makefile'],
-                   'arm': ['cores/fes-common/sim/arm/Makefile']}
+                   'arm': ['cores/fes-common/sim/arm/Makefile'],
+                   'floppy': ['cores/fes-common/sim/floppy/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

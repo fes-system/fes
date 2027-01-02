@@ -30,15 +30,12 @@ func TestDreamcastResolveVerifiedImage(t *testing.T) {
 	if e != nil || path != r.diskImagePath(key) {
 		t.Fatalf("valid image %q, %v", path, e)
 	}
-	media[len(media)-1] = 1
-	if err := os.WriteFile(path, media, 0600); err != nil {
+	// A launch checks the copy's size and does not read it all again.
+	if err := os.Truncate(path, int64(len(media))-1); err != nil {
 		t.Fatal(err)
 	}
-	if _, e := r.resolveDreamcastImage(key); e == nil || e.Code != protocol.CodeDigestMismatch {
-		t.Fatalf("corrupt image result %v", e)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("corrupt image would be reused")
+	if _, e := r.resolveDreamcastImage(key); e == nil || e.Code != protocol.CodeBadRequest {
+		t.Fatalf("short image result %v", e)
 	}
 }
 

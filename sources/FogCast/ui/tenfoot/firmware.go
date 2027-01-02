@@ -139,6 +139,9 @@ func listFirmwarePickerDir(path string) ([]FirmwarePickerRow, error) {
 
 func firmwarePickerRows(path string, entries []fs.DirEntry, skip func(string) bool) []FirmwarePickerRow {
 	parent := filepath.Dir(path)
+	if parent == path {
+		parent = "" // above the top folder is the list of places
+	}
 	rows := []FirmwarePickerRow{{
 		Name: "..",
 		Path: parent,

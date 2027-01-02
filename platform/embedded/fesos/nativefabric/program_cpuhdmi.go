@@ -29,12 +29,15 @@ type programCpuHdmi struct {
 	mu               sync.Mutex
 	worker           *cpuhdmi.Worker
 	slotSess         *smp.SlotSession
+	mediaStopCh      chan struct{}
+	mediaDoneCh      chan struct{}
 	presenterAdapter *de25PresenterAdapter
 	overlayBufs      [2][]uint32
 	overlaySlot      int
 	overlayMask      [cpuhdmi.OutHeight]uint8
-	hasOverlay       bool
-	lastView         cpuhdmi.OverlayView
+	hasOverlay          bool
+	loadingOverlayShown bool
+	lastView            cpuhdmi.OverlayView
 	lastRevision     uint64
 	hasLastConfig    bool
 	lastConfig       cpuhdmi.Config
@@ -215,6 +218,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 
 func (c *programCpuHdmi) forgetOverlayLocked() {
 	c.hasOverlay = false
+	c.loadingOverlayShown = false
 	c.lastView = cpuhdmi.OverlayView{}
 	c.lastRevision = 0
 }
@@ -422,6 +426,7 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	if err == nil {
 		p.cpuHdmi.slotSess = sess
 		p.cpuHdmi.presenterAdapter = adapter
+		p.startAppCoreMediaPollerLocked(sess, desc)
 	} else if adapter != nil {
 		adapter.Close()
 	}
@@ -766,6 +771,9 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 					backend.Close()
 					return smp.ErrHDMISlotDisabled
 				}
+				mStop, mDone := p.takeAppCoreMediaPollerLocked()
+				stopAppCoreMediaPoller(mStop, mDone)
+				p.clearAppCoreMedia()
 				_ = p.cpuHdmi.slotSess.Stop()
 				p.cpuHdmi.slotSess = nil
 			}
@@ -781,6 +789,7 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 					if !sess.HasHDMIScanout() {
 						if desc.CPU != nil {
 							p.cpuHdmi.slotSess = sess
+							p.startAppCoreMediaPollerLocked(sess, desc)
 						} else {
 							_ = sess.Stop()
 						}
@@ -793,6 +802,11 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			}
 		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.computer != nil && !isPRShell && protocol.DeclaresArcadeRotation(p.activeDesc) {
+			if d := p.computer.MisterShell(); d != nil {
+				w.SetArcadeTurn(d.DisplayTurn())
+			}
+		}
 		if p.cpuHdmi.slotSess != nil {
 			w.SetSlotSession(p.cpuHdmi.slotSess)
 		}
@@ -813,6 +827,9 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			}
 		}
 		if createdSlotSess && p.cpuHdmi.slotSess != nil {
+			mStop, mDone := p.takeAppCoreMediaPollerLocked()
+			stopAppCoreMediaPoller(mStop, mDone)
+			p.clearAppCoreMedia()
 			_ = p.cpuHdmi.slotSess.Stop()
 			p.cpuHdmi.slotSess = nil
 		}
@@ -847,6 +864,7 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.worker = nil
 	sess := p.cpuHdmi.slotSess
 	p.cpuHdmi.slotSess = nil
+	mStop, mDone := p.takeAppCoreMediaPollerLocked()
 	presAdapter := p.cpuHdmi.presenterAdapter
 	p.cpuHdmi.presenterAdapter = nil
 	p.cpuHdmi.forgetOverlayLocked()
@@ -855,6 +873,8 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.overlayBufs = [2][]uint32{}
 	p.cpuHdmi.mu.Unlock()
 
+	stopAppCoreMediaPoller(mStop, mDone)
+	p.clearAppCoreMedia()
 	if sess != nil {
 		stopErr := sess.Stop()
 		for _, st := range sess.Status() {
@@ -1299,6 +1319,9 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 					backend.Close()
 					return smp.ErrHDMISlotDisabled
 				}
+				mStop, mDone := p.takeAppCoreMediaPollerLocked()
+				stopAppCoreMediaPoller(mStop, mDone)
+				p.clearAppCoreMedia()
 				_ = p.cpuHdmi.slotSess.Stop()
 				p.cpuHdmi.slotSess = nil
 			}
@@ -1313,6 +1336,7 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 					if !sess.HasHDMIScanout() {
 						if prDesc.CPU != nil {
 							p.cpuHdmi.slotSess = sess
+							p.startAppCoreMediaPollerLocked(sess, prDesc)
 						} else {
 							_ = sess.Stop()
 						}
@@ -1345,6 +1369,9 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 			}
 		}
 		if createdSlotSess && p.cpuHdmi.slotSess != nil {
+			mStop, mDone := p.takeAppCoreMediaPollerLocked()
+			stopAppCoreMediaPoller(mStop, mDone)
+			p.clearAppCoreMedia()
 			_ = p.cpuHdmi.slotSess.Stop()
 			p.cpuHdmi.slotSess = nil
 		}

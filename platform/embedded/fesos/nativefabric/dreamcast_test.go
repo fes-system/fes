@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,10 +276,11 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	base := FESData3GamesRoot + "/dc/Test Game/"
 	files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{"version":1,"selections":[{"core_id":"fes.dreamcast","package_id":%q}]}`, id))}
 	files[FESData3CoreLibraryArchives+"/"+id+".fcore"] = &fstest.MapFile{Data: raw}
-	files[base+"disc.gdi"] = &fstest.MapFile{Data: []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 0\n")}
-	for name, size := range map[string]int{"a.bin": 2048, "b.raw": 2352, "c.bin": 2048} {
+	files[base+"disc.gdi"] = &fstest.MapFile{Data: []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 2097152\n")}
+	for name, size := range map[string]int{"a.bin": 2048, "b.raw": 2352, "c.bin": 2<<20 + 2048} {
 		files[base+name] = &fstest.MapFile{Data: make([]byte, size)}
 	}
+	copy(files[base+"c.bin"].Data[2<<20:], "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
 	files[base+"hidden/game.gdi"] = files[base+"disc.gdi"]
 	entries, err := ReadFESData3CoreLibrary(ctx, s.state.store, nil)
 	if err != nil || len(entries) != 1 {
@@ -315,7 +317,12 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 			_, _ = s.Return(context.Background(), session)
 		}
 	})
-	if !s.GamepadCapable(session) || cpu.runs != 1 || !bytes.Equal(cpu.firmware[:dc.BIOSSize], bios) || !bytes.Equal(cpu.firmware[dc.BIOSSize:], bytes.Repeat([]byte{0xff}, dc.FlashSize)) {
+	// No flash file: the disc gets a flash of its region.
+	flash := cpu.firmware[dc.BIOSSize:]
+	if string(flash[0x1a000:0x1a010]) != "00110Dreamcast  " {
+		t.Fatalf("flash record %q", flash[0x1a000:0x1a010])
+	}
+	if !s.GamepadCapable(session) || cpu.runs != 1 || !bytes.Equal(cpu.firmware[:dc.BIOSSize], bios) || !bytes.Equal(flash[:0x1a000], bytes.Repeat([]byte{0xff}, 0x1a000)) {
 		t.Fatal("boot handshake or firmware differs")
 	}
 	if _, ok := s.FetchObservation(); ok {
@@ -472,5 +479,138 @@ func TestDreamcastEmptyDriveOverlay(t *testing.T) {
 	b.describeStandardMedia(s.Status(), wire)
 	if _, ok := wire["media_units"]; ok {
 		t.Fatalf("unexpected media: %+v", wire)
+	}
+}
+
+type writableDreamcastTestFS struct {
+	fstest.MapFS
+	smbOpens map[string]int
+}
+
+func (w *writableDreamcastTestFS) Open(name string) (fs.File, error) {
+	if strings.HasPrefix(name, SMBMountPrefix+"/") {
+		w.smbOpens[name]++
+	}
+	return w.MapFS.Open(name)
+}
+
+func (w *writableDreamcastTestFS) MkdirAll(_ context.Context, name string) error {
+	w.MapFS[name] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	return nil
+}
+
+func (w *writableDreamcastTestFS) ReplaceFile(_ context.Context, name string, data []byte) error {
+	w.MapFS[name] = &fstest.MapFile{Data: bytes.Clone(data), Mode: 0o644}
+	return nil
+}
+
+func (w *writableDreamcastTestFS) RemoveFile(_ context.Context, name string) error {
+	if _, ok := w.MapFS[name]; !ok {
+		return fs.ErrNotExist
+	}
+	delete(w.MapFS, name)
+	return nil
+}
+
+func TestStageSMBDreamcastDiscCacheAndPrepare(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := dreamcastPlatform(t)
+	wfs := &writableDreamcastTestFS{
+		MapFS:    fstest.MapFS{},
+		smbOpens: map[string]int{},
+	}
+	receipt, err := s.state.store.ActiveReceipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sl := &sharedTestLease{r: receipt}
+	store, err := packagestore.New(wfs, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.state.store = store
+
+	bios := bytes.Repeat([]byte{0x5a, 0xa5, 0x74, 0x78}, dc.BIOSSize/4)
+	wfs.MapFS[dreamcastBIOSPath] = &fstest.MapFile{Data: bios}
+
+	gdi1Dir := SMBMountPrefix + "/Games/dc/GameOne/"
+	gdi1Path := gdi1Dir + "disc.gdi"
+	gdi1Desc := []byte("3\n1 0 4 2048 a.bin 0\n2 1 0 2352 b.raw 0\n3 45000 4 2048 c.bin 0\n")
+	trackC := make([]byte, 2048)
+	copy(trackC, "SEGA SEGAKATANA SEGA ENTERPRISES0000 GD-ROM1/1  U       ")
+	trackMTime := time.Unix(1700000000, 0)
+	wfs.MapFS[gdi1Path] = &fstest.MapFile{Data: gdi1Desc, ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"a.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x11}, 2048), ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"b.raw"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x22}, 2352), ModTime: trackMTime}
+	wfs.MapFS[gdi1Dir+"c.bin"] = &fstest.MapFile{Data: trackC, ModTime: trackMTime}
+
+	// First stage copies all sibling tracks + GDI + manifest into cache.
+	staged1, err := stageSMBDreamcastDisc(ctx, store, gdi1Path, gdi1Desc)
+	if err != nil {
+		t.Fatalf("stageSMBDreamcastDisc #1: %v", err)
+	}
+	wantStaged1 := dreamcastSMBCacheDir + "/disc.gdi"
+	if staged1 != wantStaged1 {
+		t.Fatalf("staged1 = %q, want %q", staged1, wantStaged1)
+	}
+	if opens := wfs.smbOpens[gdi1Dir+"a.bin"]; opens != 1 {
+		t.Fatalf("expected 1 SMB open for a.bin, got %d", opens)
+	}
+
+	// Second stage of identical game hits cache without reopening SMB tracks.
+	staged1Hit, err := stageSMBDreamcastDisc(ctx, store, gdi1Path, gdi1Desc)
+	if err != nil || staged1Hit != wantStaged1 {
+		t.Fatalf("cache hit stage = (%q, %v), want (%q, nil)", staged1Hit, err, wantStaged1)
+	}
+	if opens := wfs.smbOpens[gdi1Dir+"a.bin"]; opens != 1 {
+		t.Fatalf("cache hit re-read SMB track a.bin (%d opens)", opens)
+	}
+
+	// Patching a track with the same size and a newer mtime invalidates the cache.
+	wfs.MapFS[gdi1Dir+"a.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x99}, 2048), ModTime: trackMTime.Add(time.Second)}
+	staged1Patched, err := stageSMBDreamcastDisc(ctx, store, gdi1Path, gdi1Desc)
+	if err != nil || staged1Patched != wantStaged1 {
+		t.Fatalf("patched track stage = (%q, %v), want (%q, nil)", staged1Patched, err, wantStaged1)
+	}
+	if opens := wfs.smbOpens[gdi1Dir+"a.bin"]; opens != 2 {
+		t.Fatalf("expected patched track to re-stage (2 opens), got %d", opens)
+	}
+	if got := wfs.MapFS[dreamcastSMBCacheDir+"/a.bin"].Data; len(got) != 2048 || got[0] != 0x99 {
+		t.Fatalf("expected updated track bytes in cache, got len=%d first=0x%x", len(got), got[0])
+	}
+
+	// prepareDreamcast accepts staged path even after smb0 source disappears.
+	delete(wfs.MapFS, gdi1Path)
+	delete(wfs.MapFS, gdi1Dir+"a.bin")
+	delete(wfs.MapFS, gdi1Dir+"b.raw")
+	delete(wfs.MapFS, gdi1Dir+"c.bin")
+	prog := &selectedProgram{dreamcast: true}
+	if err := s.state.prepareDreamcast(ctx, prog, gdi1Desc, staged1); err != nil {
+		t.Fatalf("prepareDreamcast on staged SMB cache: %v", err)
+	}
+	if prog.disc == nil || prog.disc.dir != dreamcastSMBCacheDir || len(prog.disc.tracks) != 3 {
+		t.Fatalf("unexpected prepared disc: %+v", prog.disc)
+	}
+
+	// Staging a second game replaces the first game's cached track files.
+	gdi2Dir := SMBMountPrefix + "/Games/dc/GameTwo/"
+	gdi2Path := gdi2Dir + "game2.gdi"
+	gdi2Desc := []byte("3\n1 0 4 2048 t1.bin 0\n2 1 0 2352 t2.raw 0\n3 45000 4 2048 t3.bin 0\n")
+	wfs.MapFS[gdi2Path] = &fstest.MapFile{Data: gdi2Desc}
+	wfs.MapFS[gdi2Dir+"t1.bin"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x44}, 2048)}
+	wfs.MapFS[gdi2Dir+"t2.raw"] = &fstest.MapFile{Data: bytes.Repeat([]byte{0x55}, 2352)}
+	wfs.MapFS[gdi2Dir+"t3.bin"] = &fstest.MapFile{Data: trackC}
+	staged2, err := stageSMBDreamcastDisc(ctx, store, gdi2Path, gdi2Desc)
+	if err != nil || staged2 != dreamcastSMBCacheDir+"/game2.gdi" {
+		t.Fatalf("stageSMBDreamcastDisc #2 = (%q, %v)", staged2, err)
+	}
+	if _, stale := wfs.MapFS[dreamcastSMBCacheDir+"/a.bin"]; stale {
+		t.Fatal("expected previous cached track a.bin evicted")
+	}
+	if _, stale := wfs.MapFS[dreamcastSMBCacheDir+"/disc.gdi"]; stale {
+		t.Fatal("expected previous cached disc.gdi evicted")
+	}
+	if _, ok := wfs.MapFS[dreamcastSMBCacheDir+"/t1.bin"]; !ok {
+		t.Fatal("expected new cached track t1.bin present")
 	}
 }

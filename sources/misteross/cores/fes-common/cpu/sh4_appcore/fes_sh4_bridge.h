@@ -34,6 +34,19 @@ extern "C" {
 #define FES_SH4_MMIO_COH_STATUS 0x4Cu /* Coherent DMA status & drained burst count */
 #define FES_SH4_MMIO_COH_SQ_TAIL 0x50u /* Autonomous consumer tail index (RO) */
 #define FES_SH4_MMIO_COH_SEQ    0x54u /* Autonomous doorbell sequence counter (RO) */
+#define FES_SH4_MMIO_COH_DIAG   0x58u /* Fault counters: [27:24] first_state, [23:16] db, [15:8] tail, [7:0] rd */
+#define FES_SH4_MMIO_COH_DIAG2  0x5Cu /* RD diag: [31:24] sq_w0[7:0], [23:16] fault_we, [11:8] max_addr, [7:0] last_we */
+#define FES_SH4_MMIO_HOLLY_ROWS   0x60u /* Holly VRAM window row fetch count (RO) */
+#define FES_SH4_MMIO_HOLLY_HITS   0x64u /* Holly VRAM window cache hit count (RO) */
+#define FES_SH4_MMIO_HOLLY_RDS    0x68u /* Holly VRAM window read count (RO) */
+#define FES_SH4_MMIO_HOLLY_STAT   0x6Cu /* [31] fault, [30] grant_valid, [29:0] frame_done_count (RO) */
+#define FES_SH4_MMIO_AUDIO_PUSH   0x70u /* Push signed 16-bit PCM @ 48 kHz (WO) */
+#define FES_SH4_MMIO_AUDIO_STATUS 0x74u /* PCM FIFO fill level [9:0] (RO) */
+#define FES_SH4_MMIO_DISP_FB_ADDR 0x78u /* Holly FB_R_SOF1/address [23:0] (RO) */
+#define FES_SH4_MMIO_DISP_FB_CTRL 0x7Cu /* Holly FB_R_CTRL [31:0] (RO) */
+#define FES_SH4_MMIO_DISP_FB_SIZE 0x80u /* Holly FB_R_SIZE [31:0] (RO) */
+#define FES_SH4_MMIO_DISP_VO_INFO 0x84u /* [24] field_number, [23:0] border_color (RO) */
+#define FES_SH4_MMIO_HOLLY_EVENT  0x88u /* Pulse holly_normal_event[21:0] for 1 cycle (WO) */
 
 #define FES_SH4_MMIO_CTRL_GO       (1u << 0)
 #define FES_SH4_MMIO_CTRL_WRITE    (1u << 1)

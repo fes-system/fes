@@ -188,9 +188,9 @@ module fes_de25_coherent_arena (
     assign buf_we    = (state == ST_RD_DRAIN);
     assign buf_wdata = beat_buf[31:0];
 
-    wire core_drained = (state == ST_IDLE);
+    wire core_drained = (state == ST_IDLE) && !m_rvalid && !m_bvalid;
     wire core_held    = core_hold && core_drained;
-    assign req_ready  = (state == ST_IDLE) && !core_hold;
+    assign req_ready  = (state == ST_IDLE) && !core_hold && !m_rvalid && !m_bvalid;
 
     // Bounds check: 64-byte aligned, [offset, offset + 64) <= grant_span.
     wire [32:0] req_end = {1'b0, req_offset} + 33'd64;
@@ -241,10 +241,14 @@ module fes_de25_coherent_arena (
                 ST_IDLE: begin
                     m_awvalid <= 1'b0;
                     m_wvalid  <= 1'b0;
-                    m_bready  <= 1'b0;
+                    // Single-outstanding ACE5-Lite manager: no legal B or R response
+                    // can arrive while idle. Keep ready asserted here to silently drain
+                    // any stale beats left in the fpga2hps bridge FIFO after release,
+                    // and hold off accepting a new request until both channels are empty.
+                    m_bready  <= 1'b1;
                     m_arvalid <= 1'b0;
-                    m_rready  <= 1'b0;
-                    if (req_valid && !core_hold) begin
+                    m_rready  <= 1'b1;
+                    if (req_valid && !core_hold && !m_rvalid && !m_bvalid) begin
                         if (!grant_valid) begin
                             fault_no_grant <= 1'b1;
                             rsp_valid      <= 1'b1;
@@ -259,6 +263,8 @@ module fes_de25_coherent_arena (
                             word_idx        <= 3'd0;
                             m_awid          <= 5'd0;
                             m_awaddr        <= req_pa;
+                            m_bready        <= 1'b0;
+                            m_rready        <= 1'b0;
                             aw_done         <= 1'b0;
                             state           <= ST_WR_FILL0;
                         end else begin
@@ -268,6 +274,7 @@ module fes_de25_coherent_arena (
                             m_arid       <= 5'd0;
                             m_araddr     <= req_pa;
                             m_arvalid    <= 1'b1;
+                            m_bready     <= 1'b0;
                             m_rready     <= 1'b0;
                             state        <= ST_RD_ADDR;
                         end

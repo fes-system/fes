@@ -15,7 +15,7 @@
 --
 -- Held-back cores are left out unless the launcher shows all
 -- cores (room.core_shown).
-local M = {rows={}, by_id={}, ids={}, families={}, family_by_core={}}
+local M = {rows={}, by_id={}, families={}, family_by_core={}}
 -- bare: installed computers (kit.cores rows with the fes.computer ABI) that
 -- have no catalog presentation, core id -> name. They get a row and a family
 -- of their own after the presented ones, so they keep a computer tile and
@@ -27,10 +27,10 @@ local function clear(t) for k in pairs(t) do t[k] = nil end end
 local by_family = {}
 -- A catalog presentation may name no mark (MiSTer ports have none yet); the
 -- tiles then show the core id's short name, as extra cores do: mister.nes
--- reads NES.
-local function default_mark(id)
-  local mark = string.upper(string.sub(string.gsub(id or "", "^[%a]+%.", ""), 1, 4))
-  return mark ~= "" and mark or "CORE"
+-- reads NES and mister.fes-pce reads PCE.
+function M.default_mark(id)
+  local short = string.gsub(string.gsub(id or "", "^%a+%.", ""), "^fes%-", "")
+  return short ~= "" and string.upper(string.sub(short, 1, 4)) or "CORE"
 end
 
 -- An arcade core is one board, picked by its name, so each gets a family of
@@ -47,10 +47,9 @@ end
 local function add(row)
   local board = row.core_class == "arcade"
   if board then name_board(row) end
-  if type(row.mark) ~= "string" or row.mark == "" then row.mark = default_mark(row.id) end
+  if type(row.mark) ~= "string" or row.mark == "" then row.mark = M.default_mark(row.id) end
   M.rows[#M.rows+1] = row
   M.by_id[row.id] = row
-  M.ids[#M.ids+1] = row.id
   local group_id = not board and row.family_id or row.id
   local family = by_family[group_id]
   if not family then
@@ -79,7 +78,7 @@ function M.refresh()
   if version == seen_version and not bare_changed then return false end
   seen_version, bare_changed = version, false
   M.generation = M.generation + 1
-  clear(M.rows); clear(M.by_id); clear(M.ids); clear(M.families); clear(M.family_by_core); clear(by_family)
+  clear(M.rows); clear(M.by_id); clear(M.families); clear(M.family_by_core); clear(by_family)
   for _, row in ipairs(room.core_presentations()) do
     if room.core_shown(row.id) then add(row) end
   end
@@ -125,6 +124,17 @@ end
 function M.floppy_name(row, unit)
   if row.adf then return unit == 2 and "Floppy DF1:" or "Floppy DF0:" end
   return unit == 2 and "Floppy B:" or "Floppy A:"
+end
+
+-- title_line is a game's title with its region, unless the title names that
+-- region in brackets itself, as file names such as "Game (Europe)" do.
+function M.title_line(g)
+  local title, region = g.title or g.id, g.region or ""
+  if region == "" then return title end
+  for tag in title:gmatch("%b()") do
+    if tag:lower():find(region:lower(), 1, true) then return title end
+  end
+  return title .. " (" .. region .. ")"
 end
 
 M.refresh()

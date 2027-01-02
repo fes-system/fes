@@ -356,9 +356,7 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 				a.kickSessionPollLocked()
 				return
 			}
-			if !(openTape && a.beginCartridgeControlsLocked()) {
-				a.openPlayingHardwareRoomLocked()
-			}
+			a.openPlayMenuLocked()
 			if !a.roomDuringPlay {
 				a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 				return
@@ -392,12 +390,12 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}
 	a.directMedia = sessiondisplayipc.DirectMedia{}
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	// The notice describes this session's plane, which no longer exists.
 	if a.roomSessionNotice == sessionDisplayUnavailableNotice {
 		a.roomSessionNotice = ""
 	}
-	a.mediaControlsDirect = false
 	a.playPadChordSince = time.Time{}
 	a.playPadChordFired = false
 	// Releases outside a session are not tracked, so a pair held now
@@ -408,7 +406,7 @@ func (a *App) invalidateSessionDisplayLocked() {
 	// The epoch bump drops any pending open or return, including one ended
 	// by a host-side stop, so its copy must not outlive the session.
 	switch a.status {
-	case sessionDisplayOpeningStatus, sessionDisplayReturningStatus, playingHardwareRoomStatus:
+	case sessionDisplayOpeningStatus, sessionDisplayReturningStatus:
 		a.status = ""
 	}
 	if a.menuDisplay != nil {

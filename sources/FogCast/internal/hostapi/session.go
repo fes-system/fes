@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -119,6 +121,8 @@ type sessionCoordinator struct {
 	liveMediaFlightID string
 	liveMediaEjected  bool
 	inputBinding      sessionInputBinding
+	playerKeys        atomic.Uint64 // Keys the player pressed; any ends a load being typed
+	load              loadTyping
 	mu                sync.Mutex
 	observationMu     sync.Mutex
 	busy              bool
@@ -133,6 +137,7 @@ type sessionCoordinator struct {
 	targetSessions     map[string]*sessionCoordinator
 	targetSessionsMu   sync.Mutex
 	remoteInputFactory RemoteInputFactory
+	loadInputFactory   RemoteInputFactory // see WithLoadInput
 	// remoteInputErr is why a target child has no remoteInput although the
 	// host has a remote-input factory. Nil with a nil remoteInput means remote
 	// input is not enabled on this host.
@@ -584,6 +589,7 @@ func cloneCorePackageStatus(value *protocol.CorePackageStatus) *protocol.CorePac
 		slots.Expansions = append(slots.Expansions[:0:0], value.SlotComposition.Expansions...)
 		copy.SlotComposition = &slots
 	}
+	copy.PadActions = maps.Clone(value.PadActions)
 	if value.MediaUnits != nil {
 		copy.MediaUnits = protocol.CloneMediaUnits(value.MediaUnits)
 	}

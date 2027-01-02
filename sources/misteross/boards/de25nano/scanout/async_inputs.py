@@ -241,6 +241,7 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
                  'fes.core-pilot': ('computer', 'boards/de25nano/producers/build_core_pilot_package.py'),
                  'fes.appcore-bench': ('computer', 'boards/de25nano/producers/build_appcore_bench_package.py'),
+                 'fes.dreamcast-hybrid': ('computer', 'boards/de25nano/producers/build_dreamcast_hybrid_package.py'),
                  }.get(params['core_id']) or _family_selection(params['core_id'])
     if mister_port(params):
         selection = ('computer', MISTER_PORT_RECIPE)

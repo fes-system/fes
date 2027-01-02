@@ -33,12 +33,39 @@ type MediaStorage struct {
 }
 
 // UnusedMediaCleanup reports what RemoveUnusedMedia deleted. The database
-// keeps the freed pages for later imports; it does not shrink the file.
-// Media files are deleted and do free their disk space.
+// keeps a few freed pages for later imports and gives back a large amount, see
+// shrinkDatabase. Media files are deleted and do free their disk space.
 type UnusedMediaCleanup struct {
 	DeletedObjects int64        `json:"deleted_objects"`
 	DeletedBytes   int64        `json:"deleted_bytes"`
 	Storage        MediaStorage `json:"storage"`
+}
+
+// Every change of kit software copies the whole catalog file, free pages too,
+// within a fixed time, so the free pages of one large image can make it fail.
+// Shrinking copies the pages in use, which the second limit keeps short.
+const (
+	shrinkFreeBytes = 32 << 20
+	shrinkUsedBytes = 64 << 20
+)
+
+// shrinkDatabase returns free pages to the file system when there are many and
+// little else to copy, and updates usage. The removal before it is committed,
+// so a failure, such as another process holding the catalog, changes nothing
+// and the next cleanup tries again.
+func (s *Store) shrinkDatabase(ctx context.Context, usage *MediaStorage) {
+	if usage.FreeBytes < shrinkFreeBytes || usage.CatalogBytes-usage.FreeBytes > shrinkUsedBytes {
+		return
+	}
+	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
+		return
+	}
+	// The file itself gets shorter when the write-ahead log is copied into it.
+	var busy, frames, copied int
+	_ = s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied)
+	if after, err := s.MediaStorage(ctx); err == nil {
+		*usage = after
+	}
 }
 
 func (s *Store) graceCutoff() int64 {
@@ -113,6 +140,7 @@ func (s *Store) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, erro
 	if err := tx.Commit(); err != nil {
 		return UnusedMediaCleanup{}, fmt.Errorf("commit unused media cleanup: %w", err)
 	}
+	s.shrinkDatabase(ctx, &result.Storage)
 	return result, s.removeOrphanMediaFiles(ctx)
 }
 
@@ -149,5 +177,6 @@ func (s *Store) RemoveUnusedMediaObject(ctx context.Context, mediaID string) (Un
 	if err := tx.Commit(); err != nil {
 		return UnusedMediaCleanup{}, fmt.Errorf("commit unused media removal: %w", err)
 	}
+	s.shrinkDatabase(ctx, &result.Storage)
 	return result, s.removeOrphanMediaFiles(ctx)
 }

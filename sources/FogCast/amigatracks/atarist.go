@@ -8,17 +8,18 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
-// The FES Atari ST's drive reads sectors, not tracks: an image of 80 to 82
+// The FES Atari ST's drive reads and writes sectors: an image of 80 to 82
 // cylinders with 9 or 10 sectors of 512 bytes a track, its .st file. An IPF
-// whose tracks all have that plain format holds the same disk. One with a
-// protection, which a list of sectors can't hold, is refused.
+// whose tracks all have that plain format holds the same disk. One that a list
+// of sectors can't hold, for its protection above all, needs a drive that plays
+// raw tracks, which nothing writes to.
 
 var (
 	// ErrNotAtariST reports a disk of another computer.
 	ErrNotAtariST = errors.New("this IPF is not an Atari ST disk")
-	// ErrSTProtected reports a disk whose protection needs its raw tracks.
+	// ErrSTProtected reports a disk that needs its raw tracks, for a drive without them.
 	ErrSTProtected = errors.New("this disk has a copy protection or a format that the FES Atari ST can't play yet")
-	// ErrSTFull reports a disk with more sectors a track than the drive reads.
+	// ErrSTFull reports a disk with more sectors a track than a .st has, for the same drive.
 	ErrSTFull = errors.New("this disk has more on each track than the FES Atari ST can read yet")
 )
 
@@ -29,14 +30,20 @@ const (
 	stMinCylinders = 80
 	stMaxCylinders = 82
 
+	// A game that measures a track, as Silkworm does with the last one, looks
+	// for one shorter than a drive writes. A full one has 6,250 bytes.
+	stShortCells = 6100 * 16
+
 	markID, markData = 0xfe, 0xfb
 	stSync           = 0x448944894489 // three $A1 bytes with a missing clock
 	stSyncCells      = 48
 	stSyncCRC        = 0xcdb4 // the checksum after the three bytes
 )
 
-// AtariSTFromIPF makes the .st image of an Atari ST disk in an IPF file.
-func AtariSTFromIPF(file []byte) ([]byte, error) {
+// AtariSTFromIPF makes the image of an Atari ST disk in an IPF file: its .st,
+// which a game can also write to, or for a drive that takes raw tracks the image
+// of those where a .st does not hold the whole disk.
+func AtariSTFromIPF(file []byte, raw bool) ([]byte, error) {
 	platforms, tracks, err := readIPF(file)
 	if err != nil {
 		return nil, err
@@ -44,6 +51,16 @@ func AtariSTFromIPF(file []byte) ([]byte, error) {
 	if platforms != nil && !slices.Contains(platforms, platformAtariST) {
 		return nil, ErrNotAtariST
 	}
+	image, short, err := stImage(tracks)
+	if raw && (short || errors.Is(err, ErrSTProtected) || errors.Is(err, ErrSTFull)) {
+		return rawImage(tracks)
+	}
+	return image, err
+}
+
+// stImage is the .st image of a disk's tracks. short reports a formatted track
+// of a length that the image doesn't hold.
+func stImage(tracks []*track) (image []byte, short bool, err error) {
 	var found [stMaxCylinders * 2][][]byte
 	perTrack, cylinders, heads := stPlainSectors, stMinCylinders, 1
 	for n, t := range tracks {
@@ -52,32 +69,33 @@ func AtariSTFromIPF(file []byte) ([]byte, error) {
 		}
 		sectors, err := t.stSectors(n / 2)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(sectors) == 0 {
 			continue
 		}
 		if n >= len(found) {
-			return nil, ErrSTProtected
+			return nil, false, ErrSTProtected
 		}
+		short = short || len(t.cells) < stShortCells
 		found[n] = sectors
 		perTrack = max(perTrack, len(sectors))
 		cylinders, heads = max(cylinders, n/2+1), max(heads, n%2+1)
 	}
 	if perTrack > stMaxSectors {
-		return nil, ErrSTFull
+		return nil, false, ErrSTFull
 	}
 	if found[0] == nil {
-		return nil, errors.New("this Atari ST disk has no start track")
+		return nil, false, errors.New("this Atari ST disk has no start track")
 	}
 	cylinders, heads, perTrack = stLayout(found[0][0], cylinders, heads, perTrack)
-	image := make([]byte, cylinders*heads*perTrack*stSector)
+	image = make([]byte, cylinders*heads*perTrack*stSector)
 	for n, sectors := range found {
 		for i, data := range sectors {
 			copy(image[((n/2*heads+n%2)*perTrack+i)*stSector:], data)
 		}
 	}
-	return image, nil
+	return image, short, nil
 }
 
 // stLayout is the layout of the image for a disk that fills cylinders, heads

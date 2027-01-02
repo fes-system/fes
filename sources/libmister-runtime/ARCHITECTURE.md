@@ -515,7 +515,9 @@ For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
 routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
 The loader holds one snapshot per port for this guest. It combines both
 with the diagnostic keys, keeps the lid and pause bits and writes only
-the Keys register at offset `0x20`. Keyboard HID remains on GP and the
+the Keys register at offset `0x20`. Face buttons go by their place on the
+pad: its A (bottom), B (right), X (left) and Y (top) press the DS's B, A,
+Y and X. Keyboard HID remains on GP and the
 board combines it with the loader input. Taking launcher focus releases
 both pads and lifts the pen. A new guest starts with neutral controls.
 
@@ -892,6 +894,19 @@ the same read-only sampler and drops poison only on success. A separate wall
 bound prevents a stalled runtime clock from extending response sampling.
 This software sampling policy does not establish the cause of a physical
 failure or qualify a package, runtime image or appliance.
+
+The bytes of a disk or a ROM are the exception on the DE25. `FesGp::SendBytes`
+carries up to 512 at a time. Its first word is a whole exchange. Each later word
+is one GPO write and GPI reads until its ACK, with no guard or second sample:
+both DE25 bridges give a whole GPI word on their own clock. Each word keeps the
+100 ms bound, and a bad signature or an MMIO failure poisons the exchange at
+once. The run ends with the settled sample above, one check of the bridge (the
+slot isn't frozen on `de25_pr_bridge`; ready, idle and no fault on
+`de25_computer`) and one that GPO still holds the last word. The atomic bridge
+keeps a fault and drops every write after it, so a fault on the way can't pass.
+An error seen with an ACK ends the run early. The mailbox refuses a word out of
+order, and checks the image's size and CRC at the commit before it is ready. The
+DE10 sends every word as a whole exchange.
 
 `FesGpTransport::de25_computer` selects the atomic register bridge through the
 existing injected Mmio interface. The DE10 default keeps its settling preload;
@@ -2058,7 +2073,9 @@ rejects unreadable sectors and requests that cross a stride or lead-out.
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
 bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
 track and optional CD audio. The shared raw-disc reader verifies and
-retains the staged file. The Mega-CD worker answers the core's drive
+retains the staged file. It checks an upload against its digest. The agent's
+kept copy, `<digest>.img`, was checked when it was made, so the reader checks
+only its size and structure. The Mega-CD worker answers the core's drive
 commands and sends data and CDDA through its two file slots. It shares the
 cartridge driver's SPI lock with input and backup transfers.
 
@@ -2074,7 +2091,7 @@ A format-6 DE25 shell package with the paired `sega32x` firmware slot
 also accepts a `FESBOOT1` prefix. Its only allowed entries are the
 2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
 The raw disc reader verifies the header and reads both ROMs from the
-same open file as the disc. It checks the digest over the complete
+same open file as the disc. The digest covers the complete
 `FESMCD1` part, so adding the pair leaves disc identity and saves intact.
 The shell driver clears RUN and verifies readback for an expansion launch.
 The adapter checks emu.RESET, which the console's status bit 0 cannot assert.
@@ -2253,6 +2270,18 @@ when CPU HDMI is off. Taking launcher focus and explicitly stopping the
 presenter also lift the pen. A busy response means the client should send
 the latest state again only while the original session still owns input.
 Ordinary GP gamepad and keyboard reports leave the pen unchanged.
+
+### The loading picture
+
+A core that takes its game after it is loaded (`fes.media.blob-stream`) stands
+still meanwhile, 20 s and more with a large cartridge. Before such a core with
+`fes.capture.de25-native` is loaded, the runtime copies the menu's displayed
+frame, which during a launch is its loading box. The first
+`load_media_stream` of that generation shows the copy as the CPU HDMI overlay
+until the game is in. It is a still picture and no menu display: `menu_display`
+stays unavailable, and a client's overlay slots are not written. Without a
+menu frame, without CPU HDMI or under an open overlay, the load goes on as
+before. The FPGA load itself stays black.
 
 ### Persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`) CPU-HDMI path
 

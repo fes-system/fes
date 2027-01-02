@@ -61,7 +61,7 @@ func TestAtariSTDiskBecomesItsSectors(t *testing.T) {
 		"ten sectors, as its boot sector has": {disk(80, 1, 10, boot), corepackage.AtariStGeometry{Tracks: 81, Heads: 1, Sectors: 10}},
 		"ten sectors, no boot sector":         {disk(82, 1, 10, nil), corepackage.AtariStGeometry{Tracks: 82, Heads: 2, Sectors: 10}},
 	} {
-		image, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, c.tracks...))
+		image, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, c.tracks...), false)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -104,8 +104,38 @@ func TestAtariSTDiskThatSectorsCannotHoldIsRefused(t *testing.T) {
 		if name != "past the end" {
 			c.track.cylinder = 1
 		}
-		if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, zeros), c.track)); !errors.Is(err, c.want) {
+		if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, zeros), c.track), false); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A drive that takes raw tracks gets them for a disk that a .st can't hold, and
+// the .st, which a game can write to, for any other.
+func TestAtariSTDiskBecomesRawTracksWhenItNeedsThem(t *testing.T) {
+	zeros := func(int) []byte { return make([]byte, stSector) }
+	full := func(track testTrack) testTrack { // as long as a drive writes it
+		track.blocks[len(track.blocks)-1].gap += 16 * (6250 - 590*len(track.blocks))
+		return track
+	}
+	damaged := full(stTrack(1, 0, 9, zeros))
+	damaged.blocks[3].data[60] ^= 1
+	for name, c := range map[string]struct {
+		track testTrack
+		raw   bool
+	}{
+		"plain":          {full(stTrack(1, 0, 9, zeros)), false},
+		"bad checksum":   {damaged, true},
+		"eleven sectors": {stTrack(1, 0, 11, zeros), true},
+		"short track":    {stTrack(1, 0, 9, zeros), true},
+	} {
+		file := ipfFile(encoderCAPS, platformAtariST, full(stTrack(0, 0, 9, zeros)), c.track)
+		image, err := AtariSTFromIPF(file, true)
+		if err != nil || (len(image) == ImageBytes) != c.raw || ImageBytes != corepackage.AtariStTrackImageBytes {
+			t.Errorf("%s: %d bytes, %v", name, len(image), err)
+		}
+		if c.raw && string(image[:4]) != "FATR" {
+			t.Errorf("%s: no track at the start", name)
 		}
 	}
 }
@@ -113,10 +143,10 @@ func TestAtariSTDiskThatSectorsCannotHoldIsRefused(t *testing.T) {
 // Some disks start on both computers.
 func TestIPFOfAnotherComputerIsRefused(t *testing.T) {
 	boot := stTrack(0, 0, 9, func(int) []byte { return make([]byte, stSector) })
-	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAmiga, boot)); !errors.Is(err, ErrNotAtariST) {
+	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAmiga, boot), true); !errors.Is(err, ErrNotAtariST) {
 		t.Fatal(err)
 	}
-	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, 0, boot)); err != nil {
+	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, 0, boot), false); err != nil {
 		t.Fatal(err)
 	}
 }

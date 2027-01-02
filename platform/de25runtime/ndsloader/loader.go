@@ -206,6 +206,9 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 	if err != nil {
 		return err
 	}
+	if len(boot.InitialPublicSave) > 0 && uint32(len(boot.InitialPublicSave)) != saveBytes {
+		return fmt.Errorf("ndsloader: title public save capacity mismatch: got %d want %d", len(boot.InitialPublicSave), saveBytes)
+	}
 	media := kind
 	if len(firmware) > 0 {
 		media |= cg.FesDe25NdsLoaderFirmwarePresent
@@ -215,6 +218,8 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 	if len(savedBackup) > 0 {
 		saveBuf = bytes.Clone(savedBackup)
 		origCopy = bytes.Clone(savedBackup)
+	} else if len(boot.InitialPublicSave) > 0 {
+		saveBuf = bytes.Clone(boot.InitialPublicSave)
 	} else {
 		saveBuf = bytes.Repeat([]byte{0xff}, int(saveBytes))
 	}
@@ -332,6 +337,16 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 				return err
 			}
 		}
+		// Loading the cartridge header clears DSi memory. Stage extended
+		// programs and handoff records after that clear drains.
+		for _, region := range boot.Extended {
+			if err := l.batch(func(io IO) error {
+				l.maybeKick()
+				return transferRegion(ctx, io, cg.FesDe25NdsLoaderRamBase+region.Offset, region.Bytes, verify)
+			}); err != nil {
+				return err
+			}
+		}
 		if err := l.batch(func(io IO) error {
 			prog, err := io.Read32(cg.FesDe25NdsLoaderProgressOffset)
 			if err != nil {
@@ -421,7 +436,9 @@ func (l *Loader) StartGuest(_ context.Context) error {
 	})
 }
 
-var controllerKeyBits = [12]uint{6, 7, 5, 4, 0, 1, 2, 3, 10, 11, 9, 8}
+// controllerKeyBits puts each DS button where a real DS has it. A pad's A, B,
+// X and Y are its bottom, right, left and top buttons: the DS's B, A, Y and X.
+var controllerKeyBits = [12]uint{6, 7, 5, 4, 1, 0, 2, 3, 11, 10, 9, 8}
 
 // ApplyController remaps a Protocol 2 button mask (Up, Down, Left, Right, A, B,
 // Select, Start, X, Y, L, R) into active-high DS KEYINPUT/EXTKEYIN bits.

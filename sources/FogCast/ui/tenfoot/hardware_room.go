@@ -15,7 +15,6 @@ import (
 )
 
 const hardwareRoomID = "example.hardware"
-const systemRoomID = "example.system"
 
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
@@ -70,199 +69,6 @@ func (s roomServices) SelectCoreEntryExpansion(ctx context.Context, gameID, pack
 	return s.client.SelectCoreEntryExpansion(ctx, gameID, packageID, expectedID, expansionID)
 }
 
-func (a *App) playingHardwareRoomAvailableLocked() bool {
-	if !a.liveControlsOfferedLocked() || a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock {
-		return false
-	}
-	if a.needsSessionDisplayLocked() && (a.sessionLiveMediaOfferedLocked() || (a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != "")) {
-		return true
-	}
-	if a.roomsIndex == nil {
-		return false
-	}
-	if a.playingSetupCoreLocked() == "" {
-		// The package lookup chooses the room on Confirm, without depending
-		// on a filtered shelf or disabling controls while metadata loads.
-		for _, id := range []string{hardwareRoomID, systemRoomID} {
-			if pack, ok := a.roomsIndex.Find(id); ok && pack.Valid() {
-				return true
-			}
-		}
-		return false
-	}
-	pack, ok := a.roomsIndex.Find(a.playingSetupRoomLocked())
-	return ok && pack.Valid()
-}
-
-// On a kit, open the active machine's media selector directly. The running
-// session and kit lease are preserved.
-const playingHardwareRoomStatus = "Menu · the machine is still running"
-
-// The captured launch or exact active package identifies the running model.
-// A filtered or reloading shelf is not a source of live session identity.
-// A running package with an active cassette unit the hardware room serves
-// plays there: fes.media.zx81-tape (the ZX81 shell models), whatever its core
-// id, or the fes.media.blob cassette of an older fes.simple-computer package
-// whose catalog family is zx81, which the room's tape picker also loads. The
-// generic blob alone is not a ZX81 tape (the SMS package declares the same ABI
-// and blob), so without a zx81 catalog entry such a core uses the system room.
-func (a *App) playingSetupRoomLocked() string {
-	if core := a.playingSetupCoreLocked(); core != "" && a.hardwareRoomCassetteSessionLocked(core, a.playingSetupSession) {
-		return hardwareRoomID
-	}
-	return systemRoomID
-}
-
-func (a *App) playingSetupCoreLocked() string {
-	if samePlayHIDSession(a.playingSetupSession, a.session) {
-		return a.playingSetupCoreID
-	}
-	return ""
-}
-
-func (a *App) clearPlayingSetupLocked() {
-	a.playingSetupRequest++
-	if a.playingSetupCancel != nil {
-		a.playingSetupCancel()
-	}
-	a.playingSetupSession = hostclient.SessionResult{}
-	a.playingSetupCoreID, a.playingSetupPending, a.playingSetupCancel = "", false, nil
-	a.playingSetupRoom = nil
-}
-
-func (a *App) rememberPlayingSetupLocked(coreID string) {
-	a.clearPlayingSetupLocked()
-	a.playingSetupSession = a.session
-	if a.session.CorePackage != nil {
-		value := *a.session.CorePackage
-		a.playingSetupSession.CorePackage = &value
-	}
-	a.playingSetupCoreID = coreID
-	a.playingSetupRoom = a.room
-}
-
-// An adopted session may have no captured launch row. Read its exact active
-// package without changing input focus or display, and discard a stale reply.
-func (a *App) resolvePlayingSetupLocked() {
-	if a.playingSetupPending && samePlayHIDSession(a.playingSetupSession, a.session) {
-		return
-	}
-	if a.client == nil || a.session.CorePackage == nil || protocol.ValidateDigest(a.session.CorePackage.PackageID) != nil {
-		a.status = "The running machine's package is unavailable. Return to play and retry."
-		return
-	}
-	a.rememberPlayingSetupLocked("")
-	prior := a.playingSetupSession
-	request := a.playingSetupRequest
-	a.playingSetupPending = true
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	a.playingSetupCancel = cancel
-	client := a.client
-	a.status = "Reading the running machine's package…"
-	go func() {
-		defer cancel()
-		pkg, err := client.CorePackage(ctx, prior.CorePackage.PackageID)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if request != a.playingSetupRequest || !samePlayHIDSession(prior, a.session) || !samePlayHIDSession(prior, a.playingSetupSession) {
-			return
-		}
-		a.playingSetupPending, a.playingSetupCancel = false, nil
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err != nil {
-			a.status = "The running machine's package could not be read. Return to play and retry."
-			return
-		}
-		a.playingSetupCoreID = pkg.Descriptor.Core.ID
-		a.playingSetupRoom = nil
-		a.openPlayingHardwareRoomLocked()
-	}()
-}
-
-func (a *App) openPlayingHardwareRoomLocked() {
-	if !a.playingHardwareRoomAvailableLocked() {
-		return
-	}
-	a.nativePadFenceMappingLocked()
-	directMedia := a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()
-	directKeys := !directMedia && a.guestKeyboardMachineLocked() != "" && a.guestKeyTap != nil
-	if !directMedia && !directKeys && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
-		if coreID := strings.TrimSpace(a.session.CorePackage.CoreID); coreID != "" {
-			a.rememberPlayingSetupLocked(coreID)
-			a.playingSetupRoom = nil
-		} else {
-			a.resolvePlayingSetupLocked()
-			return
-		}
-	}
-	if a.kitSessionDisplayPlaneLocked() && !a.launcherDisplayFocusedLocked() {
-		a.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)
-		return
-	}
-	if directMedia || directKeys {
-		a.roomDuringPlay = true
-		a.mediaControlsDirect = true
-		a.syncGPUParkLocked()
-		if directMedia {
-			a.openTapePickerLocked()
-		} else {
-			a.openGuestKeyboardLocked()
-		}
-		return
-	}
-	a.openPlayingSetupLocked()
-}
-
-func (a *App) openPlayingSetupLocked() bool {
-	a.releasePlayHIDLocked()
-	a.suppressHeldPlayKeysLocked()
-	a.repeat.Clear()
-	a.hold.Clear()
-	roomID := a.playingSetupRoomLocked()
-	coreID := a.playingSetupCoreLocked()
-	gameID := a.session.GameID
-	if a.room == nil {
-		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
-	} else if a.room.ID() != roomID {
-		a.openNestedRoomLocked(roomID, gameID, roomModel{coreID: coreID})
-	} else if roomID == systemRoomID || a.playingSetupRoom != a.room {
-		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
-	} else {
-		// Reused rooms retain focus but must refresh their pre-launch snapshot.
-		a.room.SetOverlay(a.roomOverlayLocked())
-		a.room.Resume()
-		a.dropRoomNavActionsLocked()
-	}
-	if a.room == nil || a.room.ID() != roomID {
-		return false
-	}
-	a.playingSetupRoom = a.room
-	a.roomDuringPlay = true
-	a.roomWasParked = false // This visit already loaded or resumed the room.
-	a.syncGPUParkLocked()
-	a.status = playingHardwareRoomStatus
-	return true
-}
-
-// beginCartridgeControlsLocked opens the kit display plane as a direct
-// cartridge picker. The running machine's room is a separate Home/F12 route.
-func (a *App) beginCartridgeControlsLocked() bool {
-	if !a.needsSessionDisplayLocked() || !a.cartridgeSwapOfferedLocked() || a.sessionLiveMediaOfferedLocked() {
-		return false
-	}
-	a.nativePadFenceMappingLocked()
-	a.roomDuringPlay = true
-	a.mediaControlsDirect = true
-	a.syncGPUParkLocked()
-	return true
-}
-
 func (a *App) resumeRoomSessionLocked() {
 	if !a.roomDuringPlay || a.tapePickerBusy {
 		return
@@ -280,8 +86,8 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
-	a.mediaControlsDirect = false
 	a.repeat.Clear()
 	a.hold.Clear()
 	a.syncGPUParkLocked()
@@ -335,7 +141,7 @@ func (a *App) playingRoomKeyLocked(down bool, now time.Time, stopWithoutRoom boo
 	if a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock || a.tapePickerOpen || (a.roomDuringPlay && down) {
 		return false
 	}
-	if !a.playingHardwareRoomAvailableLocked() {
+	if !a.playMenuAvailableLocked() {
 		if !stopWithoutRoom {
 			return false
 		}
@@ -343,7 +149,7 @@ func (a *App) playingRoomKeyLocked(down bool, now time.Time, stopWithoutRoom boo
 	}
 	if down {
 		a.noteActivityLocked(now)
-		a.openPlayingHardwareRoomLocked()
+		a.openPlayMenuLocked()
 	}
 	return true
 }
@@ -381,7 +187,7 @@ func (a *App) RequestRoomlessStop(now time.Time) bool {
 	if a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock || a.tapePickerOpen || a.roomDuringPlay {
 		return false
 	}
-	if a.playingHardwareRoomAvailableLocked() {
+	if a.playMenuAvailableLocked() {
 		return false
 	}
 	return a.stopWithoutRoomLocked(true, now)
@@ -640,44 +446,32 @@ func (a *App) releasePlayHIDLocked() {
 	a.queuePlayHIDLocked(events)
 }
 
-// hardwareRoomWord names the control that opens a running machine's controls.
-func hardwareRoomWord(session SessionSnapshot, kind InputKind) string {
+// playMenuWord names the control that opens the play menu.
+func playMenuWord(session SessionSnapshot, kind InputKind) string {
 	switch {
-	case kind == InputKeyboard:
-		return "Home or F12"
-	case kind == InputMouse:
-		return "Home"
-	case session.KeypadSelect:
+	case kind == InputKeyboard || kind == InputMouse:
+		return "F12"
+	case session.MenuGuide:
 		return "GUIDE"
-	case session.SelectHold && !session.ControlsOpen:
+	case session.OverPlay:
 		return "hold SELECT"
 	}
 	return "SELECT"
 }
 
-func hardwareRoomButton(snap Snapshot) (rectI, bool) {
-	if !snap.GPUParked || !snap.Session.HardwareRoom || snap.TapePicker.Open || snap.OSK.Open {
+func playMenuButton(snap Snapshot) (rectI, bool) {
+	if !snap.GPUParked || !snap.Session.PlayMenu || snap.TapePicker.Open || snap.OSK.Open {
 		return rectI{}, false
 	}
 	w := min(360, snap.Screen.contentWidth()-32)
 	return rectI{X: snap.Screen.contentLeft() + 16, Y: snap.Screen.contentTop() + snap.Screen.contentHeight() - 62, W: w, H: 46}, w > 0
 }
 
-func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	button, ok := hardwareRoomButton(snap)
+func drawPlayMenuButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
+	button, ok := playMenuButton(snap)
 	if !ok {
 		return
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
-	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint("Menu · "+hardwareRoomWord(snap.Session, snap.Affinity)))
-}
-
-func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {
-	tape := protocol.Zx81TapeInterface()
-	if sessionHasCoreInterface(session, tape.ID, tape.Major) {
-		return true
-	}
-	return session.CorePackage != nil && session.CorePackage.ABI.ID == "fes.simple-computer" &&
-		sessionHasCoreInterface(session, "fes.media.blob", 1) &&
-		a.coreInfo.InFamily(coreID, zx81FamilyID)
+	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint("Menu · "+playMenuWord(snap.Session, snap.Affinity)))
 }

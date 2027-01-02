@@ -1266,6 +1266,51 @@
         "catalog_standing": null
       },
       "quality_tier": null
+    },
+    {
+      "id": "floppy",
+      "label": "`floppy`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/floppy"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared parts. Each consumer qualifies them in its own build.",
+      "features": "Not a system package. Shared floppy parts: a drive head over an image of raw tracks (`fes.media.pc-floppy-tracks`), and a data separator and MFM reader for floppy controllers.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/floppy`, checked by `make -C sources/misteross sim-fes-floppy`. No toolchain lock of its own.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/floppy/README.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
     }
   ],
   "unverified": [

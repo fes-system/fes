@@ -16,11 +16,11 @@ const stickFull = 32767
 // stickAxes are a pad's stick axes in the order a machine takes them.
 var stickAxes = [4]remoteinput.Code{remoteinput.AxisLeftX, remoteinput.AxisLeftY, remoteinput.AxisRightX, remoteinput.AxisRightY}
 
-// stickTravel takes one stick's rest zone out of its position and gives the
+// StickTravel takes one stick's rest zone out of its position and gives the
 // remaining travel the whole range again, so the stick still reaches both
 // zero and full scale. The zone is a circle: a stick pushed straight keeps
 // its small sideways movements.
-func stickTravel(x, y int32) (int32, int32) {
+func StickTravel(x, y int32) (int32, int32) {
 	length := math.Hypot(float64(x), float64(y))
 	if length <= stickRest {
 		return 0, 0

@@ -104,12 +104,19 @@ const (
 	ndsGamepad
 )
 
-// The shared native-core layout maps C to the third action button.
-// DS has X instead, plus two shoulders.
+// The keys Z, X, C and V are the DS's A, B, X and Y. A pad's buttons go by
+// place, so these are its right, bottom, top and left ones. Q and E are the
+// two shoulders.
 func (a *App) ndsKey(name string, down bool) (remoteinput.Event, bool) {
 	var code remoteinput.Code
 	switch name {
+	case "return", "space", "z":
+		code = remoteinput.ButtonB
+	case "x":
+		code = remoteinput.ButtonA
 	case "c":
+		code = remoteinput.ButtonY
+	case "v":
 		code = remoteinput.ButtonX
 	case "q":
 		code = remoteinput.ButtonL

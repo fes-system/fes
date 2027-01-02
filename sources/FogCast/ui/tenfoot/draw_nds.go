@@ -28,7 +28,7 @@ func drawNDSPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 		}
 		drawNDSGuide(dev, snap, labels, used, r, ok)
 	}
-	drawHardwareRoomButton(dev, snap, labels, used)
+	drawPlayMenuButton(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
 	drawOSK(dev, snap, labels, used)
 	dropUnusedLabels(labels, used)
@@ -38,7 +38,7 @@ func drawNDSPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 func drawNDSGuide(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, r image.Rectangle, video bool) {
 	s := snap.Screen
 	top, bottom := s.contentTop(), s.contentTop()+s.contentHeight()
-	if b, ok := hardwareRoomButton(snap); ok {
+	if b, ok := playMenuButton(snap); ok {
 		bottom = b.Y - 6
 	}
 	left := s.contentLeft() + 16

@@ -226,6 +226,7 @@ type selectedProgram struct {
 	hasFirmware      bool
 	descriptor       corepackage.Descriptor
 	media0Format     string
+	media0Ext        string
 	media0BaseSHA    string
 	media1Format     string
 	media1BaseSHA    string

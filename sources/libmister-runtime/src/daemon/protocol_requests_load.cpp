@@ -472,7 +472,8 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		const auto* initial_size = Find(*initial, "size");
 		const bool fixed_size = initial_size && initial_size->type == json::Type::integer &&
 			(initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes ||
-			 initial_size->integer_value == native::generated::FesComputerC64DiskBytes);
+			 initial_size->integer_value == native::generated::FesComputerC64DiskBytes ||
+			 initial_size->integer_value == native::kAtariStTrackImageBytes);
 		const bool st_size = BoundedInteger(initial_size,
 			native::generated::FesComputerAtariStFloppyGeometryMinBytes,
 			native::generated::FesComputerAtariStFloppyGeometryMaxBytes) &&

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package model3loader implements the DE25 Sega Model 3 (M3H1/M3L1) Bank B
-// ROM/RAM loader, Step 1.0/1.5 input encoder, and Backup RAM / 93C46 EEPROM
+// ROM/RAM loader, Step 1.0–2.1 input encoder, and Backup RAM / 93C46 EEPROM
 // persistence protocol for bare-metal FesOS.
 package model3loader
 
@@ -34,7 +34,7 @@ func stickToAdc(v int8) byte {
 }
 
 // EncodeInput maps P1/P2 buttons, analog stick, and shifter gear to M3L1
-// registers for all 6 Model 3 input modes, preserving DSW bits in SysP1[31:24].
+// registers for all 13 Model 3 input modes (0..12), preserving DSW bits in SysP1[31:24].
 func EncodeInput(
 	inputMode uint32,
 	baseSysP1 uint32,
@@ -223,6 +223,386 @@ func EncodeInput(
 		}
 		ch3 := byte((baseAdcLo >> 24) & 0xFF)
 		out.AdcLo = uint32(steer) | (uint32(accel) << 8) | (uint32(brake) << 16) | (uint32(ch3) << 24)
+
+	case cg.FesDe25Model3LoaderInputModeAnalogGun:
+		// Positional analog gun mapping (e.g. The Lost World: Jurassic Park).
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
+		//   in_p1/p2:  b0=Shoot/Trigger (A or R), b1=Reload (B or L) (active-low)
+		//   adc_lo:    ch0=P1 X, ch1=P1 Y, ch2=P2 X, ch3=P2 Y (0x00..0xFF, 0x80 center)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01 // P1 Select -> Coin1
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10 // P1 Start -> Start1
+		}
+		if p2Buttons&0x40 != 0 {
+			sysB0 &^= 0x02 // P2 Select -> Coin2
+		}
+		if p2Buttons&0x80 != 0 {
+			sysB0 &^= 0x20 // P2 Start -> Start2
+		}
+		if p1Buttons&(0x10|InputR) != 0 {
+			p1 &^= 0x01 // P1 Shoot
+		}
+		if p1Buttons&(0x20|InputL) != 0 {
+			p1 &^= 0x02 // P1 Reload
+		}
+		if p2Buttons&(0x10|InputR) != 0 {
+			p2 &^= 0x01 // P2 Shoot
+		}
+		if p2Buttons&(0x20|InputL) != 0 {
+			p2 &^= 0x02 // P2 Reload
+		}
+
+		p1X := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickX != 0:
+			p1X = stickToAdc(stickX)
+		case p1Buttons&0x04 != 0:
+			p1X = 0x00 // Left
+		case p1Buttons&0x08 != 0:
+			p1X = 0xFF // Right
+		}
+		p1Y := byte((baseAdcLo >> 8) & 0xFF)
+		switch {
+		case stickY != 0:
+			p1Y = stickToAdc(stickY)
+		case p1Buttons&0x01 != 0:
+			p1Y = 0x00 // Up
+		case p1Buttons&0x02 != 0:
+			p1Y = 0xFF // Down
+		}
+		p2X := byte((baseAdcLo >> 16) & 0xFF)
+		switch {
+		case p2Buttons&0x04 != 0:
+			p2X = 0x00
+		case p2Buttons&0x08 != 0:
+			p2X = 0xFF
+		}
+		p2Y := byte((baseAdcLo >> 24) & 0xFF)
+		switch {
+		case p2Buttons&0x01 != 0:
+			p2Y = 0x00
+		case p2Buttons&0x02 != 0:
+			p2Y = 0xFF
+		}
+		out.AdcLo = uint32(p1X) | (uint32(p1Y) << 8) | (uint32(p2X) << 16) | (uint32(p2Y) << 24)
+
+	case cg.FesDe25Model3LoaderInputModeAnalogGunStd:
+		// Standard Model 3 analog gun mapping (Ocean Hunter, L.A. Machineguns):
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
+		//   in_p1/p2:  b0=Left Trigger (A/R), b1=Right Trigger (B/L) (active-low)
+		//   adc_lo:    ch0=P1 X, ch1=P2 X, ch2=P1 Y (up=0xFF, down=0x00), ch3=P2 Y (up=0xFF, down=0x00)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10
+		}
+		if p2Buttons&0x40 != 0 {
+			sysB0 &^= 0x02
+		}
+		if p2Buttons&0x80 != 0 {
+			sysB0 &^= 0x20
+		}
+		if p1Buttons&(0x10|InputR) != 0 {
+			p1 &^= 0x01
+		}
+		if p1Buttons&(0x20|InputL) != 0 {
+			p1 &^= 0x02
+		}
+		if p2Buttons&(0x10|InputR) != 0 {
+			p2 &^= 0x01
+		}
+		if p2Buttons&(0x20|InputL) != 0 {
+			p2 &^= 0x02
+		}
+
+		p1X := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickX != 0:
+			p1X = stickToAdc(stickX)
+		case p1Buttons&0x04 != 0:
+			p1X = 0x00
+		case p1Buttons&0x08 != 0:
+			p1X = 0xFF
+		}
+		p2X := byte((baseAdcLo >> 8) & 0xFF)
+		switch {
+		case p2Buttons&0x04 != 0:
+			p2X = 0x00
+		case p2Buttons&0x08 != 0:
+			p2X = 0xFF
+		}
+		p1Y := byte((baseAdcLo >> 16) & 0xFF)
+		switch {
+		case stickY != 0:
+			p1Y = 255 - stickToAdc(stickY)
+		case p1Buttons&0x01 != 0:
+			p1Y = 0xFF
+		case p1Buttons&0x02 != 0:
+			p1Y = 0x00
+		}
+		p2Y := byte((baseAdcLo >> 24) & 0xFF)
+		switch {
+		case p2Buttons&0x01 != 0:
+			p2Y = 0xFF
+		case p2Buttons&0x02 != 0:
+			p2Y = 0x00
+		}
+		out.AdcLo = uint32(p1X) | (uint32(p2X) << 8) | (uint32(p1Y) << 16) | (uint32(p2Y) << 24)
+
+	case cg.FesDe25Model3LoaderInputModeHarley:
+		// Harley-Davidson and L.A. Riders (Supermodel Model3.cpp INPUT_HARLEY):
+		//   in_p1: b0=Music Select (Y), b1=View Change (X), b4=Shift Down (L/Down), b5=Shift Up (R/Up)
+		//   adc_lo: ch0=Steer, ch1=Accel, ch2=Front Brake, ch3=Rear Brake
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10
+		}
+		if p1Buttons&InputY != 0 {
+			p1 &^= 0x01
+		}
+		if p1Buttons&InputX != 0 {
+			p1 &^= 0x02
+		}
+		p1 |= 0x30
+		if p1Buttons&(InputR|0x01) != 0 {
+			p1 &^= 0x20 // Shift Up
+		} else if p1Buttons&(InputL|0x02) != 0 {
+			p1 &^= 0x10 // Shift Down
+		}
+
+		steer := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickX != 0:
+			steer = stickToAdc(stickX)
+		case p1Buttons&0x04 != 0:
+			steer = 0x00
+		case p1Buttons&0x08 != 0:
+			steer = 0xFF
+		}
+		accel := byte((baseAdcLo >> 8) & 0xFF)
+		if p1Buttons&0x10 != 0 {
+			accel = 0xFF
+		} else if stickY < 0 {
+			v := -int(stickY) * 2
+			if v > 255 {
+				v = 255
+			}
+			accel = byte(v)
+		}
+		brake := byte((baseAdcLo >> 16) & 0xFF)
+		if p1Buttons&0x20 != 0 {
+			brake = 0xFF
+		} else if stickY > 0 {
+			v := int(stickY) * 2
+			if v > 255 {
+				v = 255
+			}
+			brake = byte(v)
+		}
+		rearBrake := byte((baseAdcLo >> 24) & 0xFF)
+		if (p2Buttons&0x20 != 0) || (p1Buttons&0x20 != 0 && p1Buttons&InputL != 0) {
+			rearBrake = 0xFF
+		}
+		out.AdcLo = uint32(steer) | (uint32(accel) << 8) | (uint32(brake) << 16) | (uint32(rearBrake) << 24)
+
+	case cg.FesDe25Model3LoaderInputModeTwinStick:
+		// Virtual-On Oratorio Tangram twin joysticks (Supermodel Model3.cpp INPUT_TWIN_JOYSTICKS):
+		//   in_p1 (left stick):  b0=Shot(L), b1=Turbo(P2 L), b4=D, b5=U, b6=R, b7=L
+		//   in_p2 (right stick): b0=Shot(R), b1=Turbo(P2 R), b4=D(B/P2 D), b5=U(X/P2 U), b6=R(A/P2 R), b7=L(Y/P2 L)
+		//   Macros: P2 A -> Jump (1L + 2R), P2 B -> Twin Turbo (1T + 2T)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10
+		}
+		if p2Buttons&0x40 != 0 {
+			sysB0 &^= 0x02
+		}
+		if p2Buttons&0x80 != 0 {
+			sysB0 &^= 0x20
+		}
+
+		if p1Buttons&InputL != 0 {
+			p1 &^= 0x01
+		}
+		if p2Buttons&InputL != 0 {
+			p1 &^= 0x02
+		}
+		if p1Buttons&0x04 != 0 || stickX < -48 {
+			p1 &^= 0x80
+		}
+		if p1Buttons&0x08 != 0 || stickX > 48 {
+			p1 &^= 0x40
+		}
+		if p1Buttons&0x01 != 0 || stickY < -48 {
+			p1 &^= 0x20
+		}
+		if p1Buttons&0x02 != 0 || stickY > 48 {
+			p1 &^= 0x10
+		}
+
+		if p1Buttons&InputR != 0 {
+			p2 &^= 0x01
+		}
+		if p2Buttons&InputR != 0 {
+			p2 &^= 0x02
+		}
+		if p1Buttons&InputY != 0 || p2Buttons&0x04 != 0 {
+			p2 &^= 0x80
+		}
+		if p1Buttons&0x10 != 0 || p2Buttons&0x08 != 0 {
+			p2 &^= 0x40
+		}
+		if p1Buttons&InputX != 0 || p2Buttons&0x01 != 0 {
+			p2 &^= 0x20
+		}
+		if p1Buttons&0x20 != 0 || p2Buttons&0x02 != 0 {
+			p2 &^= 0x10
+		}
+
+		if p2Buttons&0x10 != 0 {
+			p1 &^= 0x80
+			p2 &^= 0x40
+		}
+		if p2Buttons&0x20 != 0 {
+			p1 &^= 0x02
+			p2 &^= 0x02
+		}
+
+	case cg.FesDe25Model3LoaderInputModeSki:
+		// Ski Champ (Supermodel Model3.cpp INPUT_SKI):
+		//   in_sys_b0: b0=Coin1, b4=Start1/Select3, b5=Pole Left (L/B), b6=Select1 (X), b7=Select2 (Y)
+		//   in_p1:     b0=Pole Right (R/A)
+		//   adc_lo:    ch0=skiY (up=0x00, down=0xFF), ch1=skiX (left=0xFF, right=0x00)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10
+		}
+		if p1Buttons&(InputL|0x20) != 0 {
+			sysB0 &^= 0x20
+		}
+		if p1Buttons&InputX != 0 {
+			sysB0 &^= 0x40
+		}
+		if p1Buttons&InputY != 0 {
+			sysB0 &^= 0x80
+		}
+		if p1Buttons&(InputR|0x10) != 0 {
+			p1 &^= 0x01
+		}
+
+		skiY := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickY != 0:
+			skiY = stickToAdc(stickY)
+		case p1Buttons&0x01 != 0:
+			skiY = 0x00
+		case p1Buttons&0x02 != 0:
+			skiY = 0xFF
+		}
+		skiX := byte((baseAdcLo >> 8) & 0xFF)
+		switch {
+		case stickX != 0:
+			skiX = 255 - stickToAdc(stickX)
+		case p1Buttons&0x04 != 0:
+			skiX = 0xFF
+		case p1Buttons&0x08 != 0:
+			skiX = 0x00
+		}
+		out.AdcLo = uint32(skiY) | (uint32(skiX) << 8) | (baseAdcLo & 0xFFFF0000)
+
+	case cg.FesDe25Model3LoaderInputModeMagTruck:
+		// Magical Truck Adventure (Supermodel Model3.cpp INPUT_MAGTRUCK):
+		//   in_p1:  b0=Pedal 1 (A/B/R)
+		//   in_p2:  b0=Pedal 2 (P2 A/B/R)
+		//   adc_lo: ch0=Lever 1 (up=0xFF, down=0x00), ch1=Lever 2 (P2 up=0xFF, down=0x00)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10
+		}
+		if p2Buttons&0x40 != 0 {
+			sysB0 &^= 0x02
+		}
+		if p2Buttons&0x80 != 0 {
+			sysB0 &^= 0x20
+		}
+		if p1Buttons&(0x10|0x20|InputR) != 0 {
+			p1 &^= 0x01
+		}
+		if p2Buttons&(0x10|0x20|InputR) != 0 {
+			p2 &^= 0x01
+		}
+
+		lev1 := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickY != 0:
+			lev1 = 255 - stickToAdc(stickY)
+		case p1Buttons&0x01 != 0:
+			lev1 = 0xFF
+		case p1Buttons&0x02 != 0:
+			lev1 = 0x00
+		}
+		lev2 := byte((baseAdcLo >> 8) & 0xFF)
+		switch {
+		case p2Buttons&0x01 != 0:
+			lev2 = 0xFF
+		case p2Buttons&0x02 != 0:
+			lev2 = 0x00
+		}
+		out.AdcLo = uint32(lev1) | (uint32(lev2) << 8) | (baseAdcLo & 0xFFFF0000)
+
+	case cg.FesDe25Model3LoaderInputModeAnalogJoystick:
+		// Star Wars Trilogy Arcade (Supermodel Model3.cpp INPUT_ANALOG_JOYSTICK):
+		//   in_p1:  b0=Event1 (X), b1=Event2 (Y), b4=Trigger2 (B/R), b5=Trigger1 (A)
+		//   adc_lo: ch0=analogJoyY (up=0x00, down=0xFF), ch1=analogJoyX (left=0x00, right=0xFF)
+		if p1Buttons&0x40 != 0 {
+			sysB0 &^= 0x01 // Select -> Coin1
+		}
+		if p1Buttons&0x80 != 0 {
+			sysB0 &^= 0x10 // Start -> Start1
+		}
+		if p1Buttons&InputX != 0 {
+			p1 &^= 0x01
+		}
+		if p1Buttons&InputY != 0 {
+			p1 &^= 0x02
+		}
+		if p1Buttons&(0x20|InputR) != 0 {
+			p1 &^= 0x10
+		}
+		if p1Buttons&0x10 != 0 {
+			p1 &^= 0x20
+		}
+
+		joyY := byte(baseAdcLo & 0xFF)
+		switch {
+		case stickY != 0:
+			joyY = stickToAdc(stickY)
+		case p1Buttons&0x01 != 0:
+			joyY = 0x00 // Up
+		case p1Buttons&0x02 != 0:
+			joyY = 0xFF // Down
+		}
+		joyX := byte((baseAdcLo >> 8) & 0xFF)
+		switch {
+		case stickX != 0:
+			joyX = stickToAdc(stickX)
+		case p1Buttons&0x04 != 0:
+			joyX = 0x00 // Left
+		case p1Buttons&0x08 != 0:
+			joyX = 0xFF // Right
+		}
+		out.AdcLo = uint32(joyY) | (uint32(joyX) << 8) | (baseAdcLo & 0xFFFF0000)
 
 	default:
 		// VF3 active-low 315-5649 mapping.

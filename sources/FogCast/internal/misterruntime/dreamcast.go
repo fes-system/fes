@@ -2,7 +2,6 @@ package misterruntime
 
 import (
 	"context"
-	"os"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -16,12 +15,7 @@ func (r *Runtime) resolveDreamcastImage(sha string) (string, *protocol.APIError)
 	if !ok || !protocol.AdmitDreamcastSize(size) {
 		return "", &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Dreamcast image is missing or has an invalid size", Phase: "admission"}
 	}
-	path := r.diskImagePath(sha)
-	if !stagedImageMatches(path, sha) {
-		_ = os.Remove(path)
-		return "", &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged Dreamcast image was corrupt and removed", Phase: "admission"}
-	}
-	return path, nil
+	return r.diskImagePath(sha), nil
 }
 
 // LoadDreamcastCore uses only agent-resolved paths. The GD-ROM worker retains

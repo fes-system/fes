@@ -61,7 +61,9 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
     logic unused_early, unused_held_line, unused_read_line, sq_posted, abort = 0;
-    logic cpu_store_ready;
+    logic cpu_store_ready, cpu_dcache_ready;
+    always @(posedge clk) if (!cpu_sq)
+        assert (cpu_ready == cpu_dcache_ready);
     always @(posedge clk) if (!reset && cpu_valid && |cpu_wstrb)
         assert (cpu_ready == cpu_store_ready);
 
@@ -70,7 +72,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         // offered by the core but cannot reach arbitration during POST.
         .sq_tap_index, .sq_tap_data, .dma_line, .mem_dma_line,
         .clk, .reset, .abort, .cpu_valid(cpu_valid && !sq_posted), .cpu_nonlocal_valid(cpu_valid && !sq_posted), .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_line_store(1'b0), .cpu_addr, .cpu_wdata,
-        .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_store_ready, .cpu_rvalid, .dma_valid, .dma_burst,
+        .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_dcache_ready, .cpu_store_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
         .mem_wstrb, .mem_ready, .mem_allow_read(1'b0), .cpu_line_intent(1'b0),

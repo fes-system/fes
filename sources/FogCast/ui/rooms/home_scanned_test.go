@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -83,6 +84,21 @@ func familyGames(t *testing.T, r *Instance, id string) string {
 	return lua.LVAsString(v)
 }
 
+// A disc is filed under PC Engine CD, which the PC Engine core plays though
+// its catalog entry lists HuCard files only: the host streams the disc.
+func TestHomeCountsTheDiscsAPCEngineStarts(t *testing.T) {
+	svc := &scannedServices{}
+	svc.setGames(scannedGame("disc", "pcecd"))
+	local := &fakeLocalCores{cores: []localcores.Core{
+		{PackageID: corePongID, CoreID: "mister.fes-pce", Name: "PC Engine", Needs: "cartridge", Cartridge: true},
+	}}
+	r := loadHome(t, Options{Services: svc, Local: local, CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "mister.fes-pce", System: "pce", FamilyID: "pce", Label: "PC Engine", CoreClass: corecatalog.ClassConsole,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".pce", ".sgx"}}, Presentation: &corecatalog.PresentationV2{FamilyLabel: "PC Engine"}}}
+	}})
+	stepUntil(t, r, func(Frame) bool { return familyGames(t, r, "pce") == "1 game" })
+}
+
 // A kit core that boots a cartridge image has the scanned games of every
 // system it plays, as its own screen lists them; an installed core that takes
 // no cartridge has not. Home does not say a machine has no games before it
@@ -113,7 +129,7 @@ func TestHomeCountsTheScannedCartridgesAKitCoreStarts(t *testing.T) {
 		t.Fatalf("a core that takes no cartridge = %q", got)
 	}
 	reads := svc.windows()
-	if len(reads) != 1 || !reflect.DeepEqual(reads[0].Query.Platforms, []string{"gb", "gbc"}) || reads[0].Editions || reads[0].Limit != 1 {
+	if len(reads) != 1 || !reflect.DeepEqual(reads[0].Query.Platforms, []string{"gb", "gbc"}) || !reads[0].Editions || reads[0].Limit != 1 {
 		t.Fatalf("scanned game reads %+v", reads)
 	}
 	for i := 0; i < 40 && r.Destination().Label != "Game Boy"; i++ {
@@ -244,5 +260,38 @@ func TestHomeTileShowsItsWholeCount(t *testing.T) {
 				t.Fatalf("the tile says %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// Once two models of a family are installed, each tile counts the games its
+// own page lists: those set up for it and the folder games it plays.
+func TestHomeCountsAModelsOwnGames(t *testing.T) {
+	model := func(id, name string, extensions ...string) corecatalog.CoreV2 {
+		return corecatalog.CoreV2{CoreID: id, System: "amiga", FamilyID: "fes.amiga", Label: "Amiga " + name, CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: extensions}, Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Mark: name, Model: name, Maker: "Commodore"}}
+	}
+	installed := func(id string) localcores.Core {
+		return localcores.Core{PackageID: coreZXID, CoreID: id, Name: id, ABI: "fes.computer", Needs: "none", Launchable: true, Cartridge: true}
+	}
+	svc := &scannedServices{failures: []error{errors.New("busy")}}
+	svc.setGames(titleEntry("a500-one", "fes.amiga"), titleEntry("a500-two", "fes.amiga"), titleEntry("a1200-one", "fes.amiga-1200"),
+		scannedGame("folder", "amiga"), scannedGame("disc", "amiga-cd32"))
+	r := newRoom(t, examplePack(t, "example.home"), Options{Width: 1280, Height: 720, StorePath: filepath.Join(t.TempDir(), "home.state.json"), Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{installed("fes.amiga"), installed("fes.amiga-1200"), installed("fes.amiga-cd32")}},
+		CorePresentations: func() []corecatalog.CoreV2 {
+			return []corecatalog.CoreV2{model("fes.amiga", "A500", ".adf"), model("fes.amiga-1200", "A1200", ".adf"), model("fes.amiga-cd32", "CD32", ".iso", ".cue")}
+		}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	r.Input("filter_next")
+	want := map[string]string{"fes.amiga": "3 games", "fes.amiga-1200": "2 games", "fes.amiga-cd32": "1 game"}
+	for range want {
+		stepUntil(t, r, func(Frame) bool {
+			d := r.Destination()
+			return want[d.CoreID] != "" && d.Status == want[d.CoreID]
+		})
+		delete(want, r.Destination().CoreID)
+		r.Input("right")
 	}
 }

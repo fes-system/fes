@@ -32,10 +32,9 @@ in them is fictional.
 
 ## What this replaces
 
-Today a family tile opens the shared system workbench
-(`widgets.system_workbench`). It is a row of cycling buttons: Next system,
-Variant, Next machine, Next edition, Set up system, Media for next start,
-Expansion sockets. The ZX81 tile opens the Sinclair workshop
+Before this, a family tile opened a shared system workbench. It was a row of
+cycling buttons: Next system, Variant, Next machine, Next edition, Set up system, Media for next start,
+Expansion sockets. The ZX81 tile opened the Sinclair workshop
 (`example.hardware`) instead. Both were shaped by the ZX81, whose interesting
 choice is an expansion card. The other tier 1 computers have no expansion to choose (their
 sockets hold a probe card only). What a person does with them is pick a game,

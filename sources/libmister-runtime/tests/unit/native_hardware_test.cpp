@@ -1620,7 +1620,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	assert(computer_interfaces == std::vector<std::string>({"fes.audio.pcm-s16-stereo-48k",
 		"fes.expansion.apple2-bus", "fes.expansion.atari-st-bus", "fes.expansion.c64-bus", "fes.expansion.spectrum-bus",
 		"fes.gamepad.ports", "fes.keyboard.hid", "fes.media.apple2-floppy",
-		"fes.media.atari-st-floppy", "fes.media.atari-st-floppy-geometry", "fes.media.atari-st-floppy-write", "fes.media.c64-disk", "fes.media.spectrum-disk", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3", "fes.media.spectrum-tape", "fes.media.zx81-tape", "fes.media.zx81-tape-write",
+		"fes.media.atari-st-floppy", "fes.media.atari-st-floppy-geometry", "fes.media.atari-st-floppy-tracks", "fes.media.atari-st-floppy-write", "fes.media.c64-disk", "fes.media.spectrum-disk", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3", "fes.media.spectrum-tape", "fes.media.zx81-tape", "fes.media.zx81-tape-write",
 		"fes.memory.hps-ddr", "fes.mouse.relative", "fes.video.fixed-720p60"}));
 	// 1.1 is its own entry: the 1.0 interfaces and identity word 16's.
 	const auto& computer_11 = capabilities.abis[2];
@@ -6169,6 +6169,73 @@ void TestWritableLibraryDiskCaptureRestoreAndFailedSave()
     const std::string ns=storage.path+"/"+MediaDataNamespace(identity);record.reset();assert(unlink((ns+"/record.bin").c_str())==0);assert(rmdir(ns.c_str())==0);
 }
 
+// A DE10 ST whose package declares raw tracks starts with such a disk, and the
+// status names the interface: the agent checks the started disk against it.
+void TestInitialSTRawTracks(bool declared)
+{
+    using namespace mister::native;
+    using namespace mister::native::generated;
+    constexpr unsigned size = 2752512;
+    mister_test::ComputerEndpoint endpoint(15 | FesComputerCapabilityMediaAtariStFloppy |
+        FesComputerCapabilityMediaAtariStFloppyWrite | FesComputerCapabilityMediaAtariStFloppyGeometry,
+        {{0, {368640u, 839680u}}}, "0123456789abcdef0123456789abcdef");
+    endpoint.st_tracks = true;  // only the declaration lets one through
+    FixedClock clock(100);
+    FesGp gp(endpoint, clock);
+    FesGpCoreDriver driver(gp);
+    IntegratedFixture fixture(&driver);
+    fixture.Start();
+    fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+    TempDirectory package, media, storage;
+    auto manifest = ComputerManifest();
+    ReplaceAll(&manifest, "format = 2", "format = 3");
+    ReplaceAll(&manifest, "fes.pong", "fes.atari-st");
+    ReplaceAll(&manifest, "fes.media.apple2-floppy", "fes.media.atari-st-floppy");
+    ReplaceAll(&manifest, "fes.expansion.apple2-bus", "fes.expansion.atari-st-bus");
+    const std::string map = "{}\n";
+    Sha256 map_hash; map_hash.Update(map.data(), map.size());
+    for (const char* id : {"write", "geometry"})
+        manifest += std::string("\n[[interfaces]]\nid = \"fes.media.atari-st-floppy-") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+    if (declared) manifest += "\n[[interfaces]]\nid = \"fes.media.atari-st-floppy-tracks\"\nmajor = 1\nminor = 0\nrequired = false\n";
+    manifest += "\n[rom]\nid = \"bios.main\"\nrole = \"firmware\"\nsource_size = 8192\n"
+        "file = \"rom-map.json\"\nsize = 3\nsha256 = \"" + Sha256Hex(map_hash.Final()) + "\"\n";
+    package.File("manifest.toml", manifest);
+    const auto programmed = package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+    package.File("rom-map.json", map);
+    OpenedCorePackage opened;
+    assert(OpenCorePackage(package.path, "", &opened).ok());
+    mister::CoreROMLink link;
+    link.rom_id = opened.descriptor.rom.id;
+    link.map_sha256 = opened.descriptor.rom.sha256;
+    link.source_sha256 = std::string(64, 'a');
+    link.source_size = opened.descriptor.rom.source_size;
+    link.programmed_sha256 = opened.descriptor.payload.sha256;
+    link.programmed_size = opened.descriptor.payload.size;
+    const auto original = ComputerDisk(size);
+    mister::InitialComputerMedia initial;
+    initial.path = media.File("protected.st", original);
+    initial.size = size;
+    initial.data_root = storage.path;
+    Sha256 source; source.Update(original.data(), original.size());
+    initial.binding = {"st-tracks", Sha256Hex(source.Final()), 0};
+    const auto programs = fixture.native.fpga.calls;
+    const auto loaded = fixture.runtime.LoadROMCore(package.path, opened.package_id, programmed, link, &initial);
+    assert(loaded.ok() == declared);
+    if (!declared) { assert(fixture.native.fpga.calls == programs); return; }
+    const auto status = fixture.runtime.status();
+    unsigned active = 0;
+    for (const auto& interface : status.capabilities.active_interfaces)
+        active += interface.id == "fes.media.atari-st-floppy-tracks";
+    assert(active == 1 && status.core_data.mode == "persistent");
+    const auto& unit = status.capabilities.media_units[0];
+    assert(unit.state == mister::MediaUnitState::ready && unit.base_media_id == initial.binding.base_media_id);
+    assert(endpoint.unit(0).data == std::vector<std::uint8_t>(original.begin(), original.end()));
+    assert(fixture.runtime.Stop().ok());
+    // Nothing was saved: only the game's empty folder is left.
+    const MediaDataIdentity identity{"fes.atari-st", initial.binding.game_id, initial.binding.base_media_id, 0};
+    assert(rmdir((storage.path + "/" + MediaDataNamespace(identity)).c_str()) == 0);
+}
+
 void TestInitialSTDiskBeforeExecution(unsigned size = 737280)
 {
     using namespace mister::native;
@@ -7638,15 +7705,17 @@ void TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu()
 // source, programming of the unpatched payload, upload while held, release.
 enum class FirmwareTrial { launch, short_file, wrong_digest, wrong_link_size, patched_identity, no_source,
  linked_bitstream, held_rom_map, endpoint_without_upload, endpoint_other_size };
-void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial trial=FirmwareTrial::launch) {
+void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial trial=FirmwareTrial::launch,bool tracks=false) {
  using namespace mister;using namespace mister::native;using namespace mister::native::generated;
  namespace dm=mister_test::de25_menu;
  Fixture base;dm::Operations operations;dm::SessionControl control(operations);
- const auto d=atari_st?mister_test::De25AtariStDescriptor():mister_test::De25SpectrumDescriptor(32768);
+ auto d=atari_st?mister_test::De25AtariStDescriptor():mister_test::De25SpectrumDescriptor(32768);
+ if(tracks)d.interfaces.push_back({"fes.media.atari-st-floppy-tracks",1,0,false});
  const std::uint32_t bytes=static_cast<std::uint32_t>(d.rom.source_size);
  mister_test::AtomicComputerBridge bridge(atari_st?0x278fu:0x202fu,d.build.id,atari_st?
   std::make_pair(FesComputerAtariStFloppyGeometryMinBytes,FesComputerAtariStFloppyGeometryMaxBytes):
   std::make_pair(FesComputerSpectrumTapeMinBytes,FesComputerSpectrumTapeMaxBytes));
+ bridge.endpoint.st_tracks=true;  // only the declaration lets one through
  bridge.endpoint.firmware_bytes=trial==FirmwareTrial::endpoint_without_upload?0:
   trial==FirmwareTrial::endpoint_other_size?bytes+1024:bytes;
  De25ComputerMmio registers(bridge);
@@ -7762,8 +7831,41 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
   assert(inserted.ok());
   const auto unit=runtime.status().capabilities.media_units[0];
   assert(unit.state==MediaUnitState::ready&&unit.persistence_mode=="persistent"&&
-   unit.game_id==binding.game_id&&unit.base_media_id==binding.base_media_id&&unit.revision=="absent");
+   unit.game_id==binding.game_id&&unit.base_media_id==binding.base_media_id&&unit.revision=="absent"&&unit.saveable);
+  // An image of raw tracks takes the drive of a core that declares them. It
+  // keeps the binding, but nothing of it is ever read back or saved.
+  std::string raw(2752512,'\0');for(std::size_t i=0;i<raw.size();i+=509)raw[i]=static_cast<char>(i>>8|1);
+  const std::string raw_path=media.File("original.raw",raw);
+  Sha256 r;r.Update(raw.data(),raw.size());
+  MediaDataBinding original;original.game_id="de25-st-original";original.base_media_id=Sha256Hex(r.Final());original.unit=0;
+  const auto insert=[&]{return runtime.InsertLibraryMedia(raw_path,game_package.package_id,runtime.status().generation,0,2752512,storage.path,original);};
+  const auto reads=[&]{unsigned n=0;for(const auto& request:bridge.endpoint.requests)n+=request.opcode==FesComputerOpcodeMediaSnapshotData;return n;};
+  if(!tracks) assert(!insert().ok()&&runtime.status().capabilities.media_units[0].base_media_id==binding.base_media_id);
+  else {
+   assert(insert().ok());
+   const auto raw_unit=runtime.status().capabilities.media_units[0];
+   assert(raw_unit.state==MediaUnitState::ready&&raw_unit.game_id==original.game_id&&raw_unit.revision=="absent"&&!raw_unit.saveable&&
+    raw_unit.max_bytes==FesComputerAtariStFloppyGeometryMaxBytes);
+   assert(std::string(bridge.endpoint.unit(0).data.begin(),bridge.endpoint.unit(0).data.end())==raw);
+   const unsigned before=reads();
+   assert(insert().ok()&&reads()==before);
+  }
+  const unsigned before_stop=reads();
   assert(runtime.Stop().ok()&&runtime.status().state==State::idle);
+  assert(tracks==(reads()==before_stop));
+  if(tracks) {
+   // A game can start from one too.
+   InitialComputerMedia initial;initial.path=raw_path;initial.size=2752512;initial.data_root=storage.path;initial.binding=original;
+   bridge.endpoint.unit(0).state=FesComputerMediaStateEmpty; // programming clears the drive
+   const Error started=runtime.LoadFirmwareCore(game.path,game_package.package_id,"",rom,link,&initial);
+   if(!started.ok())fprintf(stderr,"DE25 raw start disk: %s (%s)\n",started.message.c_str(),started.phase.c_str());
+   assert(started.ok());
+   assert(std::string(bridge.endpoint.unit(0).data.begin(),bridge.endpoint.unit(0).data.end())==raw);
+   assert(runtime.status().capabilities.media_units[0].base_media_id==original.base_media_id);
+   assert(runtime.Stop().ok()&&reads()==before_stop);
+   const auto unsaved=storage.path+"/"+MediaDataNamespace(MediaDataIdentity{d.core.id,original.game_id,original.base_media_id,0});
+   struct stat st;assert(stat((unsaved+"/record.bin").c_str(),&st)!=0);rmdir(unsaved.c_str());
+  }
   const auto ns=storage.path+"/"+MediaDataNamespace(MediaDataIdentity{d.core.id,binding.game_id,binding.base_media_id,0});
   if(DIR* dir=opendir(ns.c_str())) {
    while(const dirent* entry=readdir(dir))
@@ -8455,6 +8557,7 @@ void TestDe25SaveMemory()
 void TestDe25FirmwareMachines() {
  for(const bool atari_st:{false,true}) {
   TestDe25FirmwareMachineUploadsBeforeRelease(atari_st);
+  if(atari_st)TestDe25FirmwareMachineUploadsBeforeRelease(atari_st,FirmwareTrial::launch,true);
   for(const auto trial:{FirmwareTrial::short_file,FirmwareTrial::wrong_digest,FirmwareTrial::wrong_link_size,
    FirmwareTrial::patched_identity,FirmwareTrial::no_source,FirmwareTrial::linked_bitstream,
    FirmwareTrial::held_rom_map,FirmwareTrial::endpoint_without_upload,FirmwareTrial::endpoint_other_size})
@@ -9543,7 +9646,7 @@ void TestNdsSession()
 	const auto gp_writes = bridge.writes;
 	// Each pad alone can reach all twelve DS buttons. Exercise single-bit
 	// replacement snapshots so a swapped direction or retained bit is visible.
-	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x01,0x02,0x04,0x08,0x400,0x800,0x200,0x100};
+	const unsigned expected[] = {0x40,0x80,0x20,0x10,0x02,0x01,0x04,0x08,0x800,0x400,0x200,0x100};
 	for (unsigned pad : {0, 1}) {
 		unsigned button = 1;
 		for (auto keys : expected) {
@@ -9555,14 +9658,14 @@ void TestNdsSession()
 		assert(hardware.SetController(pad, 0, 0).ok() && !port.reg[8]);
 	}
 	assert(bridge.writes == gp_writes && bridge.endpoint.rows[0] == 0x10);
-	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x401); // A + X
-	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x501); // X + R
-	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x500);
+	assert(hardware.SetController(0, 0x110, 0).ok() && port.reg[8] == 0x802); // pad A + X are the DS's B + Y
+	assert(hardware.SetController(1, 0x900, 0).ok() && port.reg[8] == 0x902); // pad X + R are the DS's Y + R
+	assert(hardware.SetController(0, 0, 0).ok() && port.reg[8] == 0x900);
 	const auto pad_writes = port.writes;
 	assert(hardware.SetController(1, 0, 1).code == mister::ErrorCode::unsupported_interface);
 	assert(hardware.SetController(2, 0, 0).code == mister::ErrorCode::invalid_request);
 	assert(hardware.SetController(1, 0x1000, 0).code == mister::ErrorCode::invalid_request);
-	assert(port.writes == pad_writes && port.reg[8] == 0x500 && port.reg[9] == 0x85800480);
+	assert(port.writes == pad_writes && port.reg[8] == 0x900 && port.reg[9] == 0x85800480);
 	assert(hardware.SetController(0, 0xfff, 0).ok() && port.reg[8] == 0xfff);
 	assert(hardware.SetSessionDisplay(true, true).ok() && !port.reg[8] && !port.reg[9]);
 	assert(!bridge.endpoint.rows[0]);
@@ -9600,7 +9703,7 @@ void TestNdsSession()
 	port.fail_stop = false;
 	assert(launch(5).ok());
 	assert(port.starts == 2 && port.running && port.ram.at(0x800000) == 0xa5);
-	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x800);
+	assert(!port.reg[8] && hardware.SetController(1, 0x200, 0).ok() && port.reg[8] == 0x400);
 	port.ram.at(0x800001) = 0x64;
 	// Direct process handoff requires idle MENU. A failed snapshot and
 	// then a conflicting writer must retain the grant and the MENU target.
@@ -10327,6 +10430,8 @@ int main(int argc,char** argv)
 	TestInitialSTDiskBeforeExecution();
     TestInitialSTDiskBeforeExecution(409600);
     TestInitialSTDiskBeforeExecution(839680);
+    TestInitialSTRawTracks(true);
+    TestInitialSTRawTracks(false);
 	TestInitialSTDiskAmbiguousReleaseSavesOrRetainsOwner();
 	TestDiskBindingRetiresAfterProgramming();
 	TestWritableLibraryDiskCaptureRestoreAndFailedSave();

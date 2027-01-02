@@ -959,7 +959,16 @@ local function move_games(dx, dy)
     end
     return true
   end
+  -- Up and Down go through the pages in the same column.
+  if dy > 0 and row == math.floor((per_page() - 1) / s.cols) and page.offset + per_page() < page.total then
+    turn_page(page.offset + per_page(), col + 1)
+    return true
+  end
   if dy < 0 and row == 0 then
+    if page.offset > 0 then
+      turn_page(page.offset - per_page(), shelf_i + per_page() - s.cols)
+      return true
+    end
     if banner or #continue > 0 then area = "continue" else in_menu = true end
     return true
   end

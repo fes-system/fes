@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ type Driver struct {
 	config                    string
 	coreName                  string
 	joystick                  []JoystickEntry
+	padActions                map[string]string
 	options                   []statusOption
 	statusWords               [8]uint16
 	statusBaseline            [8]uint16
@@ -121,7 +123,7 @@ func Open(ctx context.Context, io IO, limits computer.Limits, declaredMinor uint
 	if d.coreName == "" {
 		return nil, fmt.Errorf("%w: MiSTer core returned an empty configuration string", ErrIdentity)
 	}
-	d.joystick = JoystickMap(d.config)
+	d.joystick, d.padActions = joystickBindings(d.config, "", "")
 	d.options = parseOptions(d.config)
 	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
 		return nil, err
@@ -156,6 +158,14 @@ func (d *Driver) Config() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.config
+}
+
+// PadActions reports the live joystick map, including the loaded arcade
+// title. Each load replaces the map; callers receive a private snapshot.
+func (d *Driver) PadActions() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.padActions)
 }
 
 // CoreName returns the first field of the core's configuration string.
@@ -357,6 +367,13 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 // SetButtonsForPort maps FES gamepad bits to MiSTer joystick port 0..3
 // (UIO_JOYSTICK0=0x02, 1=0x03, 2=0x10, 3=0x11).
 func (d *Driver) SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error {
+	return d.SetPadForPort(ctx, port, mask, 0, 0)
+}
+
+// SetPadForPort is SetButtonsForPort for a pad with sticks: the right stick
+// (-127..127) also presses the buttons whose jn entry names one of its
+// directions, past half way.
+func (d *Driver) SetPadForPort(ctx context.Context, port uint8, mask uint16, rightX, rightY int8) error {
 	if d == nil || ctx == nil {
 		return computer.ErrArgument
 	}
@@ -378,9 +395,23 @@ func (d *Driver) SetButtonsForPort(ctx context.Context, port uint8, mask uint16)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	const pushed = 63
+	buttons := uint32(mask)
+	if rightY <= -pushed {
+		buttons |= padRightStickUp
+	}
+	if rightX >= pushed {
+		buttons |= padRightStickRight
+	}
+	if rightY >= pushed {
+		buttons |= padRightStickDown
+	}
+	if rightX <= -pushed {
+		buttons |= padRightStickLeft
+	}
 	var joystick uint32
 	for _, entry := range d.joystick {
-		if mask&entry.PadBit != 0 {
+		if buttons&entry.PadBit != 0 {
 			joystick |= entry.CoreBit
 		}
 	}
@@ -406,6 +437,10 @@ func (d *Driver) SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// The N64's stick moves in an octagon, which its games expect.
+	if strings.EqualFold(d.coreName, "N64") {
+		leftX, leftY = n64Stick(leftX, leftY)
+	}
 	deadline := d.opDeadline(ctx, 0)
 	if _, err := d.exchange(ctx, targetUserIO, []uint16{0x1a, uint16(port), pack(leftX, leftY)}, deadline); err != nil {
 		return err
@@ -478,8 +513,6 @@ func (d *Driver) SetOsd(ctx context.Context, open bool) error {
 	return err
 }
 
-// LoadMedia sends bytes to the core's first visible file slot using MiSTer File
-// I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 // ArcadeTurn returns the display rotation turn (0..4) from the last loaded
 // FESMRA1 arcade launch stream.
 func (d *Driver) ArcadeTurn() uint8 {
@@ -491,6 +524,21 @@ func (d *Driver) ArcadeTurn() uint8 {
 	return d.arcadeTurn
 }
 
+// DisplayTurn resolves the MRA turn for presentation. Zero delegates to
+// the core, while explicit horizontal (1) overrides even a vertical core.
+func (d *Driver) DisplayTurn() uint8 {
+	if turn := d.ArcadeTurn(); turn != 0 {
+		return turn
+	}
+	_, _, rotation, ok, err := d.PictureShape()
+	if err != nil || !ok {
+		return 0
+	}
+	return rotation + 1
+}
+
+// LoadMedia sends bytes to the core's first visible file slot using MiSTer File
+// I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 // LoadArcade validates a FESMRA1 arcade launch stream, holds the core in
 // reset (status bit 0), sends each download in order (followed by optional
 // NVRAM save bytes capped to NVRAMSize), and releases reset.
@@ -529,7 +577,7 @@ func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
 	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
 		return err
 	}
-	d.joystick = JoystickMapWithMRA(d.config, plan.ButtonNames, plan.ButtonDefaults)
+	d.joystick, d.padActions = joystickBindings(d.config, plan.ButtonNames, plan.ButtonDefaults)
 	d.arcadeTurn = plan.Turn
 	return nil
 }

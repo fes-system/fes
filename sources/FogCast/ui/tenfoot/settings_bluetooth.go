@@ -31,8 +31,11 @@ type BluetoothStatus struct {
 	DongleName       string
 	PairingActive    bool
 	PairingRemaining time.Duration
-	ConnectedCount   int
-	Devices          []BluetoothDevice
+	// PairingPasskey is a 6-digit SSP passkey to type on a pairing keyboard,
+	// when the adapter has requested one.
+	PairingPasskey string
+	ConnectedCount int
+	Devices        []BluetoothDevice
 	// PairedAddress is the device that paired in the last pairing window,
 	// where the adapter says so.
 	PairedAddress   string
@@ -92,6 +95,9 @@ func (a *App) bluetoothStatusLocked() BluetoothStatus {
 func (a *App) settingsBluetoothSummaryLocked() string {
 	st := a.bluetoothStatusLocked()
 	if st.PairingActive {
+		if passkey := strings.TrimSpace(st.PairingPasskey); passkey != "" {
+			return fmt.Sprintf("Type %s + Enter", passkey)
+		}
 		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
 			return fmt.Sprintf("Pairing  ·  %ds left", sec)
 		}
@@ -130,7 +136,13 @@ func (a *App) settingsBluetoothRowsLocked() []SettingsRow {
 	pairValue := "Connect a USB Bluetooth adapter"
 	switch {
 	case st.PairingActive:
-		if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
+		if passkey := strings.TrimSpace(st.PairingPasskey); passkey != "" {
+			if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
+				pairValue = a.padHintLocked(fmt.Sprintf("Type %s + Enter (%ds)  ·  A stop", passkey, sec))
+			} else {
+				pairValue = a.padHintLocked(fmt.Sprintf("Type %s + Enter  ·  A stop", passkey))
+			}
+		} else if sec := btRemainingSeconds(st.PairingRemaining); sec > 0 {
 			pairValue = a.padHintLocked(fmt.Sprintf("Pairing (%ds)  ·  A stop", sec))
 		} else {
 			pairValue = a.padHintLocked("Pairing  ·  A stop")
@@ -238,7 +250,8 @@ type bluetoothPairRun struct {
 	before map[string]bool
 	// status is the line the window last put up. Another line in its place
 	// belongs to something else and stays.
-	status string
+	status         string
+	showingPasskey bool
 }
 
 // paired is the device that paired last in the window. An adapter that does
@@ -268,9 +281,18 @@ func (a *App) followBluetoothPairingLocked() {
 	if a.settingsStatus != run.status {
 		return
 	}
+	passkey := strings.TrimSpace(st.PairingPasskey)
 	dev, ok := run.paired(st)
 	switch {
+	case st.PairingActive && passkey != "":
+		next := fmt.Sprintf("Type %s and press Enter on the keyboard", passkey)
+		if run.status == next && run.showingPasskey {
+			return
+		}
+		run.status = next
+		run.showingPasskey = true
 	case ok:
+		run.showingPasskey = false
 		name := strings.TrimSpace(dev.Name)
 		if name == "" {
 			name = "Device"
@@ -283,10 +305,16 @@ func (a *App) followBluetoothPairingLocked() {
 			run.status += ". You can pair another now."
 		}
 	case st.PairingActive:
-		return
+		if !run.showingPasskey {
+			return
+		}
+		run.showingPasskey = false
+		run.status = bluetoothPairPrompt
 	case !st.DongleConnected:
+		run.showingPasskey = false
 		run.status = "The Bluetooth adapter was unplugged"
 	default:
+		run.showingPasskey = false
 		run.status = "No new device paired. Select Pair a device to try again."
 	}
 	a.settingsStatus = run.status

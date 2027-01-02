@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), a Dreamcast disc or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder, or the hard disk and CD of a core entry, to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -768,8 +768,9 @@ revert it to the original. Use a copy when experimenting. A loose file
 inserted with `change-disk` has no library binding.
 
 With `fes.media.c64-tape`, insert a C64 TAP v0/v1 in the cassette slot.
-The cassette is device 1, media unit 1. Mounting it presses PLAY. Type
-`LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
+The cassette is device 1, media unit 1. Mounting it presses PLAY. A tape or
+disk that is in the drive at the start loads and runs by itself. For one
+inserted later, type `LOAD`, wait for READY and type `RUN`. Eject and reinsert to rewind.
 Tape playback leaves the disk in place. Recording is unavailable on
 these packages. C64 and Spectrum both use the extension `.tap` but the
 C64 expects a `C64-TAPE-RAW` header and a stream of pulse lengths.
@@ -1129,8 +1130,8 @@ set's own file name, such as `arkanoid.zip`. With sets of several MAME versions
 in the library, FES uses the ones that hold the game's ROMs. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2, Sega System 16A, 16B, 18, OutRun and Space Harrier ports,
-an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2`, `jts16`, `jts16b`, `jts18`, `jtoutrun` or `jtharier` respectively. Keep the original MRA,
+For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2, Sega System 16A, 16B, 18, OutRun, Space Harrier and Super Hang-On ports,
+an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2`, `jts16`, `jts16b`, `jts18`, `jtoutrun`, `jtharier` or `jtshanon` respectively. Original Hang-On uses `jtharier`. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
 such as `qsound.zip`, which every CPS-1.5 and CPS-2 game needs: anywhere
@@ -1177,14 +1178,24 @@ well as `zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, and `cdfl` codecs.
 Play stages the disc on the kit and boots the System Card. Press Run at
 its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
-Full-size discs use the kit's FESDATA3 storage and can take longer to launch
-than cartridges.
+The first start of a disc copies it to the kit's FESDATA3 storage, with a
+percentage in the menu. Later starts use that copy while the kit keeps it
+([how](#playstation-discs)).
 
 ## Dreamcast GDI
 
 On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
 `core-install` as above. Configure the host with your own 2 MiB boot ROM.
-The 128 KiB flash dump is optional. Leave its key out for erased flash.
+The 128 KiB flash dump is optional. Without one, a disc starts with a plain
+flash of its own region. On a kit, both files go in the Dreamcast BIOS folder
+instead. Either may be inside a ZIP there.
+
+A Dreamcast starts only discs of its own region. The host reads a disc's areas
+from its boot sector, not its file name, and sets a matching region in the
+flash it sends with the disc (`dreamcast.FitRegion`). Your flash file stays
+as it is. BIOS 1.01d follows that region. BIOS 1.004 starts Japanese discs
+only, so the host uses it only when there is no other, and the launch of a disc
+from elsewhere then says which BIOS to add.
 
 ```toml
 [[libraries]]
@@ -1318,7 +1329,7 @@ limit, hashes it, uploads it from where it is, and waits the host's hard-disk
 import budget. It fails if the host stored other bytes than it hashed.
 
 The import takes any size some core takes; selection and launch check the
-package's limit. The host stores an image of more than 2 GiB as a file in the
+package's limit. The host stores an image of more than 32 MiB as a file in the
 directory `<catalog>.media` beside the catalog database, not in the database,
 so allow for its full size there. It checks the digest at import. After that it
 checks only that the file is there with the right size, and opens it in place
@@ -1354,7 +1365,8 @@ they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is
-refused with that message until it has an override. Select the image with the
+refused with that message until it has an override. After the import the
+kit's setup page says to set the geometry in the web library. Select the image with the
 usual `PUT .../core-entries/{game_id}/media` and `media_role:"hard-disk"`, then
 override the geometry for the next launch, here for a 64 MiB image written
 with 8 heads and 32 sectors per track:
@@ -1406,12 +1418,17 @@ predates these routes answers the probe with 404, which the host reports as
 ignores `X-FogCast-Library-Game`, and its runtime's own refusal of the
 package comes back instead.
 
+The kit's own menu copies the hard disk and the CD of an entry with
+`POST /api/v1/session/disc` before the launch, as it does for a
+[disc](#playstation-discs), and shows the progress. A launch without that call
+makes the copies itself.
+
 ### PlayStation discs
 
 Unpacking a CHD takes far longer than the rest of a PlayStation launch, so the
 host does it once and the kit keeps the result: the raw stream of track table,
 BIOS and 2352-byte sectors. It lies in the same store as the hard-disk images
-and counts towards the same four.
+and counts towards the same four. Mega CD and PC Engine CD discs go the same way.
 
 Hashing the whole stream would mean unpacking it again, so the host asks for a
 disc by a source key (`POST /v1/library/disc-images/probe` with
@@ -1420,13 +1437,16 @@ file's name, size, modification time and first 64 KiB. When the kit has no disc
 under that key, `POST /v1/library/disc-images` sends the stream. The kit names
 the file by the digest of what it wrote, writes the key beside it as
 `<sha256>.img.source`, and answers with the digest, which must match the digest
-of what the host sent. That digest is also the disc's save identity.
+of what the host sent. That digest is also the disc's save identity. Boot ROMs
+sent in front of a disc (the 32X pair, or the System Card before an ISO) are part
+of the source key and of the copy, but not of the digest.
 
 The launch then posts `/v1/development/media-stream` without a body:
 `X-FogCast-Staged-Media` carries the size and the base media digest names the
-disc. The runtime still checks the whole disc against its digest at every
-launch. A copy that changed on the card is removed, so the next launch makes a
-new one.
+disc. The copy was checked while it was written and got its name only when it
+was complete, so a launch checks its size and structure and does not read all
+of it again. A copy that a launch refuses because it changed on the card is
+removed, so the next launch makes a new one.
 
 The kit's own menu calls `POST /api/v1/session/disc` first and starts the launch
 when it returns, so it can show the copy's progress before the core takes the
