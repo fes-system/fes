@@ -191,6 +191,12 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.Status(ctx)
 	case "stop":
 		return e.Stop(ctx)
+	case "recover_idle":
+		return e.RecoverIdle(ctx)
+	case "clear_media":
+		return e.ClearMedia(ctx, req)
+	case "replace_live_media":
+		return e.ReplaceLiveMedia(ctx, req)
 	case "load_development_rbf":
 		if req.ProgrammingProfile != containedDevProfile {
 			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
@@ -422,6 +428,77 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		e.lastError = errPayload
 		return e.snapshotLocked(errPayload)
 	}
+	e.state = "idle"
+	e.execution = "none"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
+}
+
+// RecoverIdle tears down any active shell, overlay, and FPGA lease—including
+// after a prior reboot_required fault—and returns to idle when teardown succeeds.
+func (e *Engine) RecoverIdle(ctx context.Context) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.rebootRequired && !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+		e.state = "idle"
+		e.execution = "none"
+		e.lastError = nil
+		return e.snapshotLocked(nil)
+	}
+	var recErr error
+	if e.shell != nil {
+		e.shell.StopDisc()
+		if err := e.shell.Quiesce(ctx); err != nil {
+			recErr = fmt.Errorf("quiesce shell: %w", err)
+		}
+		e.shell = nil
+		e.resetInputLocked()
+	}
+	overlay := e.activeOverlay
+	if overlay == "" && e.rebootRequired {
+		overlay = e.cfg.OverlayName
+	}
+	if overlay != "" {
+		leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+		leaseErr := e.cfg.FPGA.AcquireLease(leaseCtx)
+		leaseCancel()
+		if leaseErr != nil {
+			errPayload := &ErrorPayload{
+				Code:    "idle_failed",
+				Message: fmt.Sprintf("acquire FPGA lease: %v", leaseErr),
+				Phase:   "recovery",
+			}
+			e.state = "reboot_required"
+			e.execution = "none"
+			e.rebootRequired = true
+			e.lastError = errPayload
+			return e.snapshotLocked(errPayload)
+		}
+		if err := e.cfg.FPGA.RemoveOverlay(overlay); err != nil && !errors.Is(err, os.ErrNotExist) && recErr == nil {
+			recErr = fmt.Errorf("remove overlay: %w", err)
+		}
+		e.activeOverlay = ""
+	}
+	if err := e.cfg.FPGA.ReleaseLease(); err != nil && recErr == nil {
+		recErr = fmt.Errorf("release FPGA lease: %w", err)
+	}
+	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	if recErr != nil {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: recErr.Error(),
+			Phase:   "recovery",
+		}
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	e.rebootRequired = false
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil
