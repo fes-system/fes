@@ -148,6 +148,7 @@ type Response struct {
 
 // Request is the decoded envelope of a Protocol-2 line request.
 type Request struct {
+	Source  string `json:"source,omitempty"`
 	Visible *bool  `json:"visible,omitempty"`
 	Focus   string `json:"focus,omitempty"`
 

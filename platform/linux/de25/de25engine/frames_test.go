@@ -104,3 +104,57 @@ func TestArcadeOverlaySession(t *testing.T) {
 		t.Fatal("popup still visible")
 	}
 }
+
+type capturedPlane struct{ testPlane }
+
+func (*capturedPlane) CaptureDisplay(context.Context) ([]byte, uint32, error) {
+	return make([]byte, 1280*720*3), 42, nil
+}
+func TestCaptureDisplaySealedSnapshot(t *testing.T) {
+	e := &Engine{generation: 7, displayEpoch: 7, state: "running_development", activePackage: &ActivePackage{PackageID: "game"}, arcadeDisplay: &capturedPlane{}}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "cap.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := net.DialUnix("unix", nil, ln.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	server, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { defer server.Close(); handleConn(t.Context(), server, e) }()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	if err = json.NewEncoder(c).Encode(Request{Protocol: 2, Operation: "capture_frame", Source: "display"}); err != nil {
+		t.Fatal(err)
+	}
+	data, rights := make([]byte, MaxLineBytes), make([]byte, unix.CmsgSpace(4))
+	n, nr, _, _, err := c.ReadMsgUnix(data, rights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Frame struct {
+			Sequence  uint32
+			ByteCount int `json:"byte_count"`
+		} `json:"frame_capture"`
+	}
+	if err = json.Unmarshal(data[:n], &response); err != nil || response.Frame.Sequence != 42 || response.Frame.ByteCount != 1280*720*3 {
+		t.Fatalf("frame metadata: %s", data[:n])
+	}
+	msgs, err := unix.ParseSocketControlMessage(rights[:nr])
+	if err != nil || len(msgs) != 1 {
+		t.Fatal("missing snapshot")
+	}
+	fds, err := unix.ParseUnixRights(&msgs[0])
+	if err != nil || len(fds) != 1 {
+		t.Fatal("invalid snapshot")
+	}
+	defer unix.Close(fds[0])
+	if _, err = unix.Pwrite(fds[0], []byte{1}, 0); err != unix.EPERM {
+		t.Fatalf("snapshot mutable: %v", err)
+	}
+}

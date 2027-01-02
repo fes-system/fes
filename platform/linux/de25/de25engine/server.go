@@ -109,6 +109,10 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, engine.errorResponse("invalid_request", fmt.Sprintf("invalid JSON: %v", err), "request"))
 		return
 	}
+	if req.Protocol == ProtocolVersion && req.Operation == "capture_frame" {
+		engine.captureFrame(ctx, conn, req.Source)
+		return
+	}
 	if req.Protocol == ProtocolVersion && (req.Operation == "menu_frame_grant" || req.Operation == "menu_frame_begin") {
 		engine.handleFrame(conn, reader, req)
 		return

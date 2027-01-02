@@ -18,22 +18,25 @@ import (
 // presenter borrows the active session's mapped grants. Their owner must
 // stop the worker before unmapping either grant or retiring the shell.
 type presenter struct {
-	window     *WindowGrant
-	grant      *Grant
-	display    *mistershell.Display
-	hz         uint32
-	generation uint64
-	capture    []byte
-	output     []byte
+	frames        chan chan displayFrame
+	crop          bool
+	publishedCrop bool
+	window        *WindowGrant
+	grant         *Grant
+	display       *mistershell.Display
+	hz            uint32
+	generation    uint64
+	capture       []byte
+	output        []byte
 }
 
 // newPresenter binds the shared worker to a Linux session with an allocated
 // scanout slot on the calling CPU. The grant owns the output mapping.
-func newPresenter(window *WindowGrant, grant *Grant, display *mistershell.Display, hz uint32, turn uint8) (*cpuhdmi.Worker, error) {
+func newPresenter(frames chan chan displayFrame, window *WindowGrant, grant *Grant, display *mistershell.Display, hz uint32, turn uint8) (*cpuhdmi.Worker, error) {
 	if window == nil || grant == nil || display == nil || (hz != 50 && hz != 60) || turn > 4 {
 		return nil, errors.New("scanout: invalid presenter session")
 	}
-	b := &presenter{window: window, grant: grant, display: display, hz: hz}
+	b := &presenter{frames: frames, window: window, grant: grant, display: display, hz: hz}
 	w := cpuhdmi.NewWorker(nil, b)
 	w.SetSlotSession(NEON{})
 	w.SetArcadeTurn(turn)
@@ -98,7 +101,22 @@ func (b *presenter) ReadPalette(slot int, dst *[256]uint32) {
 	b.window.Barrier()
 }
 func (b *presenter) BackSlot() (uint8, error) {
-	return b.grant.waitBackSlot(b.generation)
+	slot, err := b.grant.waitBackSlot(b.generation)
+	if err == nil {
+		// The previous publish is latched. Copy only on demand, on the worker
+		// itself, before any subsequent publish can recycle the front slot.
+		select {
+		case reply := <-b.frames:
+			info, pollErr := b.grant.Poll(b.generation)
+			frame := displayFrame{err: pollErr}
+			if pollErr == nil {
+				frame = copyDisplayed(b.output, info, b.publishedCrop)
+			}
+			reply <- frame
+		default:
+		}
+	}
+	return slot, err
 }
 func (b *presenter) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
 	info, err := b.grant.Poll(b.generation)
@@ -115,6 +133,7 @@ func (b *presenter) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) 
 	if err = b.grant.Publish(b.generation, seq, uint32(slot)); err != nil {
 		return cpuhdmi.ScanoutInfo{}, err
 	}
+	b.publishedCrop = b.crop
 	return b.PollScanout()
 }
 func (b *presenter) PollScanout() (cpuhdmi.ScanoutInfo, error) {
@@ -124,7 +143,11 @@ func (b *presenter) PollScanout() (cpuhdmi.ScanoutInfo, error) {
 func (b *presenter) SetScanoutCrop(crop bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return b.display.SetSessionDisplayScanoutCrop(ctx, crop)
+	err := b.display.SetSessionDisplayScanoutCrop(ctx, crop)
+	if err == nil {
+		b.crop = crop
+	}
+	return err
 }
 func (b *presenter) SetPresenterSuppressed(suppress bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -140,6 +163,7 @@ func (b *presenter) WriteFence()                    { b.window.Barrier() }
 
 // Session owns both DMA grants for the lifetime of an arcade game.
 type Session struct {
+	frames       chan chan displayFrame
 	driver       *mistershell.Driver
 	enabledPlane *mistershell.Display
 	pixels       []byte
@@ -154,7 +178,7 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{owner: owner, driver: d}
+	s := &Session{frames: make(chan chan displayFrame), owner: owner, driver: d}
 	started := false
 	defer func() {
 		if !started {
@@ -203,7 +227,7 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.worker, err = newPresenter(s.window, s.grant, d.Display(), hz, d.DisplayTurn())
+	s.worker, err = newPresenter(s.frames, s.window, s.grant, d.Display(), hz, d.DisplayTurn())
 	if err != nil {
 		return nil, err
 	}
@@ -267,3 +291,18 @@ func (s *Session) Submit(ctx context.Context, pixels []byte) error {
 // RefreshTurn picks up the game-specific MRA orientation without cycling
 // the capture grant or resetting the running machine.
 func (s *Session) RefreshTurn() { s.worker.SetArcadeTurn(s.driver.DisplayTurn()) }
+
+func (s *Session) CaptureDisplay(ctx context.Context) ([]byte, uint32, error) {
+	reply := make(chan displayFrame, 1)
+	select {
+	case s.frames <- reply:
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	}
+	select {
+	case f := <-reply:
+		return f.rgb, f.seq, f.err
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	}
+}
