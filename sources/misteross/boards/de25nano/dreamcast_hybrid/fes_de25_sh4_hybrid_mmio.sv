@@ -123,12 +123,16 @@ module fes_de25_sh4_hybrid_mmio (
     //   0x60..0x6C (word 0x18..0x1B) -> Holly/VRAM telemetry (RO)
     //   0x70       (word 0x1C)       -> REG_AUDIO_PUSH (WO, signed 16-bit PCM @ 48 kHz)
     //   0x74       (word 0x1D)       -> REG_AUDIO_STATUS (RO, FIFO fill level [9:0])
-    wire mmio_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] <= 6'h17);
-    wire telem_sel     = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h18) && (avs_address[7:2] <= 6'h1B);
-    wire audio_push_sel= (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1C);
-    wire audio_stat_sel= (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1D);
-    wire mmio_write    = avs_write && mmio_sel;
-    wire mmio_read     = avs_read  && mmio_sel;
+    //   0x78..0x84 (word 0x1E..0x21) -> Holly display registers (RO)
+    //   0x88       (word 0x22)       -> REG_HOLLY_EVENT (WO, 1-cycle holly_normal_event[21:0] pulse)
+    wire mmio_sel       = (avs_address[15:8] == 8'd0) && (avs_address[7:2] <= 6'h17);
+    wire telem_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h18) && (avs_address[7:2] <= 6'h1B);
+    wire audio_push_sel = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1C);
+    wire audio_stat_sel = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h1D);
+    wire disp_sel       = (avs_address[15:8] == 8'd0) && (avs_address[7:2] >= 6'h1E) && (avs_address[7:2] <= 6'h21);
+    wire event_sel      = (avs_address[15:8] == 8'd0) && (avs_address[7:2] == 6'h22);
+    wire mmio_write     = avs_write && mmio_sel;
+    wire mmio_read      = avs_read  && mmio_sel;
 
     // 512-entry 16-bit signed PCM FIFO (100 MHz clk -> 48 kHz held-sample toggle CDC).
     localparam integer AUDIO_DIV_LIMIT = 2083; // 100_000_000 / 48_000 ~= 2083.33
@@ -155,21 +159,29 @@ module fes_de25_sh4_hybrid_mmio (
     wire        holly_frame_done;
     wire        holly_scene_fault;
     reg  [29:0] frame_done_count;
+    wire [23:0] pvr_fb_read_address;
+    wire [31:0] pvr_fb_read_control;
+    wire [31:0] pvr_fb_read_size;
+    wire [23:0] pvr_border_color;
+    wire        pvr_field_number;
+    reg  [21:0] appcore_holly_event;
 
     always @(posedge clk) begin
         if (reset) begin
-            telem_rvalid      <= 1'b0;
-            telem_rdata       <= 32'd0;
-            mmio_oob_rvalid   <= 1'b0;
-            frame_done_count  <= 30'd0;
-            audio_wr_ptr      <= 10'd0;
-            audio_rd_ptr      <= 10'd0;
-            audio_div         <= 12'd0;
-            audio_hold_sample <= 16'd0;
-            audio_hold_toggle <= 1'b0;
+            telem_rvalid        <= 1'b0;
+            telem_rdata         <= 32'd0;
+            mmio_oob_rvalid     <= 1'b0;
+            frame_done_count    <= 30'd0;
+            appcore_holly_event <= 22'd0;
+            audio_wr_ptr        <= 10'd0;
+            audio_rd_ptr        <= 10'd0;
+            audio_div           <= 12'd0;
+            audio_hold_sample   <= 16'd0;
+            audio_hold_toggle   <= 1'b0;
         end else begin
-            telem_rvalid    <= avs_read && (telem_sel || audio_stat_sel);
-            mmio_oob_rvalid <= avs_read && !mmio_sel && !telem_sel && !audio_stat_sel;
+            telem_rvalid        <= avs_read && (telem_sel || audio_stat_sel || disp_sel);
+            mmio_oob_rvalid     <= avs_read && !mmio_sel && !telem_sel && !audio_stat_sel && !disp_sel;
+            appcore_holly_event <= (avs_write && event_sel) ? avs_writedata[21:0] : 22'd0;
             if (holly_frame_done)
                 frame_done_count <= frame_done_count + 30'd1;
 
@@ -192,6 +204,13 @@ module fes_de25_sh4_hybrid_mmio (
 
             if (avs_read && audio_stat_sel) begin
                 telem_rdata <= {22'd0, audio_level};
+            end else if (avs_read && disp_sel) begin
+                case (avs_address[7:2])
+                    6'h1E: telem_rdata <= {8'd0, pvr_fb_read_address};
+                    6'h1F: telem_rdata <= pvr_fb_read_control;
+                    6'h20: telem_rdata <= pvr_fb_read_size;
+                    default: telem_rdata <= {7'd0, pvr_field_number, pvr_border_color};
+                endcase
             end else if (avs_read && telem_sel) begin
                 case (avs_address[7:2])
                     6'h18: telem_rdata <= vram_row_count;
@@ -456,19 +475,19 @@ module fes_de25_sh4_hybrid_mmio (
         .pvr_vblank                (pvr_vblank),
         .pvr_hsync                 (),
         .pvr_vsync                 (),
-        .pvr_field_number          (),
+        .pvr_field_number          (pvr_field_number),
         .pvr_raster_x              (),
         .pvr_raster_y              (),
         .pvr_video_start_x         (),
         .pvr_video_start_y         (),
-        .pvr_fb_read_control       (),
-        .pvr_fb_read_size          (),
+        .pvr_fb_read_control       (pvr_fb_read_control),
+        .pvr_fb_read_size          (pvr_fb_read_size),
         .pvr_video_control         (),
         .pvr_scaler_control        (),
         .trace_video_events        (),
-        .pvr_fb_read_address       (),
-        .pvr_border_color          (),
-        .holly_normal_event        (22'd0),
+        .pvr_fb_read_address       (pvr_fb_read_address),
+        .pvr_border_color          (pvr_border_color),
+        .holly_normal_event        (appcore_holly_event),
         .holly_external_level      (4'd0),
         .holly_error_event         (32'd0),
         .dbreq_mask                (),

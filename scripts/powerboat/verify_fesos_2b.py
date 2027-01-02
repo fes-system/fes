@@ -6,6 +6,7 @@ import argparse
 import base64
 from datetime import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -274,6 +275,190 @@ CONTRACT5_UART_PATTERNS = (
 )
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | None:
+    """Decode a non-interlaced PNG using stdlib only and return (last_row_rgb24, w, h)."""
+    if not png_bytes or len(png_bytes) < 33 or png_bytes[:8] != PNG_SIGNATURE:
+        return None
+    pos = 8
+    total = len(png_bytes)
+    width = 0
+    height = 0
+    bit_depth = 0
+    color_type = -1
+    plte = b""
+    idat_parts: list[bytes] = []
+    seen_ihdr = False
+    seen_iend = False
+    while pos + 8 <= total:
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        data_start = pos + 8
+        data_end = data_start + length
+        if data_end + 4 > total:
+            return None
+        cdata = png_bytes[data_start:data_end]
+        pos = data_end + 4
+        if ctype == b"IHDR":
+            if length != 13 or seen_ihdr:
+                return None
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", cdata)
+            if width <= 0 or height <= 0 or comp != 0 or filt != 0 or interlace != 0:
+                return None
+            seen_ihdr = True
+        elif ctype == b"PLTE":
+            if length == 0 or (length % 3) != 0:
+                return None
+            plte = cdata
+        elif ctype == b"IDAT":
+            idat_parts.append(cdata)
+        elif ctype == b"IEND":
+            seen_iend = True
+            break
+    if not seen_ihdr or not seen_iend or not idat_parts:
+        return None
+    channels_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    channels = channels_map.get(color_type)
+    if channels is None:
+        return None
+    if color_type == 3:
+        if bit_depth not in (1, 2, 4, 8) or not plte:
+            return None
+    elif bit_depth != 8:
+        return None
+    row_bytes = (width * channels * bit_depth + 7) // 8
+    bpp = max(1, (channels * bit_depth + 7) // 8)
+    try:
+        raw = zlib.decompress(b"".join(idat_parts))
+    except zlib.error:
+        return None
+    stride = row_bytes + 1
+    if len(raw) < height * stride:
+        return None
+
+    prev = bytearray(row_bytes)
+    cur = bytearray(row_bytes)
+    for y in range(height):
+        off = y * stride
+        ftype = raw[off]
+        src = raw[off + 1 : off + stride]
+        if ftype == 0:
+            cur[:] = src
+        elif ftype == 1:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + left) & 0xFF
+        elif ftype == 2:
+            for i in range(row_bytes):
+                cur[i] = (src[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                up = prev[i]
+                up_left = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+        else:
+            return None
+        prev, cur = cur, prev
+
+    last = prev
+    out = bytearray(width * 3)
+    if color_type == 2:
+        out[:] = last[: width * 3]
+    elif color_type == 6:
+        for x in range(width):
+            out[x * 3] = last[x * 4]
+            out[x * 3 + 1] = last[x * 4 + 1]
+            out[x * 3 + 2] = last[x * 4 + 2]
+    elif color_type == 3:
+        mask = (1 << bit_depth) - 1
+        ppb = 8 // bit_depth
+        n_entries = len(plte) // 3
+        for x in range(width):
+            byte_val = last[x // ppb]
+            shift = 8 - bit_depth * ((x % ppb) + 1)
+            idx = (byte_val >> shift) & mask
+            if idx >= n_entries:
+                return None
+            out[x * 3] = plte[idx * 3]
+            out[x * 3 + 1] = plte[idx * 3 + 1]
+            out[x * 3 + 2] = plte[idx * 3 + 2]
+    elif color_type == 0:
+        for x in range(width):
+            v = last[x]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    elif color_type == 4:
+        for x in range(width):
+            v = last[x * 2]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    return bytes(out), width, height
+
+
+def _decode_dc_hybrid_footer_row(row_rgb: bytes, w: int, h: int) -> dict | None:
+    if w != 1280 or h != 720 or len(row_rgb) < 40 * 3:
+        return None
+    words = []
+    for k in range(20):
+        p0 = (k * 2) * 3
+        p1 = (k * 2 + 1) * 3
+        w32 = (row_rgb[p0] << 24) | (row_rgb[p0 + 1] << 16) | (row_rgb[p1] << 8) | row_rgb[p1 + 2]
+        words.append(w32)
+    if words[0] != 0x44434859:
+        return None
+    out = {
+        "magic": f"0x{words[0]:08x}",
+        "status": words[1],
+        "jit_ok": words[2],
+        "irq_ok": words[3],
+        "sq_ok": words[4],
+        "err_code": words[5],
+        "jit_ns": words[6],
+        "irq_wake_ns": words[7],
+        "sq_drain_ns": words[8],
+        "ta_words": words[9],
+        "ta_csum_got": f"0x{words[10]:08x}",
+        "pres_frames": words[11],
+        "game_frames": words[12],
+        "game_score": words[13],
+        "game_bricks": words[14],
+        "vram_direct_ok": words[15],
+    }
+    if words[16] in (320, 640):
+        out["disp_w"] = words[16]
+        out["disp_h"] = words[17]
+        out["live_loads"] = words[18]
+        out["live_frames"] = words[19]
+    return out
+
+
+def decode_dc_hybrid_footer_png(png_bytes: bytes) -> dict | None:
+    """Decode the lossless 20-word Dreamcast Hybrid footer from row 719 of a 1280x720 PNG."""
+    res = extract_png_last_row_rgb24(png_bytes)
+    if res is None:
+        return None
+    row_rgb, w, h = res
+    return _decode_dc_hybrid_footer_row(row_rgb, w, h)
 
 
 def decode_keyboard_keys(value: object) -> list[int]:
@@ -1810,20 +1995,21 @@ class Runner:
             dl_info = dl_st.get("core_package") or {}
             assert dl_st.get("state") == "active" and dl_st.get("development") is True, f"dreamcast-hybrid bad load status: {dl_st}"
             assert dl_info.get("package_id") == dh_pkg_id and dl_info.get("core_id") == "fes.dreamcast-hybrid", f"dreamcast-hybrid bad core_package: {dl_info}"
+            time.sleep(1.5)
 
             def _decode_dc_hybrid_footer(rgb: bytes, w: int, h: int) -> dict | None:
                 if w != 1280 or h != 720 or len(rgb) != w * h * 3:
                     return None
                 row = 719 * w * 3
                 words = []
-                for k in range(16):
+                for k in range(20):
                     p0 = row + (k * 2) * 3
                     p1 = row + (k * 2 + 1) * 3
                     w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
                     words.append(w32)
                 if words[0] != 0x44434859:
                     return None
-                return {
+                out = {
                     "magic": f"0x{words[0]:08x}",
                     "status": words[1],
                     "jit_ok": words[2],
@@ -1841,46 +2027,46 @@ class Runner:
                     "game_bricks": words[14],
                     "vram_direct_ok": words[15],
                 }
+                if words[16] in (320, 640):
+                    out["disp_w"] = words[16]
+                    out["disp_h"] = words[17]
+                    out["live_loads"] = words[18]
+                    out["live_frames"] = words[19]
+                return out
 
             deadline = time.time() + 30.0
             metrics = None
+            png1 = b""
             last_status = 0
             last_hdrs = {}
             last_body = b""
             while time.time() < deadline:
-                st_df, hdrs_df, raw_df = self.http_req(
-                    base_url,
-                    tok,
-                    "GET",
-                    "/v1/display/frame?source=display&format=raw",
-                    timeout=10.0,
-                )
+                try:
+                    st_df, hdrs_df, raw_df = self.http_req(
+                        base_url,
+                        tok,
+                        "GET",
+                        "/v1/display/frame?source=display&format=png",
+                        timeout=6.0,
+                    )
+                except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError) as exc:
+                    last_body = repr(exc).encode()[:200]
+                    time.sleep(0.75)
+                    continue
                 last_status = st_df
                 last_hdrs = hdrs_df
                 last_body = raw_df[:200]
-                if st_df == 200:
-                    dw = int(hdrs_df.get("x-fes-frame-width", "0"))
-                    dh = int(hdrs_df.get("x-fes-frame-height", "0"))
-                    decoded = _decode_dc_hybrid_footer(raw_df, dw, dh)
+                if st_df == 200 and raw_df[:8] == PNG_SIGNATURE:
+                    decoded = decode_dc_hybrid_footer_png(raw_df)
                     if decoded is not None:
                         metrics = decoded
+                        png1 = raw_df
+                        (self.D / "dreamcast-hybrid-fesos.png").write_bytes(png1)
                         if decoded["status"] == 3:
                             break
                         if decoded["status"] == 2 and (decoded["game_frames"] >= 5 or time.time() > deadline - 10.0):
                             break
-                time.sleep(0.25)
-
-            png1 = b""
-            st_dp, _, raw_dp = self.http_req(
-                base_url,
-                tok,
-                "GET",
-                "/v1/display/frame?source=display&format=png",
-                timeout=15.0,
-            )
-            if st_dp == 200 and raw_dp[:8] == PNG_SIGNATURE:
-                png1 = raw_dp
-                (self.D / "dreamcast-hybrid-fesos.png").write_bytes(raw_dp)
+                time.sleep(0.75)
 
             # Capture a second live gameplay frame after ~1.5s + Right arrow press (HID 0x4F).
             metrics2 = metrics
@@ -1903,21 +2089,173 @@ class Runner:
                     )
                 except Exception:
                     pass
-                st_d2, hdrs_d2, raw_d2 = self.http_req(
-                    base_url, tok, "GET", "/v1/display/frame?source=display&format=raw", timeout=10.0,
+                time.sleep(0.15)
+                for _ in range(5):
+                    try:
+                        st_d2, _hdrs_d2, raw_d2 = self.http_req(
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                        )
+                    except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
+                        time.sleep(0.5)
+                        continue
+                    if st_d2 == 200 and raw_d2[:8] == PNG_SIGNATURE:
+                        png2 = raw_d2
+                        (self.D / "dreamcast-hybrid-fesos-f2.png").write_bytes(png2)
+                        dec2 = decode_dc_hybrid_footer_png(raw_d2)
+                        if dec2 is not None:
+                            metrics2 = dec2
+                        break
+                    time.sleep(0.5)
+
+            # Milestone 7+9: if removable unit 0 is advertised, hot-load the standalone
+            # 640x480 textured+translucent EM_SH KOS demo ELF, verify animation + input,
+            # and eject back to 320x240 Holly Breakout before stopping.
+            kos_result = None
+            media_units = dl_st.get("media_units") or dl_st.get("mediaUnits") or dl_info.get("media_units") or []
+            has_unit0 = any(
+                isinstance(u, dict) and int(u.get("unit", -1)) == 0
+                for u in media_units
+            )
+            dl_gen = int(dl_info.get("generation", 0))
+            if has_unit0 and dl_gen >= 1 and metrics is not None and metrics.get("status") == 2:
+                gen_script = (
+                    Path(__file__).resolve().parents[2]
+                    / "sources/misteross/boards/de25nano/dreamcast_hybrid/cpu/gen_dc_kos_demo_elf.py"
                 )
-                if st_d2 == 200:
-                    dw2 = int(hdrs_d2.get("x-fes-frame-width", "0"))
-                    dh2 = int(hdrs_d2.get("x-fes-frame-height", "0"))
-                    dec2 = _decode_dc_hybrid_footer(raw_d2, dw2, dh2)
-                    if dec2 is not None:
-                        metrics2 = dec2
-                st_p2, _, raw_p2 = self.http_req(
-                    base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=15.0,
+                kos_elf = self.D / "dc_kos_demo.elf"
+                subprocess.check_call([sys.executable, str(gen_script), "--output", str(kos_elf)])
+                kos_bytes = kos_elf.read_bytes()
+                media_hdrs = {
+                    **lease_hdr,
+                    "X-FogCast-Package-ID": dh_pkg_id,
+                    "X-FogCast-Core-Generation": str(dl_gen),
+                    "X-FogCast-Media-Unit": "0",
+                }
+                st_ins, _, raw_ins = self.http_req(
+                    base_url,
+                    tok,
+                    "POST",
+                    "/v1/development/insert-media",
+                    body=kos_bytes,
+                    headers={**media_hdrs, "Content-Type": "application/octet-stream"},
+                    timeout=60.0,
                 )
-                if st_p2 == 200 and raw_p2[:8] == PNG_SIGNATURE:
-                    png2 = raw_p2
-                    (self.D / "dreamcast-hybrid-fesos-f2.png").write_bytes(raw_p2)
+                assert st_ins == 200, f"dreamcast-hybrid insert-media failed: {st_ins} {raw_ins[:300]!r}"
+                time.sleep(1.5)
+
+                kos_deadline = time.time() + 30.0
+                kos_m1 = None
+                kos_png1 = b""
+                while time.time() < kos_deadline:
+                    try:
+                        st_kd, _hdrs_kd, raw_kd = self.http_req(
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                        )
+                    except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
+                        time.sleep(0.75)
+                        continue
+                    if st_kd == 200 and raw_kd[:8] == PNG_SIGNATURE:
+                        dec_k = decode_dc_hybrid_footer_png(raw_kd)
+                        if (
+                            dec_k is not None
+                            and dec_k.get("disp_w") == 640
+                            and dec_k.get("disp_h") == 480
+                            and dec_k.get("live_loads", 0) >= 1
+                            and dec_k.get("live_frames", 0) >= 3
+                        ):
+                            kos_m1 = dec_k
+                            kos_png1 = raw_kd
+                            (self.D / "dreamcast-hybrid-kos-640x480.png").write_bytes(kos_png1)
+                            break
+                    time.sleep(0.75)
+
+                kos_m2 = kos_m1
+                kos_png2 = b""
+                if kos_m1 is not None:
+                    try:
+                        self.http_req(
+                            base_url, tok, "POST", "/v1/development/input",
+                            body=json.dumps({"action": "press", "usage": 0x4F}).encode(),
+                            headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                        )
+                    except Exception:
+                        pass
+                    time.sleep(1.5)
+                    try:
+                        self.http_req(
+                            base_url, tok, "POST", "/v1/development/input",
+                            body=json.dumps({"action": "reset"}).encode(),
+                            headers={"Content-Type": "application/json", **lease_hdr}, timeout=10.0,
+                        )
+                    except Exception:
+                        pass
+                    time.sleep(0.15)
+                    for _ in range(5):
+                        try:
+                            st_kd2, _hdrs_kd2, raw_kd2 = self.http_req(
+                                base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                            )
+                        except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
+                            time.sleep(0.5)
+                            continue
+                        if st_kd2 == 200 and raw_kd2[:8] == PNG_SIGNATURE:
+                            kos_png2 = raw_kd2
+                            (self.D / "dreamcast-hybrid-kos-640x480-f2.png").write_bytes(kos_png2)
+                            dec_k2 = decode_dc_hybrid_footer_png(raw_kd2)
+                            if dec_k2 is not None:
+                                kos_m2 = dec_k2
+                            break
+                        time.sleep(0.5)
+
+                st_ej, _, raw_ej = self.http_req(
+                    base_url, tok, "POST", "/v1/development/eject-media",
+                    body=None, headers=media_hdrs, timeout=30.0,
+                )
+                assert st_ej == 200, f"dreamcast-hybrid eject-media failed: {st_ej} {raw_ej[:300]!r}"
+                time.sleep(1.5)
+                ej_deadline = time.time() + 30.0
+                ej_disp_w = 0
+                last_ej_status = 0
+                last_ej_err = ""
+                while time.time() < ej_deadline:
+                    try:
+                        st_ed, _hdrs_ed, raw_ed = self.http_req(
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                        )
+                    except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError) as exc:
+                        last_ej_err = repr(exc)
+                        time.sleep(0.75)
+                        continue
+                    last_ej_status = st_ed
+                    if st_ed == 200 and raw_ed[:8] == PNG_SIGNATURE:
+                        dec_e = decode_dc_hybrid_footer_png(raw_ed)
+                        if dec_e is not None:
+                            ej_disp_w = int(dec_e.get("disp_w", 0))
+                            if ej_disp_w == 320:
+                                (self.D / "dreamcast-hybrid-post-eject.png").write_bytes(raw_ed)
+                                break
+                    time.sleep(0.75)
+
+                assert kos_m1 is not None, "dreamcast-hybrid KOS 640x480 footer never observed"
+                assert kos_m2 is not None and kos_m2.get("live_frames", 0) > kos_m1.get("live_frames", 0), (
+                    f"dreamcast-hybrid KOS demo did not advance: m1={kos_m1} m2={kos_m2}"
+                )
+                assert kos_png1 and kos_png2 and kos_png1 != kos_png2, (
+                    "dreamcast-hybrid KOS 640x480 PNGs did not animate"
+                )
+                assert ej_disp_w == 320, (
+                    f"dreamcast-hybrid did not return to 320x240 after eject: "
+                    f"disp_w={ej_disp_w} last_status={last_ej_status} last_err={last_ej_err!r}"
+                )
+                kos_result = {
+                    "elf_bytes": len(kos_bytes),
+                    "disp_w": kos_m2["disp_w"],
+                    "disp_h": kos_m2["disp_h"],
+                    "live_loads": kos_m2["live_loads"],
+                    "live_frames_f1": kos_m1["live_frames"],
+                    "live_frames_f2": kos_m2["live_frames"],
+                    "eject_disp_w": ej_disp_w,
+                }
 
             st_ds, _, raw_ds = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
             assert st_ds == 200 and json.loads(raw_ds).get("state") == "idle", f"dreamcast-hybrid stop failed: {st_ds} {raw_ds[:300]!r}"
@@ -1942,6 +2280,8 @@ class Runner:
             assert metrics.get("vram_direct_ok") == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
             assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
             metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
+            if kos_result is not None:
+                metrics["kos_demo"] = kos_result
             assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
             res["checks"]["dreamcast_hybrid"] = {
                 "package_id": dh_pkg_id,
@@ -1956,6 +2296,7 @@ class Runner:
                 f"sq_drain_ns={metrics['sq_drain_ns']} ta_words={metrics['ta_words']} csum={metrics['ta_csum_got']} "
                 f"pres_frames={metrics['pres_frames']}"
             )
+            time.sleep(3.5)
 
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
@@ -2042,12 +2383,27 @@ class Runner:
             res["checks"]["hdmi_audio"] = audio_report
             self.log(f"{effective_audio_mode} core audio check PASS active={active_info} idle={idle_info}")
 
-        st, _, raw_rb = self.http_req(base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0)
-        assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
         self.stop_lease_renewal()
+        rb_uart_off = self.ulen() if self.uart is not None else 0
+        try:
+            st, _, raw_rb = self.http_req(
+                base_url, tok, "POST", "/v1/development/reboot", body=None, headers=lease_hdr, timeout=20.0
+            )
+            assert st == 200, f"POST /v1/development/reboot status={st} body={raw_rb[:300]!r}"
+            jrb = json.loads(raw_rb)
+            assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
+        except (
+            http.client.IncompleteRead,
+            http.client.RemoteDisconnected,
+            TimeoutError,
+            OSError,
+            urllib.error.URLError,
+        ) as exc:
+            if self.uart is not None and self.wait_for(r"FES_NATIVE_DEV_HTTP_REBOOT", rb_uart_off, 5.0):
+                jrb = {"state": "idle", "uart_confirmed": True, "transport_note": repr(exc)}
+            else:
+                raise
         self._lease_token = ""
-        jrb = json.loads(raw_rb)
-        assert jrb.get("state") == "idle", f"bad development/reboot response: {jrb}"
         res["checks"]["dev_reboot_linux"] = jrb
         self.log("HTTP /v1/development/reboot (returning to default=linux) PASS")
         return res

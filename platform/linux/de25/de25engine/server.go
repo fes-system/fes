@@ -154,18 +154,22 @@ func handleConn(ctx context.Context, conn net.Conn, engine *Engine) {
 		writeResponse(conn, commitResp)
 		return
 	}
-	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame") {
+	if req.Protocol == ProtocolVersion && (req.Operation == "capture_audio" || req.Operation == "capture_frame" || req.Operation == "dreamcast_framebuffer") {
 		var (
 			resp    Response
 			payload []byte
 			fdName  string
 		)
-		if req.Operation == "capture_audio" {
+		switch req.Operation {
+		case "capture_audio":
 			resp, payload = engine.CaptureAudio(ctx, req)
 			fdName = "fes-audio-capture"
-		} else {
+		case "capture_frame":
 			resp, payload = engine.CaptureFrame(ctx, req)
 			fdName = "fes-frame-capture"
+		default:
+			resp, payload = engine.DreamcastFramebuffer(ctx, req)
+			fdName = "fes-dreamcast-field"
 		}
 		if resp.OK {
 			if uc, ok := conn.(*net.UnixConn); ok {
