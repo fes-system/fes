@@ -39,6 +39,10 @@ CPU_CONFIG = {
     'fpga_coupling': {
         'mmio_aperture': 'core-64k',
         'coherent_bytes': 262144,
+        'hps_window_slice': {
+            'offset': 0x02000000,
+            'bytes': 8 * 1024 * 1024,
+        },
     },
 }
 
@@ -49,7 +53,7 @@ MACHINE = Machine(
     rom_id=None,
     name='Dreamcast Hybrid',
     version='0.1.0',
-    guest_memory='bram',
+    guest_memory='hps-window',
     shell=(),
     programming_profile='de25-core-v2',
     abi_definition=ABI,
@@ -63,13 +67,17 @@ MACHINE = Machine(
         'cores/fes-common/cpu/sh4_appcore/sh4_jit_arm64.c',
         'boards/de25nano/dreamcast_hybrid/cpu/dreamcast_hybrid_appcore.c',
     ),
-    appcore_include_dirs=('cores/fes-common/cpu/sh4_appcore',),
+    appcore_include_dirs=(
+        'cores/fes-common/cpu/sh4_appcore',
+        'boards/de25nano/dreamcast_hybrid/cpu',
+    ),
     interfaces=(
         ('fes.video.scanout', 1, 0),
         ('fes.video.overlay', 1, 0),
         ('fes.fabric.video.display-plane', 1, 0),
         ('fes.audio.pcm-s16-stereo-48k', 1, 0),
         ('fes.input.gamepad', 1, 0),
+        ('fes.memory.hps-ddr', 1, 0),
         ('fes.fabric.de25-coherent-arena', 1, 0),
     ),
     descriptions={

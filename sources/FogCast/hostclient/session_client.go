@@ -86,9 +86,17 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 // discPrepareTimeout is longer than the host's own limit for one disc.
 const discPrepareTimeout = 21 * time.Minute
 
-// NeedsDiscPreparation reports a game whose disc the host copies to the kit
-// before the core loads.
+// NeedsDiscPreparation reports a game whose disc or hard disk the host copies
+// to the kit before the core loads.
 func (g Game) NeedsDiscPreparation() bool {
+	if g.HasHardDisk() {
+		return true
+	}
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtapiCdUnit && m.Role == protocol.CDRole {
+			return true
+		}
+	}
 	switch protocol.System(g.System) {
 	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
 		return true
@@ -96,15 +104,28 @@ func (g Game) NeedsDiscPreparation() bool {
 	return false
 }
 
-// PrepareDisc copies a game's disc to the kit and returns once a launch can
-// use it. The running core and the menu stay as they are.
+// HasHardDisk reports a core entry with a hard disk image.
+func (g Game) HasHardDisk() bool {
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtaDiskUnit && m.Role == protocol.HardDiskRole {
+			return true
+		}
+	}
+	return false
+}
+
+// PrepareDisc copies a game's disc or hard disk to the kit and returns once a
+// launch can use it. The running core and the menu stay as they are.
 func (c *Client) PrepareDisc(ctx context.Context, gameID string) error {
 	client := *c.launchHTTP
 	client.Timeout = discPrepareTimeout
+	if strings.HasPrefix(gameID, coreEntryIDPrefix) {
+		client.Timeout = diskLaunchTimeout
+	}
 	return c.doJSONWith(ctx, &client, http.MethodPost, "/api/v1/session/disc", map[string]string{"game_id": gameID}, nil, http.StatusNoContent)
 }
 
-// DiscProgress is how much of a game's disc has been copied. GameID is empty
+// DiscProgress is how much of a game's disc or hard disk has been copied. GameID is empty
 // when no copy is running.
 type DiscProgress struct {
 	GameID     string `json:"game_id"`

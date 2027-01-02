@@ -239,6 +239,7 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 	e.resetInputLocked()
 	e.activeCore = &coreID
 	e.activeInterfaces = activeIfaces
+	e.mediaUnits = nil
 	e.activePackage = &ActivePackage{
 		PackageID:       insp.PackageID,
 		Descriptor:      insp.Descriptor,

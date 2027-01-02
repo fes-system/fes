@@ -111,7 +111,7 @@ func (l *Loader) regWrite(regOffset, value uint32) error {
 func (l *Loader) bankRead32(addr uint32) (uint32, error) {
 	var val uint32
 	err := l.batch(func(bus IO) error {
-		if err := bus.Write32(cg.FesDe25Model3LoaderAddrOffset, addr&0x0FFFFFFC); err != nil {
+		if err := bus.Write32(cg.FesDe25Model3LoaderAddrOffset, addr&0x2FFFFFFC); err != nil {
 			return err
 		}
 		v, err := bus.Read32(cg.FesDe25Model3LoaderDataNoincOffset)
@@ -144,6 +144,33 @@ func (l *Loader) waitBridgeIdle(ctx context.Context) error {
 		l.kick()
 		time.Sleep(pollSleep)
 	}
+}
+
+func (l *Loader) zeroSecurityRAM(ctx context.Context) error {
+	for off := uint32(0); off < cg.FesDe25Model3LoaderSecurityRamBytes; off += streamChunkBytes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := l.batch(func(bus IO) error {
+			if err := bus.Write32(cg.FesDe25Model3LoaderAddrOffset, cg.FesDe25Model3LoaderSecurityRamOffset+off); err != nil {
+				return err
+			}
+			for i := uint32(0); i < streamChunkBytes; i += 4 {
+				if err := bus.Write32(cg.FesDe25Model3LoaderDataOffset, 0); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if off%watchdogInterval == 0 {
+			l.kick()
+			runtime.Gosched()
+		}
+	}
+	return l.waitBridgeIdle(ctx)
 }
 
 func (l *Loader) writeBackupRAM(ctx context.Context, data []byte) error {
@@ -275,28 +302,44 @@ func (l *Loader) writeSpan(ctx context.Context, dstAddr uint32, img io.ReaderAt,
 	return nil
 }
 
-// ValidateHeader checks that a parsed FESM3R1 stream uses only the Step 1.0/1.5
-// unencrypted modes currently implemented by the bare-metal FesOS Model 3 loader
-// (full Step 2.0/2.1, AnalogGun, and 315-5881 parity is tracked in #1715 / #1667).
+// ValidateHeader checks that a parsed FESM3R1 stream uses supported steppings
+// (Step 1.0–2.1), input modes (0..12), and valid Bank B region bounds on DE25 FesOS.
 func ValidateHeader(hdr model3.Header) error {
-	if hdr.Stepping != model3.Stepping10 && hdr.Stepping != model3.Stepping15 {
+	switch hdr.Stepping {
+	case model3.Stepping10, model3.Stepping15, model3.Stepping20, model3.Stepping21:
+	default:
 		return fmt.Errorf("model3loader: unsupported Model 3 stepping %d on FesOS", hdr.Stepping)
 	}
-	if hdr.EncryptionKey != 0 {
-		return errors.New("model3loader: 315-5881 encrypted Model 3 streams are not supported on FesOS")
-	}
-	if hdr.InputMode > model3.InputModeVehicleShiftUpDown {
+	if hdr.InputMode > cg.FesDe25Model3LoaderInputModeAnalogJoystick {
 		return fmt.Errorf("model3loader: unsupported Model 3 input mode %d on FesOS", hdr.InputMode)
 	}
-	for _, r := range hdr.Regions {
-		if r.BankBOffset == cg.FesDe25Model3LoaderBankBDsb2PrgOffset ||
-			r.MirrorOffset == cg.FesDe25Model3LoaderBankBDsb2PrgOffset ||
-			r.BankBOffset >= cg.FesDe25Model3LoaderBankBDsb2MpegOffset ||
-			r.MirrorOffset >= cg.FesDe25Model3LoaderBankBDsb2MpegOffset {
-			return errors.New("model3loader: DSB2 MPEG Model 3 streams are not supported on FesOS")
+	bankEnd := uint64(cg.FesDe25Model3LoaderBankBBytes)
+	vromHiBase := uint64(cg.FesDe25Model3LoaderBankBVromHiOffset)
+	vromHiEnd := vromHiBase + uint64(cg.FesDe25Model3LoaderBankBVromHiBytes)
+	dsbMpegBase := uint64(cg.FesDe25Model3LoaderBankBDsb2MpegOffset)
+	dsbMpegEnd := dsbMpegBase + uint64(cg.FesDe25Model3LoaderBankBDsb2MpegBytes)
+	checkSpan := func(base, byteLen uint32) error {
+		if base&3 != 0 || byteLen&3 != 0 || byteLen == 0 {
+			return errors.New("model3loader: unaligned Bank B span")
 		}
-		if r.BankBOffset >= cg.FesDe25Model3LoaderBankBBytes || r.MirrorOffset >= cg.FesDe25Model3LoaderBankBBytes {
-			return errors.New("model3loader: 64 MiB VROM Model 3 streams are not supported on FesOS")
+		start := uint64(base)
+		end := start + uint64(byteLen)
+		inBank := end <= bankEnd
+		inVromHi := start >= vromHiBase && end <= vromHiEnd
+		inDsbMpeg := start >= dsbMpegBase && end <= dsbMpegEnd
+		if !inBank && !inVromHi && !inDsbMpeg {
+			return fmt.Errorf("model3loader: Bank B span %#x+%#x out of bounds", base, byteLen)
+		}
+		return nil
+	}
+	for _, r := range hdr.Regions {
+		if err := checkSpan(r.BankBOffset, r.ByteLen); err != nil {
+			return err
+		}
+		if r.MirrorOffset != 0 {
+			if err := checkSpan(r.MirrorOffset, r.ByteLen); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -380,21 +423,84 @@ func (l *Loader) LoadImage(ctx context.Context, hdr model3.Header, img io.Reader
 		time.Sleep(pollSleep)
 	}
 
-	// Configure stepping before clearing RAM.
+	// Configure stepping, 64 MiB VROM, CSkiBoard, and DSB1/DSB2 MPEG audio before clearing RAM.
 	var cfg uint32
-	if hdr.Stepping == model3.Stepping15 {
-		cfg = cg.FesDe25Model3LoaderCfgStep15
+	switch hdr.Stepping {
+	case model3.Stepping15:
+		cfg |= cg.FesDe25Model3LoaderCfgStep15
+	case model3.Stepping20:
+		cfg |= cg.FesDe25Model3LoaderCfgStep20
+	case model3.Stepping21:
+		cfg |= cg.FesDe25Model3LoaderCfgStep21
+	}
+	vromHiBase := uint64(cg.FesDe25Model3LoaderBankBVromHiOffset)
+	vromHiEnd := vromHiBase + uint64(cg.FesDe25Model3LoaderBankBVromHiBytes)
+	dsbMpegBase := uint64(cg.FesDe25Model3LoaderBankBDsb2MpegOffset)
+	dsbMpegEnd := dsbMpegBase + uint64(cg.FesDe25Model3LoaderBankBDsb2MpegBytes)
+	dsbMpegBank1End := dsbMpegBase + 0x01000000
+	inspectSpan := func(base, byteLen uint32) {
+		start := uint64(base)
+		end := start + uint64(byteLen)
+		if start >= vromHiBase && start < vromHiEnd {
+			cfg |= cg.FesDe25Model3LoaderCfgVrom64
+		}
+		if base == cg.FesDe25Model3LoaderBankBDsb2PrgOffset {
+			cfg |= cg.FesDe25Model3LoaderCfgDsb2
+		}
+		if start >= dsbMpegBase && start < dsbMpegEnd {
+			cfg |= cg.FesDe25Model3LoaderCfgDsb2
+			if end > dsbMpegBank1End {
+				cfg |= cg.FesDe25Model3LoaderCfgDsb232m
+			}
+		}
+	}
+	for _, r := range hdr.Regions {
+		inspectSpan(r.BankBOffset, r.ByteLen)
+		if r.MirrorOffset != 0 {
+			inspectSpan(r.MirrorOffset, r.ByteLen)
+		}
+	}
+	if hdr.InputMode == cg.FesDe25Model3LoaderInputModeSki {
+		cfg |= cg.FesDe25Model3LoaderCfgSki
 	}
 	if err := l.regWrite(cg.FesDe25Model3LoaderCfgOffset, cfg); err != nil {
 		return err
 	}
-	if hdr.Stepping == model3.Stepping15 {
+	if cfg != 0 {
 		cfgRB, err := l.regRead(cg.FesDe25Model3LoaderCfgOffset)
 		if err != nil {
 			return err
 		}
-		if cfgRB&cg.FesDe25Model3LoaderCfgStep15 == 0 {
-			return errors.New("model3loader: loaded Model 3 core does not support Step 1.5")
+		if cfgRB&cfg != cfg {
+			missing := cfg &^ cfgRB
+			msg := "model3loader: loaded Model 3 core does not support Step 1.5"
+			switch {
+			case missing&cg.FesDe25Model3LoaderCfgDsb232m != 0:
+				msg = "model3loader: loaded Model 3 core does not support 32 MiB DSB2 MPEG audio"
+			case missing&cg.FesDe25Model3LoaderCfgDsb2 != 0:
+				msg = "model3loader: loaded Model 3 core does not support DSB2 MPEG audio"
+			case missing&cg.FesDe25Model3LoaderCfgVrom64 != 0:
+				msg = "model3loader: loaded Model 3 core does not support 64 MiB VROM"
+			case missing&cg.FesDe25Model3LoaderCfgSki != 0:
+				msg = "model3loader: loaded Model 3 core does not support Ski Champ drive board"
+			case missing&cg.FesDe25Model3LoaderCfgStep21 != 0:
+				msg = "model3loader: loaded Model 3 core does not support Step 2.1"
+			case missing&cg.FesDe25Model3LoaderCfgStep20 != 0:
+				msg = "model3loader: loaded Model 3 core does not support Step 2.0"
+			}
+			return errors.New(msg)
+		}
+	}
+	if err := l.regWrite(cg.FesDe25Model3LoaderSecKeyOffset, hdr.EncryptionKey); err != nil {
+		return err
+	}
+	if hdr.EncryptionKey != 0 {
+		secRB, err := l.regRead(cg.FesDe25Model3LoaderSecKeyOffset)
+		if err != nil {
+			return err
+		}
+		if secRB != hdr.EncryptionKey {
+			return errors.New("model3loader: loaded Model 3 core does not support 315-5881 security board")
 		}
 	}
 
@@ -423,6 +529,11 @@ func (l *Loader) LoadImage(ctx context.Context, hdr model3.Header, img io.Reader
 	restoreBackup := saved != nil && saved.HasBackupRAM
 	if !restoreBackup {
 		if err := l.writeBackupRAM(ctx, nil); err != nil {
+			return err
+		}
+	}
+	if hdr.EncryptionKey != 0 {
+		if err := l.zeroSecurityRAM(ctx); err != nil {
 			return err
 		}
 	}

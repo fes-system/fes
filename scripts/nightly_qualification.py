@@ -499,10 +499,11 @@ def distribution_checkout():
             "export FES_DISTRIBUTION={run}/distribution"]
 
 
-def remote_build(sha, recipe, output, seconds, native=None, pin=None):
+def remote_build(sha, recipe, output, seconds, native=None, pin=None, label=None):
     """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
 
     pin is a (repo, commit) to build in place of the distribution's own pin.
+    label names the Quartus queue job; nightly cells keep the nightly- prefix.
 
     quartus_jobs waits for a host with a free Pro slot and the memory for one
     job, checks sha out there and holds the slot. Share authenticated tools
@@ -530,18 +531,19 @@ def remote_build(sha, recipe, output, seconds, native=None, pin=None):
             "--host", "auto", "--needs-vendor", "de25",
             # Only the pc386 lock's Yosys elaborates DE25 cores.
             *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
-            "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),
+            "--commit", sha, "--label", label or ("nightly-" + recipe.core_id),
+            "--cap-minutes", str(max(1, int(seconds // 60))),
             "--fetch", str(output), "--", "bash", "-c", "\n".join(lines)]
 
 
-def build_package(sha, recipe, output, log, seconds, native=None, pin=None):
+def build_package(sha, recipe, output, log, seconds, native=None, pin=None, label=None):
     """Prepare a cell with core_dev, a native cell with its assembled tree's own.
 
     A DE10 cell builds here, a DE25 cell on a Quartus host. Kit tests and other
     builds print to the job log while this runs, so the build writes to its own
     file. A failure repeats the end of that file in the job log."""
     if recipe.board == "de25-nano":
-        command, cwd = remote_build(sha, recipe, output, seconds, native, pin), ROOT
+        command, cwd = remote_build(sha, recipe, output, seconds, native, pin, label), ROOT
     else:
         command = [sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
                    "--core", recipe.core_id, "--output", str(output)]
@@ -561,7 +563,11 @@ def build_package(sha, recipe, output, log, seconds, native=None, pin=None):
         print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
         failure = output / "failure.json"
         reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
-        raise ValueError(f"{reason}; build log {log}")
+        error = ValueError(f"{reason}; build log {log}")
+        # Keep the subprocess status so a caller can tell an SSH or queue
+        # failure (255, 76) from a producer result after this wrap.
+        error.returncode = result.returncode
+        raise error
     return read(output / "prepared.json")
 
 
@@ -592,9 +598,9 @@ def check_package_revision(manifest, main, native):
     return recorded
 
 
-def build_checked(sha, recipe, output, log, seconds, native=None, pin=None):
+def build_checked(sha, recipe, output, log, seconds, native=None, pin=None, label=None):
     """build_package, refusing a package that is not what was asked for or that no kit could use."""
-    result = build_package(sha, recipe, output, log, seconds, native, pin)
+    result = build_package(sha, recipe, output, log, seconds, native, pin, label)
     if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
             or result["core_id"] != recipe.core_id):
         raise ValueError("producer selected a different core or revision")

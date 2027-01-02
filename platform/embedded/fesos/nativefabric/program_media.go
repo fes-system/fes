@@ -19,16 +19,16 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/atapaged"
 	"github.com/fes-system/fes/platform/de25runtime/atapicd"
-	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/de25runtime/computer"
-	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/de25runtime/model3loader"
 	"github.com/fes-system/fes/platform/de25runtime/mpu401"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/pc386net"
 	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
+	"github.com/fes-system/fes/platform/embedded/fesos/block"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -415,13 +415,23 @@ func (p *programService) setupStandardCore(
 		if p.window == nil {
 			return errors.New("native program service: paged ATA requires an open HPS window")
 		}
-		baseImg, closer, err := p.store.OpenBaseImage(ctx, ataReq)
+		isSMB := strings.HasPrefix(ataReq.Path, SMBMountPrefix+"/")
+		var (
+			baseImg atapaged.BaseImage
+			closer  io.Closer
+			err     error
+		)
+		if isSMB {
+			baseImg, closer, err = p.store.OpenDeferredBaseImage(ctx, ataReq)
+		} else {
+			baseImg, closer, err = p.store.OpenBaseImage(ctx, ataReq)
+		}
 		if err != nil {
 			return err
 		}
 		p.ataBaseCloser = closer
 		var ds atapaged.DeltaStore
-		if !p.skipPersistence && ataKey != "" {
+		if !isSMB && !p.skipPersistence && ataKey != "" {
 			openedDS, dsErr := p.store.OpenATADeltaStore(ctx, ataKey)
 			if dsErr != nil && !errors.Is(dsErr, block.ErrReadOnly) && !errors.Is(dsErr, packagestore.ErrState) {
 				return dsErr
@@ -467,7 +477,7 @@ func (p *programService) setupStandardCore(
 		p.viewMu.Lock()
 		p.mediaUnits[cg.FesComputerAtaDiskUnit] = programMediaUnitState{
 			mounted:    true,
-			persistent: !p.skipPersistence,
+			persistent: !p.skipPersistence && !isSMB,
 			format:     packagestore.AtaDiskFormat,
 			gameID:     ataGameID,
 			bytes:      int(ataReq.Size),
@@ -493,6 +503,7 @@ func (p *programService) setupStandardCore(
 		}
 		var canonicalLayout, canonicalGame, canonicalRev string
 		var canonicalPersistent bool
+		isRawStTracks := format == packagestore.AtariStFloppyFormat && len(image) == int(computer.AtariStTrackImageBytes)
 		if unit == 0 && !p.skipPersistence && initGameID != "" && initBaseSHA != "" &&
 			(format == packagestore.AtariStFloppyFormat || format == packagestore.PcxtFloppyFormat ||
 				(format == packagestore.C64DiskFormat && c.Capabilities()&cg.FesComputerCapabilityMediaC64DiskWrite != 0)) {
@@ -505,24 +516,28 @@ func (p *programService) setupStandardCore(
 			canonicalGame = initGameID
 			baseSHA = initBaseSHA
 			canonicalPersistent = true
-			id := protocol.MediaRecordIdentity{
-				CoreID:      program.identity.CoreID,
-				GameID:      canonicalGame,
-				BaseMediaID: baseSHA,
-				Unit:        0,
-			}
-			saved, rev, present, recErr := p.store.LoadMediaRecord(ctx, id, canonicalLayout)
-			if recErr != nil {
-				return recErr
-			}
-			canonicalRev = rev
-			if present {
-				if len(saved) != len(image) {
-					return fmt.Errorf("%w: saved disk length %d != base length %d", packagestore.ErrIncompatibleData, len(saved), len(image))
+			if isRawStTracks {
+				canonicalRev = protocol.MediaRecordAbsent
+			} else {
+				id := protocol.MediaRecordIdentity{
+					CoreID:      program.identity.CoreID,
+					GameID:      canonicalGame,
+					BaseMediaID: baseSHA,
+					Unit:        0,
 				}
-				image = saved
+				saved, rev, present, recErr := p.store.LoadMediaRecord(ctx, id, canonicalLayout)
+				if recErr != nil {
+					return recErr
+				}
+				canonicalRev = rev
+				if present {
+					if len(saved) != len(image) {
+						return fmt.Errorf("%w: saved disk length %d != base length %d", packagestore.ErrIncompatibleData, len(saved), len(image))
+					}
+					image = saved
+				}
 			}
-		} else if !p.skipPersistence && limit > 0 && format != packagestore.C64TapeFormat {
+		} else if !p.skipPersistence && limit > 0 && format != packagestore.C64TapeFormat && !isRawStTracks {
 			key := p.mediaSaveKey(program.identity, unit, baseSHA)
 			if saved, ok, err := p.store.LoadSavedMedia(ctx, key, limit); err == nil && ok && len(saved) == len(image) {
 				image = saved
@@ -553,7 +568,7 @@ func (p *programService) setupStandardCore(
 			sha256:       sha256HexBytes(image),
 			baseSHA256:   baseSHA,
 		}
-		if canonicalPersistent {
+		if canonicalPersistent && !isRawStTracks {
 			st.lastImage = bytes.Clone(image)
 		}
 		p.viewMu.Lock()
@@ -1543,6 +1558,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	}
 	var canonicalLayout, canonicalGame, canonicalRev string
 	canonicalPersistent := false
+	isRawStTracks := format == packagestore.AtariStFloppyFormat && len(payload) == int(computer.AtariStTrackImageBytes)
 	if libBinding != nil {
 		if !p.skipPersistence && p.store != nil {
 			canonicalLayout = packagestore.LayoutAtariStFloppy
@@ -1553,30 +1569,34 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 			}
 			canonicalGame = libBinding.GameID
 			canonicalPersistent = true
-			id := protocol.MediaRecordIdentity{
-				CoreID:      view.Identity.CoreID,
-				GameID:      canonicalGame,
-				BaseMediaID: baseSHA,
-				Unit:        0,
-			}
-			unlockStorage := p.lockSharedStorage()
-			saved, rev, present, recErr := p.store.LoadMediaRecord(bounded, id, canonicalLayout)
-			unlockStorage()
-			if recErr != nil {
-				if frozen {
-					_ = c.ResumeMedia(bounded, unit)
+			if isRawStTracks {
+				canonicalRev = protocol.MediaRecordAbsent
+			} else {
+				id := protocol.MediaRecordIdentity{
+					CoreID:      view.Identity.CoreID,
+					GameID:      canonicalGame,
+					BaseMediaID: baseSHA,
+					Unit:        0,
 				}
-				return recErr
-			}
-			canonicalRev = rev
-			if present {
-				if len(saved) != len(payload) {
+				unlockStorage := p.lockSharedStorage()
+				saved, rev, present, recErr := p.store.LoadMediaRecord(bounded, id, canonicalLayout)
+				unlockStorage()
+				if recErr != nil {
 					if frozen {
 						_ = c.ResumeMedia(bounded, unit)
 					}
-					return fmt.Errorf("%w: saved disk length %d != %d", packagestore.ErrIncompatibleData, len(saved), len(payload))
+					return recErr
 				}
-				payload = saved
+				canonicalRev = rev
+				if present {
+					if len(saved) != len(payload) {
+						if frozen {
+							_ = c.ResumeMedia(bounded, unit)
+						}
+						return fmt.Errorf("%w: saved disk length %d != %d", packagestore.ErrIncompatibleData, len(saved), len(payload))
+					}
+					payload = saved
+				}
 			}
 		}
 	}
@@ -1603,7 +1623,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		sha256:       sumHex,
 		baseSHA256:   baseSHA,
 	}
-	if canonicalPersistent {
+	if canonicalPersistent && !isRawStTracks {
 		st.lastImage = bytes.Clone(payload)
 	}
 	p.viewMu.Lock()
@@ -1839,6 +1859,13 @@ func saveMountedMediaLocked(
 	ignoreReadOnly bool,
 	resumeOnSuccess bool,
 ) ([]byte, bool, bool, error) {
+	p.viewMu.Lock()
+	unitState := p.mediaUnits[unit]
+	p.viewMu.Unlock()
+	// Nothing writes to an ST raw-track image, so never read it back or save it.
+	if unitState.format == packagestore.AtariStFloppyFormat && unitState.bytes == int(computer.AtariStTrackImageBytes) {
+		return nil, false, false, nil
+	}
 	var data []byte
 	var isDirty, frozen bool
 	var err error
@@ -1857,9 +1884,6 @@ func saveMountedMediaLocked(
 		}
 		return nil, false, false, p.fail(err)
 	}
-	p.viewMu.Lock()
-	unitState := p.mediaUnits[unit]
-	p.viewMu.Unlock()
 	needsCanonicalInitialPublish := (!isDirty || len(data) == 0) &&
 		unitState.persistent && unitState.gameID != "" &&
 		unitState.revision == protocol.MediaRecordAbsent && len(unitState.lastImage) > 0

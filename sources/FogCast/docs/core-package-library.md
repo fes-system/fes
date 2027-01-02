@@ -249,7 +249,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs), or a Mega CD, PC Engine CD, Dreamcast or CD32 disc, of the games folder, or the hard disk and CD of a core entry, to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -1365,7 +1365,8 @@ they can: Kickstart 3.1's driver reaches whole cylinders only. A table that fits
 heads (util-linux fdisk writes 255/63), or fits several without that pick is
 still stored: the response carries `geometry_error` in place of `geometry`,
 naming the table's geometry when it implies one, and the entry's launch is
-refused with that message until it has an override. Select the image with the
+refused with that message until it has an override. The kit's setup page also
+shows it after the import. Select the image with the
 usual `PUT .../core-entries/{game_id}/media` and `media_role:"hard-disk"`, then
 override the geometry for the next launch, here for a 64 MiB image written
 with 8 heads and 32 sectors per track:
@@ -1416,6 +1417,11 @@ predates these routes answers the probe with 404, which the host reports as
 `UNSUPPORTED_OPERATION`. With no disk there is no probe: an older agent
 ignores `X-FogCast-Library-Game`, and its runtime's own refusal of the
 package comes back instead.
+
+The kit's own menu copies the hard disk and the CD of an entry with
+`POST /api/v1/session/disc` before the launch, as it does for a
+[disc](#playstation-discs), and shows the progress. A launch without that call
+makes the copies itself.
 
 ### PlayStation discs
 

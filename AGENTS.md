@@ -19,11 +19,11 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 ## Work folders and disk space
 
 1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
-2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged").
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged"). Job-run prune on the Quartus and Verilator hosts reads `expires:` as an ISO date (`YYYY-MM-DD`, kept through that UTC day) or an ISO datetime. `when:` is free text and is not an expiry. An `OWNER` file with no `expires:` is kept until the host owner age cap (default 7 days) and listed in the prune report.
 3. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
 4. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
 5. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
-6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it. The Quartus and Verilator run pruners are the exception for finished job directories under their `runs/` roots: an unowned finished run expires after the host unowned age (default 6 hours).
 7. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
 
 Example `OWNER` file:

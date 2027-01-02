@@ -120,3 +120,21 @@ func TestNativeBIOSUnavailableCard(t *testing.T) {
 		t.Fatalf("unavailable card tile = %s, alert %t", badge, alert)
 	}
 }
+
+func TestNativeBIOSFoldersRowShownWithSameWording(t *testing.T) {
+	a := NewApp(nil, 1280, 720)
+	a.nativeLocalOnly = true
+	a.localInstalled = map[string]string{protocol.MisterPsxCore: "one"}
+	a.SetNativeBIOSStore(&testCardBIOS{})
+	a.client = NewClient("http://127.0.0.1:0", nil)
+	a.mu.Lock()
+	if !a.hasBIOSFoldersLocked() {
+		a.mu.Unlock()
+		t.Fatal("expected BIOS folders row enabled with nativeBIOS and client")
+	}
+	rows := a.settingsFirmwareRowsLocked()
+	a.mu.Unlock()
+	if len(rows) == 0 || rows[0].ID != settingsBIOSFoldersRow || rows[0].Label != "BIOS folders" {
+		t.Fatalf("expected first Firmware row to be BIOS folders, got %+v", rows)
+	}
+}

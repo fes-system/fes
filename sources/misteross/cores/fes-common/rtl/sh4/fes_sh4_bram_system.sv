@@ -1152,6 +1152,12 @@ module fes_sh4_bram_system #(
     assign trace_ext_cpu_owner = ext_mem_valid && trace_cpu_owner;
 `endif
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+    wire [14:0] retire_sample;
+    wire [15:0] retire_fields = {retired, retire_sample};
+`else
+    wire [15:0] retire_fields = 16'b0;
+`endif
     wire [31:0] mvc_pc;
     wire [1:0] mvc_gate;
     wire [7:0] soul_cpu_samples;
@@ -1201,6 +1207,9 @@ module fes_sh4_bram_system #(
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+        .retire_sample,
+`endif
         .mvc_pc, .mvc_gate, .soul_cpu_samples, .soul_posted_samples, .soul_cpu_details,
 `endif
         .retired, .retired_pc, .fault, .fault_pc, .trace_channel2
@@ -1349,7 +1358,7 @@ module fes_sh4_bram_system #(
         c2_busy && !c2_ddt_valid && !c2_pvr_valid,
         c2_ddt_valid && !(sys_ddt_ready && grant_c2)
     };
-    assign trace_c2dma = {16'b0,region_port_trace,soul_cpu_details,soul_posted_samples,(INTERNAL_HOLLY ? sq_block_reason : 3'd6),
+    assign trace_c2dma = {retire_fields,region_port_trace,soul_cpu_details,soul_posted_samples,(INTERNAL_HOLLY ? sq_block_reason : 3'd6),
                          soul_dma_sample,sq_ta_valid && !sq_ingress_ready,soul_cpu_samples,
                          overlap_trace,(INTERNAL_HOLLY ? pt_trace : 5'b0),mvc_code,mvc_gate,mvc_pc};
 `else

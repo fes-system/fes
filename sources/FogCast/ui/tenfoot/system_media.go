@@ -132,6 +132,15 @@ func (a *App) importSetupMedia(ctx context.Context, role, name string, size int6
 	return a.client.ImportCoreMedia(ctx, size, content)
 }
 
+// importedMediaStatus is the setup page's line after an import: done, or why
+// the hard disk in the file can't start.
+func importedMediaStatus(media hostclient.CoreMedia, name, done string) string {
+	if media.GeometryError == "" {
+		return done
+	}
+	return name + " is kept, but it can't start as it is: " + media.GeometryError + "."
+}
+
 // setImportStatus changes the setup page's status line, unless the page was
 // closed, which ends ctx.
 func (a *App) setImportStatus(ctx context.Context, status string) {
@@ -374,6 +383,8 @@ func (a *App) importSystemMediaLocked(path string) {
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
+	var media hostclient.CoreMedia
+	var picked string
 	var members []FirmwarePickerRow
 	if holdsDiskSet(role) {
 		members = pickedDiskSet(s.Files, path)
@@ -414,7 +425,8 @@ func (a *App) importSystemMediaLocked(path string) {
 		if !admitSetupMedia(capability, name, size) {
 			return fmt.Errorf("Choose %s", setupMediaText(capability))
 		}
-		media, err := a.importSetupMedia(ctx, role, name, size, f)
+		picked = name
+		media, err = a.importSetupMedia(ctx, role, name, size, f)
 		if err != nil {
 			return err
 		}
@@ -431,5 +443,8 @@ func (a *App) importSystemMediaLocked(path string) {
 			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
 		return nil
-	}, func() { a.systemMediaSavedLocked(entry) })
+	}, func() {
+		a.systemMediaSavedLocked(entry)
+		s.Status = importedMediaStatus(media, picked, s.Status)
+	})
 }

@@ -52,8 +52,8 @@ type Set struct {
 	SoundPrg       ROM         // raw .21 (up to 512 KiB, zero-padded)
 	SoundSamples   [2]ROM      // raw .22 + .24 (2 x 4 MiB)
 	SoundSamplesHi [2]ROM      // optional raw .23 + .25 (2 x 4 MiB for 16 MiB sound boards)
-	Dsb2Prg        ROM         // optional raw DSB2 68000 program ROM (up to 128 KiB, zero-padded)
-	Dsb2Mpeg       []ROM       // optional raw DSB2 MPEG Layer II ROM chips (16 MiB or 32 MiB total)
+	Dsb2Prg        ROM         // optional raw DSB1 (Z80) / DSB2 (68000) program ROM (up to 128 KiB, zero-padded)
+	Dsb2Mpeg       []ROM       // optional raw DSB1/DSB2 MPEG Layer II ROM chips (8 MiB, 16 MiB, or 32 MiB total)
 	Patches        []CromPatch // optional 32-bit fixed CROM patches
 }
 
@@ -258,6 +258,11 @@ var (
 	}
 	scudSoundPrg     = ROM{"epr-19692.21", 512 << 10, 0xa94f5521}
 	scudSoundSamples = [2]ROM{{"mpr-19670.22", 4 << 20, 0xbd31cc06}, {"mpr-19671.24", 4 << 20, 0x8e8526ab}}
+	scudDsb1Prg      = ROM{"epr-19612.2", 128 << 10, 0x13978fd4}
+	scudDsb1Mpeg     = []ROM{
+		{"mpr-19603.57", 2 << 20, 0xb1b1765f}, {"mpr-19604.58", 2 << 20, 0x6ac85b49},
+		{"mpr-19605.59", 2 << 20, 0xbec891eb}, {"mpr-19606.60", 2 << 20, 0xadad46b2},
+	}
 
 	scuddxVROM = [16]ROM{
 		{"mpr-19574.26", 2 << 20, 0x9be8f314}, {"mpr-19573.27", 2 << 20, 0x57b61d65},
@@ -694,6 +699,8 @@ var (
 			VROM:         scudVROM,
 			SoundPrg:     scudSoundPrg,
 			SoundSamples: scudSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"scudau": {
 			Name: "scudau", Title: "Scud Race (Australia, Twin/DX)", Parent: "scud",
@@ -704,6 +711,8 @@ var (
 			VROM:         scudVROM,
 			SoundPrg:     scudSoundPrg,
 			SoundSamples: scudSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"scuddx": {
 			Name: "scuddx", Title: "Scud Race (Export, Deluxe, Revision A)", Parent: "scud",
@@ -713,6 +722,8 @@ var (
 			VROM:         scuddxVROM,
 			SoundPrg:     ROM{"epr-19611a.21", 256 << 10, 0x9d4a34f6},
 			SoundSamples: scuddxSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"scuddxo": {
 			Name: "scuddxo", Title: "Scud Race (Export, Deluxe)", Parent: "scud",
@@ -722,6 +733,8 @@ var (
 			VROM:         scuddxVROM,
 			SoundPrg:     ROM{"epr-19611.21", 256 << 10, 0x8888bf36},
 			SoundSamples: scuddxSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"scudplus": {
 			Name: "scudplus", Title: "Scud Race Plus (Export, Twin/DX, Revision A)", Parent: "scud",
@@ -732,6 +745,8 @@ var (
 			VROM:         scudVROM,
 			SoundPrg:     scudplusSoundPrg,
 			SoundSamples: scudplusSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"scudplusa": {
 			Name: "scudplusa", Title: "Scud Race Plus (Export, Twin/DX)", Parent: "scud",
@@ -742,6 +757,8 @@ var (
 			VROM:         scudVROM,
 			SoundPrg:     scudplusSoundPrg,
 			SoundSamples: scudplusSoundSamples,
+			Dsb2Prg:      scudDsb1Prg,
+			Dsb2Mpeg:     scudDsb1Mpeg,
 		},
 		"lemans24": {
 			Name: "lemans24", Title: "Le Mans 24 (Japan, Revision B)",
@@ -1579,14 +1596,14 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	)
 	sections = append(sections, sndPrg, sndSamples, banked)
 
-	// Optional DSB2 68000 program ROM (raw low-byte-first, zero-padded to 128 KiB)
-	// and raw MPEG Layer II stream ROM (16 MiB or 32 MiB).
+	// Optional DSB1 (Z80) / DSB2 (68000) program ROM (raw, zero-padded to 128 KiB)
+	// and raw MPEG Layer II stream ROM (8 MiB, 16 MiB, or 32 MiB).
 	if s.Dsb2Prg.Size > 0 || len(s.Dsb2Mpeg) > 0 {
 		if s.Dsb2Prg.Size <= 0 || s.Dsb2Prg.Size > int64(BankBDsb2PrgSize) {
-			return nil, fmt.Errorf("model3 set %s has invalid DSB2 program size %d", s.Name, s.Dsb2Prg.Size)
+			return nil, fmt.Errorf("model3 set %s has invalid DSB program size %d", s.Name, s.Dsb2Prg.Size)
 		}
 		if len(s.Dsb2Mpeg) == 0 {
-			return nil, fmt.Errorf("model3 set %s has DSB2 program without MPEG music ROMs", s.Name)
+			return nil, fmt.Errorf("model3 set %s has DSB program without MPEG music ROMs", s.Name)
 		}
 		rawDsb2Prg, err := readROM(s.Dsb2Prg)
 		if err != nil {
@@ -1597,12 +1614,12 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		var mpegTotal int64
 		for _, r := range s.Dsb2Mpeg {
 			if r.Size <= 0 {
-				return nil, fmt.Errorf("model3 set %s has invalid DSB2 MPEG ROM size %d for %s", s.Name, r.Size, r.Name)
+				return nil, fmt.Errorf("model3 set %s has invalid DSB MPEG ROM size %d for %s", s.Name, r.Size, r.Name)
 			}
 			mpegTotal += r.Size
 		}
-		if mpegTotal != int64(BankBDsb2MpegBankSize) && mpegTotal != int64(BankBDsb2MpegMaxSize) {
-			return nil, fmt.Errorf("model3 set %s has invalid DSB2 MPEG total size %d (want 16 MiB or 32 MiB)", s.Name, mpegTotal)
+		if mpegTotal != int64(BankBDsb1MpegSize) && mpegTotal != int64(BankBDsb2MpegBankSize) && mpegTotal != int64(BankBDsb2MpegMaxSize) {
+			return nil, fmt.Errorf("model3 set %s has invalid DSB MPEG total size %d (want 8 MiB, 16 MiB, or 32 MiB)", s.Name, mpegTotal)
 		}
 		dsb2Mpeg := make([]byte, 0, mpegTotal)
 		for _, r := range s.Dsb2Mpeg {

@@ -180,15 +180,21 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-DE25 Linux has six JTFRAME packages in the nightly catalog. Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
+DE25 Linux has eight JTFRAME packages in the experimental nightly catalog.
+Choose **Sega OutRun** for Out Run (sitdown-upright, Rev B) or
+**Sega Space Harrier** for Space Harrier (Rev A). The
+[gameplay checks and package IDs](https://github.com/fes-system/fes-distribution/pull/134#issuecomment-8302257626)
+cover Stage 1 of both games.
+
+Choose **Sega System 16A** for Fantasy Zone (Rev A, World),
 **Sega System 16B** for Golden Axe or **Sega System 18** for Shadow
 Dancer (World). The Capcom packages cover CPS-1, CPS-1.5 and CPS-2.
-See the [gameplay checks and package IDs](https://github.com/fes-system/fes-distribution/pull/105#issuecomment-8269148158).
+See the [checks for these six packages](https://github.com/fes-system/fes-distribution/pull/105#issuecomment-8269148158).
 
-Use your own arcade ROM sets. FogCast can launch the built-in sets by
-zip alone. For other sets supply the matching JTCPS1, JTCPS15, JTCPS2,
-JTS16, JTS16B or JTS18 MRA. FogCast also recognises JTOUTRUN for OutRun
-and JTHARIER for Space Harrier. JTS16 names System 16A. CPS-1.5 and CPS-2
+Use your own arcade ROM sets. FogCast can launch built-in sets such as
+`outrun.zip` and `sharrier.zip` directly. For other sets supply the matching
+JTCPS1, JTCPS15, JTCPS2, JTS16, JTS16B, JTS18, JTOUTRUN or JTHARIER MRA.
+JTS16 names System 16A. CPS-1.5 and CPS-2
 also need the QSound data named by the MRA. On System 16A and 16B
 the optional **Board status** setting shows startup progress and memory
 checks on the native video output.
@@ -232,10 +238,9 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.solomonskey` | Solomon's Key arcade |
 | `mister.template` | MiSTer's template core |
 
-Listed here means pinned, not released. On 2 January 2027 the nightly catalog
-had every port above except the Game Boy Advance, Mega-CD, OutRun, Space
-Harrier, Sprint 2, Ultra Tank and the template core. The stable catalog had
-only the NES.
+This list tracks distribution pins. On 2 January 2027 the nightly catalog
+had every port above except the Game Boy Advance, Mega-CD, Ultra Tank
+and the template core. The stable catalog had only the NES.
 
 Which games were tested on each core, with the result, is on the
 systems pages of [fes-system.org](https://fes-system.org/cores/). The records

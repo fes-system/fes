@@ -236,14 +236,18 @@ held back for the month, also edit `limit` in
 
 The Quartus wrapper automatically prunes completed directories under
 `/data/projects/fes-quartus/runs` after each host-side run. Defaults keep the
-newest 10 runs plus every run younger than 24 hours; older runs outside that
-retention window are removed. Kept runs are slimmed automatically: the full
+newest 10 unowned runs plus every unowned run younger than 6 hours. An
+`OWNER` file with a future `expires:` date keeps the run past that window.
+An `OWNER` file with no `expires:` is kept for 7 days and listed in the
+prune report. Unowned kept runs are slimmed automatically: the full
 `src/` checkout and intermediate build trees are dropped, while `result.json`,
 logs, Quartus reports (`*.rpt`, `*.summary`) and final bitstreams such as
-`core.rbf` are preserved. Cleanup is best-effort. A run is left alone when its own PID is live or
-unverifiable, or when that run holds a Quartus lease. Another slot's lease
-does not stop the pass. A delete or slim that fails is logged and that run
-is skipped; the rest of the pass continues. Before a delete, the run tree is
+`core.rbf` are preserved. OWNER-kept runs are not slimmed. Cleanup is
+best-effort. A run is left alone when its own PID is live or unverifiable,
+when a live process is using it, when a retained or baseline record names
+it, or when that run holds a Quartus lease. Another slot's lease does not
+stop the pass. A delete or slim that fails is logged and that run is
+skipped; the rest of the pass continues. Before a delete, the run tree is
 made owner-writable, including a mode `0555` `result/package-out/<hash>/`
 directory. `package/` itself is left untouched by a slim.
 
@@ -255,12 +259,18 @@ the existing `~/.config/fes/quartus-pool.toml` or `/etc/fes/quartus-pool.toml`:
 ```toml
 [runs]
 keep_last = 10
-max_age_hours = 24
+max_age_hours = 6
+owner_max_age_hours = 168
 auto_prune = true
 ```
 
 When `runs.auto_prune` is omitted, pruning defaults to enabled. Set it to the
 TOML boolean `false` or use `FES_QUARTUS_AUTO_PRUNE=0` to disable it.
+To turn pruning back on after a host disabled it, set `auto_prune = true` in
+that host's pool file (or unset `FES_QUARTUS_AUTO_PRUNE`), then dry-run
+`python3 scripts/quartus_jobs.py prune --dry-run --json` from
+`sources/misteross` and confirm no live, queued, OWNER-kept, retained or
+baseline run is listed as `would-delete`.
 
 Ad-hoc build directories that are not under `runs/` are listed in
 `extra_roots`. A path with no glob is a directory whose child directories are
@@ -272,7 +282,8 @@ On `fes-gcp-burst`, set:
 ```toml
 [runs]
 keep_last = 12
-max_age_hours = 24
+max_age_hours = 6
+owner_max_age_hours = 168
 auto_prune = true
 extra_roots_apply = true
 extra_root_max_age_hours = 24
@@ -302,19 +313,20 @@ The retention limits currently applied on the build hosts are:
 | Powerboat | 100 | 72 |
 | `fes-gcp-burst` | 12 | 24 |
 
-The limits account for run directories needed by open FES PRs. Before changing
-them, match every open PR head and unpublished merge SHA in HIL metadata, seed
-manifests and seal evidence against run metadata, then dry-run the exact limits.
-The current pruner has no per-run pin marker, so those protected runs must
-remain inside the configured newest-run or age window. Stop if any protected
-run appears in `would-delete`; re-evaluate the limits as evidence ages or new
-runs arrive. The lease and live/unknown-PID checks remain mandatory.
+The limits account for run directories needed by open FES PRs. Pin a run that
+must outlive the unowned window with an `OWNER` file whose `expires:` is an
+ISO date, or copy the evidence under `/data/projects/fes-quartus/retained`.
+Before turning `auto_prune` back on, dry-run the host limits and stop if any
+live, queued, OWNER-kept, retained or baseline run appears in `would-delete`.
+The lease and live/unknown-PID checks remain mandatory.
 
 Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
-`FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h` or `off`), and
-`FES_QUARTUS_AUTO_PRUNE=0` to opt out. Inspect or manually invoke pruning with
+`FES_QUARTUS_PRUNE_MAX_AGE` (for example `6h` or `off`),
+`FES_QUARTUS_PRUNE_OWNER_MAX_AGE`, and `FES_QUARTUS_AUTO_PRUNE=0` to opt out.
+Inspect or manually invoke pruning with
 `python3 scripts/quartus_jobs.py prune --dry-run --json` and
-`python3 scripts/quartus_jobs.py prune --keep-last 10 --max-age 24h --slim`.
+`python3 scripts/quartus_jobs.py prune --keep-last 10 --max-age 6h --slim`.
+The dry-run reports the total bytes that would be deleted.
 
 ## Quartus slot pool
 

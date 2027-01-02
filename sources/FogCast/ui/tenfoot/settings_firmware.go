@@ -138,7 +138,7 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 const settingsBIOSFoldersRow = "bios-folders"
 
 func (a *App) hasBIOSFoldersLocked() bool {
-	return a.kitHost && !a.nativeLocalOnly && a.client != nil && a.settingsHostRowsLocked()
+	return (a.kitHost && !a.nativeLocalOnly || a.nativeBIOS != nil) && a.client != nil && a.settingsHostRowsLocked()
 }
 
 // biosFoldersValueLocked names the one BIOS folder, or says how many there

@@ -3,6 +3,7 @@ package fogcast
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -161,6 +162,95 @@ func TestPc386CdEntryLaunchAndLiveSwap(t *testing.T) {
 		}
 		if u, ok := protocol.MediaUnit(inserted.CorePackage, protocol.AtapiCdUnit); !ok || u.State != protocol.MediaUnitReady || u.Persistence != nil {
 			t.Fatalf("after insert unit=%+v ok=%v", u, ok)
+		}
+	}
+}
+
+func TestTheDisksOfACoreEntryAreCopiedBeforeItsLaunch(t *testing.T) {
+	ctx := context.Background()
+	s, base, entry, _ := newCoreEntryLaunchFixture(t, pc386CdPackage(t), "Descent", time.Minute)
+	client := &preparedDiskClient{cdMachineClient: &cdMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}}
+	s.targetClients[s.selectedTarget] = client
+	disk, iso := partitionedImage(1<<20), bytes.Repeat([]byte{0xcd}, 4096)
+	hd, _, err := s.ImportHardDiskMedia(ctx, int64(len(disk)), bytes.NewReader(disk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cd, _, err := s.ImportCdMedia(ctx, int64(len(iso)), bytes.NewReader(iso))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PrepareDisc(ctx, entry.GameID); err != nil || client.uploads != 0 {
+		t.Fatalf("an entry without disks: %d uploads, %v", client.uploads, err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtaDiskUnit, "", protocol.HardDiskRole, hd.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtapiCdUnit, "", protocol.CDRole, cd.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	client.during = func(size int64) {
+		if got := s.DiscProgress(); got != (DiscProgress{GameID: entry.GameID, DoneBytes: size / 2, TotalBytes: size}) {
+			t.Errorf("progress halfway through %d bytes: %+v", size, got)
+		}
+	}
+	// The second call finds the copies.
+	for range 2 {
+		if err := s.PrepareDisc(ctx, entry.GameID); err != nil || client.uploads != 2 || client.loads != 0 {
+			t.Fatalf("prepare: %d uploads, %d loads, %v", client.uploads, client.loads, err)
+		}
+	}
+	if got := s.DiscProgress(); got != (DiscProgress{}) {
+		t.Fatalf("progress after the copies: %+v", got)
+	}
+	if !bytes.Equal(client.staged[hd.MediaID], disk) || !bytes.Equal(client.staged[cd.MediaID], iso) {
+		t.Fatal("the kit's copies differ from the images")
+	}
+	// The fixture's status has no hard disk, so only the calls are checked.
+	_, _ = s.Launch(ctx, entry.GameID, nil)
+	if client.loads != 1 || client.uploads != 2 || client.binding.Disk == nil || client.binding.Disk.SHA256 != hd.MediaID {
+		t.Fatalf("launch: %d loads, %d uploads, %+v", client.loads, client.uploads, client.binding)
+	}
+}
+
+type preparedDiskClient struct {
+	*cdMachineClient
+	uploads int
+	during  func(size int64)
+}
+
+func (c *preparedDiskClient) StageDiskImage(ctx context.Context, sha string, size int64, r io.Reader) (protocol.DiskImageStatus, error) {
+	c.uploads++
+	half := make([]byte, size/2)
+	if _, err := io.ReadFull(r, half); err != nil {
+		return protocol.DiskImageStatus{}, err
+	}
+	c.during(size)
+	return c.cdMachineClient.StageDiskImage(ctx, sha, size, io.MultiReader(bytes.NewReader(half), r))
+}
+
+// A start and the copy before it both say why a partition table stops them.
+func TestABadPartitionTableIsNamedAtTheStart(t *testing.T) {
+	ctx := context.Background()
+	s, base, entry, _ := newCoreEntryLaunchFixture(t, pc386CdPackage(t), "Linux", time.Minute)
+	client := &cdMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}
+	s.targetClients[s.selectedTarget] = client
+	image := linuxFdiskImage()
+	media, _, err := s.ImportHardDiskMedia(ctx, int64(len(image)), bytes.NewReader(image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.AtaDiskUnit, "", protocol.HardDiskRole, media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	_, launchErr := s.Launch(ctx, entry.GameID, nil)
+	for _, err := range []error{s.PrepareDisc(ctx, entry.GameID), launchErr} {
+		var apiErr *protocol.APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("error %v", err)
+		}
+		if message, _ := SafeTargetDiagnostic(apiErr); !strings.Contains(message, "255 heads") || client.loads != 0 || len(client.staged) != 0 {
+			t.Fatalf("message %q, %d loads, %d copies", message, client.loads, len(client.staged))
 		}
 	}
 }

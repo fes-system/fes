@@ -563,6 +563,27 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 					t.Fatal("scuddx sndPrg upper 256 KiB tail is not zero-padded")
 				}
 			}
+			hdr, err := ParseHeader(built.Header)
+			if err != nil {
+				t.Fatalf("%s ParseHeader: %v", name, err)
+			}
+			if len(hdr.Regions) != 7 || len(built.Sections) != 7 {
+				t.Fatalf("%s regions/sections = %d/%d, want 7/7", name, len(hdr.Regions), len(built.Sections))
+			}
+			if hdr.Regions[5].BankBOffset != BankBDsb2PrgOffset || hdr.Regions[5].ByteLen != BankBDsb2PrgSize {
+				t.Fatalf("%s DSB1 prg region mismatch: %+v", name, hdr.Regions[5])
+			}
+			if hdr.Regions[6].BankBOffset != BankBDsb2MpegOffset || hdr.Regions[6].ByteLen != BankBDsb1MpegSize {
+				t.Fatalf("%s DSB1 mpeg region mismatch: %+v", name, hdr.Regions[6])
+			}
+			wantZ80 := []byte{0xf3, 0x31, 0xfe, 0xff, 0xc3, 0x68, 0x00, 0xff}
+			if !bytes.Equal(built.Sections[5][:8], wantZ80) {
+				t.Fatalf("%s DSB1 prg[0:8] = %x, want %x", name, built.Sections[5][:8], wantZ80)
+			}
+			wantMp2 := []byte{0xff, 0xfd, 0x88, 0x00}
+			if !bytes.Equal(built.Sections[6][:4], wantMp2) {
+				t.Fatalf("%s DSB1 mpeg[0:4] = %x, want %x", name, built.Sections[6][:4], wantMp2)
+			}
 		}
 	}
 }
@@ -864,6 +885,15 @@ func TestDSB2HeaderAndSrally2(t *testing.T) {
 	}
 	if _, err := EncodeHeader(baseHdr); err != nil {
 		t.Fatalf("16 MiB DSB2 header rejected: %v", err)
+	}
+	h8 := baseHdr
+	h8.Stepping = Stepping15
+	h8.Regions = []Region{
+		{BankBOffset: BankBDsb2PrgOffset, ByteLen: BankBDsb2PrgSize},
+		{BankBOffset: BankBDsb2MpegOffset, ByteLen: BankBDsb1MpegSize},
+	}
+	if _, err := EncodeHeader(h8); err != nil {
+		t.Fatalf("8 MiB DSB1 header rejected: %v", err)
 	}
 	h32 := baseHdr
 	h32.Regions = []Region{
