@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""scripts/fit_i386_device.py: the virtual-pin envelope and the fitter-report
+"""scripts/pc386_device_fit.py: the virtual-pin envelope and the fitter-report
 reader. These cover the parts that decide what a figure means -- which ports
 become virtual pins, which report row each resource came from, and the clock
 constraints -- with no Quartus, Yosys or device needed."""
@@ -13,7 +13,7 @@ import time
 import tempfile
 import unittest
 
-from scripts import fit_i386_device as fit
+from scripts import pc386_device_fit as fit
 
 NETLIST = """\
 module other(a, b);
@@ -475,7 +475,7 @@ class TerminationUnwinds(unittest.TestCase):
     HELPER = """
 import os, sys, time, pathlib
 sys.path.insert(0, {root!r})
-from scripts import fit_i386_device as fit
+from scripts import pc386_device_fit as fit
 fit.become_subreaper()  # as the runner's entry point does; this process is the runner
 out = pathlib.Path(sys.argv[1])
 command = ["sh", "-c", "while true; do sleep 0.2; done # " + sys.argv[2]]

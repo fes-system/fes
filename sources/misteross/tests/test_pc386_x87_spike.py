@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from scripts import quartus_x87_spike as spike
+from scripts import pc386_x87_spike as spike
 from scripts import i386_verilator, yosys_netlist
 
 

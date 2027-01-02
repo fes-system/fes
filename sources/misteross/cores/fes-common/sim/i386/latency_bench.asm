@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: MIT
-; The latency bench's program (scripts/test_fes_i386_latency.py): one loop per
+; The latency bench's program (scripts/pc386_latency_bench.py): one loop per
 ; row of the latency table that CPU Phase 4 changes (docs/i386-cpu-design.md,
 ; "Phase 4: speed"). lockstep_tb's governor mode runs it on the RTL alone at
 ; 0000:1000h under max, in the governor bench's form: each loop runs between

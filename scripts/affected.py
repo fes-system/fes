@@ -602,8 +602,8 @@ SHARED_RTL = {
 # These i386 audit, corpus, RTL-check and timing helpers use the existing FPGA
 # software classification. The pc386 CPU profile reporter is classified
 # separately below because its machine simulation consumes the report.
-I386_SCRIPTS = frozenset({'audit_fes_i386_case.py', 'test_fes_i386_test386.py', 'test_fes_i386_governor.py',
-                          'test_fes_i386_latency.py', 'benchmark_fes_i386.py', 'quartus_fes_i386.py', 'quartus_x87_spike.py',
+I386_SCRIPTS = frozenset({'audit_fes_i386_case.py', 'test_fes_i386_test386.py', 'pc386_governor_bench.py',
+                          'pc386_latency_bench.py', 'benchmark_fes_i386.py', 'pc386_cpu_quartus.py', 'pc386_x87_spike.py',
                           'fes_i386_ucode.py'})
 # What sim_fes_i386.py runs: the two lockstep suites and the modules they import.
 I386_SIMULATION_SCRIPTS = frozenset({'sim_fes_i386.py', 'fes_i386_oracle.py', 'fes_i486_oracle.py', 'fes_i486_cases.py',
@@ -836,6 +836,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
+        if parts[1:] == ('fes-common', 'sim', 'i386', 'pc386_ddr_model.h'):
+            return ('pc286', 'pc386', 'pcp5', 'i386'), 'DDR port model of the i386 and AT machine benches'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
             if parts[4] == 'spike' or '/'.join(parts[4:]) in I386_MANUAL_BENCHES:
                 return (), 'i386 timing spikes and benches run by hand; no CI simulation reads them'
@@ -854,8 +856,6 @@ def fpga_cores(path):
             return ('application',), 'family model setting bench'
         if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
             return ('pc286', 'pc386', 'pcp5'), 'Shared FES AT and VGA firmware'
-        if parts[1:] == ('fes-pc386', 'sim', 'pc386_ddr_model.h'):
-            return ('pc286', 'pc386', 'pcp5', 'i386'), 'DDR model of the AT machines and the i386 CPU bench'
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
                 ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),

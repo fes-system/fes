@@ -140,7 +140,8 @@ PC386_EVIDENCE_INPUTS = frozenset({
     'cores/fes-common/sim/i386/biu_dma_tb.cpp',
     'cores/fes-common/sim/i386/divergences.toml',
     'cores/fes-common/sim/i386/smc_stale.h',
-    'cores/fes-pc386/sim/pc386_ddr_model.h',
+    'cores/fes-common/sim/i386/pc386_ddr_model.h',
+    'cores/fes-pc386/sim/pc386_ddr_model.h',  # its path in packages sealed before January 2027
     'cores/fes-pc386/tools/pc386_run_lockstep.py',
     'cores/fes-pc386/tools/build_pc386_with_lockstep.py',
     'scripts/fes_i486_oracle.py',

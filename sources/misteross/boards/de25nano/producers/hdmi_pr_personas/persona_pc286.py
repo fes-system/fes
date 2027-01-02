@@ -101,7 +101,7 @@ def source_roots() -> set[str]:
         "scripts/build_pc286_vgabios.py",
         "scripts/build_pc386_firmware.py",
         "scripts/yosys_netlist.py",
-        "scripts/fit_i386_device.py",
+        "scripts/pc386_device_fit.py",
     }
 
 
@@ -368,7 +368,7 @@ def stage_sources(project: Path, output: Path) -> str:
     from scripts import pc286_diagnostic as diag
     from scripts import pc286_pipeline
     from scripts import yosys_netlist
-    from scripts import fit_i386_device as fit
+    from scripts import pc386_device_fit as fit
 
     cache_root = os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
     if not cache_root:

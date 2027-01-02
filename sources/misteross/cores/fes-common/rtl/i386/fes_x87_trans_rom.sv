@@ -4,7 +4,7 @@
 // The engine's two memories, each read with a registered output: the
 // microprogram, 478 words of 40 bits, and the constants, 960 values of 80.
 // They ask for block RAM by the Cyclone V name, as the rest of the i386 RTL
-// does: the Agilex 5 flows retarget that one attribute (fit_i386_device.py).
+// does: the Agilex 5 flows retarget that one attribute (pc386_device_fit.py).
 module fes_x87_trans_rom (
     input  logic        clk,
     input  logic [8:0]  pc,

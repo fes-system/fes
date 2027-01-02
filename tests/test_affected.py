@@ -825,8 +825,8 @@ class AffectedTests(unittest.TestCase):
     def test_i386_software_inputs_do_not_select_core_simulations(self):
         for path in ('cores/fes-common/sim/i386/frontend_tb.cpp', 'cores/fes-common/sim/i386/spike/spike_ag.sv',
                      'cores/fes-common/sim/i386/spike/spike_x87.sv', 'scripts/audit_fes_i386_case.py',
-                     'scripts/test_fes_i386_test386.py', 'scripts/test_fes_i386_latency.py',
-                     'scripts/quartus_fes_i386.py', 'scripts/quartus_x87_spike.py',
+                     'scripts/test_fes_i386_test386.py', 'scripts/pc386_latency_bench.py',
+                     'scripts/pc386_cpu_quartus.py', 'scripts/pc386_x87_spike.py',
                      'scripts/benchmark_fes_i386.py', 'scripts/fes_i386_ucode.py'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
@@ -844,7 +844,7 @@ class AffectedTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['i386'])
         # The lockstep bench and the oracle include the machines' DDR model.
-        self.assertIn('i386', graph(['sources/misteross/cores/fes-pc386/sim/pc386_ddr_model.h'])['cores'])
+        self.assertIn('i386', graph(['sources/misteross/cores/fes-common/sim/i386/pc386_ddr_model.h'])['cores'])
         # The rule is the i386 directory only: a new shared RTL unit still fails broad.
         self.assertEqual(set(plan(['sources/misteross/cores/fes-common/rtl/fes_i386.sv'])['cores']), set(CORES))
 

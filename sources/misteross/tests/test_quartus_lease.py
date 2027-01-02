@@ -2263,7 +2263,7 @@ class JobsTests(unittest.TestCase):
     def test_the_remote_program_runs_from_data_under_the_lease(self):
         script, run_dir = self.jobs.remote_script(
             commit="a" * 40, host="chip-30x0-ai-dev", home="/home/u", edition="pro", label="x87 fit",
-            command=["python3", "scripts/fit_i386_device.py", "--output", "{run}/fit", "--cache-root={cache}"],
+            command=["python3", "scripts/pc386_device_fit.py", "--output", "{run}/fit", "--cache-root={cache}"],
             stamp="20261121T000000Z", origin="https://github.com/DeanoC/fes")
         self.assertRegex(run_dir, r"^/data/projects/fes-quartus/runs/aaaaaaaaaaaa-20261121T000000Z-x87-fit-[0-9a-f]{6}$")
         self.assertNotEqual(self.jobs.remote_script(

@@ -94,7 +94,7 @@ class ProgramTest(unittest.TestCase):
                          {'cpu_ex_out': 'cpu.ex_out', 'cpu_ex_out_1': 'cpu.ex.out', 'u0_pal': 'u0.pal'})
 
     def test_the_oracle_keeps_hdlname_and_nothing_else_differs(self):
-        from scripts import quartus_fes_i386 as oracle
+        from scripts import pc386_cpu_quartus as oracle
         self.assertEqual(yosys_netlist.canonical(oracle.RECIPE),
                          yosys_netlist.canonical(yosys_netlist.SEAL).replace('attrmap -remove hdlname; ', ''))
 

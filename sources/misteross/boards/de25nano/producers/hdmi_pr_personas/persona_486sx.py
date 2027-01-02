@@ -55,7 +55,7 @@ def source_roots() -> set[str]:
         "cores/fes-common/generated/fes_application.vh",
         "scripts/pc386_quartus.py",
         "scripts/yosys_netlist.py",
-        "scripts/fit_i386_device.py",
+        "scripts/pc386_device_fit.py",
         "scripts/test_fes_i386_test386.py",
     }
     roots.update(pc386_quartus.MACHINE_SOURCES)
@@ -70,7 +70,7 @@ def stage_sources(project: Path, output: Path) -> str:
     _common.ensure_misteross_on_path()
     from scripts import pc386_quartus as sealer
     from scripts import yosys_netlist
-    from scripts import fit_i386_device as fit
+    from scripts import pc386_device_fit as fit
 
     pc386_bld = load(BOARD / "pc386/build.py", "explore_pc386_build")
     derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")

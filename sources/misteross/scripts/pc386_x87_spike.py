@@ -34,7 +34,7 @@ stderr every minute and a 4-hour cap; the run is refused when the output's
 filesystem has under 30 GiB free (AGENTS.md's ops rules).
 
   QUARTUS_ROOTDIR=/abs/<the Quartus install quartus.lock names>/quartus \\
-    python3 scripts/quartus_x87_spike.py --cache-root /abs/toolchains --gpu-router CUDA \\
+    python3 scripts/pc386_x87_spike.py --cache-root /abs/toolchains --gpu-router CUDA \\
       --mode machine --variant a --seed 1 --output /abs/scratch/x87s1/machine-a-s1
 """
 from __future__ import annotations
@@ -154,7 +154,7 @@ def overlay_system(text: str, params: dict[str, int]) -> str:
     settings = ', '.join(f'.{name}({value})' for name, value in params.items())
     text = text.replace(IO_RESULT, IO_RESULT.replace('io_rdata', 'x87_io_rdata'))
     port = (
-        '\n    // The x87 fit spike (scripts/quartus_x87_spike.py), a diagnostic overlay.\n'
+        '\n    // The x87 fit spike (scripts/pc386_x87_spike.py), a diagnostic overlay.\n'
         '    wire x87_hit;\n'
         '    wire [31:0] x87_rdata;\n'
         '    wire [31:0] x87_io_rdata = x87_hit ? x87_rdata : io_rdata;\n'

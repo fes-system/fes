@@ -571,8 +571,8 @@ differs. Directed tests in later phases decide these, not the oracle:
 ## Verilator
 
 Every i386 simulation runner (`test_fes_i386_frontend.py`,
-`test_fes_i386_lockstep.py`, `test_fes_i386_latency.py`,
-`test_fes_i386_governor.py` and `test_fes_i386_test386.py --cpu rtl`) builds
+`test_fes_i386_lockstep.py`, `pc386_latency_bench.py`,
+`pc386_governor_bench.py` and `test_fes_i386_test386.py --cpu rtl`) builds
 its testbenches with the Verilator that
 [`toolchain.lock`](../../rtl/i386/toolchain.lock) pins, taken from that
 Verilator's install in the shared toolchain cache and authenticated there
@@ -725,7 +725,7 @@ cleared after the run.
 The RTL starts each run from the state its `init_*` ports load at reset,
 which also empties both L1s. It reaches memory through its own caches and
 bus interface: HPS DDR port 0 is the port-0 model of
-[`pc386_ddr_model.h`](../../../fes-pc386/sim/pc386_ddr_model.h) (`Port0`),
+[`pc386_ddr_model.h`](pc386_ddr_model.h) (`Port0`),
 serving the guest RAM behind the caches (`Rtl::ddr`) with the latency Kit A
 measured with Linux idle (`FES_I386_LATENCY=1`, the default) or a fixed 18
 clocks with no refusals or gaps. Each run starts cold, so fetches and loads
@@ -928,7 +928,7 @@ between such marks (ALU, memory, dword, branches, stack, multiply and divide,
 strings, shifts, Turbo Pascal's CRT delay loop, I/O, INT and IRET, a far
 pointer load with XCHG and LEA, LOOP, PUSHA and POPA, 386 instructions,
 direct-address loads and stores, ESC instructions), then a loop that the
-bench interrupts. `scripts/test_fes_i386_governor.py` runs it
+bench interrupts. `scripts/pc386_governor_bench.py` runs it
 under max and every preset at the sealed clock's `GOV_N`/`GOV_D`: each
 loop's charge must equal the table's, which the script lists instruction by
 instruction, and its time must be within 5% of the table time unless max
@@ -940,8 +940,8 @@ CMPXCHG, CPUID, INVD and WBINVD, and INVLPG, whose charges must equal the
 table's 486 clocks (`report-i486.json`).
 
 ```sh
-python3 scripts/test_fes_i386_governor.py
-python3 scripts/test_fes_i386_governor.py --i486
+python3 scripts/pc386_governor_bench.py
+python3 scripts/pc386_governor_bench.py --i486
 python3 scripts/test_fes_i386_lockstep.py --preset 1 --same-as /abs/path/to/max/report.json
 ```
 
@@ -953,7 +953,7 @@ loop per row of the latency table that CPU Phase 4 changes
 Jcc loop, taken Jcc, CALL and RET, indirect CALL through a register and
 through memory, real-mode far CALL and RETF, LOOP, a load-into-address (AGI)
 chain, an ALU result into an address, and a store then a load from the same
-and from another address. `scripts/test_fes_i386_latency.py` runs it on the RTL
+and from another address. `scripts/pc386_latency_bench.py` runs it on the RTL
 alone under max, as governor mode does, and prints each loop's clocks, per
 iteration and per case (the bare loop's DEC and JNZ taken out). The RTL alone
 is deterministic, so each loop must take exactly the clocks in the script's
@@ -961,7 +961,7 @@ is deterministic, so each loop must take exactly the clocks in the script's
 and after in its record. It takes about 20 seconds.
 
 ```sh
-python3 scripts/test_fes_i386_latency.py
+python3 scripts/pc386_latency_bench.py
 ```
 
 ## Timing spikes

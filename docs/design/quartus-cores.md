@@ -276,7 +276,7 @@ state on both hosts, and S6b corrects this section from that record.
 - Quartus 17.0.2's SystemVerilog front end rejects some FES RTL (the i386
   CPU). Where that happens the existing route stays: Yosys elaborates the
   netlist and Quartus maps and fits it, as in
-  `sources/misteross/scripts/quartus_fes_i386.py`.
+  `sources/misteross/scripts/pc386_cpu_quartus.py`.
   A Pro-edition front end may not need that. The recipe records which route
   built the package.
 

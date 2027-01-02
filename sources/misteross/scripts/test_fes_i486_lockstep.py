@@ -154,7 +154,7 @@ def verilate(verilator: i386_verilator.LockedVerilator, linked: list[Path], jobs
     command = [str(verilator.path), '--cc', '--exe', '--build', '-j', str(jobs), '-O3', '--top-module', level3.TOP,
                '-Wall', '-Wno-UNUSEDSIGNAL', *warnings, '--Mdir', str(output),
                *([] if yosys else [f'-GI486={i486}']),
-               '-CFLAGS', f'-std=c++17 -O2 -I{SIM} -I{level3.DDR_MODEL}' + (' -DFES_I386_NETLIST' if yosys else ''),
+               '-CFLAGS', f'-std=c++17 -O2 -I{SIM}' + (' -DFES_I386_NETLIST' if yosys else ''),
                '-LDFLAGS', '-pthread', *map(str, design), str(SIM / 'lockstep_tb.cpp'), *map(str, linked)]
     log = output / 'build.log'
     with log.open('w') as stream:

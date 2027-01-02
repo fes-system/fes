@@ -46,10 +46,10 @@ With --netlist the CPU is first run through the seal's Yosys program
 as test_fes_i386_lockstep.py --netlist does, and that netlist is simulated
 instead, with the sealed GOV_N/GOV_D set as the seal sets them (-chparam).
 
-  python3 scripts/test_fes_i386_governor.py
-  python3 scripts/test_fes_i386_governor.py --preset 1 --preset 3
-  python3 scripts/test_fes_i386_governor.py --netlist
-  python3 scripts/test_fes_i386_governor.py --i486
+  python3 scripts/pc386_governor_bench.py
+  python3 scripts/pc386_governor_bench.py --preset 1 --preset 3
+  python3 scripts/pc386_governor_bench.py --netlist
+  python3 scripts/pc386_governor_bench.py --i486
 
 Writes build/sim/fes-i386-governor/report.json.
 """

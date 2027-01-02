@@ -303,7 +303,7 @@ def run(args: argparse.Namespace) -> int:
     flags = [flag for flag in frontend.NETLIST_WARNINGS if flag != '--no-assert-case']
     command = [str(verilator.path), '--cc', '--exe', '--assert', '-j', str(args.jobs), '-O3', '--top-module', lock.TOP,
                '-Wall', '-Wno-UNUSEDSIGNAL', *flags, '--Mdir', str(obj),
-               '-CFLAGS', f'-std=c++17 -O2 -DVL_USER_STOP -I{lock.SIM} -I{lock.DDR_MODEL} -I{out}',
+               '-CFLAGS', f'-std=c++17 -O2 -DVL_USER_STOP -I{lock.SIM} -I{out}',
                '-LDFLAGS', '-pthread', str(netlist), str(out / 'lockstep_tb.cpp'),
                str(out / 'case_audit.cpp'), *map(str, inputs)]
     with (out / 'build.log').open('w') as stream:

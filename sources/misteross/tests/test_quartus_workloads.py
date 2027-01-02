@@ -80,7 +80,7 @@ class WorkloadClassificationTests(unittest.TestCase):
             commit = subprocess.check_output(
                 ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
             tree = workloads._source_tree(repo, "HEAD")
-            command = ["python3", "scripts/fit_i386_device.py", "--device", "de25", "--design", "machine"]
+            command = ["python3", "scripts/pc386_device_fit.py", "--device", "de25", "--design", "machine"]
             command_digest = workloads._command_digest(command)
             record = {"id": "test-fit", "edition": "pro", "source_tree": tree,
                       "command_sha256": command_digest, "measured_peak_kib": 6 * workloads.GIB_KIB,
@@ -101,7 +101,7 @@ class WorkloadClassificationTests(unittest.TestCase):
     def test_committed_ledger_entry_preserves_identity_and_enables_recorded_fit(self):
         temporary, repo, _source, ledger = self._repo()
         with temporary:
-            command = ["python3", "scripts/fit_i386_device.py", "--device", "de25", "--design", "machine"]
+            command = ["python3", "scripts/pc386_device_fit.py", "--device", "de25", "--design", "machine"]
             recorded_tree = workloads._source_tree(repo, "HEAD")
             record = self._fit(command, recorded_tree)
             ledger.write_text(

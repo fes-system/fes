@@ -1,10 +1,10 @@
 ; SPDX-License-Identifier: MIT
-; The governor bench's 486 program (scripts/test_fes_i386_governor.py
+; The governor bench's 486 program (scripts/pc386_governor_bench.py
 ; --i486), which lockstep_tb's governor mode runs on the RTL with the 486
 ; identity (I486 = 1) at 0000:1000h, after governor_bench.asm. Each
 ; benchmark is a loop of the 486 identity's instructions between two marks on
 ; port 80h, 2n before and 2n + 1 after; BENCHES_486 in
-; test_fes_i386_governor.py lists every instruction between them with its
+; pc386_governor_bench.py lists every instruction between them with its
 ; class (governor.toml, "The i486 identity's instructions"). Port 8Fh ends
 ; the program. The 386 identity raises #UD at each of these, so the 386 bench
 ; does not run it.

@@ -34,6 +34,7 @@ ADDED_SINCE_RECORD = frozenset({
     'scripts/fes_i486_cases.py',
     'cores/fes-common/sim/i386/i486_tb.cpp',
     'cores/fes-common/sim/i386/i486-expected-stops-486sx.txt',
+    'cores/fes-common/sim/i386/pc386_ddr_model.h',
 })
 ORACLE_SOURCES = 'cores/fes-common/sim/i386/oracle_sources.toml'
 
@@ -195,7 +196,9 @@ class ClassificationTest(unittest.TestCase):
                   *(f'cores/fes-common/sim/i386/{name}' for name in data['oracle_sources']),
                   *(name for name in data['suite_sources'] if name != 'scripts/yosys_netlist.py')}
         self.assertEqual(listed - ii.EVIDENCE_INPUTS, set())
-        for path in ii.EVIDENCE_INPUTS | ii.FIRMWARE_GENERATOR_INPUTS:
+        # Sealed packages still record the DDR model at the path it had before it moved.
+        moved = {'cores/fes-pc386/sim/pc386_ddr_model.h'}
+        for path in (ii.EVIDENCE_INPUTS | ii.FIRMWARE_GENERATOR_INPUTS) - moved:
             self.assertTrue((ROOT / path).is_file(), path)
 
 

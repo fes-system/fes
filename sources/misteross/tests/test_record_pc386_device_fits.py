@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""scripts/record_i386_device_fits.py collects fits into a record. It copies
+"""scripts/record_pc386_device_fits.py collects fits into a record. It copies
 figures and computes none, and it keeps each device's figures with that
 device's own totals."""
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts import record_i386_device_fits as record
+from scripts import record_pc386_device_fits as record
 
 
 def write_fit(directory: Path, *, device: str, family: str, alms: float, available: float,

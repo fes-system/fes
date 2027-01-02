@@ -4,7 +4,7 @@ parsing. No Quartus or Yosys needed."""
 import unittest
 
 from scripts import benchmark_fes_i386 as benchmark
-from scripts import quartus_fes_i386 as oracle
+from scripts import pc386_cpu_quartus as oracle
 
 STAGES = benchmark.STAGES['cpu']
 
