@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -185,7 +186,7 @@ type Request struct {
 	Path               string `json:"path,omitempty"`
 	Size               int64  `json:"size,omitempty"`
 	Extension          string `json:"extension,omitempty"`
-	Port               uint8     `json:"port,omitempty"`
+	Port               uint16    `json:"port,omitempty"`
 	Buttons            uint16    `json:"buttons,omitempty"`
 	Axes               *[4]int16 `json:"axes,omitempty"`
 	Rows               [9]uint16 `json:"rows,omitempty"`
@@ -194,8 +195,33 @@ type Request struct {
 	ID                 uint      `json:"id,omitempty"`
 	Value              uint      `json:"value,omitempty"`
 	AfterSeq           uint32    `json:"after_seq,omitempty"`
-	Unit               uint8     `json:"unit,omitempty"`
-	Source             string    `json:"source,omitempty"`
+	Unit               uint8   `json:"unit,omitempty"`
+	Source             string  `json:"source,omitempty"`
+	RuntimeInstance    string  `json:"runtime_instance,omitempty"`
+	CaptureID          string  `json:"capture_id,omitempty"`
+	CoreGeneration     uint64  `json:"core_generation,omitempty"`
+	Address            string  `json:"address,omitempty"`
+	Ticket             string  `json:"ticket,omitempty"`
+	Scale              string  `json:"scale,omitempty"`
+	Mode               string  `json:"mode,omitempty"`
+	Stripes            *int64  `json:"stripes,omitempty"`
+	CRT                string  `json:"crt,omitempty"`
+	CPU                *int64  `json:"cpu,omitempty"`
+	Realtime           *bool   `json:"realtime,omitempty"`
+	PollUS             *int64  `json:"poll_us,omitempty"`
+	BundlePath         string  `json:"bundle_path,omitempty"`
+	Persona            string  `json:"persona,omitempty"`
+	FirmwarePath       string  `json:"firmware_path,omitempty"`
+	RequiresHPSWindow  *bool   `json:"requires_hps_window,omitempty"`
+	GameID             string          `json:"game_id,omitempty"`
+	ATADisk            json.RawMessage `json:"ata_disk,omitempty"`
+	Visible            *bool           `json:"visible,omitempty"`
+	Focus              string          `json:"focus,omitempty"`
+	FrameMapping       bool            `json:"frame_mapping,omitempty"`
+	Generation         uint64          `json:"generation,omitempty"`
+	Slot               *int64          `json:"slot,omitempty"`
+	PCMB64             string          `json:"pcm_b64,omitempty"`
+	RefreshHZ          *uint64         `json:"refresh_hz,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -241,6 +267,70 @@ type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
 }
 
+// NativeCaptureRequest describes one validated native_capture_* RPC.
+type NativeCaptureRequest struct {
+	Action     string
+	CaptureID  string
+	PackageID  string
+	Generation uint64
+	Instance   string
+	Address    string
+	Port       uint16
+	Ticket     string
+}
+
+// CPUHDMIStartOptions carries validated cpu_hdmi_start parameters.
+type CPUHDMIStartOptions struct {
+	Scale    string
+	Mode     string
+	Stripes  uint32
+	CRT      string
+	CPU      int
+	HasCPU   bool
+	Realtime bool
+	PollUS   uint32
+}
+
+// HDMIPRShellRequest describes one validated hdmi_pr_shell_* RPC.
+type HDMIPRShellRequest struct {
+	Action            string
+	BundlePath        string
+	PackageID         string
+	Persona           string
+	FirmwarePath      string
+	RequiresHPSWindow bool
+	GameID            string
+	ATADisk           json.RawMessage
+}
+
+// NativeCaptureControl backs native_capture_{start,status,stop,abort}.
+type NativeCaptureControl interface {
+	HandleNativeCapture(ctx context.Context, req NativeCaptureRequest) *ErrorPayload
+}
+
+// CPUHDMIControl backs cpu_hdmi_{start,status,stop}.
+type CPUHDMIControl interface {
+	StartCPUHDMI(ctx context.Context, opts CPUHDMIStartOptions) *ErrorPayload
+	CPUHDMIStatus(ctx context.Context) *ErrorPayload
+	StopCPUHDMI(ctx context.Context) *ErrorPayload
+}
+
+// HDMIPRShellControl backs hdmi_pr_shell_{status,start,switch,stop_to_idle,shutdown}.
+type HDMIPRShellControl interface {
+	HandleHDMIPRShell(ctx context.Context, req HDMIPRShellRequest) *ErrorPayload
+}
+
+// MenuDisplayControl backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
+type MenuDisplayControl interface {
+	ConfigureMenu(ctx context.Context, packagePath, packageID string) *ErrorPayload
+	MenuFrameGrant(ctx context.Context, generation uint64, frameMapping bool) *ErrorPayload
+	MenuFrameBegin(ctx context.Context, generation uint64) *ErrorPayload
+	MenuFrameCommit(ctx context.Context, generation uint64, slot uint8) *ErrorPayload
+	MenuAudio(ctx context.Context, pcm []int16) *ErrorPayload
+	SessionDisplay(ctx context.Context, packageID string, generation uint64, visible, launcherFocus bool) *ErrorPayload
+	DisplayRefresh(ctx context.Context, refreshHZ uint32) *ErrorPayload
+}
+
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
 type ShellOpener func(ctx context.Context) (ShellSession, error)
 
@@ -274,6 +364,14 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// NativeCapture backs native_capture_{start,status,stop,abort}.
+	NativeCapture NativeCaptureControl
+	// CPUHDMI backs cpu_hdmi_{start,status,stop}.
+	CPUHDMI CPUHDMIControl
+	// HDMIPRShell backs hdmi_pr_shell_*.
+	HDMIPRShell HDMIPRShellControl
+	// MenuDisplay backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
+	MenuDisplay MenuDisplayControl
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
