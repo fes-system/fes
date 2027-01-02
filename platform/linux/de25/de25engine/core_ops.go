@@ -472,6 +472,64 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 	return e.snapshotLocked(e.loadMediaBytesLocked(ctx, coreID, data, req.Extension))
 }
 
+// ClearMedia stops any active disc/media backing on the bound MiSTer shell session.
+func (e *Engine) ClearMedia(ctx context.Context, req Request) Response {
+	_ = ctx
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.checkActiveBindingLocked(req.ExpectedPackageID, req.ExpectedGeneration, "request"); err != nil {
+		return e.snapshotLocked(err)
+	}
+	if e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "unsupported_interface",
+			Message: "active core does not support clear_media",
+			Phase:   "request",
+		})
+	}
+	e.shell.StopDisc()
+	return e.snapshotLocked(nil)
+}
+
+// ReplaceLiveMedia validates the active binding, reads a replacement media file,
+// stops any active disc worker, and delivers the new media to the active shell.
+func (e *Engine) ReplaceLiveMedia(ctx context.Context, req Request) Response {
+	if !validMediaPath(req.Path) {
+		return e.errorResponse("invalid_request", "replace_live_media requires absolute path of at most 4095 bytes", "media_data")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.checkActiveBindingLocked(req.ExpectedPackageID, req.ExpectedGeneration, "media_data"); err != nil {
+		return e.snapshotLocked(err)
+	}
+	if e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "unsupported_interface",
+			Message: "active core does not support replace_live_media",
+			Phase:   "media_data",
+		})
+	}
+	coreID := e.activePackage.Descriptor.Core.ID
+	limit := mediaSizeLimit(coreID)
+	data, err := e.readFileBounded(req.Path, limit)
+	if err != nil {
+		return e.snapshotLocked(mapReadMediaError(req.Path, err))
+	}
+	if int64(len(data)) == 0 || int64(len(data)) > limit {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("media size %d outside 1..%d bytes for %s", len(data), limit, coreID),
+			Phase:   "media_data",
+		})
+	}
+	e.shell.StopDisc()
+	ext := req.Extension
+	if ext == "" {
+		ext = filepath.Ext(req.Path)
+	}
+	return e.snapshotLocked(e.loadMediaBytesLocked(ctx, coreID, data, ext))
+}
+
 // CoreOptions returns the active MiSTer shell core's live option menu.
 func (e *Engine) CoreOptions(ctx context.Context, req Request) Response {
 	e.mu.Lock()

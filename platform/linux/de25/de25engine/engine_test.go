@@ -85,6 +85,7 @@ type fakeShell struct {
 	osdCalls    int
 	started     bool
 	quiesced    bool
+	discStops   int
 	cartridge   mistershell.Cartridge
 	extension   string
 	arcadeCalls int
@@ -102,6 +103,9 @@ func (s *fakeShell) WaitVideoReady(context.Context) error { return nil }
 func (s *fakeShell) Quiesce(context.Context) error {
 	s.quiesced = true
 	return s.quiesceErr
+}
+func (s *fakeShell) StopDisc() {
+	s.discStops++
 }
 func (s *fakeShell) SetButtons(_ context.Context, mask uint16) error {
 	s.buttons = mask

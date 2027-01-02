@@ -175,6 +175,7 @@ type ShellSession interface {
 	Start(ctx context.Context) error
 	WaitVideoReady(ctx context.Context) error
 	Quiesce(ctx context.Context) error
+	StopDisc()
 	SetButtons(ctx context.Context, mask uint16) error
 	SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error
 	SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error
