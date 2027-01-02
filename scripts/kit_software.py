@@ -574,6 +574,20 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
                  '-ldflags', '-s -w -X main.managedGoRuntime=1',
                  '-o', payload / 'bin/mister-runtime', './cmd/mister-runtime-de25'],
                 cwd=snapshot / 'platform/linux/de25', env=target_env)
+        if de25_go_runtime:
+            # Qualification is an explicit choice on the immutable bundle.
+            # Build from the same detached checkout as the host and launcher.
+            target_env = dict(env, CGO_ENABLED='0', GOOS='linux', GOARCH='arm64', GOARM64='v8.0')
+            run(['go', 'build', '-buildvcs=false', '-trimpath',
+                 '-ldflags', '-s -w -X main.managedGoRuntime=1',
+                 '-o', payload / 'bin/mister-runtime', './cmd/mister-runtime-de25'],
+                cwd=snapshot / 'platform/linux/de25', env=target_env)
+            # The sealed menu selection and the runtime use the same three
+            # contracts checked by runtimeadmission.CheckDE25MenuContract.
+            menu_interfaces = payload.parent / 'menu.interfaces'
+            menu_interfaces.write_bytes((snapshot / 'platform/linux/de25/de25engine/menu.interfaces').read_bytes().replace(b'\n', b'\0') + b'\0')
+            run(['aarch64-linux-gnu-objcopy', '--add-section',
+                 '.fes_menu_interfaces=' + str(menu_interfaces), payload / 'bin/mister-runtime'], env=env)
         else:
             shutil.copyfile(image / 'build/software/runtime/build/mister-runtime', payload / 'bin/mister-runtime')
         shutil.copyfile(image / 'build/software/pc386-native-capture-reader',
