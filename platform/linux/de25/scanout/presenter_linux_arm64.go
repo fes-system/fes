@@ -97,14 +97,7 @@ func (b *presenter) ReadPalette(slot int, dst *[256]uint32) {
 	b.window.Barrier()
 }
 func (b *presenter) BackSlot() (uint8, error) {
-	info, err := b.grant.Poll(b.generation)
-	if err != nil {
-		return 0, err
-	}
-	if info.BackSlot >= cpuhdmi.ScanoutSlotCount {
-		return 0, errors.New("scanout: no writable slot")
-	}
-	return uint8(info.BackSlot), nil
+	return b.grant.waitBackSlot(b.generation)
 }
 func (b *presenter) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
 	info, err := b.grant.Poll(b.generation)

@@ -131,3 +131,28 @@ func (m *Menu) Close() error {
 
 // ScanoutState reads the currently latched hardware sequence.
 func (m *Menu) ScanoutState() (Info, error) { return m.grant.Poll(m.generation) }
+
+// While the previous frame waits for vblank, both slots belong to scanout.
+// Do not treat this normal transition as a permanent worker failure.
+func (g *Grant) waitBackSlot(generation uint64) (uint8, error) {
+	deadline := time.Now().Add(150 * time.Millisecond)
+	for {
+		info, err := g.Poll(generation)
+		if err != nil {
+			return 0, err
+		}
+		if info.State&(StateUncertain|StateRevoked) != 0 {
+			return 0, errors.New("scanout: grant lost")
+		}
+		if info.State&StatePending == 0 {
+			if info.BackSlot >= cpuhdmi.ScanoutSlotCount {
+				return 0, errors.New("scanout: no writable slot")
+			}
+			return uint8(info.BackSlot), nil
+		}
+		if !time.Now().Before(deadline) {
+			return 0, context.DeadlineExceeded
+		}
+		time.Sleep(250 * time.Microsecond)
+	}
+}

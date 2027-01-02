@@ -76,6 +76,7 @@ func TestUAPIStructLayoutsAndIoctls(t *testing.T) {
 }
 
 type fakeOps struct {
+	polls     []Info
 	stat      StatInfo
 	nextFD    int
 	idleErr   error
@@ -131,6 +132,11 @@ func (f *fakeOps) Ioctl(_ int, req uintptr, arg unsafe.Pointer) (uintptr, error)
 		info.Height = 720
 		return 0, nil
 	case IoctlPoll:
+		if len(f.polls) > 0 {
+			*(*Info)(arg) = f.polls[0]
+			f.polls = f.polls[1:]
+			return 0, nil
+		}
 		info := (*Info)(arg)
 		info.DisplayedSequence = 9
 		return 0, nil
@@ -404,5 +410,16 @@ func TestArcadeFixedRefresh(t *testing.T) {
 	ops.modeErr = unix.EIO
 	if _, err := g.arcadeRefresh(1); !errors.Is(err, unix.EIO) {
 		t.Fatalf("mode error: %v", err)
+	}
+}
+
+func TestWaitBackSlotAcrossVBlank(t *testing.T) {
+	ops := &fakeOps{polls: []Info{{State: StatePending, BackSlot: NoSlot}, {BackSlot: 1}, {State: StateRevoked, BackSlot: NoSlot}}}
+	g := &Grant{ops: ops, fd: 7}
+	if slot, err := g.waitBackSlot(1); err != nil || slot != 1 {
+		t.Fatalf("expected released slot: %v %v", slot, err)
+	}
+	if _, err := g.waitBackSlot(1); err == nil {
+		t.Fatal("revoked slot accepted")
 	}
 }
