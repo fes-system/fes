@@ -32,7 +32,11 @@ class PersonaPackageTests(unittest.TestCase):
     def setUp(self):
         fakes.HdmiPrShellCacheTests.setUp(self)
         self.source = SOURCE
+        registry = fakes.registry
         for patch in (
+            # The record hashes real files, so the fixture persona borrows tracked ones.
+            mock.patch.dict(registry._MODULE_PATHS, demo=registry._MODULE_PATHS['pong']),
+            mock.patch.object(registry._MODULES['demo'], 'source_roots', lambda: {fakes.PONG_FILE}),
             mock.patch.object(shell, 'create_build_record', REAL_RECORD),
             mock.patch.object(shell, 'require_clean_source', lambda root, **kw: self.source),
             mock.patch.object(personas, 'quartus_lease', shell.quartus_lease),
@@ -64,7 +68,7 @@ class PersonaPackageTests(unittest.TestCase):
         self.assertEqual([entry['id'] for entry in base['personas']], ['idle'])
 
         packages = []
-        for pid in ('pong', 'pcxt'):
+        for pid in ('pong', 'demo'):
             packages.append(self.persona(release, pid))
             # Only the persona compiles: no static shell, no idle, no project generation.
             self.assertEqual(self.explore.compiled, [f'persona_{pid}_b2'])
@@ -80,14 +84,14 @@ class PersonaPackageTests(unittest.TestCase):
         bundle = personas.compose(release / 'bundle', list(reversed(packages)), self.work / 'composed')
         manifest = shell.verify_bundle(bundle)
         self.assertEqual([entry['id'] for entry in manifest['personas']],
-                         [pid for pid in shell.PERSONA_ORDER if pid in ('idle', 'pong', 'pcxt')])
+                         [pid for pid in shell.PERSONA_ORDER if pid in ('idle', 'pong', 'demo')])
         for field in ('shell', 'control_build_id', 'root_qdb_sha256', 'pof0', 'static_shell'):
             self.assertEqual(manifest[field], base[field], field)
         self.assertNotEqual(manifest['build_id'], base['build_id'])
         record = json.loads((bundle / 'build-inputs.json').read_bytes())
         validate_identities(record)
         self.assertEqual(record['dependencies'], {
-            'hdmi-pr-personas/pong': FAMILY_SOURCE[1], 'hdmi-pr-personas/pcxt': FAMILY_SOURCE[1]})
+            'hdmi-pr-personas/pong': FAMILY_SOURCE[1], 'hdmi-pr-personas/demo': FAMILY_SOURCE[1]})
         self.assertEqual(shell.composed_packages(record)['pong'], pong['package_id'])
         self.assertEqual((bundle / 'persona_pong.rbf').read_bytes(), (packages[0] / 'persona_pong.rbf').read_bytes())
 
