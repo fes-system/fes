@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,6 +23,15 @@ func testM12Hex64(ch string) string {
 }
 
 func m12Int64Ptr(v int64) *int64 { return &v }
+
+func testM12ActivePackage(pkgID, coreID string) *ActivePackage {
+	return &ActivePackage{
+		PackageID: pkgID,
+		Descriptor: corepackage.Descriptor{
+			Core: corepackage.Core{ID: coreID},
+		},
+	}
+}
 
 type fakeSpecializedCores struct {
 	dcPath, dcID string
@@ -37,22 +47,39 @@ type fakeSpecializedCores struct {
 	fbGen        uint64
 	fbPPM        []byte
 	stopped      bool
+	loadPkg      *ActivePackage
 	err          *ErrorPayload
 }
 
-func (f *fakeSpecializedCores) LoadDreamcastCore(_ context.Context, packagePath, packageID string, files DreamcastLaunchFiles) *ErrorPayload {
+func (f *fakeSpecializedCores) resultPkg(packageID, coreID string) *ActivePackage {
+	if f.loadPkg != nil {
+		return f.loadPkg
+	}
+	return testM12ActivePackage(packageID, coreID)
+}
+
+func (f *fakeSpecializedCores) LoadDreamcastCore(_ context.Context, packagePath, packageID string, files DreamcastLaunchFiles) (*ActivePackage, *ErrorPayload) {
 	f.dcPath, f.dcID, f.dcFiles = packagePath, packageID, files
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.resultPkg(packageID, "fes.dreamcast"), nil
 }
 
-func (f *fakeSpecializedCores) LoadNDSCore(_ context.Context, packagePath, packageID string, files NDSLaunchFiles) *ErrorPayload {
+func (f *fakeSpecializedCores) LoadNDSCore(_ context.Context, packagePath, packageID string, files NDSLaunchFiles) (*ActivePackage, *ErrorPayload) {
 	f.ndsPath, f.ndsID, f.ndsFiles = packagePath, packageID, files
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.resultPkg(packageID, "fes.nds"), nil
 }
 
-func (f *fakeSpecializedCores) LoadModel3Core(_ context.Context, packagePath, packageID string, files Model3LaunchFiles) *ErrorPayload {
+func (f *fakeSpecializedCores) LoadModel3Core(_ context.Context, packagePath, packageID string, files Model3LaunchFiles) (*ActivePackage, *ErrorPayload) {
 	f.m3Path, f.m3ID, f.m3Files = packagePath, packageID, files
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.resultPkg(packageID, "fes.model3"), nil
 }
 
 func (f *fakeSpecializedCores) CaptureDreamcastFrame(_ context.Context, instanceID, packageID string, generation uint64) ([]byte, *ErrorPayload) {
@@ -117,11 +144,30 @@ func TestLoadDreamcastNDSAndModel3Validation(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, BIOSPath: "/tmp/bios", GDIPath: "rel.gdi"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("relative gdi: got %+v", resp)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, BIOSPath: "/tmp/bios", GDIPath: "--no-disc", FlashPath: "/tmp/flash.bin"}).OK || sc.dcFiles.GDIPath != "--no-disc" || sc.dcFiles.FlashPath != "/tmp/flash.bin" {
-		t.Fatalf("local --no-disc dc failed: %+v", sc.dcFiles)
+	// Mismatched ActivePackage from backend rejected without publishing state.
+	sc.loadPkg = testM12ActivePackage(testM12Hex64("f"), "fes.dreamcast")
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); resp.OK || resp.Error.Code != "core_mismatch" || resp.State != "idle" {
+		t.Fatalf("mismatched pkg dc: got %+v", resp)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}).OK || sc.dcFiles.ImagePath != "/tmp/dc.img" {
-		t.Fatalf("staged dc failed: %+v", sc.dcFiles)
+	sc.loadPkg = nil
+
+	// Local --no-disc load publishes active session state and blocks subsequent loads with busy.
+	resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, BIOSPath: "/tmp/bios", GDIPath: "--no-disc", FlashPath: "/tmp/flash.bin"})
+	if !resp.OK || resp.State != "running_development" || resp.Generation == nil || *resp.Generation != 1 || resp.ActivePackage == nil || resp.ActivePackage.PackageID != pkgID || sc.dcFiles.GDIPath != "--no-disc" || sc.dcFiles.FlashPath != "/tmp/flash.bin" {
+		t.Fatalf("local --no-disc dc failed: resp=%+v files=%+v", resp, sc.dcFiles)
+	}
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); resp.OK || resp.Error.Code != "busy" {
+		t.Fatalf("busy dc after load: got %+v", resp)
+	}
+	// StopDreamcast returns to idle.
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}); !resp.OK || resp.State != "idle" || resp.ActivePackage != nil || !sc.stopped {
+		t.Fatalf("stop_dreamcast failed: %+v", resp)
+	}
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); !resp.OK || resp.Generation == nil || *resp.Generation != 2 || sc.dcFiles.ImagePath != "/tmp/dc.img" {
+		t.Fatalf("staged dc failed: resp=%+v files=%+v", resp, sc.dcFiles)
+	}
+	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}).OK {
+		t.Fatal("stop_dreamcast after staged dc failed")
 	}
 
 	// NDS validation.
@@ -137,8 +183,12 @@ func TestLoadDreamcastNDSAndModel3Validation(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_nds_core", PackagePath: "/opt/nds", PackageID: pkgID, ImagePath: "/tmp/a.nds", SaveBytes: m12Int64Ptr(65536), GameID: "mkds"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("game_id without data_root: got %+v", resp)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_nds_core", PackagePath: "/opt/nds", PackageID: pkgID, ImagePath: "/tmp/a.nds", SaveBytes: m12Int64Ptr(524288), BIOS7Path: "/tmp/b7", BIOS9Path: "/tmp/b9", FirmwarePath: "/tmp/fw", DataRoot: "/var/nds", GameID: "mkds-2005"}).OK || sc.ndsFiles.SaveBytes != 524288 || sc.ndsFiles.GameID != "mkds-2005" {
-		t.Fatalf("valid nds failed: %+v", sc.ndsFiles)
+	resp = eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_nds_core", PackagePath: "/opt/nds", PackageID: pkgID, ImagePath: "/tmp/a.nds", SaveBytes: m12Int64Ptr(524288), BIOS7Path: "/tmp/b7", BIOS9Path: "/tmp/b9", FirmwarePath: "/tmp/fw", DataRoot: "/var/nds", GameID: "mkds-2005"})
+	if !resp.OK || resp.State != "running_development" || sc.ndsFiles.SaveBytes != 524288 || sc.ndsFiles.GameID != "mkds-2005" {
+		t.Fatalf("valid nds failed: resp=%+v files=%+v", resp, sc.ndsFiles)
+	}
+	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}).OK {
+		t.Fatal("reset after nds failed")
 	}
 
 	// Model 3 validation.
@@ -148,21 +198,19 @@ func TestLoadDreamcastNDSAndModel3Validation(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_model3_core", PackagePath: "/opt/m3", PackageID: pkgID, ImagePath: "/tmp/m3.img", GameID: "BAD!"}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("bad model3 game_id: got %+v", resp)
 	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_model3_core", PackagePath: "/opt/m3", PackageID: pkgID, ImagePath: "/tmp/m3.img", DataRoot: "/var/m3", GameID: "scud-race"}).OK || sc.m3Files.GameID != "scud-race" {
-		t.Fatalf("valid model3 failed: %+v", sc.m3Files)
+	resp = eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_model3_core", PackagePath: "/opt/m3", PackageID: pkgID, ImagePath: "/tmp/m3.img", DataRoot: "/var/m3", GameID: "scud-race"})
+	if !resp.OK || resp.State != "running_development" || sc.m3Files.GameID != "scud-race" {
+		t.Fatalf("valid model3 failed: resp=%+v files=%+v", resp, sc.m3Files)
 	}
 
-	// Non-idle load rejected with busy; reboot_required rejected with idle_failed.
-	eng.state = "running_development"
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); resp.OK || resp.Error.Code != "busy" {
-		t.Fatalf("busy dc: got %+v", resp)
+	// StopDreamcast error latches reboot_required and blocks subsequent loads with idle_failed.
+	sc.err = &ErrorPayload{Code: "io_failed", Message: "teardown failed", Phase: "recovery"}
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}); resp.OK || resp.State != "reboot_required" {
+		t.Fatalf("failed stop_dreamcast: got %+v", resp)
 	}
-	eng.rebootRequired = true
+	sc.err = nil
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_model3_core", PackagePath: "/opt/m3", PackageID: pkgID, ImagePath: "/tmp/m3.img"}); resp.OK || resp.Error.Code != "idle_failed" {
 		t.Fatalf("reboot_required m3: got %+v", resp)
-	}
-	if !eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}).OK || !sc.stopped {
-		t.Fatal("stop_dreamcast failed")
 	}
 }
 
@@ -180,17 +228,24 @@ func TestDreamcastFramebufferBindingAndMemfd(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkgID := testM12Hex64("b")
-	eng.generation = 5
-	eng.activePackage = &ActivePackage{PackageID: pkgID}
+
+	// Load Dreamcast through the public RPC rather than seeding private engine fields.
+	loadResp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"})
+	if !loadResp.OK || loadResp.State != "running_development" || loadResp.Generation == nil || *loadResp.Generation != 1 {
+		t.Fatalf("load_dreamcast_core failed: %+v", loadResp)
+	}
+	if status := eng.Status(ctx); status.State != "running_development" || status.Generation == nil || *status.Generation != 1 || status.ActivePackage == nil || status.ActivePackage.PackageID != pkgID {
+		t.Fatalf("status after load_dreamcast_core: %+v", status)
+	}
 
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "dreamcast_framebuffer", RuntimeInstance: testM12Instance, PackageID: pkgID, ExpectedGeneration: 0}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("zero gen fb: got %+v", resp)
 	}
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "dreamcast_framebuffer", RuntimeInstance: testM12Instance, PackageID: pkgID, ExpectedGeneration: 4}); resp.OK || resp.Error.Code != "stale_revision" {
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "dreamcast_framebuffer", RuntimeInstance: testM12Instance, PackageID: pkgID, ExpectedGeneration: 2}); resp.OK || resp.Error.Code != "stale_revision" {
 		t.Fatalf("stale gen fb: got %+v", resp)
 	}
 	sc.fbPPM = nil
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "dreamcast_framebuffer", RuntimeInstance: testM12Instance, PackageID: pkgID, ExpectedGeneration: 5}); resp.OK || resp.Error.Code != "io_failed" {
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "dreamcast_framebuffer", RuntimeInstance: testM12Instance, PackageID: pkgID, ExpectedGeneration: 1}); resp.OK || resp.Error.Code != "io_failed" {
 		t.Fatalf("empty ppm: got %+v", resp)
 	}
 	sc.fbPPM = ppm
@@ -210,7 +265,7 @@ func TestDreamcastFramebufferBindingAndMemfd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	reqLine := `{"protocol":2,"operation":"dreamcast_framebuffer","runtime_instance":"` + testM12Instance + `","package_id":"` + pkgID + `","expected_generation":5}` + "\n"
+	reqLine := `{"protocol":2,"operation":"dreamcast_framebuffer","runtime_instance":"` + testM12Instance + `","package_id":"` + pkgID + `","expected_generation":1}` + "\n"
 	if _, err := conn.Write([]byte(reqLine)); err != nil {
 		t.Fatal(err)
 	}

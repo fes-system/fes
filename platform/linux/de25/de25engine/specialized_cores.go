@@ -69,6 +69,35 @@ func (e *Engine) ensureIdleForSpecializedLoadLocked() *ErrorPayload {
 	return nil
 }
 
+func (e *Engine) publishSpecializedLoadLocked(expectedPkgID string, pkg *ActivePackage, errPayload *ErrorPayload) Response {
+	if errPayload != nil {
+		return e.snapshotLocked(errPayload)
+	}
+	if pkg == nil || pkg.PackageID != expectedPkgID {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "core_mismatch",
+			Message: "specialized core backend did not return matching active package metadata",
+			Phase:   "identity",
+		})
+	}
+	copied := *pkg
+	e.activePackage = &copied
+	if copied.Descriptor.Core.ID != "" {
+		core := copied.Descriptor.Core.ID
+		e.activeCore = &core
+	} else {
+		e.activeCore = nil
+	}
+	e.activeInterfaces = nil
+	e.mediaUnits = nil
+	e.hasActiveBitmap = true
+	e.generation++
+	e.state = "running_development"
+	e.execution = "development"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
+}
+
 // LoadDreamcastCore validates and dispatches load_dreamcast_core (ADR 0019 Stage 2b M12).
 func (e *Engine) LoadDreamcastCore(ctx context.Context, req Request) Response {
 	var files DreamcastLaunchFiles
@@ -99,7 +128,8 @@ func (e *Engine) LoadDreamcastCore(ctx context.Context, req Request) Response {
 	if e.cfg.SpecializedCores == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "Dreamcast loader is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.SpecializedCores.LoadDreamcastCore(ctx, req.PackagePath, req.PackageID, files))
+	pkg, errPayload := e.cfg.SpecializedCores.LoadDreamcastCore(ctx, req.PackagePath, req.PackageID, files)
+	return e.publishSpecializedLoadLocked(req.PackageID, pkg, errPayload)
 }
 
 // LoadNDSCore validates and dispatches load_nds_core (ADR 0019 Stage 2b M12).
@@ -136,7 +166,8 @@ func (e *Engine) LoadNDSCore(ctx context.Context, req Request) Response {
 	if e.cfg.SpecializedCores == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "DS loader is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.SpecializedCores.LoadNDSCore(ctx, req.PackagePath, req.PackageID, files))
+	pkg, errPayload := e.cfg.SpecializedCores.LoadNDSCore(ctx, req.PackagePath, req.PackageID, files)
+	return e.publishSpecializedLoadLocked(req.PackageID, pkg, errPayload)
 }
 
 // LoadModel3Core validates and dispatches load_model3_core (ADR 0019 Stage 2b M12).
@@ -163,7 +194,8 @@ func (e *Engine) LoadModel3Core(ctx context.Context, req Request) Response {
 	if e.cfg.SpecializedCores == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "Model 3 loader is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.SpecializedCores.LoadModel3Core(ctx, req.PackagePath, req.PackageID, files))
+	pkg, errPayload := e.cfg.SpecializedCores.LoadModel3Core(ctx, req.PackagePath, req.PackageID, files)
+	return e.publishSpecializedLoadLocked(req.PackageID, pkg, errPayload)
 }
 
 // DreamcastFramebuffer validates the active runtime/package/generation binding
@@ -191,12 +223,27 @@ func (e *Engine) DreamcastFramebuffer(ctx context.Context, req Request) (Respons
 	return e.snapshotLocked(nil), ppm
 }
 
-// StopDreamcast dispatches stop_dreamcast under e.mu (ADR 0019 Stage 2b M12).
+// StopDreamcast dispatches stop_dreamcast under e.mu and clears active session state (ADR 0019 Stage 2b M12).
 func (e *Engine) StopDreamcast(ctx context.Context) Response {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cfg.SpecializedCores == nil {
 		return e.snapshotLocked(&ErrorPayload{Code: "unsupported_interface", Message: "Dreamcast stop is unavailable", Phase: "compatibility"})
 	}
-	return e.snapshotLocked(e.cfg.SpecializedCores.StopDreamcast(ctx))
+	if errPayload := e.cfg.SpecializedCores.StopDreamcast(ctx); errPayload != nil {
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	e.mediaUnits = nil
+	e.state = "idle"
+	e.execution = "none"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
 }

@@ -276,9 +276,9 @@ type Model3LaunchFiles struct {
 // SpecializedCoreBackend backs load_dreamcast_core, load_nds_core,
 // load_model3_core, dreamcast_framebuffer, and stop_dreamcast (ADR 0019 Stage 2b M12).
 type SpecializedCoreBackend interface {
-	LoadDreamcastCore(ctx context.Context, packagePath, packageID string, files DreamcastLaunchFiles) *ErrorPayload
-	LoadNDSCore(ctx context.Context, packagePath, packageID string, files NDSLaunchFiles) *ErrorPayload
-	LoadModel3Core(ctx context.Context, packagePath, packageID string, files Model3LaunchFiles) *ErrorPayload
+	LoadDreamcastCore(ctx context.Context, packagePath, packageID string, files DreamcastLaunchFiles) (*ActivePackage, *ErrorPayload)
+	LoadNDSCore(ctx context.Context, packagePath, packageID string, files NDSLaunchFiles) (*ActivePackage, *ErrorPayload)
+	LoadModel3Core(ctx context.Context, packagePath, packageID string, files Model3LaunchFiles) (*ActivePackage, *ErrorPayload)
 	CaptureDreamcastFrame(ctx context.Context, instanceID, packageID string, generation uint64) ([]byte, *ErrorPayload)
 	StopDreamcast(ctx context.Context) *ErrorPayload
 }
