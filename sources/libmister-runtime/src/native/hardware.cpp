@@ -1923,6 +1923,7 @@ Capabilities NativeHardware::capabilities() const
 				generated::FesComputerInterfaceMediaAtariStFloppyMajor,
 				generated::FesComputerInterfaceMediaAtariStFloppyMinor},
 			{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0},
+			{kDe25AtariStFloppyTracksInterfaceID, 1, 0},
             {generated::FesComputerInterfaceMediaAtariStFloppyWriteID,
                 generated::FesComputerInterfaceMediaAtariStFloppyWriteMajor,
                 generated::FesComputerInterfaceMediaAtariStFloppyWriteMinor},
