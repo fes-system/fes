@@ -795,8 +795,11 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 			})
 			f.r.f.files.files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: manifest}
 			f.r.f.files.files[FESData3GamesRoot+"/megadrive/sonic.md"] = &fstest.MapFile{Data: []byte("sonic-rom")}
+			f.r.f.files.files[FESData3GamesRoot+"/megadrive/README.md"] = &fstest.MapFile{Data: []byte("# readme")}
 			f.r.f.files.files[FESData3GamesRoot+"/gb/tetris.gb"] = &fstest.MapFile{Data: []byte("tetris-rom")}
 			f.r.f.files.files[FESData3GamesRoot+"/gbc/zelda.gbc"] = &fstest.MapFile{Data: []byte("zelda-rom")}
+			f.r.f.files.files[SMBMountPrefix+"/Games/Genesis/sonic.md"] = &fstest.MapFile{Data: []byte("sonic-smb")}
+			f.r.f.files.files[SMBMountPrefix+"/Games/Genesis/README.md"] = &fstest.MapFile{Data: []byte("# readme")}
 
 			cores, err := ReadFESData3CoreLibrary(ctx, f.r.f.store, nil)
 			if err != nil {
@@ -824,6 +827,25 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 				if gotPkg[k] != wantPkg {
 					t.Fatalf("game %q bound to %q, want %q (all=%+v)", k, gotPkg[k], wantPkg, gotPkg)
 				}
+			}
+			if _, leaked := gotPkg["megadrive:"+FESData3GamesRoot+"/megadrive/README.md"]; leaked {
+				t.Fatalf("ReadFESData3GamesLibrary admitted README.md: %+v", gotPkg)
+			}
+			smbGames, _, err := ReadSMBGamesLibrary(ctx, f.r.f.store, cores, []string{"/smb0/Games"})
+			if err != nil {
+				t.Fatalf("ReadSMBGamesLibrary: %v", err)
+			}
+			gotSMB := map[string]string{}
+			for _, e := range smbGames {
+				if e.Request.Tape.Path != "" {
+					gotSMB[e.System+":"+e.Request.Tape.Path] = e.Request.PackageID
+				}
+			}
+			if gotSMB["megadrive:"+SMBMountPrefix+"/Games/Genesis/sonic.md"] != mdPkg {
+				t.Fatalf("ReadSMBGamesLibrary missing sonic.md: %+v", gotSMB)
+			}
+			if _, leaked := gotSMB["megadrive:"+SMBMountPrefix+"/Games/Genesis/README.md"]; leaked {
+				t.Fatalf("ReadSMBGamesLibrary admitted README.md: %+v", gotSMB)
 			}
 		})
 	})

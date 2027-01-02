@@ -479,8 +479,12 @@ func baseSystemsForEntry(e ProgramEntry) []string {
 	return []string{sys}
 }
 
+func isIgnoredMediaFilename(name string) bool {
+	return strings.EqualFold(name, "README.md")
+}
+
 func matchMediaRule(name string, rules []fesData3MediaRule) (fesData3MediaRule, string, bool) {
-	if name == "" || strings.HasPrefix(name, ".") {
+	if name == "" || strings.HasPrefix(name, ".") || isIgnoredMediaFilename(name) {
 		return fesData3MediaRule{}, "", false
 	}
 	ext := strings.ToLower(path.Ext(name))
