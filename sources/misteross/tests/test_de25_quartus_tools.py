@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from boards.de25nano.producers import build_menu_package as menu, build_pcxt_package as pcxt
+from boards.de25nano.producers import build_menu_package as menu, build_ramtest_package as ramtest
 from scripts import quartus_tools
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +20,7 @@ TOOLS = {'quartus': 'quartus/bin/quartus_sh', 'qsys': 'qsys/bin/qsys-script',
 
 
 class QuartusToolLookupTests(unittest.TestCase):
-    producers = (menu, pcxt)  # a core family runs this over its own producer
+    producers = (menu, ramtest)  # a core family runs this over its own producer
 
     def test_producers_authenticate_the_selected_install(self):
         with tempfile.TemporaryDirectory() as temp:
