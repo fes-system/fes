@@ -549,6 +549,16 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
 
 def manifest(record, payload):
     fields = json.loads(record)
+    repository = 'https://github.com/fes-system/fes'
+    revision = fields['revision']
+    notice = '\n\n'.join((
+        'FES DE25 Menu Display RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).',
+        f'Corresponding source for this build: {repository}/tree/{revision}',
+        f'Download the exact source archive: {repository}/archive/{revision}.tar.gz',
+        f'Package build recipe: {repository}/blob/{revision}/sources/misteross/{RECIPE}',
+        f'Full GNU GPL version 2 text: {repository}/blob/{revision}/image/licenses/fes.ramtest/COPYING',
+        f'Full GNU GPL version 3 text: {repository}/blob/{revision}/LICENSE',
+    ))
     return encode_manifest({'format': 2,
         'core': {'id': 'fes.menu', 'name': 'FES Menu Display', 'version': '1.0.0',
                  'description': 'Runtime-owned fixed 720p DE25 allocated-buffer menu display'},
@@ -559,7 +569,9 @@ def manifest(record, payload):
             ('fes.video.fixed-720p60', 0), ('fes.video.menu-display', 0), ('fes.fabric.de25-scanout', 3))],
         'build': {'id': build_identity(record), 'repository': fields['repository'], 'revision': fields['revision'],
             'recipe_sha256': fields['recipe_sha256'],
-            'toolchain': '; '.join(f'{n} {v}' for n, v in sorted(fields['tools'].items()))}})
+            'toolchain': '; '.join(f'{n} {v}' for n, v in sorted(fields['tools'].items()))},
+        'source': {'license': 'GPL-2.0-or-later', 'repository': repository,
+            'revision': revision, 'notice': notice}})
 
 
 @contextmanager

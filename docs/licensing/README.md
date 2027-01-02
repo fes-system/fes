@@ -85,25 +85,31 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 None of these block publishing source. They block shipping a v1 image or
 package that is compliant.
 
-1. **Core package notice coverage is incomplete.** RAM Tester ships its
-   notices in `image/licenses/fes.ramtest/`. The DE25 pc386 manifest carries
-   the LGPLv3 and MIT texts, links to all four full licence files and a
-   downloadable source archive at the build's exact commit. The full GPLv3
-   text is available through its pinned link to fit the runtime's 16 KiB
-   notice limit. DE25 Atari ST (`fes.atari-st`) and DE25 C64 (`fes.c64`)
-   manifests also carry their `[source]` licence notices, pinned GPL licence
-   and provenance links and exact-commit source archive URLs.
-   The remaining DE25 and DE10
-   `.fcore` producers containing GPL or LGPL RTL still need their licence texts
-   and exact-commit corresponding-source notices.
-   Proposed fix: generate `NOTICE` and
-   `SOURCE.md` into every package from the rows above, as
-   `image/scripts/ramtest-notices.py` does for RAM Tester.
-2. **Source URLs point at `DeanoC/fes`.** `image/licenses/fes.ramtest/SOURCE.md`
-   and any future notice name `github.com/DeanoC/fes`, which goes private at the
-   cutover ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Notices must
-   point at the public `fes-system` repository, and sealed packages that already
-   name the old URL need resealing or a durable mirror.
+1. **Core package notice coverage.** Every active DE25 and DE10 GPL/LGPL
+   `.fcore` producer now emits a `[source]` table in `manifest.toml` carrying
+   its SPDX licence identifier, pinned public `fes-system/fes` source/archive
+   URLs at the build's exact commit, recipe link and third-party licence
+   notices/links within the runtime's 16 KiB JSON-escaped limit:
+   - DE25: `fes.pc386`, `fes.pcp5`, `fes.pcxt-dos`, `fes.ramtest`, `fes.menu`,
+     `fes.core-pilot`, `fes.appcore-bench`, `fes.dreamcast-hybrid` and MiSTer
+     port packages (`build_mister_port_package.py`).
+   - DE10: `fes.pc386`, `fes.pc286`, `fes.pcxt-dos`, `fes.ramtest` (OSS and
+     Quartus comparison), `fes.menu` and `fes.pong`.
+   Full GPL-2.0 and GPL-3.0 texts exceed the 16 KiB manifest limit, so they
+   are linked at the exact source commit (`image/licenses/fes.ramtest/COPYING`
+   for GPL-2.0 and `LICENSE` for GPL-3.0); DE10 images also install adjacent
+   `COPYING` and `SOURCE.md` for `fes.ramtest` via
+   `image/scripts/ramtest-notices.py`. Already-sealed packages built before
+   these producer changes still need resealing at their next build (per D12) to
+   carry `[source]`.
+2. **Source URLs off `DeanoC/fes`.** `image/licenses/fes.ramtest/SOURCE.md` and
+   all `.fcore` producers now point at `https://github.com/fes-system/fes`
+   rather than `github.com/DeanoC/fes`, which goes private at cutover
+   ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Legacy pre-cutover
+   sealed packages that still name `github.com/DeanoC/fes` (including the
+   archived PR #381 `fes.ramtest` reference commit `5290d646`, which is not in
+   the fresh `fes-system/fes` history) must be resealed from `fes-system/fes`
+   before shipping.
 3. **Linux image sources.** Each DE10 image build packs
    `linux-sources.tar`: Buildroot `legal-info` (licence texts, exact
    sources and patches, and a package manifest) for the image packages and
@@ -126,9 +132,7 @@ package that is compliant.
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
    module the kit binaries link on DE10 and DE25 with its licence files, the Go
    standard library, the Go fonts' licence (nested in `golang.org/x/image`),
-   toml11 and TinySoundFont (compiled into `mister-runtime`), the GNU C Library 2.32 statically
-   linked into `pc386-native-capture-reader` (texts copied verbatim from the
-   Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
+   toml11 and TinySoundFont (compiled into `mister-runtime`), and the
    third-party data embedded in the Go binaries (SDL GameControllerDB and the
    aritm and character-display ZX81 tapes). The GPL-3.0 aritm tape's complete
    source, `aritm-zx81.bas`, follows its licence in the notice, with its
@@ -138,8 +142,12 @@ package that is compliant.
    differs. Image assembly from an artifact set ships the checkout's notice only
    when the set carries the same notice or comes from the same FogCast revision
    ([image artifacts](../image-artifacts.md)). First-party code and data
-   (`fes_window.ko`, FES's own tapes and seeds) are not third-party. Still
-   open: the static capture reader needs an LGPL-2.1 §6 relink or source
-   provision for glibc.
+   (`fes_window.ko`, FES's own tapes and seeds) are not third-party.
+   `pc386-native-capture-reader` is now dynamically linked against the kit
+   rootfs's glibc (matching `mister-runtime`, `-static` removed from
+   `scripts/kit_software.py`), removing the static glibc LGPL-2.1 §6 relinking
+   requirement; glibc's licence texts and corresponding source remain in each
+   image's Buildroot `legal-info` archive. Already-built software bundles
+   predating this change still need a rebuild and kit check.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page (archive DeanoC/fes#1356).

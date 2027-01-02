@@ -31,13 +31,15 @@ func TestNoticeNamesEveryLinkedModuleAndNativeComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Go standard library and runtime", "modernc.org/sqlite ", "golang.org/x/sys ", "toml11 (compiled into mister-runtime)",
-		"GNU C Library 2.32 (statically linked into pc386-native-capture-reader)",
 		"SDL_GameControllerDB (embedded in fogcast-tenfoot)",
 		"aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)",
 		"character-display ZX81 tape by maziac (embedded in fogcast-kit)"} {
 		if !strings.Contains(string(text), "\n"+name) {
 			t.Errorf("notice does not name %q", name)
 		}
+	}
+	if strings.Contains(string(text), "statically linked into pc386-native-capture-reader") {
+		t.Error("notice still claims pc386-native-capture-reader links glibc statically")
 	}
 	// The Go fonts' licence lives beside the TTF sources, not at x/image's root.
 	if !strings.Contains(string(text), "Copyright (c) 2016 Bigelow & Holmes Inc.") {

@@ -238,6 +238,19 @@ def manifest(record: bytes, evidence: dict, repository: str, revision: str, iden
         "build": {"id": build_identity(record), "repository": repository, "revision": revision,
                   "recipe_sha256": json.loads(record)["recipe_sha256"],
                   "toolchain": "; ".join(f"{key} {identities[key]}" for key in sorted(identities))},
+        "source": {
+            "license": "GPL-2.0-or-later",
+            "repository": "https://github.com/fes-system/fes",
+            "revision": revision,
+            "notice": "\n\n".join((
+                "FES RAM Tester RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).",
+                f"Corresponding source for this build: https://github.com/fes-system/fes/tree/{revision}",
+                f"Download the exact source archive: https://github.com/fes-system/fes/archive/{revision}.tar.gz",
+                f"Package build recipe: https://github.com/fes-system/fes/blob/{revision}/sources/misteross/{RECIPE}",
+                f"Full GNU GPL version 2 text: https://github.com/fes-system/fes/blob/{revision}/image/licenses/fes.ramtest/COPYING",
+                f"Full GNU GPL version 3 text: https://github.com/fes-system/fes/blob/{revision}/LICENSE",
+            )),
+        },
     })
 
 

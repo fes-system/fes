@@ -16,11 +16,31 @@ import sys
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import ABI, Machine
+from boards.de25nano.producers.build_machine_package import ABI, Machine, SourceNotice
 from scripts.pcxt_bios import upload_image
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 RECIPE = 'boards/de25nano/producers/build_pcxt_package.py'
+SOURCE_NOTICE = SourceNotice(
+    license='GPL-3.0-only',
+    summary=(
+        'FES PC/XT RTL follows the licence notices in its source files (GPL-2.0-or-later).',
+        'Includes MCL86 8088 (MIT RTL; GPL-3.0 unmarked microcode image), KF8253 (MIT), KF8259 (MIT) and KF8255 (MIT).',
+        'FES XT BIOS (GPL-3.0-only) and public-domain CGA/MDA fonts are uploaded at launch and are not part of this package.',
+    ),
+    licences=(
+        ('FES XT BIOS (GPL-3.0-only)', 'cores/fes-pcxt/firmware/fes_xt/COPYING'),
+        ('MCL86 microcode (GPL-3.0)', 'cores/fes-pcxt/vendor/mcl86/LICENSE'),
+    ),
+    inline_licences=(
+        ('KF8253 (MIT)', 'cores/fes-common/vendor/kf8253/LICENSE'),
+        ('KF8259 (MIT)', 'cores/fes-common/vendor/kf8259/LICENSE'),
+        ('KF8255 (MIT)', 'cores/fes-pcxt/vendor/kf8255/LICENSE'),
+    ),
+    provenance_links=(
+        ('MCL86 provenance and upstream commit', 'cores/fes-pcxt/vendor/mcl86/README.md'),
+    ),
+)
 # The DE10 package's identity and interfaces: the PC/XT floppy and its write
 # extension are fes.computer 1.1 interfaces.
 class PcxtMachine(Machine):
@@ -51,7 +71,8 @@ MACHINE = PcxtMachine(
     interfaces=(('fes.media.pcxt-floppy', 1, 0), ('fes.media.pcxt-floppy-write', 1, 0),
                 ('fes.persistence.words', 1, 0), ('fes.pcxt.machine', 1, 0),
                 ('fes.memory.hps-ddr', 1, 0), ('fes.capture.de25-native', 1, 0, False)),
-    abi_minor=1)
+    abi_minor=1,
+    source_notice=SOURCE_NOTICE)
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
