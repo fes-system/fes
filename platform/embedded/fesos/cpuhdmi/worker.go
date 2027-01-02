@@ -686,6 +686,12 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 	var rotation uint8
 	var arcade arcadePicture
 	for !w.stopReq.Load() {
+		// In beam mode the stripe waits normally let FesOS service input
+		// and network requests. Rotation uses complete frames instead and
+		// can always have another frame ready, even after a slot race.
+		if rotation > 1 {
+			time.Sleep(pollDur)
+		}
 		latestOvSeq := w.ovSeq.Load()
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
