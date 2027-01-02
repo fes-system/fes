@@ -155,13 +155,8 @@ FIRMWARE = (
 )
 
 
-# Stage open ROMs for the catalog with --catalog (ADR 0014). The XT BIOS
-# also ships in kit software. A core family's own ROMs are not listed here:
-# see family_firmware.
-# Each manifest binds the assembled bytes to source files at --commit.
-CATALOG_FIRMWARE = (
-    XT_FIRMWARE,
-)
+# --catalog stages the open ROMs the tree's core families declare (ADR 0014),
+# each bound to its source files at --commit: see family_firmware.
 GITHUB = 'https://github.com/'
 GITHUB_RAW = 'https://raw.githubusercontent.com/fes-system/fes'
 MISTEROSS = 'sources/misteross'
@@ -219,10 +214,6 @@ def family_firmware(root):
             entries += read_family_firmware(path.read_text(), str(path.relative_to(root)),
                                             tomllib.loads(contract.read_text())['cores'])
     return entries
-
-
-def catalog_firmware(root):
-    return (*CATALOG_FIRMWARE, *family_firmware(root))
 
 
 def sha256(data):
@@ -375,7 +366,7 @@ def build_open_rom(entry, root, commit):
 
 def stage_catalog(output, root=ROOT, commit=None, firmware=None):
     """Write each catalog-only object under output and return their manifests."""
-    firmware = catalog_firmware(root) if firmware is None else firmware
+    firmware = family_firmware(root) if firmware is None else firmware
     output = Path(output)
     if output.exists() and any(output.iterdir()):
         raise ValueError(f'{output} is not empty')

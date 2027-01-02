@@ -1,4 +1,5 @@
 """Shared pinned BIOS fixture and text-video helpers for PC/XT simulations."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -150,3 +151,13 @@ def verify_post_frame(frame, cells, font, label=b'GLaBIOS', target_row=None):
     if best['score'] < 0.90:
         raise ValueError('720p frame does not render the BIOS font and text: ' + str(best))
     return best
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Write the firmware image the PC/XT packages upload.')
+    parser.add_argument('--image', type=Path, required=True)
+    parser.parse_args().image.write_bytes(upload_image())
+
+
+if __name__ == '__main__':
+    main()

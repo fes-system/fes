@@ -13,6 +13,7 @@ is SHA-256 `140a2d0a507f7452790e73416dd4dab2c66a89e09a71e26b2ca8f95d1f3c5e5c`.
 
 The normal system ROM, `fes_xt/fes-xt.bin`, is original FES GPL-3.0-only firmware.
 Its complete source and GPL licence are in `fes_xt/`.
+`fes-xt-bios.rom` is the image the packages upload: that ROM and the two fonts below.
 
 `GLABIOS_0.4.2_8X.ROM` is the comparison fixture, the pinned GLaBIOS 0.4.2 8088 XT/5160 ROM from
 [the upstream release](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2),

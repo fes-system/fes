@@ -1,0 +1,31 @@
+# The open firmware the PC family offers in the catalog (scripts/bundled_firmware.py).
+# Kit software ships the same image, cores/fes-pcxt/firmware/fes-xt-bios.rom.
+
+[[firmware]]
+id = "fes-xt-bios"
+name = "FES XT BIOS"
+version = "1.00"
+core_id = "fes.pcxt-dos"
+rom_id = "pcxt-firmware"
+file = "fes-xt-bios.rom"
+size = 73728
+builder = "scripts/pcxt_bios.py"
+sources = [
+    "cores/fes-pcxt/firmware/fes_xt/bios.S",
+    "cores/fes-pcxt/firmware/fes_xt/video.inc",
+    "cores/fes-pcxt/firmware/fes_xt/floppy.inc",
+    "cores/fes-pcxt/firmware/fes_xt/rom.lock",
+    "cores/fes-pcxt/firmware/fes_xt/fes-xt.bin",
+    "cores/fes-pcxt/firmware/fes_xt/COPYING",
+    "cores/fes-pcxt/firmware/hardware-dos.json",
+    "cores/fes-pcxt/firmware/cga-font-8x8.bin",
+    "cores/fes-pcxt/firmware/mda-font-8x14.bin",
+    "cores/fes-pcxt/firmware/THIRD-PARTY-NOTICES.md",
+    "scripts/build_pcxt_bios.py",
+    "scripts/pcxt_bios.py",
+    "scripts/sim_fes_pcxt.py",
+]
+licence = "GPL-3.0-only"
+licence_name = "GNU General Public License v3"
+licence_files = ["cores/fes-pcxt/firmware/fes_xt/COPYING"]
+notice = "Original FES 8088 system ROM under GPL-3.0-only with public-domain CGA and MDA fonts. The corresponding firmware source, build scripts and font provenance are listed with this image."

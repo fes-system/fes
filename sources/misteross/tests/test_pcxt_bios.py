@@ -2,6 +2,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -47,6 +48,15 @@ class BiosInputsTest(unittest.TestCase):
                 build_pcxt_bios.LOCK.write_text('0' * 64 + '\n')
                 with self.assertRaisesRegex(ValueError, 'differs from rom.lock'):
                     build_pcxt_bios.build(first)
+
+    def test_the_tracked_upload_image_is_the_builders(self):
+        # Kit software ships the tracked file; the catalog's copy comes from the builder.
+        tracked = ROOT / 'cores/fes-pcxt/firmware/fes-xt-bios.rom'
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / 'image.bin'
+            subprocess.run([sys.executable, str(ROOT / 'scripts/pcxt_bios.py'), '--image', str(image)], check=True)
+            self.assertEqual(image.read_bytes(), tracked.read_bytes(),
+                             'run scripts/pcxt_bios.py --image cores/fes-pcxt/firmware/fes-xt-bios.rom')
 
     def test_explicit_rom_font_and_mutated_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
