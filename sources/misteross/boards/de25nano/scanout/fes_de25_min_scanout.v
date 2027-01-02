@@ -154,6 +154,9 @@ module fes_de25_min_scanout #(
     wire mode_1080p_req_val;
     wire mode_1080p_act_val;
     wire mode_1080p_pix_val;
+    wire mode_1080p_next_val;
+    wire mode_1080p_switching;
+    reg [1:0] stop_release_cnt = 2'd0;
 
     // Synchronizers in clk_sys (<- pixel_clk)
     (* preserve, dont_merge, async_reg = "true",
@@ -472,6 +475,7 @@ module fes_de25_min_scanout #(
             wr_bin_sys <= 0;
             wr_gray_sys <= 0;
             stop_now_sys <= 1'b1;
+            stop_release_cnt <= 2'd0;
             drain_req_toggle_sys <= 1'b0;
             mode_50_sys <= 1'b0;
             mode_1080p_exposed <= ENABLE_1080P;
@@ -612,12 +616,16 @@ module fes_de25_min_scanout #(
             end
 
             // Primary clk_sys frame & drain controller
-            stop_now_sys <= !will_enable;
+            stop_now_sys <= !will_enable || mode_1080p_switching;
+            if (!will_enable || mode_1080p_switching)
+                stop_release_cnt <= 2'd0;
+            else if (!stop_now_sys && stop_release_cnt != 2'd3)
+                stop_release_cnt <= stop_release_cnt + 2'd1;
             case (sys_state)
                 SYS_IDLE: begin
                     reader_active <= 1'b0;
                     drain_for_stop <= 1'b0;
-                    if (will_enable && vblank_pref_sync[1]) begin
+                    if (sys_idle_arm_now) begin
                         fetch_slot <= pending ? pending_slot :
                             (submit_accepted_now ? staged[6][0] : displayed_slot);
                         fetch_crop <= crop_960;
@@ -639,6 +647,7 @@ module fes_de25_min_scanout #(
 
                 SYS_ACTIVE: begin
                     if (reader_active && !offered && (issued < frame_beats) && will_enable &&
+                        !(ENABLE_1080P && (mode_1080p_next_val != fetch_1080p)) &&
                         (next_burst != 8'd0) && (MAX_BURST_BEATS <= 8'd128) &&
                         (total_fifo_res <= {1'b0, FIFO_BEATS}) &&
                         (next_resp_res <= {1'b0, MAX_OUTSTANDING_BEATS})) begin
@@ -660,10 +669,12 @@ module fes_de25_min_scanout #(
                             end
                             drain_for_stop <= 1'b1;
                         end else begin
-                            drain_for_stop <= !will_enable;
+                            drain_for_stop <= !will_enable || mode_1080p_switching ||
+                                (ENABLE_1080P && (mode_1080p_next_val != fetch_1080p));
                         end
                         sys_state <= SYS_WAIT_MEM;
-                    end else if (!will_enable || (stop_command || dma_fault)) begin
+                    end else if (!will_enable || stop_command || dma_fault ||
+                                 (ENABLE_1080P && (mode_1080p_next_val != fetch_1080p))) begin
                         reader_active <= 1'b0;
                         drain_for_stop <= 1'b1;
                         sys_state <= SYS_WAIT_MEM;
@@ -672,7 +683,9 @@ module fes_de25_min_scanout #(
 
                 SYS_WAIT_MEM: begin
                     reader_active <= 1'b0;
-                    if (!will_enable) drain_for_stop <= 1'b1;
+                    if (!will_enable || mode_1080p_switching ||
+                        (ENABLE_1080P && (mode_1080p_next_val != fetch_1080p)))
+                        drain_for_stop <= 1'b1;
                     if (!offered && (outstanding == 9'd0) && !returning) begin
                         settle_cnt <= 2'd0;
                         sys_state <= SYS_SETTLE_WR;
@@ -680,7 +693,9 @@ module fes_de25_min_scanout #(
                 end
 
                 SYS_SETTLE_WR: begin
-                    if (!will_enable) drain_for_stop <= 1'b1;
+                    if (!will_enable || mode_1080p_switching ||
+                        (ENABLE_1080P && (mode_1080p_next_val != fetch_1080p)))
+                        drain_for_stop <= 1'b1;
                     if (settle_cnt == 2'd2) begin
                         drain_req_toggle_sys <= ~drain_req_toggle_sys;
                         sys_state <= SYS_WAIT_DRAIN;
@@ -690,7 +705,9 @@ module fes_de25_min_scanout #(
                 end
 
                 SYS_WAIT_DRAIN: begin
-                    if (!will_enable) drain_for_stop <= 1'b1;
+                    if (!will_enable || mode_1080p_switching ||
+                        (ENABLE_1080P && (mode_1080p_next_val != fetch_1080p)))
+                        drain_for_stop <= 1'b1;
                     if (drain_ack_edge) begin
                         if (!drain_for_stop && frame_complete_ok_ack && running && (live_errors == 32'd0)) begin
                             displayed_sequence <= armed_sequence;
@@ -699,7 +716,7 @@ module fes_de25_min_scanout #(
                                 pending <= 1'b0;
                         end
 
-                        if (!drain_for_stop && !frame_underflow_cap && will_enable) begin
+                        if (sys_drain_rearm_now) begin
                             fetch_slot <= pending ? pending_slot :
                                 (submit_accepted_now ? staged[6][0] : armed_slot);
                             fetch_crop <= crop_960;
@@ -794,8 +811,14 @@ module fes_de25_min_scanout #(
         end
     end
 
-    wire arm_frame_now = (sys_state == SYS_IDLE && will_enable && vblank_pref_sync[1]) ||
-        (sys_state == SYS_WAIT_DRAIN && drain_ack_edge && !drain_for_stop && !frame_underflow_cap && will_enable);
+    wire sys_idle_arm_now = (sys_state == SYS_IDLE) && will_enable && vblank_pref_sync[1] &&
+        (!ENABLE_1080P || (!stop_now_sys && (stop_release_cnt == 2'd3) &&
+                           !mode_1080p_switching && (mode_1080p_next_val == mode_1080p_act_val)));
+    wire sys_drain_rearm_now = (sys_state == SYS_WAIT_DRAIN) && drain_ack_edge &&
+        !drain_for_stop && !frame_underflow_cap && will_enable &&
+        (!ENABLE_1080P || (!stop_now_sys && !mode_1080p_switching &&
+                           (mode_1080p_next_val == mode_1080p_act_val)));
+    wire arm_frame_now = sys_idle_arm_now || sys_drain_rearm_now;
 
     generate
         if (CROP_RESET_SYNC) begin : g_arm_crop_sync
@@ -1113,7 +1136,8 @@ module fes_de25_min_scanout #(
                     mode_1080p_pix <= 1'b0;
                 end else begin
                     mode_1080p_sync <= {mode_1080p_sync[0], mode_1080p_sys};
-                    if (pix_ce && frame_end_pix)
+                    if (pix_ce && frame_end_pix && (pix_state == PIX_IDLE) &&
+                        !frame_arm_edge && !drain_req_edge)
                         mode_1080p_pix <= mode_1080p_sync[1];
                 end
             end
@@ -1121,10 +1145,17 @@ module fes_de25_min_scanout #(
             assign mode_1080p_req_val = mode_1080p_sys;
             assign mode_1080p_act_val = mode_1080p_active_sync[1];
             assign mode_1080p_pix_val = mode_1080p_pix;
+            assign mode_1080p_next_val = (mode_1080_60_cmd || mode_1080_50_cmd) ? 1'b1 :
+                                         (mode_60_command || mode_50_command) ? 1'b0 :
+                                         mode_1080p_sys;
+            assign mode_1080p_switching = (mode_1080p_sys != mode_1080p_active_sync[1]) ||
+                                          (mode_1080p_next_val != mode_1080p_active_sync[1]);
         end else begin : g_no_mode_1080p
             assign mode_1080p_req_val = 1'b0;
             assign mode_1080p_act_val = 1'b0;
             assign mode_1080p_pix_val = 1'b0;
+            assign mode_1080p_next_val = 1'b0;
+            assign mode_1080p_switching = 1'b0;
         end
     endgenerate
 endmodule

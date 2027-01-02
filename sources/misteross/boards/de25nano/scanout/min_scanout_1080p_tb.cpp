@@ -433,6 +433,87 @@ static void test_dual_grant_compatibility_and_1080p_modes() {
     equal(e.line_clocks, 3300u, "720p60 line clocks @ 148.5 MHz (/2 pix_ce)");
     equal(e.frame_clocks.back(), 3300u * 750u, "720p60 frame clocks @ 148.5 MHz");
     std::cout << "PASS 720p60_via_div2_ce\n";
+
+    // Live (no stop/drain) resolution switches on a running 16 MiB grant:
+    // 720p60 -> 1080p60 -> 720p60 must drain/rearm with synchronized geometry and zero underflows.
+    e.check_pixels = false;
+    e.dut.crop_960 = 0;
+    e.expect_crop = false;
+    e.expect_1080p = false;
+    e.visible_slot = 1;
+    e.completed_frames = 0;
+    e.active_pixels = 0; e.pillarbox_pixels = 0; e.frame_pixel_idx = 0;
+    e.submit(1, 1, kAlloc16MiB);
+    e.wait_displayed(1);
+    for (int i = 0; i < 200000; ++i) {
+        e.step_sys(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__pix_state == 2 &&
+            e.dut.rootp->fes_de25_min_scanout__DOT__v >= 100) break;
+    }
+    // Request 1080p60 mid-frame while running 720p60 on 16 MiB grant.
+    e.command(FES_DE25_SCANOUT_COMMAND_MODE1080P60);
+    bool live_up = false;
+    for (int i = 0; i < 120000; ++i) {
+        e.step_sys(64);
+        if ((e.read32(FES_DE25_SCANOUT_COMMAND_OFFSET) & FES_DE25_SCANOUT_MODE_ACTIVE1080P) != 0) {
+            live_up = true;
+            break;
+        }
+    }
+    require(live_up, "live 720p60 -> 1080p60 did not become active");
+    e.expect_1080p = true;
+    e.visible_slot = 0;
+    e.submit(2, 0, kAlloc16MiB);
+    e.wait_displayed(2);
+    e.active_pixels = 0; e.pillarbox_pixels = 0; e.frame_pixel_idx = 0;
+    e.completed_frames = 0;
+    for (int i = 0; i < 120000; ++i) {
+        e.step_sys(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__v >= 1090) break;
+    }
+    e.check_pixels = true;
+    for (int i = 0; i < 120000 && e.completed_frames < 1; ++i) e.step_sys(64);
+    require(e.completed_frames >= 1, "live 720p60 -> 1080p60 pixel-exact frame did not complete");
+    equal(e.snapshot().errors(), 0u, "live 720p60 -> 1080p60 errors");
+    equal(e.snapshot().underflows(), 0u, "live 720p60 -> 1080p60 underflows");
+
+    // Request tagged 720p60 mid-frame while running 1080p60 on 16 MiB grant.
+    e.check_pixels = false;
+    for (int i = 0; i < 200000; ++i) {
+        e.step_sys(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__pix_state == 2 &&
+            e.dut.rootp->fes_de25_min_scanout__DOT__v >= 100) break;
+    }
+    e.command(FES_DE25_SCANOUT_MODE1080P_SUPPORTED | FES_DE25_SCANOUT_COMMAND_MODE720P60);
+    bool live_down = false;
+    for (int i = 0; i < 120000; ++i) {
+        e.step_sys(64);
+        if ((e.read32(FES_DE25_SCANOUT_COMMAND_OFFSET) & FES_DE25_SCANOUT_MODE_ACTIVE1080P) == 0u) {
+            live_down = true;
+            break;
+        }
+    }
+    require(live_down, "live 1080p60 -> 720p60 did not become active");
+    require((e.read32(FES_DE25_SCANOUT_COMMAND_OFFSET) & FES_DE25_SCANOUT_MODE1080P_SUPPORTED) != 0,
+            "tagged live 1080p60 -> 720p60 must keep MODE1080P_SUPPORTED exposed");
+    e.expect_1080p = false;
+    e.visible_slot = 1;
+    e.submit(3, 1, kAlloc16MiB);
+    e.wait_displayed(3);
+    e.active_pixels = 0; e.pillarbox_pixels = 0; e.frame_pixel_idx = 0;
+    e.completed_frames = 0;
+    for (int i = 0; i < 120000; ++i) {
+        e.step_sys(16);
+        if (e.dut.rootp->fes_de25_min_scanout__DOT__v >= 725) break;
+    }
+    e.check_pixels = true;
+    for (int i = 0; i < 120000 && e.completed_frames < 1; ++i) e.step_sys(64);
+    require(e.completed_frames >= 1, "live 1080p60 -> 720p60 pixel-exact frame did not complete");
+    equal(e.snapshot().errors(), 0u, "live 1080p60 -> 720p60 errors");
+    equal(e.snapshot().underflows(), 0u, "live 1080p60 -> 720p60 underflows");
+    e.check_pixels = false;
+    e.stop_and_drain();
+    std::cout << "PASS live_720p_1080p_roundtrip_without_stop\n";
 }
 
 int main(int argc, char** argv) {

@@ -200,6 +200,13 @@ func NewController(backend Backend, now func() time.Time, revertTimeout time.Dur
 	}
 }
 
+func modeCommand(spec Spec, modeWord uint32) uint32 {
+	if spec.Height == 720 && modeWord&StatusMode1080pSupported != 0 {
+		return spec.Command | StatusMode1080pSupported
+	}
+	return spec.Command
+}
+
 // RequestSwitch checks scanout capability and EDID (informational), switches
 // to target, and starts the 15-second revert timer unless target equals the
 // already-confirmed mode.
@@ -233,7 +240,7 @@ func (c *Controller) RequestSwitch(target Mode) (Status, error) {
 			edidOK, edidKnown = SupportedByEDID(target, raw)
 		}
 	}
-	if err := c.backend.WriteModeCommand(spec.Command); err != nil {
+	if err := c.backend.WriteModeCommand(modeCommand(spec, word)); err != nil {
 		return c.statusLocked(), err
 	}
 	c.active = target
@@ -285,7 +292,11 @@ func (c *Controller) revertLocked() (Status, error) {
 		return c.statusLocked(), nil
 	}
 	spec := modeSpecs[c.confirmed]
-	if err := c.backend.WriteModeCommand(spec.Command); err != nil {
+	word, err := c.backend.ReadModeWord()
+	if err != nil {
+		return c.statusLocked(), err
+	}
+	if err := c.backend.WriteModeCommand(modeCommand(spec, word)); err != nil {
 		return c.statusLocked(), err
 	}
 	c.active = c.confirmed
