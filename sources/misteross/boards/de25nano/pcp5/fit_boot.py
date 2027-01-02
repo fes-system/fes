@@ -12,6 +12,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 from boards.de25nano.pcp5 import clocks, fit_shell as fit  # noqa: E402
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 pc = fit.pc
 ROOT = pc.MISTEROSS + "cores/fes-pcp5/"
 RTL = ROOT + "rtl/"

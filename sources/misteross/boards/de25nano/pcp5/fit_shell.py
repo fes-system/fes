@@ -23,6 +23,8 @@ from boards.de25nano.pcp5 import lean
 from boards.de25nano.pc386 import build as pc  # noqa: E402
 from scripts.quartus_tools import held_quartus_lease  # noqa: E402
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 MODEL = "486dx"  # Its actual board clock and frontend parameters.
 CLASS = "de25-at-shell-live-cpu-boundary-area-diagnostic"
 BOOT_CLASS = "de25-lean-at-executable-pcp5-boot-area-diagnostic"
