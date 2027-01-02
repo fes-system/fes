@@ -24,7 +24,8 @@ static void check(bool ok, const char* message) {
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
                  Word flags = 0x202, bool check_replacements = false,
                  unsigned expected_decodes = 0, unsigned abort_division = 0,
-                 unsigned loop_budget = 0, bool overlap = false, int expected_pairs = -1) {
+                 unsigned loop_budget = 0, bool overlap = false, int expected_pairs = -1,
+                 unsigned fault_offset = 0) {
     int pairs = 0;
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
@@ -98,6 +99,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
+            if (fault_offset) check(u.pc == entry + fault_offset, "wrong fault PC");
             if (fault == 8) check(u.debug_regs[4] == 0x17fffc, "retired a faulting segment pop");
             if (check_replacements) {
                 check(evictions >= 7, "missed split writeback");
@@ -426,6 +428,38 @@ static void issue_pairs() {
     auto run = [](Bytes code, int pairs, std::vector<Write> writes = {}, Word trap = 2) {
         test(code, trap, writes, 0x202, false, 0, 0, 0, false, pairs);
     };
+    // The second DEC takes the first ADD's carry and replaces OF and
+    // SF. DEC AL leaves the upper bytes untouched, even on overflow.
+    run({0xb8,0x80,0x56,0x34,0x12, 0xb9,0xff,0xff,0xff,0xff,
+         0x83,0xc1,1, 0xfe,0xc8, 0x72,2, 0x0f,0x0b, 0x70,2, 0x0f,0x0b,
+         0x79,2, 0x0f,0x0b, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 1, {{4,0x1234567f}});
+    // Slot two sees old EAX. Carry and zero now belong to SUB.
+    run({0xb8,3,0,0,0, 0xb9,2,0,0,0, 0x01,0xc2, 0x2b,0xc8,
+         0x72,2, 0x0f,0x0b, 0x89,0x0d,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0,
+         0x0f,0x0b}, 1, {{4,0xffffffff},{8,3}});
+    // Signed first literal, independent immediate add and register XOR.
+    run({0x83,0xc0,0xfe, 0x83,0xc1,3, 0x42, 0x31,0xc1,
+         0x89,0x0d,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0xfffffffd}});
+    // RAW, WAW and alias of a byte load prohibit pairing.
+    run({0x40,0x01,0xc2, 0x90,0x41,0x49, 0x90,0x8a,0x24,0x24,0x01,0xc2,
+         0x0f,0x0b}, 0);
+    run({0x8b,0x14,0x24,0x01,0xc1,0x0f,0x0b}, 1);
+    run({0xbb,0,0,0,4,0x8b,0x13,0x01,0xc1}, 0, {}, 3);
+    // Warm adjacent dwords, in both orders, with and without SIB.
+    run({0xc7,0x04,0x24,5,0,0,0, 0xc7,0x44,0x24,4,7,0,0,0,
+         0x8b,0x04,0x24,0x8b,0x54,0x24,4, 0x8b,0x4c,0x24,4,0x8b,0x1c,0x24,
+         0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0, 0x89,0x0d,12,0,0,0xd0,
+         0x89,0x1d,16,0,0,0xd0, 0x0f,0x0b}, 2, {{4,5},{8,7},{12,7},{16,5}});
+    run({0xbb,0,0,8,0, 0xc7,0x03,9,0,0,0, 0x8b,0x43,4, 0x8b,0x13,
+         0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 1, {{4,9}});
+    // A cold first read, an unaligned operand or a boundary must
+    // restart at the second instruction with the first result visible.
+    run({0xbb,0,0,8,0, 0x8b,0x03,0x8b,0x53,4,
+         0x8b,0x43,1,0x8b,0x53,5, 0x8b,0x43,28,0x8b,0x53,32, 0x0f,0x0b}, 0);
+    test({0xbb,0xfc,0xff,0xff,1, 0x8b,0x03,0x8b,0x53,4}, 3,
+         {}, 0x202, false, 0, 0, 0, false, 0, 7);
+    run({0xbb,0,0,3,0, 0x8b,0x03,0x8b,0x53,4,
+         0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 0, {{4,1200}});
     // A cold load and the split load both use the checked return.
     // CMP reads the loaded value on either side and preserves it.
     run({0xbb,0,0,8,0, 0xb9,5,0,0,0, 0x8b,0x03, 0x01,0xc8,
