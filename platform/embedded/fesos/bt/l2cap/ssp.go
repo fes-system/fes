@@ -52,12 +52,23 @@ type Manager struct {
 	pairingAcceptedIsKbd [maxConnections]bool
 	pairingAcceptedUsed  [maxConnections]bool
 
+	leScanActive      bool
+	leConnecting      bool
+	leConnectAddr     BDAddr
+	leConnectAddrType uint8
+	leConnectName     string
+	leConnectKind     controllers.Kind
+	leConnectGen      uint64
+	gameplayActive    bool
+
 	OnChannelOpen         func(handle uint16, addr BDAddr, name string, kind controllers.Kind, psm uint16)
 	OnChannelClose        func(handle uint16, addr BDAddr, psm uint16)
 	OnDisconnect          func(handle uint16, addr BDAddr)
 	OnNameResolved        func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
 	OnHIDControl          func(handle uint16, payload []byte)
 	OnHIDInterrupt        func(handle uint16, payload []byte)
+	OnHOGPReady           func(handle uint16, addr BDAddr, name string, kind controllers.Kind)
+	OnHOGPReport          func(handle uint16, reportID uint8, reportKind HOGPReportKind, report []byte)
 	OnPasskeyNotification func(addr BDAddr, passkey uint32)
 	// Optional bounded control-plane trace sink (never called on ACL input path).
 	OnTrace func(string)
@@ -75,8 +86,22 @@ func NewManager(tr *hci.Transport, bonds *BondStore, now func() time.Time) (*Man
 		now = time.Now
 	}
 	m := &Manager{tr: tr, bonds: bonds, now: now}
+	if tr.LESupported() && bonds.HasLEBonds() {
+		m.syncLEScan()
+	}
 	m.syncTransportPolling()
 	return m, nil
+}
+
+// SetGameplayActive updates gameplay radio policy so LE scanning stops during
+// active gameplay and resumes passively for bonded LE devices in menu/idle.
+func (m *Manager) SetGameplayActive(active bool) {
+	if m == nil {
+		return
+	}
+	m.gameplayActive = active
+	m.syncLEScan()
+	m.syncTransportPolling()
 }
 
 func (m *Manager) syncTransportPolling() {
@@ -84,7 +109,7 @@ func (m *Manager) syncTransportPolling() {
 		return
 	}
 	hasConn := false
-	evBusy := m.pairingActive || m.connecting || m.inquiryActive || m.cancelInquiryPending || m.cancelConnPending
+	evBusy := m.pairingActive || m.connecting || m.inquiryActive || m.cancelInquiryPending || m.cancelConnPending || m.leScanActive || m.leConnecting
 	for i := range m.conns {
 		c := &m.conns[i]
 		if !c.active {
@@ -230,12 +255,25 @@ func (m *Manager) SetPairingMode(enabled bool, duration time.Duration) error {
 		m.inquiryRetryPending = false
 		m.inquiryRetryAt = time.Time{}
 		m.cancelInquiryPending = false
+		m.syncLEScan()
 		m.tracef("l2cap: pairing_start gen=%d duration=%v", m.pairingGeneration, duration)
 		return nil
 	}
 	wasPairing := m.pairingActive
 	m.pairingActive = false
 	m.pairingUntil = time.Time{}
+	if m.leConnecting {
+		m.leConnecting = false
+		m.leConnectAddr = BDAddr{}
+		m.leConnectAddrType = 0
+		m.leConnectName = ""
+		m.leConnectKind = controllers.KindUnknown
+		m.leConnectGen = 0
+		if m.tr.LESupported() {
+			_ = m.tr.LECreateConnectionCancel()
+		}
+	}
+	m.syncLEScan()
 	m.connecting = false
 	m.connectAddr = BDAddr{}
 	m.connectGeneration = 0
@@ -483,6 +521,20 @@ func (m *Manager) DisconnectAddr(addr BDAddr) (bool, error) {
 			m.cancelConnPending = false
 			m.cancelConnAddr = BDAddr{}
 			m.cancelRetries = 0
+		}
+	}
+	if m.leConnecting && m.leConnectAddr == addr {
+		matched = true
+		m.leConnecting = false
+		m.leConnectAddr = BDAddr{}
+		m.leConnectAddrType = 0
+		m.leConnectName = ""
+		m.leConnectKind = controllers.KindUnknown
+		m.leConnectGen = 0
+		if m.tr.LESupported() {
+			if err := m.tr.LECreateConnectionCancel(); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	if conn := m.findConnByAddr(addr); conn != nil {

@@ -13,6 +13,9 @@ import (
 
 const (
 	CIDSignaling    uint16 = 0x0001
+	CIDATT          uint16 = 0x0004
+	CIDLESignaling  uint16 = 0x0005
+	CIDSMP          uint16 = 0x0006
 	PSMHIDControl   uint16 = 0x0011
 	PSMHIDInterrupt uint16 = 0x0013
 
@@ -103,6 +106,10 @@ type aclConn struct {
 	namePending       bool
 	nameRetries       uint8
 	nameRetryAt       time.Time
+	isLE              bool
+	leAddrType        uint8
+	smp               smpState
+	gatt              gattState
 
 	chans   [maxChansPerConn]l2capChannel
 	nextCID uint16
@@ -219,6 +226,17 @@ func (m *Manager) handleACL(handle uint16, pb uint8, payload []byte) {
 }
 
 func (m *Manager) dispatchPDU(conn *aclConn, cid uint16, payload []byte) {
+	if conn.isLE {
+		switch cid {
+		case CIDATT:
+			m.handleATTPDU(conn, payload)
+		case CIDSMP:
+			m.handleSMPPDU(conn, payload)
+		case CIDLESignaling:
+			m.handleLESignaling(conn, payload)
+		}
+		return
+	}
 	if cid == CIDSignaling {
 		m.handleSignaling(conn, payload)
 		return

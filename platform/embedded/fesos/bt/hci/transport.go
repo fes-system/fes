@@ -64,11 +64,12 @@ type Transport struct {
 	cmdTimeout         time.Duration
 	now                func() time.Time
 
-	version    LocalVersion
-	bdAddr     [6]byte
-	aclMaxLen  int
-	maxCredits int
-	credits    int
+	version     LocalVersion
+	bdAddr      [6]byte
+	aclMaxLen   int
+	maxCredits  int
+	credits     int
+	leSupported bool
 
 	evBuf       [maxHCIEventBytes]byte
 	evLen       int
@@ -226,8 +227,15 @@ func (t *Transport) Close() error {
 	return firstErr
 }
 
-func isDroppableScanEvent(code byte) bool {
-	return code == EventInquiryResult || code == EventInquiryResultWithRSSI || code == EventExtendedInquiryResult
+func isDroppableScanEvent(ev []byte) bool {
+	if len(ev) == 0 {
+		return false
+	}
+	code := ev[0]
+	if code == EventInquiryResult || code == EventInquiryResultWithRSSI || code == EventExtendedInquiryResult {
+		return true
+	}
+	return code == EventLEMeta && len(ev) >= 3 && ev[2] == LESubeventAdvertisingReport
 }
 
 func (t *Transport) queueDeferredEvent(ev []byte) {
@@ -243,14 +251,14 @@ func (t *Transport) queueDeferredEvent(ev []byte) {
 		t.deferredCount++
 		return
 	}
-	if isDroppableScanEvent(ev[0]) {
+	if isDroppableScanEvent(ev) {
 		return
 	}
 	if len(t.deferredOverflow) == 0 && t.deferredCount == len(t.deferred) {
 		dropIdx := -1
 		for i := 0; i < t.deferredCount; i++ {
 			slot := (t.deferredHead + i) % len(t.deferred)
-			if isDroppableScanEvent(t.deferred[slot][0]) {
+			if isDroppableScanEvent(t.deferred[slot][:t.deferredLen[slot]]) {
 				dropIdx = i
 				break
 			}
@@ -573,10 +581,20 @@ func (t *Transport) Initialize(fw FirmwareLoader) error {
 		copy(t.bdAddr[:], resp[1:7])
 	}
 
-	// Event mask: standard Classic BR/EDR + SSP + Inquiry + Link Key events.
+	// Event mask: standard Classic BR/EDR + SSP + Inquiry + Link Key + LE Meta events.
 	eventMask := [8]byte{0xff, 0xff, 0xfb, 0xff, 0x07, 0xf8, 0xbf, 0x3d}
 	if err := t.sendStatusCommand(OpcodeSetEventMask, eventMask[:]); err != nil {
 		return err
+	}
+	// Enable LE host support and LE Meta subevents (best-effort so Classic-only
+	// dongles and mocks keep initializing cleanly).
+	t.leSupported = false
+	if err := t.WriteLEHostSupport(true); err != nil {
+		t.tracef("hci: Write_LE_Host_Support ignored err=%v", err)
+	} else if err := t.LESetEventMask([8]byte{0x1f, 0x02, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.tracef("hci: LE_Set_Event_Mask ignored err=%v", err)
+	} else {
+		t.leSupported = true
 	}
 	// Enable Secure Simple Pairing (SSP).
 	if err := t.sendStatusCommand(OpcodeWriteSimplePairing, []byte{0x01}); err != nil {
