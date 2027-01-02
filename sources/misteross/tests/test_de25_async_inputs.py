@@ -8,7 +8,7 @@ import unittest
 from boards.de25nano.scanout import async_inputs
 
 
-class AsyncInputBindingTests(unittest.TestCase):
+class AsyncInputFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='de25-async-binding-')
         self.addCleanup(temporary.cleanup)
@@ -25,6 +25,29 @@ class AsyncInputBindingTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(('fixture: ' + name).encode())
 
+    def check_own_recipe(self, *machines):
+        for core, producer in machines:
+            record = {'format': 1, 'recipe': f'boards/de25nano/producers/build_{producer}_package.py',
+                      'revision': 'a' * 40, 'parameters': {
+                          'core_id': core, 'standard_core': True,
+                          'programming_profile': 'de25-linux-computer-v1'}}
+            raw = json.dumps(record).encode()
+            identity = hashlib.sha256(raw).hexdigest()[:32]
+            (self.root / 'build-inputs.json').write_bytes(raw)
+            (self.hps / 'inputs.json').write_text(json.dumps({
+                'fes_revision': 'a' * 40, 'standard_zx81': {'build_id': identity},
+                'scanout': {'build_identity_scheme': 'canonical-standard-computer-v2', 'build_id': identity}}))
+            with self.subTest(core=core):
+                self.assertEqual(async_inputs.bindings(self.fit)['build_record_sha256'],
+                                 hashlib.sha256(raw).hexdigest())
+            record['recipe'] = 'boards/de25nano/producers/build_spectrum_package.py'
+            (self.root / 'build-inputs.json').write_text(json.dumps(record))
+            with self.subTest(core=core, recipe='spectrum'), self.assertRaisesRegex(
+                    async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
+                async_inputs.bindings(self.fit)
+
+
+class AsyncInputBindingTests(AsyncInputFixture):
     def test_ramtest_accepts_only_its_own_review_recipe(self):
         record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_ramtest_package.py',
                   'revision': 'a' * 40, 'parameters': {
@@ -48,25 +71,7 @@ class AsyncInputBindingTests(unittest.TestCase):
             async_inputs.bindings(self.fit)
 
     def test_a_machine_accepts_only_its_own_recipe(self):
-        for core, producer in (('fes.pcxt-dos', 'pcxt'), ('fes.ramtest', 'ramtest')):
-            record = {'format': 1, 'recipe': f'boards/de25nano/producers/build_{producer}_package.py',
-                      'revision': 'a' * 40, 'parameters': {
-                          'core_id': core, 'standard_core': True,
-                          'programming_profile': 'de25-linux-computer-v1'}}
-            raw = json.dumps(record).encode()
-            identity = hashlib.sha256(raw).hexdigest()[:32]
-            (self.root / 'build-inputs.json').write_bytes(raw)
-            (self.hps / 'inputs.json').write_text(json.dumps({
-                'fes_revision': 'a' * 40, 'standard_zx81': {'build_id': identity},
-                'scanout': {'build_identity_scheme': 'canonical-standard-computer-v2', 'build_id': identity}}))
-            with self.subTest(core=core):
-                self.assertEqual(async_inputs.bindings(self.fit)['build_record_sha256'],
-                                 hashlib.sha256(raw).hexdigest())
-            record['recipe'] = 'boards/de25nano/producers/build_spectrum_package.py'
-            (self.root / 'build-inputs.json').write_text(json.dumps(record))
-            with self.subTest(core=core, recipe='spectrum'), self.assertRaisesRegex(
-                    async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
-                async_inputs.bindings(self.fit)
+        self.check_own_recipe(('fes.ramtest', 'ramtest'))
 
     def test_mister_ports_accept_only_the_port_recipe_and_shell_profile(self):
         record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_mister_port_package.py',

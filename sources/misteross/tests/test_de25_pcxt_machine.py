@@ -2,6 +2,7 @@
 import unittest
 
 from boards.de25nano.producers import build_pcxt_package as pcxt
+from tests.test_de25_async_inputs import AsyncInputFixture
 from tests import test_de25_quartus_tools as quartus_tools, test_de25nano_machines as machines
 
 PCXTDerivations = machines.suite("de25_pcxt_build_tests", "pcxt")
@@ -18,6 +19,11 @@ class PCXTMachineTests(machines.MachineSimulation, unittest.TestCase):
 
 class PCXTQuartusToolLookupTests(quartus_tools.QuartusToolLookupTests):
     producers = (pcxt,)
+
+
+class PCXTAsyncInputTests(AsyncInputFixture):
+    def test_the_pcxt_accepts_only_its_own_recipe(self):
+        self.check_own_recipe(('fes.pcxt-dos', 'pcxt'))
 
 
 if __name__ == "__main__":

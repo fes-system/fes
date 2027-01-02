@@ -171,6 +171,12 @@ class Pcp5GateParsingTests(unittest.TestCase):
 
 
 class Pcp5ProducerTests(unittest.TestCase):
+    def test_every_fit_gets_its_build_id(self):
+        # The P5 diagnostics fit through fit_shell.py, not compile_board().
+        source = (ROOT / 'boards/de25nano/pcp5/fit_shell.py').read_text()
+        self.assertIn('pc.board.compile_project(pc, directory, hps, tool)', source)
+        self.assertNotIn('hps.compile_project(', source)
+
     def test_one_model_named_by_its_core_and_its_seal_seed(self):
         self.assertEqual(pcp5.MODELS, ())
         self.assertEqual(tuple(pcp5.MACHINE.descriptions), ('pcp5',))

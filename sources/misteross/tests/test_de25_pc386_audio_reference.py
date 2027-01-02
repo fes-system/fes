@@ -10,6 +10,12 @@ from tests.test_de25_audio_reference import ROOT, AudioReviewFixture
 
 
 class Pc386AudioReferenceTests(AudioReviewFixture):
+    def test_the_pcs_are_eligible_with_their_own_pll(self):
+        self.check_machine_pll_cores({'fes.spectrum128': 'fixture', 'fes.pcxt-dos': 'fixture',
+                                      'fes.pc386': '486sx', 'fes.pcp5': 'pcp5', 'fes.ramtest': 'sdram'})
+        # The 386's models name no outputs.
+        self.assertEqual(audio.machine_pll_outputs({'core_id': 'fes.pc386', 'model': '486sx'}), '')
+
     def test_pc386_pin_is_the_selected_models_and_a_mismatch_is_refused(self):
         """pc386's PLL pin comes from pc386/model_clocks.py for the record's model. Each counterexample
         below is constructed and must be refused: the 61.44 MHz IP compiled under the 92.16 MHz pin, the
