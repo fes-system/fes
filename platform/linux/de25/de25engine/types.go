@@ -53,9 +53,11 @@ type ABI struct {
 
 // Capabilities matches misterruntime.Protocol2Capabilities.
 type Capabilities struct {
-	ProgrammingProfiles []string    `json:"programming_profiles"`
-	ABIs                []ABI       `json:"abis"`
-	ActiveInterfaces    []Interface `json:"active_interfaces"`
+	MediaStream         *protocol.MediaStreamCapability `json:"media_stream,omitempty"`
+	PadActions          map[string]string               `json:"pad_actions,omitempty"`
+	ProgrammingProfiles []string                        `json:"programming_profiles"`
+	ABIs                []ABI                           `json:"abis"`
+	ActiveInterfaces    []Interface                     `json:"active_interfaces"`
 }
 
 // Transmitter matches misterruntime.Protocol2MenuDisplayTransmitter.
@@ -183,6 +185,7 @@ type FPGABackend interface {
 
 // ShellSession abstracts an active fes.mister-shell session (satisfied by *mistershell.Driver).
 type ShellSession interface {
+	PadActions() map[string]string
 	CoreName() string
 	Start(ctx context.Context) error
 	WaitVideoReady(ctx context.Context) error

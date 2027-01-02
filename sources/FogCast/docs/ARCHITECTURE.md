@@ -2075,7 +2075,13 @@ The CLI never opens a target-owning service. File extensions do not select
 behavior; the bytes are opaque to FogCast. No library association or durable
 media record is created.
 
-Both the host POST and target `POST /v1/development/media` require a fixed
+For a stream-capable core the host also accepts an explicit
+`POST /api/v1/session/development-media-stream` with the same identity and
+content headers. It forwards a fixed-length body through the existing target
+stream transport, bounded by both `MaxMediaStreamBytes` and the active
+package limit. The small-file route never selects streaming by size.
+
+Both the small-file host POST and target `POST /v1/development/media` require a fixed
 `Content-Length` in that range, `Content-Type: application/octet-stream`,
 `X-FogCast-Package-ID` (the current 64-character lowercase package digest), and
 `X-FogCast-Core-Generation` (the current positive decimal generation). The host

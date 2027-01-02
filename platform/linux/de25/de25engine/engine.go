@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/linux/de25/fpgamgr"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -142,6 +143,15 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	caps := defaultCapabilities()
 	if len(e.activeInterfaces) > 0 {
 		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
+	}
+	if e.activePackage != nil && e.shell != nil && e.activePackage.Descriptor.Target.ProgrammingProfile == protocol.MisterShellProfile {
+		caps.PadActions = e.shell.PadActions()
+		for _, iface := range caps.ActiveInterfaces {
+			if iface.ID == protocol.MediaStreamInterface().ID {
+				caps.MediaStream = shellStream(e.activePackage.Descriptor)
+				break
+			}
+		}
 	}
 	resp := Response{
 		RuntimeInstance: &inst,
@@ -682,4 +692,18 @@ func (e *Engine) closeDisplayLocked() error {
 	e.arcadeDisplay = nil
 	e.idleDisplay = nil
 	return err
+}
+
+// All declared slots must share the negotiated stream (Protocol 2).
+func shellStream(desc corepackage.Descriptor) *protocol.MediaStreamCapability {
+	slots := protocol.DeclaredCoreMediaCapabilities(desc)
+	if len(slots) == 0 {
+		return nil
+	}
+	for _, slot := range slots {
+		if slot.Interface != protocol.MediaStreamInterface() {
+			return nil
+		}
+	}
+	return &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: uint32(min(mediaSizeLimit(desc.Core.ID), protocol.MaxMediaStreamBytes+protocol.MaxMisterBootOverheadBytes)), ChunkBytes: 512}
 }

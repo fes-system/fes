@@ -13,15 +13,21 @@ type sessionMediaLoader interface {
 }
 
 func registerDevelopmentMediaRoute(mux *http.ServeMux, s *sessionCoordinator) {
-	mux.HandleFunc("POST /api/v1/session/development-media", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/session/development-media", s.developmentMediaHandler(false, protocol.MaxDevelopmentMediaBytes))
+	mux.HandleFunc("POST /api/v1/session/development-media-stream", s.developmentMediaHandler(true, protocol.MaxMediaStreamBytes))
+}
+
+func (s *sessionCoordinator) developmentMediaHandler(stream bool, limit int64) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		b, valid := protocol.DevelopmentMediaHeaders(r.Header)
+		b.Stream = stream
 		types := r.Header.Values("Content-Type")
 		ids := r.Header.Values(protocol.HostSessionIDHeader)
-		if !valid || len(ids) != 1 || ids[0] == "" || b.Target == "" || len(r.Header.Values(protocol.HostTargetHeader)) != 1 || len(r.Header.Values(protocol.HostTargetIDHeader)) > 1 || len(types) != 1 || types[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > protocol.MaxDevelopmentMediaBytes {
+		if !valid || len(ids) != 1 || ids[0] == "" || b.Target == "" || len(r.Header.Values(protocol.HostTargetHeader)) != 1 || len(r.Header.Values(protocol.HostTargetIDHeader)) > 1 || len(types) != 1 || types[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > limit {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", protocol.DevelopmentMediaRequestError().Message)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, protocol.MaxDevelopmentMediaBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		coordinator := s.forSessionID(ids[0])
 		result, err := coordinator.loadDevelopmentMedia(r.Context(), ids[0], r.ContentLength, r.Body, b)
 		if err != nil {
@@ -29,7 +35,7 @@ func registerDevelopmentMediaRoute(mux *http.ServeMux, s *sessionCoordinator) {
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
-	})
+	}
 }
 func (s *sessionCoordinator) loadDevelopmentMedia(ctx context.Context, id string, size int64, body io.Reader, b protocol.DevelopmentMediaBinding) (sessionResult, error) {
 	ctx = s.scoped(ctx)
