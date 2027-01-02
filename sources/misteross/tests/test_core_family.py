@@ -82,6 +82,33 @@ class CoreFamilyTest(unittest.TestCase):
                     with self.assertRaisesRegex(core_family.FamilyError, message):
                         core_family.de25_cores(root)
 
+    def test_members_widen_personas_and_de25_tables(self):
+        head = 'version = 1\nfamily = "pc"\nmembers = ["xt", "at"]\ncores = ["fes.xt-dos", "fes.at", "fes.other"]\n'
+        body = ('[simulations.xt]\nfull = ["sim-fes-xt"]\n'
+                + "".join(f'[[recipes]]\ncore_id = "{core}"\n' for core in ("fes.xt-dos", "fes.at", "fes.other")))
+        personas = 'hdmi_pr_personas = ["boards/de25nano/xt/hdmi_pr_persona/persona_xt.py"]\n'
+        table = ('[de25."fes.{core}"]\nproducer = "boards/de25nano/producers/build_{name}_package.py"\n'
+                 'input_profile = "{profile}"\nsignoff_bases = "boards/de25nano/{name}/signoff_bases.py"\n')
+        xt = table.format(core="xt-dos", name="xt", profile="computer")
+        at = table.format(core="at", name="at", profile="scanout")
+        path = Path("cores/fes-pc/fes/core.toml")
+        family = core_family.load(path, (head + personas + body + xt + at).encode())
+        self.assertEqual(family["names"], ("pc", "xt", "at"))
+        self.assertEqual({core: (row["producer"], row["input_profile"]) for core, row in family["de25"].items()}, {
+            "fes.xt-dos": ("boards/de25nano/producers/build_xt_package.py", "computer"),
+            "fes.at": ("boards/de25nano/producers/build_at_package.py", "scanout")})
+        self.assertEqual([core_family.core_name(core, family["names"]) for core in family["cores"]], ["xt", "at", "pc"])
+        for name, text, message in (
+                ("twice", head.replace('"at"]\n', '"xt"]\n') + body, "members must list"),
+                ("itself", head.replace('"at"]\n', '"pc"]\n') + body, "members must list"),
+                ("shared", head.replace('"at"]\n', '"common"]\n') + body, "members must list"),
+                ("not a list", head.replace('["xt", "at"]', '"xt"') + body, "members must list"),
+                ("persona", head + personas.replace("/xt/", "/st/") + body, "hdmi_pr_personas must list"),
+                ("core", head + body + xt.replace("fes.xt-dos", "fes.st"), "does not list"),
+                ("producer", head + body + xt.replace("build_xt", "build_st"), "producer must be")):
+            with self.subTest(name), self.assertRaisesRegex(core_family.FamilyError, message):
+                core_family.load(path, text.encode())
+
 
 if __name__ == "__main__":
     unittest.main()

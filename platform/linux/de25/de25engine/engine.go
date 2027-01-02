@@ -235,6 +235,16 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.EjectMedia(ctx, req)
 	case "save_media":
 		return e.SaveMedia(ctx, req)
+	case "inspect_media_data":
+		return e.InspectMediaData(ctx, req)
+	case "discard_media_data":
+		return e.DiscardMediaData(ctx, req)
+	case "export_media_data":
+		return e.ExportMediaData(ctx, req)
+	case "inspect_core_data":
+		return e.InspectCoreData(ctx, req)
+	case "update_core_settings":
+		return e.UpdateCoreSettings(ctx, req)
 	case "load_dreamcast_core":
 		return e.LoadDreamcastCore(ctx, req)
 	case "load_nds_core":

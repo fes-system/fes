@@ -128,6 +128,18 @@ typedef struct sh4_state {
     sh4_sq_flush_fn     sq_flush_cb;
     sh4_sleep_fn        sleep_cb;
     void               *bus_user;
+
+    /* Milestone 9 SH-4 architectural state (appended to preserve field offsets). */
+    uint32_t            tra;
+    uint32_t            last_intevt;
+    uint32_t            ccr;
+    uint32_t            mmucr;
+    uint32_t            pteh;
+    uint32_t            ptel;
+    uint32_t            ttb;
+    uint32_t            tea;
+    uint32_t            cache_flush_seq;
+    uint8_t             ocram[8192];
 } sh4_state_t;
 
 /* Strict-aliasing-safe float<->uint32 helpers (zero libc dependency). */

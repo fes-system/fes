@@ -102,14 +102,14 @@ func TestInstalledCoreSetupCreatesManifestROMAndMediaSelections(t *testing.T) {
 			}
 			if tc.name == "coleco-bios-and-cartridge" {
 				changed := map[string]string{"bios": strings.Repeat("e", 64), "cartridge": tc.roms["cartridge"]}
-				if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, changed, tc.media); err == nil {
+				if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, changed, tc.media); err == nil || !strings.Contains(err.Error(), "Choose another name") {
 					t.Fatal("retry replaced selected BIOS")
 				}
 				if romWrites != wantWrites || bindings["cartridge"].MediaID != tc.roms["cartridge"] {
 					t.Fatal("failed BIOS retry changed an existing ROM")
 				}
 			}
-			if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, []SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("e", 64)}}); err == nil {
+			if _, err := client.CreateInstalledCoreEntry(ctx, setup, entry.Title, tc.roms, []SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("e", 64)}}); err == nil || !strings.Contains(err.Error(), "Choose another name") {
 				t.Fatal("overwrote existing media selection")
 			}
 		})

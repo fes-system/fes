@@ -1,35 +1,53 @@
 # FES forward plan
 
-**Status:** current roadmap, rewritten 20 December 2026 against `fes-system/fes`
-main. Earlier text dated 13–23 November 2026 described a DE10-first tree that
-this repository has left. Accepted ADRs are the decision record; this page
-says where the live tree is and what remains.
+**Status:** current roadmap, updated 2 January 2027 against `fes-system/fes`
+main and `fes-system/fes-distribution`. Earlier text dated 13–23 November 2026
+described a DE10-first four-computer v1 that this project has outgrown.
+Accepted ADRs are the decision record; this page says where the live tree is
+and what defines the DE25-led `v1` public release.
 
 ## The short version
 
-FES is a two-board platform with a catalog on top.
+FES is a two-board platform with a signed catalog and living-room UI on top.
 
 - **DE25-Nano** is the primary board. Bare-metal FesOS and DE25 Linux are
   co-equal first-class OSes with mandatory dual-OS parity for new features
   ([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding
-  [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
+  [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)) and a shared
+  pure-Go DE25 runtime ([ADR 0019](../adr/0019-shared-go-de25-runtime-and-flows.md)).
 - **DE10-Nano** is the lite option and stays supported. Nightly
-  qualification still builds and kit-tests DE10 cells. The parent `make` default is still the DE10
-  package-only image.
-- **The first release leads with the DE25-Nano.** The DE10-Nano ships beside
-  it as the lite option (Deano, 26 December 2026; see
-  [v1](#v1-de25-nano-first-de10-nano-as-the-lite-option)).
+  qualification still builds and kit-tests DE10 cells. The parent `make`
+  default is still the DE10 package-only image.
+- **The first public release (`v1`) leads with the DE25-Nano** (Deano,
+  26 December 2026; channel model decided 2 January 2027 — see
+  [v1](#v1-de25-nano-first-de10-nano-as-the-lite-option) and
+  [ADR 0021](../adr/0021-channel-quality-bars.md)), with the DE10-Nano
+  shipping alongside as the lite edition. `v1` defines platform, display,
+  UX, reliability and compliance gates rather than a fixed list of cores that
+  goes out of date.
+- **Channels state both machine fidelity and living-room polish**
+  ([ADR 0021](../adr/0021-channel-quality-bars.md)): `Stable` works ~98% like
+  the real thing across a wide range of games and apps *and* includes finished
+  icons, in-play overlays/surrounds, and consistent button maps (no random
+  button-guessing for Coin, Start or Pause); `Nightly` works like the real
+  machine on a sampling of software while broader testing or UX polish
+  continues; `Experimental` ([ADR 0017](../adr/0017-experimental-cores-feed.md))
+  makes no promises.
 - **Tenfoot on the kit** is the sole interactive UI
   ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
 - **Cores ship as signed catalog entries**
   ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)).
   Firmware and disks follow the same catalog
-  ([ADR 0014](../adr/0014-firmware-from-the-catalog.md)).
-- **Native families and MiSTer ports leave fes.** Families move to
-  `fes-system/fes-<family>` ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)).
-  Ports are pinned forks on the DE25 MiSTer shell
-  ([ADR 0011](../adr/0011-mister-ports-as-forks.md)). After the split, fes
-  is a leaf and `fes-system/fes-distribution` lists what ships
+  ([ADR 0014](../adr/0014-firmware-from-the-catalog.md)), and bleeding-edge
+  per-core builds publish to the opt-in Experimental cores feed
+  ([ADR 0017](../adr/0017-experimental-cores-feed.md)).
+- **Native families and MiSTer ports live outside fes.** Families live in
+  `fes-system/fes-<family>` ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)),
+  able to bundle sandboxed ARM routines via `fes.appcore.v1`
+  ([ADR 0020](../adr/0020-de25-appcore-hybrid-execution.md)). Ports are pinned
+  forks on the DE25 MiSTer shell
+  ([ADR 0011](../adr/0011-mister-ports-as-forks.md)). `fes` is the platform
+  repository and `fes-system/fes-distribution` lists what ships
   ([ADR 0015](../adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 The November plan's five contracts (board package, core port, package
@@ -38,23 +56,24 @@ are not restated here as unfinished November measurements.
 
 ## Where the tree is now
 
-Verified against this repository on 26 December 2026.
-[What FES is today](../what-fes-is-today.md) lists every core and port.
+Verified against `fes-system/fes` and `fes-system/fes-distribution` on
+2 January 2027. [What FES is today](../what-fes-is-today.md) lists every core
+and port.
 
 | Area | Current state |
 | --- | --- |
 | Organization | Live work is `fes-system/fes` ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). `LICENSE` is GPL-3.0-or-later. |
-| DE25 OS | FesOS lives in `platform/embedded/`. Image builds run directly with no experimental opt-in. Linux remains for recovery and HIL. Dual-boot images exist. |
-| DE25 shells | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes still exist beside those shells. |
-| Native cores | Most families still live in this tree. The Spectrum, the Atari ST, the ZX81 and the C64 have moved to [fes-spectrum](https://github.com/fes-system/fes-spectrum), [fes-atari-st](https://github.com/fes-system/fes-atari-st), [fes-zx81](https://github.com/fes-system/fes-zx81) and [fes-c64](https://github.com/fes-system/fes-c64), and the Amiga started in its own repository. The ZX81, Spectrum and C64 are one core per family, with the model as a setting. |
-| Core ABI | [ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md) is accepted and its pilot core is on `main`. The shipping cores still use the older native ABIs. |
-| Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) pins fes and the cores and runs its own nightly. This tree still has its own pins, catalog spec and qualification until the cut-over. |
-| MiSTer ports | Pinned forks on the DE25 MiSTer shell, ten of them in scope for v2 and the rest held back ([list](../what-fes-is-today.md#mister-ports)). |
-| x86 | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. |
-| Catalog | Default images install MENU only. Playable cores come from the catalog. Catalog firmware readers exist; published firmware entries wait on ADR 0014's kit-reader gate. The nightly catalog also has kit software and Linux OS images for both boards. |
-| FogCast | Host, Tenfoot, catalog, first-run and kit software paths are in `sources/FogCast`. |
+| DE25 OS | FesOS (`platform/embedded/`) and DE25 Linux (`image/`) are co-equal first-class OSes ([ADR 0018](../adr/0018-de25-dual-os-parity.md)), converging on shared pure-Go `platform/de25runtime` ([ADR 0019](../adr/0019-shared-go-de25-runtime-and-flows.md), `#1858`). Zero-QSPI dual-boot SD images share one `FESDATA3` library/save partition (`#1460`). |
+| DE25 shells & hybrid ABI | Persistent HDMI+PR shell `de25-hdmi-pr-shell-v1` loads personas. The DE25 MiSTer shell runs pinned ports. Full-chip native recipes build catalog packages. `fes.appcore.v1` ([ADR 0020](../adr/0020-de25-appcore-hybrid-execution.md)) exposes sandboxed Cortex-A55/A76 slots and coherent L3 arenas. |
+| Native cores | `fes-spectrum`, `fes-atari-st`, `fes-zx81`, `fes-c64` and `fes-cdi` have moved out of `fes`; `fes-amiga`, `fes-model3` and `fes-nds` started in their own repositories. ZX81, Spectrum and C64 are one core per family. PC families (`fes-pcxt`, `fes-pc286`, `fes-pc386`, `fes-pcp5`) and Dreamcast remain in-tree. |
+| Core ABI | [ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md) (`fes.core` 2.0) is accepted with its pilot on `main`; shipping cores migrate incrementally. |
+| Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) owns all core pins, the Catalog v2 spec and distribution qualification ([ADR 0015](../adr/0015-fes-is-a-leaf-distribution-repository.md)). |
+| MiSTer ports | 30+ pinned forks on the DE25 MiSTer shell, with 27 qualified on `nightly` as of 2 January 2027 ([list](../what-fes-is-today.md#mister-ports)). |
+| x86 | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` (defaulting to 125.33 MHz `486dx` on DE25) and DE25 `fes.pcp5` are registered. |
+| Catalog | Default images install MENU only; playable cores install from `catalog.fes-system.org/v2/{channel}` plus opt-in `v2/experimental-cores` ([ADR 0017](../adr/0017-experimental-cores-feed.md)). `EmuTOS`, `FreeDOS` and two NES starter games are live; no downloadable flashable SD image is published yet. |
+| Display | DE25 supports 720p60 and 720p50 (`74.25 MHz`) with ARM64 NEON `cpu-hdmi` scaling/CRT filters and FPGA EDID readback; `1080p60`/`1080p50` (`148.5 MHz`, `#877`) is required for `v1`. |
 | Nightly | The farm rebuilds a cell when that core's owned inputs or a declared major interface change. DE10 and DE25 cells both qualify. Shared RTL reaches a core at its next build. |
-| Toolchains | DE10 OSS is Yosys + nextpnr. DE10 ZX81 family, PC/XT and pc386 use Quartus Lite. DE25 uses Quartus Pro 26.3. GPU fits go through `gpu-run`. |
+| Toolchains | DE10 OSS is Yosys + nextpnr. DE10 ZX81 family, PC/XT, pc286 and pc386 use Quartus Lite. DE25 uses Quartus Pro 26.3. GPU fits go through `gpu-run`. |
 
 ## Contract 2: the core port and the board shell
 
@@ -88,16 +107,30 @@ must land on both OSes, and DE25 Linux is not narrowed to recovery-only.
 
 Releases are signed catalog entries with readable versions
 ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)).
-Channels and cadence follow [ADR 0009](../adr/0009-release-channels-and-cadence.md).
+Channels and cadence follow [ADR 0009](../adr/0009-release-channels-and-cadence.md),
+[ADR 0017](../adr/0017-experimental-cores-feed.md), and the machine-fidelity
+channel bars in [ADR 0021](../adr/0021-channel-quality-bars.md):
+
+| Channel | What it means for a `(core, board)` cell | Entry / update bar |
+| --- | --- | --- |
+| **`Stable`** (`v2/stable`, default) | **Works ~98% like the real machine AND feels like a finished living-room system.** A wide range of games and applications work with no major differences, paired with proper icons, working in-play Menu/loading/surround overlays, and consistent physical/FES button maps & legends (never guessing Coin, Start or Pause). | Sealed product build, conformance, broad `tested.toml` software coverage, declared saves working, UX/presentation & real-pad button-map signoff, and exact-byte kit HIL; regressions in fidelity or UX polish block updating that cell on `Stable`. |
+| **`Nightly`** (`v2/nightly`) | **Works like the real machine.** A sampling of games and applications work on hardware, while some places or full `Stable` presentation/button-map polish still need testing or fixes. | Pinned in `fes-distribution`, passes timing/seal checks and automated farm/kit smoke plus initial `tested.toml` gameplay checks. |
+| **`Experimental`** (`v2/experimental-cores`, opt-in) | **No promises — work in progress.** | Commit on the core repository's published branch builds and passes producer timing and seal checks ([ADR 0017](../adr/0017-experimental-cores-feed.md)). |
+
+Release plans never freeze a static list of cores. Any native core or MiSTer
+port enters or advances across channels independently as soon as that
+`(core, board)` cell earns the bar. Live membership lives in the signed
+catalogs, rendered on `fes-system.org/cores/` and summarized in
+[What FES is today](../what-fes-is-today.md).
+
 OS images follow the same channels
 ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)):
 `de10-nano.linux`, `de25-nano.linux`, `de25-nano.fesos`.
-Signing uses an offline root and a nightly-only online key
-([ADR 0010](../adr/0010-signing-key-hierarchy.md)).
-
-Images assemble from published packages. A software change must not rebuild
-a core it did not touch. Nightly publishes passing cells; stable promotion
-is an exact-byte kit pass.
+Signing uses an offline root and online channel keys
+([ADR 0010](../adr/0010-signing-key-hierarchy.md),
+[ADR 0017](../adr/0017-experimental-cores-feed.md)).
+Images assemble from published packages, and a software change never rebuilds
+a core it did not touch.
 
 ## Shell releases
 
@@ -116,21 +149,21 @@ Tiers apply to a **(core, board) cell**, and to boards.
 | Tier | Meaning | Bar |
 | --- | --- | --- |
 | 1 | Release quality and supported | Sealed on the product lane; conformance passes in simulation and on a kit; a precommitted game corpus passes against a reference emulator; persistence as declared; regressions block any release that includes it |
-| 2 | Supported preview | Sealed; conformance passes on a kit; known gaps listed; shown behind "Show all cores"; regressions get an issue, not a block |
-| 3 | Experimental | Builds; no promise |
+| 2 | Supported preview | Sealed; conformance passes on a kit; known gaps and tested games listed; badged as Preview (or shown behind "Show all cores" when held back); regressions get an issue, not a block |
+| 3 | Experimental | Builds and passes producer timing/seal checks; published to the opt-in Experimental cores feed ([ADR 0017](../adr/0017-experimental-cores-feed.md)); no gameplay promise |
 
 Board tiers: DE10-Nano is tier 1. DE25-Nano is tier 2 until its shell hosts
 every tier 1 machine and its image passes update and recovery on hardware.
 Those two conditions are v1 work, because v1 leads with the DE25-Nano. A board
 tier says what has been proved; it does not say which board comes first.
 
-A tier is a quality bar. Release scope is a separate choice: a release lists
-a named subset of the tier 1 cells, and nothing below tier 1.
+A tier is an internal engineering bar on a `(core, board)` cell. Public
+channel placement follows [ADR 0021](../adr/0021-channel-quality-bars.md)
+(`Stable`, `Nightly`, `Experimental`) rather than a fixed per-release core list.
 
-Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386. v1 ships the first four, as its plan says; PC/XT is tier 1 by quality
-and is scoped to the release after v1. Pong and RAM Tester are utilities and demos, outside the ladder.
+Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386. Pong and RAM Tester are utilities and demos, outside the ladder.
 The native ColecoVision core left the ladder on 29 December 2026, when Deano chose the
-MiSTer port instead; ports have no quality tier here.
+MiSTer port instead; ports earn channel promotion through DE25 kit checks and `tested.toml` records rather than native matrix rows.
 
 On 20 November 2026, Deano judged the remaining #1494 pin-timing uncertainty
 non-blocking for DE10 pc386 tier 1. #1494 stays open; this disposition is not a
@@ -169,81 +202,68 @@ come back. Tenfoot on the kit is the single UI.
 
 ### v1: DE25-Nano first, DE10-Nano as the lite option
 
-On 26 December 2026 Deano chose to plan the first release around the
-DE25-Nano, with the DE10-Nano as the lite option. This replaces the DE10-only
-scope of 1 November
-([v1 first-boot and setup](v1-first-release-first-boot-setup.md)).
+On 26 December 2026 Deano chose to lead the first public release with the
+DE25-Nano and ship the DE10-Nano beside it as the lite option. On
+2 January 2027 Deano replaced November's fixed four-computer `v1` list
+([v1 first-boot and setup](v1-first-release-first-boot-setup.md)) with
+evergreen channel quality bars ([ADR 0021](../adr/0021-channel-quality-bars.md)):
+`v1` ships when the **platform, display, UX, reliability, and legal gates**
+below pass and the `Stable` catalog carries an audited set of DE25 (and DE10
+Lite) machines that truly meet the `Stable` bar — while `Nightly` and opt-in
+`Experimental` remain one setting away in Tenfoot for newer machines.
 
-- **Both boards** ship the four November families: ZX81 family, Spectrum
-  family, C64 and Atari ST. PC/XT and pc386 stay scoped after v1.
-- **The DE25-Nano leads.** v1 waits until it is board tier 1 and those
-  families are tier 1 on it. The
-  [support matrix](../support-matrix.md#de25-tier-1-progress) has the state of
-  each one.
-- **The DE10-Nano set is the lite option.** It does not ship on its own ahead
-  of the DE25-Nano.
+#### `v1` exit gates
 
-Not decided yet:
-
-- Which MiSTer ports, and whether `fes.pcp5`, join v1. All of them are scoped
-  v2 or held back today, and a release lists nothing below tier 1.
-- Whether v1 waits for FesOS. Until FesOS passes its exit gate the published
-  DE25 image is Linux.
-
-What is already true:
-
-- The live repository is `fes-system/fes`, seeded as a fresh history
-  ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)).
-- `LICENSE` is GPL-3.0-or-later.
-- First-run, Home family tiles and Settings surface v1 landed on the old
-  tracker; current first-run work is the catalog path in ADR 0014.
-- Bundled firmware still ships Spectrum ROMs, EmuTOS and the PC/XT FreeDOS
-  disk ([bundled firmware](../bundled-firmware.md)) until catalog firmware
-  readers are on every channel.
-
-What remains for a tagged public release is recorded on current
-`fes-system/fes` issues and milestones, not on archive `DeanoC/fes` numbers.
-
-## After v1
-
-1. **Catalog firmware and first-run.** Finish ADR 0014: kits read catalog
-   firmware, then bundled objects leave kit software. FesOS keeps bundled
-   files until it has a catalog store.
-2. **Family split.** Pin the Spectrum in fes-distribution, then finish the
-   ADR 0015 cut-over: fes drops its pins, catalog spec and qualification.
-   Later families follow the ADR 0013 order. Each new repository needs
-   Deano's word.
-3. **MiSTer ports.** Keep pinning working ports on the DE25 shell, and
-   bring the held-back ones up to release.
-4. **FesOS exit gate.** OS-contract conformance plus automated DE25 kit
-   HIL, then narrow DE25 Linux.
-5. **Product finish.** In-play layer, input profiles, library quality, save
-   states as a core-port capability, display options beyond fixed 720p60.
+1. **Channel honesty & `Stable` fidelity + UX audit ([ADR 0021](../adr/0021-channel-quality-bars.md)):**
+   - Every `(core, board)` cell in `Stable` meets **both** halves of the `Stable` bar: **~98% real-machine fidelity across a wide game/app library** (`tested.toml` + exact-byte kit HIL) **and complete living-room polish** (proper system icon, clean presentation metadata and BIOS/media prompts, working in-play Menu/loading/surround overlays, and consistent physical/FES button maps with pad-matched legends so players never guess Coin, Start, Pause or Exit). Existing `Stable` entries missing either half stay on `Nightly` until closed; any core or MiSTer port that passes both promotes to `Stable` immediately.
+   - At `v1` cut, DE25 `Stable` spans enough home computers, x86 PCs, and console/arcade systems to demonstrate why Agilex 5 leads the platform, while `Nightly` (sampling of games working) and opt-in `Experimental` (work in progress, no promises) expose the fast-moving frontier honestly.
+2. **Downloadable Zero-QSPI Dual-Boot SD Card Image (`fes-system.org/install`):**
+   - Publish a verified, flashable `.img.xz` for a factory-stock DE25-Nano (no JTAG or QSPI reflash) carrying **both** co-equal DE25 OSes ([ADR 0018](../adr/0018-de25-dual-os-parity.md), [de25-dualboot](../de25-dualboot.md), `#1460`) sharing one `FESDATA3` game library, core store, save directory and Tenfoot preference state, alongside a DE10-Nano Linux `.img.xz` for the lite edition.
+   - Add a **1-click OS Mode switcher in Tenfoot `Settings`** (`FesOS` ↔ `DE25 Linux`) with automatic watchdog/panic fallback to Linux.
+   - **Default boot slot gate:** FesOS boots by default once `#1667` Phase 1+2 parity and `#1858` shared pure-Go runtime close *and* measured hardware benchmarks demonstrate FesOS's ~3–5 s cold boot and deterministic low-latency USB input (`eff0` direct polling + `cpu-hdmi` `beam`/`stripe` scanout) against Linux. Until both hold, the dual-boot card defaults to DE25 Linux with 1-click reboot into FesOS.
+3. **1080p HDMI Output (`#877`):**
+   - Support `1080p60` and `1080p50` (`148.5 MHz`, the ADV7513 transmitter ceiling) alongside `720p60` and `720p50` (`74.25 MHz`) in `Settings › Display` on both DE25 Linux and FesOS, with FPGA EDID detection, 15-second revert fallback, sustained 60 Hz dual-Cortex-A76 `cpu-hdmi` scaling/CRT filters (including `1440×1080` 4:3 active-box scanout), `2 × 8 MiB` scanout DMA slots, and zero DDR scanout FIFO underflows (`#1105`, `#1905`).
+4. **Session, Update and Recovery Hardening (DE25 Board Tier 1 Gate):**
+   - Close rapid Stop-to-relaunch `MISTER_UNAVAILABLE` refusals (`#1670`).
+   - Close large-library (`>250 MB` `library.sqlite3`) software-switch rollback timeouts (`#2127`).
+   - Close 3-strike scanout memory-stall `reboot_required` lockouts (`#1105`).
+   - Close first-import Home game-list misses (`#2007`) and `>60 fps` rotated arcade frame drops (`#973`).
+   - Pass end-to-end hardware A/B update and rollback checks on DE25 and DE10.
+5. **60-Second Out-of-Box Play ([ADR 0014](../adr/0014-firmware-from-the-catalog.md)):**
+   - Publish permitted free firmware (`EmuTOS 1.4`, `FreeDOS`, Amstrad `Spectrum` ROMs, `FES Open C64`) and free starter games/demos in `Stable` so a fresh networked card plays out of **Pick your systems** without user-supplied ROM files.
+6. **GPL / LGPL Redistribution Compliance ([licensing gaps](../licensing/README.md#gaps)):**
+   - Publish corresponding source archives for DE25 and DE10 card images (`#79`, `#80`) and `emutos-src-1.4.tar.gz` beside binary downloads, generate `NOTICE` and `SOURCE.md` into every GPL/LGPL `.fcore` package, replace remaining `DeanoC/fes` URLs with `fes-system/*`, and resolve `pc386-native-capture-reader` LGPL-2.1 §6 `glibc` compliance.
 
 ## Sequence
 
-| Phase | Work | Exit |
+| Milestone | Scope | Exit & Rollout Gate |
 | --- | --- | --- |
-| Now | Keep DE10 nightly cells green. Keep DE25 FesOS and DE25 Linux in parity, plus HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
-| Split | ADR 0013 + ADR 0015: fes becomes a leaf; families, ports and the ship list leave fes. | A core change needs no fes PR unless it needs a new platform interface. |
-| Catalog | ADR 0014 firmware entries, first-run install of cores and system files. | A fresh kit reaches play from the catalog alone. |
-| Dual-OS parity | ADR 0018 core, flow, and driver parity. | DE25 FesOS and DE25 Linux stay at parity as co-equal OSes. |
-| v1 | The DE25 shell hosts every tier 1 machine; update and recovery pass on hardware; the four families reach tier 1 on the DE25. | A DE25-led release, with the DE10 lite set from the same catalog generation. |
+| **M1: Stability, 1080p & Compliance** | Close `#1670`, `#2127`, `#1105`, `#2007`, `#973`; land `#877` (`1080p60`/`1080p50` `cpu-hdmi` + scanout); finish `#79`/`#80` source bundles and `.fcore` licence notices. | Sustained multi-core switching at 1080p60 on DE25 with zero underflows and compliant binary/source packaging. |
+| **M2: Dual-OS Parity, Latency Proof & Dual-Boot Card** | Close `#1667` Phase 1+2 and `#1858` shared Go DE25 runtime; add Tenfoot OS-mode toggle; benchmark FesOS vs. Linux boot time and end-to-end USB-to-HDMI latency; assemble verified Zero-QSPI dual-boot `.img.xz`. | One downloadable Zero-QSPI DE25 SD image booting cleanly on stock hardware with measured FesOS latency evidence. |
+| **M3: Channel Audit & Public Preview (Influencer Wave 1)** | Audit `Stable` cells against the ~98% bar ([ADR 0021](../adr/0021-channel-quality-bars.md)) and promote ready DE25 / DE10 cores and ports; publish catalog firmware & starter games; verify `Nightly` and opt-in `Experimental` switching in Tenfoot. | Public Preview SD image ready to seed to technical FPGA & architecture creators (*Wave 1*), who can test `Stable` plus `Nightly` / `Experimental` frontiers. |
+| **M4: `v1.0` General Release (Influencer Wave 2)** | Fold in Wave 1 TV/controller/NAS feedback; pass exact-artifact DE25 + DE10 Lite A/B update and recovery checks; publish final images, checksums, quickstart and source archives on `fes-system.org/install`. | Tagged `v1.0` DE25-led public release + DE10 Lite edition, ready for broad retro & living-room media (*Wave 2*). |
+
+## After v1
+
+1. **Continuous `Experimental` → `Nightly` → `Stable` promotions ([ADR 0021](../adr/0021-channel-quality-bars.md)).** Advance cores and ports independently as their `tested.toml` software coverage and hardware fidelity reach each channel's bar, and expand `fes.appcore.v1` ([ADR 0020](../adr/0020-de25-appcore-hybrid-execution.md)) hybrid cores.
+2. **Consumer peripheral & wireless breadth (`#1667` Phase 3).** USB Wi-Fi + Tenfoot/phone Wi-Fi onboarding, plug-and-play exFAT/NTFS USB storage scan prompts, USB/Bluetooth audio & MIDI, and expanded controller/dongle drivers across DE25 Linux and FesOS.
+3. **Unified native ABI & persona convergence.** Migrate shipping native cores onto `fes.core` 2.0 ([ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md)) and expand persistent `de25-hdmi-pr-shell-v1` instant-switch coverage.
+4. **In-play experience & physical ecosystem.** Save states as a declared core-port capability, per-game input profiles, menu audio (`#211`), and recommended 3D-printable DE25-Nano living-room enclosures on `fes-system.org/hardware`.
 
 ## Decisions
 
-The November 2026 decisions that still bind are recorded in the ADRs:
+The binding architecture and release decisions are recorded in the ADRs:
 
 1. Fresh organization repositories ([ADR 0005](../adr/0005-new-org-fresh-repositories.md), [ADR 0006](../adr/0006-platform-monorepo-and-satellite-repositories.md)).
-2. Signed catalog releases, ABI lock, channels, signing keys ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)–[ADR 0010](../adr/0010-signing-key-hierarchy.md)).
+2. Signed catalog releases, ABI lock, channels, signing keys, and machine-fidelity channel bars ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)–[ADR 0010](../adr/0010-signing-key-hierarchy.md), [ADR 0017](../adr/0017-experimental-cores-feed.md), [ADR 0021](../adr/0021-channel-quality-bars.md)).
 3. Tenfoot is the sole interactive UI ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
-4. DE25 dual-OS parity for FesOS and Linux ([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
+4. DE25 dual-OS parity for FesOS and Linux ([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)) over a shared pure-Go DE25 runtime ([ADR 0019](../adr/0019-shared-go-de25-runtime-and-flows.md)).
 5. MiSTer ports as pinned forks ([ADR 0011](../adr/0011-mister-ports-as-forks.md)).
 6. OS images follow update channels ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)).
-7. Native cores in family repositories ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)).
+7. Native cores in family repositories ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)) with unified `fes.core` 2.0 slots ([ADR 0016](../adr/0016-unified-core-abi-and-declarative-slots.md)) and `fes.appcore.v1` tight-coupled hybrid execution ([ADR 0020](../adr/0020-de25-appcore-hybrid-execution.md)).
 8. Firmware from the catalog ([ADR 0014](../adr/0014-firmware-from-the-catalog.md)).
-9. fes is a leaf; distribution lists what ships ([ADR 0015](../adr/0015-fes-is-a-leaf-distribution-repository.md)).
-10. Quartus where nextpnr closure is hard: DE10 ZX81 family, PC/XT, pc386; Quartus Pro on DE25 ([Quartus-built cores](../design/quartus-cores.md)).
+9. fes is a leaf platform repository; `fes-distribution` lists what ships ([ADR 0015](../adr/0015-fes-is-a-leaf-distribution-repository.md)).
+10. Quartus where nextpnr closure is hard: DE10 ZX81 family, PC/XT, pc286, pc386; Quartus Pro 26.3 on DE25 ([Quartus-built cores](../design/quartus-cores.md)).
 11. The DE10 quality ladder in [Tiers](#tiers) still cites the support matrix.
 
 Do not start a second roadmap beside this page.

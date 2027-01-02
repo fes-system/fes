@@ -1641,6 +1641,46 @@ func TestCoreScreenOffersAHardDiskForAMachineWithout(t *testing.T) {
 	}
 }
 
+// The button that asks for a hard disk goes once the machine has one. The
+// cursor moves to the machine's row instead of staying on nothing.
+func TestCoreScreenMovesTheCursorOffAButtonThatWent(t *testing.T) {
+	core := localcores.Core{CoreID: "fes.amiga-next", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true, HardDisk: true}
+	svc := &homeServices{builtIn: []string{core.CoreID}}
+	r := loadCoreScreen(t, svc, "", core.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{core}}, CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: core.CoreID, FamilyID: "fes.amiga", Label: "Amiga Next", System: "amiga", CoreClass: corecatalog.ClassComputer,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Model: "Next", Media: "Disk .adf"}}}
+	}})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Turn on with no disk") })
+	r.Activate("hard_disk")
+	r.TakeActions()
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "A Choose a hard disk") })
+	set := preparedComputer("next", "Amiga Next", core.CoreID)
+	set.CoreEntryKind, set.PackageID = "title", coreZXID
+	set.Media = []hostclient.SlotMedia{{Role: "hard-disk", MediaID: strings.Repeat("e", 64), Name: "aros.hdf"}}
+	svc.mu.Lock()
+	svc.games = []hostclient.Game{set}
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && !frameHas(f, "Choose a hard disk") })
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != set.ID {
+		t.Fatalf("A after the disk was added = %+v\n%s", acts, frameText(r.Frame()))
+	}
+}
+
+// A core with no model name of its own goes by its label, not by the letters
+// its tile shows.
+func TestCoreScreenNamesACoreWithoutAMark(t *testing.T) {
+	r := loadCoreScreen(t, &homeServices{}, "", "mister.fes-pce", Options{Local: &fakeLocalCores{}, CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "mister.fes-pce", System: "pce", FamilyID: "pce", Label: "PC Engine", CoreClass: corecatalog.ClassConsole,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "PC Engine"}}}
+	}})
+	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "GAMES FOR") })
+	if !frameHas(f, "GAMES FOR THE PC ENGINE") || !frameHas(f, "PCE") || frameHas(f, "FES-") {
+		t.Fatalf("PC Engine page:\n%s", frameText(f))
+	}
+}
+
 // The models of a family core are tabs on its page, and the chosen one is what
 // Turn on and a folder game start.
 func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {
