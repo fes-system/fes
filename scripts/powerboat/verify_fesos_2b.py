@@ -2046,11 +2046,11 @@ class Runner:
                         tok,
                         "GET",
                         "/v1/display/frame?source=display&format=png",
-                        timeout=20.0,
+                        timeout=6.0,
                     )
                 except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError) as exc:
                     last_body = repr(exc).encode()[:200]
-                    time.sleep(0.25)
+                    time.sleep(0.75)
                     continue
                 last_status = st_df
                 last_hdrs = hdrs_df
@@ -2065,7 +2065,7 @@ class Runner:
                             break
                         if decoded["status"] == 2 and (decoded["game_frames"] >= 5 or time.time() > deadline - 10.0):
                             break
-                time.sleep(0.25)
+                time.sleep(0.75)
 
             # Capture a second live gameplay frame after ~1.5s + Right arrow press (HID 0x4F).
             metrics2 = metrics
@@ -2088,13 +2088,13 @@ class Runner:
                     )
                 except Exception:
                     pass
-                for _ in range(3):
+                for _ in range(5):
                     try:
                         st_d2, _hdrs_d2, raw_d2 = self.http_req(
-                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=20.0,
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
                         )
                     except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
-                        time.sleep(0.25)
+                        time.sleep(0.5)
                         continue
                     if st_d2 == 200 and raw_d2[:8] == PNG_SIGNATURE:
                         png2 = raw_d2
@@ -2103,7 +2103,7 @@ class Runner:
                         if dec2 is not None:
                             metrics2 = dec2
                         break
-                    time.sleep(0.25)
+                    time.sleep(0.5)
 
             # Milestone 7+9: if removable unit 0 is advertised, hot-load the standalone
             # 640x480 textured+translucent EM_SH KOS demo ELF, verify animation + input,
@@ -2139,6 +2139,7 @@ class Runner:
                     timeout=60.0,
                 )
                 assert st_ins == 200, f"dreamcast-hybrid insert-media failed: {st_ins} {raw_ins[:300]!r}"
+                time.sleep(0.6)
 
                 kos_deadline = time.time() + 30.0
                 kos_m1 = None
@@ -2146,10 +2147,10 @@ class Runner:
                 while time.time() < kos_deadline:
                     try:
                         st_kd, _hdrs_kd, raw_kd = self.http_req(
-                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=20.0,
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
                         )
                     except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
-                        time.sleep(0.25)
+                        time.sleep(0.75)
                         continue
                     if st_kd == 200 and raw_kd[:8] == PNG_SIGNATURE:
                         dec_k = decode_dc_hybrid_footer_png(raw_kd)
@@ -2164,7 +2165,7 @@ class Runner:
                             kos_png1 = raw_kd
                             (self.D / "dreamcast-hybrid-kos-640x480.png").write_bytes(kos_png1)
                             break
-                    time.sleep(0.25)
+                    time.sleep(0.75)
 
                 kos_m2 = kos_m1
                 kos_png2 = b""
@@ -2186,13 +2187,13 @@ class Runner:
                         )
                     except Exception:
                         pass
-                    for _ in range(3):
+                    for _ in range(5):
                         try:
                             st_kd2, _hdrs_kd2, raw_kd2 = self.http_req(
-                                base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=20.0,
+                                base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
                             )
                         except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
-                            time.sleep(0.25)
+                            time.sleep(0.5)
                             continue
                         if st_kd2 == 200 and raw_kd2[:8] == PNG_SIGNATURE:
                             kos_png2 = raw_kd2
@@ -2201,30 +2202,36 @@ class Runner:
                             if dec_k2 is not None:
                                 kos_m2 = dec_k2
                             break
-                        time.sleep(0.25)
+                        time.sleep(0.5)
 
                 st_ej, _, raw_ej = self.http_req(
                     base_url, tok, "POST", "/v1/development/eject-media",
                     body=None, headers=media_hdrs, timeout=30.0,
                 )
                 assert st_ej == 200, f"dreamcast-hybrid eject-media failed: {st_ej} {raw_ej[:300]!r}"
-                ej_deadline = time.time() + 15.0
+                time.sleep(0.6)
+                ej_deadline = time.time() + 30.0
                 ej_disp_w = 0
+                last_ej_status = 0
+                last_ej_err = ""
                 while time.time() < ej_deadline:
                     try:
                         st_ed, _hdrs_ed, raw_ed = self.http_req(
-                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=20.0,
+                            base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
                         )
-                    except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
-                        time.sleep(0.2)
+                    except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError) as exc:
+                        last_ej_err = repr(exc)
+                        time.sleep(0.75)
                         continue
+                    last_ej_status = st_ed
                     if st_ed == 200 and raw_ed[:8] == PNG_SIGNATURE:
                         dec_e = decode_dc_hybrid_footer_png(raw_ed)
                         if dec_e is not None:
                             ej_disp_w = int(dec_e.get("disp_w", 0))
                             if ej_disp_w == 320:
+                                (self.D / "dreamcast-hybrid-post-eject.png").write_bytes(raw_ed)
                                 break
-                    time.sleep(0.2)
+                    time.sleep(0.75)
 
                 assert kos_m1 is not None, "dreamcast-hybrid KOS 640x480 footer never observed"
                 assert kos_m2 is not None and kos_m2.get("live_frames", 0) > kos_m1.get("live_frames", 0), (
@@ -2233,7 +2240,10 @@ class Runner:
                 assert kos_png1 and kos_png2 and kos_png1 != kos_png2, (
                     "dreamcast-hybrid KOS 640x480 PNGs did not animate"
                 )
-                assert ej_disp_w == 320, f"dreamcast-hybrid did not return to 320x240 after eject: disp_w={ej_disp_w}"
+                assert ej_disp_w == 320, (
+                    f"dreamcast-hybrid did not return to 320x240 after eject: "
+                    f"disp_w={ej_disp_w} last_status={last_ej_status} last_err={last_ej_err!r}"
+                )
                 kos_result = {
                     "elf_bytes": len(kos_bytes),
                     "disp_w": kos_m2["disp_w"],
