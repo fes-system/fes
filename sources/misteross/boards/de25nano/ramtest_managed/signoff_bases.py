@@ -17,7 +17,7 @@ SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
         '85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c',
     'boards/de25nano/scanout/clocks_min.sdc':
-        'c2f96fb2cb2de6bf6bbbef9a65cc94fd5b184720fdc2212ebf875b6830ff0c93',
+        '4f83243907ad59557f12867057da0d3215dd6018b94bdfba536a9494667557bb',
     'boards/de25nano/ramtest_managed/build.py': 'cb114fdd553a5fb617b24ca8517d0def02b5f2029fec6fadb2c3a181f1f9b069',
 }
 TOGGLE_ASSIGNMENT = ()

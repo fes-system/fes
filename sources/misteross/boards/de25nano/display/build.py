@@ -104,7 +104,7 @@ OWN_PLL_SETTINGS = {
     "gui_use_slvs_refclk1": (None, "false"),}
 
 
-PLL_1080P_PHASE_PS = 3114
+PLL_1080P_PHASE_PS = 6019
 
 
 def expected_pll(source):

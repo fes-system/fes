@@ -6,7 +6,7 @@
 #
 # `folder` is a full path. `files` names what to make, each as folder/NAME.ip:
 #   sys_pll               50 MHz in, 74.25 MHz out: the pixel clock of 720p60
-#   sys_pll_1080p         50 MHz in, 148.5 MHz out (0 ps fabric + 3114 ps DDR pad clock)
+#   sys_pll_1080p         50 MHz in, 148.5 MHz out (0 ps fabric + 6019 ps DDR pad clock)
 #   av_pll                50 MHz in, 12.288 MHz out: the audio clock
 #   agilex_reset_release  tells the design that configuration has finished
 #   reset_release         the same, from the older IP of the first DE25 builds
@@ -83,7 +83,7 @@ proc board_pll_1080p {name phase_ps} {
 foreach name $files {
     switch -exact -- $name {
         sys_pll              { board_pll sys_pll 74.25 }
-        sys_pll_1080p        { board_pll_1080p sys_pll_1080p 3114.0 }
+        sys_pll_1080p        { board_pll_1080p sys_pll_1080p 6019.0 }
         av_pll               { board_pll av_pll 12.288 }
         agilex_reset_release { ip_file $name intel_user_rst_clkgate 1.0.1 intel_user_rst_clkgate_0 }
         reset_release        { ip_file $name altera_s10_user_rst_clkgate 19.4.9 s10_user_rst_clkgate_0 }

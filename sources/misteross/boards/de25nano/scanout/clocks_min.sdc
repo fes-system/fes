@@ -188,10 +188,10 @@ if {[get_collection_size $complete_ack_src] != 0 || [get_collection_size $comple
 }
 
 # Analog Devices ADV7513 output timing
-set hdmi_clk_ddio_pin [get_pins -compatibility_mode -nowarn {fes_video_inst|hdmi_clk_ddio|clk}]
-if {[get_collection_size $hdmi_clk_ddio_pin] == 1} {
-    create_generated_clock -name HDMI_TX_CLK -source $hdmi_clk_ddio_pin \
-        -master_clock {fes_video_inst|video_clock|iopll_0_outclk1} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
+set hdmi_clk_1080p_source [get_pins -nowarn {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[1]}]
+if {[get_collection_size $hdmi_clk_1080p_source] == 1} {
+    create_generated_clock -name HDMI_TX_CLK -source $hdmi_clk_1080p_source \
+        -master_clock {fes_video_inst|video_clock|iopll_0_outclk1} -divide_by 1 [get_ports {HDMI_TX_CLK}]
 } else {
     set hdmi_pixel_clock_source [get_pins {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[0]}]
     if {[get_collection_size $hdmi_pixel_clock_source] != 1} {error "DE25 HDMI pixel clock source changed"}

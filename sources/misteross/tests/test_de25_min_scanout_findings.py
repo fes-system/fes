@@ -534,7 +534,7 @@ class MinimalScanoutFindingsTests(MinimalScanoutFixture):
                 self.assertIn('[get_collection_size $dst_regs] != 13 || [get_collection_size $dst_pins] != 13', text)
                 if name == 'clocks_min.sdc':
                     self.assertIn('[_min_scanout_logical_regs $min_base [list $src] 14 ', text)
-                    self.assertIn('fes_video_inst|hdmi_clk_ddio|clk', text)
+                    self.assertIn('fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[1]', text)
                 self.assertNotIn('[_min_scanout_logical_regs $min_base [list $src] 12 ', text)
                 self.assertNotIn('[_min_scanout_logical_regs $min_base [list $src] 10 ', text)
                 self.assertIn('{frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 24', text)

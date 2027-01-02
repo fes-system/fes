@@ -174,12 +174,19 @@ module fes_de25_scanout_board #(
         mode_clk_q <= video_mode[1];
         clk_div <= mode_clk_q ? 1'b0 : ~clk_div;
     end
-`ifdef QUARTUS
+    wire ddio_hi = ~clk_div;
+    wire ddio_lo = mode_clk_q ? 1'b0 : ~clk_div;
+`ifndef VERILATOR
     tennm_ph2_ddio_out #(.mode("MODE_DDR"), .asclr_ena("ASCLR_ENA_NONE"), .sclr_ena("SCLR_ENA_NONE"))
         hdmi_clk_ddio (.ena(1'b1), .areset(1'b0), .sreset(1'b0),
-                       .datainhi(clk_div), .datainlo(~clk_div), .dataout(HDMI_TX_CLK), .clk(pixel_clk_out));
+                       .datainhi(ddio_hi), .datainlo(ddio_lo), .dataout(HDMI_TX_CLK), .clk(pixel_clk_out));
 `else
-    assign HDMI_TX_CLK = pixel_clk_out ? clk_div : ~clk_div;
+    reg ddio_hi_q = 1'b0, ddio_lo_q = 1'b0;
+    always @(posedge pixel_clk_out) begin
+        ddio_hi_q <= ddio_hi;
+        ddio_lo_q <= ddio_lo;
+    end
+    assign HDMI_TX_CLK = pixel_clk_out ? ddio_hi_q : ddio_lo_q;
 `endif
 `else
     // Center-align the forwarded pixel clock (180 deg) so ADV7513 latches the
