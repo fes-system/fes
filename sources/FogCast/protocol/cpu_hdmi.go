@@ -98,6 +98,8 @@ type CpuHdmiStatus struct {
 	HardwareRasterBeacon   bool              `json:"hardware_raster_beacon"`
 	PollUS                 uint32            `json:"poll_us"`
 	SourceWidth            uint32            `json:"source_width"`
+	DeinterlacedEven       uint64            `json:"deinterlaced_even,omitempty"`
+	DeinterlacedOdd        uint64            `json:"deinterlaced_odd,omitempty"`
 	SourceHeight           uint32            `json:"source_height"`
 	WallNS                 uint64            `json:"wall_ns"`
 	FramesPresented        uint64            `json:"frames_presented"`

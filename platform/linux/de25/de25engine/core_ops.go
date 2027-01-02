@@ -250,7 +250,7 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) (result Response) {
 			return e.rollbackLocked("core_mismatch", fmt.Sprintf("open MiSTer shell: %v", err), "identity")
 		}
 		if shell != nil {
-			if e.cfg.StartArcadeDisplay != nil && protocol.DeclaresArcadeRotation(insp.Descriptor) {
+			if e.cfg.StartArcadeDisplay != nil && (protocol.DeclaresArcadeRotation(insp.Descriptor) || insp.Descriptor.Core.ID == "mister.megadrive") {
 				display, err := e.cfg.StartArcadeDisplay(ctx, shell)
 				if err != nil {
 					_ = shell.Quiesce(ctx)

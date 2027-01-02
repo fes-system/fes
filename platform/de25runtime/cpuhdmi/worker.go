@@ -904,6 +904,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activePalette = &framePalette
 		}
 
+		deinterlaced := false
 		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
 		scaleStride := capStride
 		scaleW := frame.width
@@ -987,6 +988,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				}
 				scaleSrc = deint.wovenBase()
 				scaleStride = uint64(frame.width)
+				deinterlaced = true
 				scaleH = wovenH
 				scaleFmt = FormatBGRX8888
 				scalePal = nil
@@ -1100,6 +1102,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			hasPrevDisplayed = true
 			prevDisplayedNS = afterPresentNS
 			w.status.FramesPresented++
+			// Count successfully presented fields, excluding overlay-only redraws.
+			if deinterlaced && !overlayOnlyRefresh {
+				if frame.fieldOdd {
+					w.status.DeinterlacedOdd++
+				} else {
+					w.status.DeinterlacedEven++
+				}
+			}
 			w.status.SourceFramesObserved += dist
 			if dist > 1 {
 				w.status.SourceFramesSkipped += dist - 1

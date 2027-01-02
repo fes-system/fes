@@ -948,6 +948,8 @@ func toProtocolCpuHdmiStatus(s cpuhdmi.Status) protocol.CpuHdmiStatus {
 		PollUS:                 s.PollUS,
 		SourceWidth:            s.SourceWidth,
 		SourceHeight:           s.SourceHeight,
+		DeinterlacedEven:       s.DeinterlacedEven,
+		DeinterlacedOdd:        s.DeinterlacedOdd,
 		WallNS:                 s.WallNS,
 		FramesPresented:        s.FramesPresented,
 		SourceFramesObserved:   s.SourceFramesObserved,

@@ -449,6 +449,9 @@ func TestWorkerInterlacedFieldsPresent(t *testing.T) {
 	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 2 }, "odd field")
 	publish(2, 3, false, 0x00112233)
 	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 3 }, "woven even field")
+	if st := w.Status(); st.DeinterlacedEven != 2 || st.DeinterlacedOdd != 1 {
+		t.Fatalf("field counts even=%d odd=%d", st.DeinterlacedEven, st.DeinterlacedOdd)
+	}
 	if w.Status().SourceHeight != 8 {
 		t.Fatalf("source height = %d, want field height 8", w.Status().SourceHeight)
 	}

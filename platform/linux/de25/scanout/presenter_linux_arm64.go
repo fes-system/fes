@@ -224,6 +224,9 @@ func (s *Session) Close() error {
 	var err error
 	if s.worker != nil {
 		err = s.worker.Stop(nil)
+		if st := s.worker.Status(); st.DeinterlacedEven+st.DeinterlacedOdd > 0 {
+			fmt.Fprintf(os.Stderr, "DE25 CPU-HDMI deinterlaced fields: even=%d odd=%d last source=%dx%d\n", st.DeinterlacedEven, st.DeinterlacedOdd, st.SourceWidth, st.SourceHeight)
+		}
 	}
 	// The FPGA only acknowledges window revoke once execution is held
 	// and outstanding writes have drained. Stop capture before REAP.
