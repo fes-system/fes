@@ -407,6 +407,13 @@ func writeSessionError(w http.ResponseWriter, err error) {
 		}})
 		return
 	}
+	var rollbackErr *attachRollbackError
+	if errors.As(err, &rollbackErr) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": apiError{
+			Code: "TARGET_UNAVAILABLE", Message: rollbackErr.msg, Phase: "input", StopStage: fogcast.StopStage(err),
+		}})
+		return
+	}
 	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": apiError{
 		Code: "TARGET_UNAVAILABLE", Message: "session operation failed", StopStage: fogcast.StopStage(err),
 	}})
