@@ -36,7 +36,7 @@ func (s *startupReads) StartupStatus(context.Context) (menudisplay.StartupStatus
 func startupApp(t *testing.T) *App {
 	t.Helper()
 	app := newTestApp(nil, 1280, 720)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, "function load() end\nfunction draw() end")}), "")
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, coreRoomID, "function load() end\nfunction draw() end")}), "")
 	app.SetMenuDisplay(&gfx.MenuDisplay{})
 	app.mu.Lock()
 	app.localCores = &fakeLocalCores{}

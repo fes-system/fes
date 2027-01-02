@@ -605,6 +605,7 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 					  : unit->integer_value != 0 ||
 						(parsed->media_size != native::generated::FesComputerC64DiskBytes &&
 							parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
+							parsed->media_size != native::kAtariStTrackImageBytes &&
 							!native::InferAtariStGeometry(parsed->media_size)))
 			return Invalid("invalid library disk geometry or identity");
 		if (const auto* protect = Find(root, "write_protected")) {

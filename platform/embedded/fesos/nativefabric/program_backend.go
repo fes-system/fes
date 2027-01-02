@@ -101,9 +101,19 @@ type ProgramBackend struct {
 	catalog         []*ProgramInstall
 	catalogBytes    int
 	stagedError     error
-	c64Disks        *ProgramC64DiskSet
+	c64Disks          *ProgramC64DiskSet
+	amigaDisks        map[uint8]amigaInsertedDisk
+	amigaDiskSHACache map[string]string
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
+	networkShares   NetworkShareProvider
+	gamesPlaces     GamesPlacesProvider
+	smbPlaces       []string
+	smbPlaceStates  []hostclient.GamesPlace
+	hiddenSaveMu    sync.Mutex
+	hiddenGames     map[string]map[string]bool
+	hiddenGamesSave func(context.Context, []byte) error
+	hiddenCRCCache  map[string]uint32
 	biosSizes       map[string][]int64
 	missingBIOS     []string
 	coreInventory
@@ -424,6 +434,8 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			pkg.PadActions = cps.PadActions
+			pkg.Gamepad = cps.Gamepad
 			for _, iface := range cps.ActiveInterfaces {
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
 					ID:    iface.ID,
@@ -441,6 +453,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
+		b.describeAmigaDisk(v, pkg, wire)
 	}
 	if v.State == ProgramReady {
 		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
@@ -529,10 +542,19 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	if response, handled, err := b.c64DiskRequest(r); handled {
 		return response, err
 	}
+	if response, handled, err := b.amigaDiskRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
 		return response, err
 	}
 	if response, handled, err := b.storageRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.networkSharesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.gamesPlacesRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {
@@ -597,6 +619,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)
 		}
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/library/hidden-games/") {
+		return b.handleHiddenGame(r)
 	}
 	if r.Method == http.MethodPut && path == "/api/v1/kit/dev-mode" {
 		return b.handleDevMode(r)
@@ -675,6 +700,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		Expected    *programPlay `json:"expected_session"`
 		Retain      bool         `json:"retain_lease"`
 		ReleaseIdle bool         `json:"release_idle"`
+		// Load asks the host to type a computer's load command. FesOS doesn't
+		// type it yet (issue 1667), so the player does.
+		Load bool `json:"load"`
 	}
 	// Token validation rejects duplicate keys, including nested play identity.
 	if len(bytes.TrimSpace(data)) > 0 {

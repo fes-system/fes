@@ -120,3 +120,35 @@ func TestDevelopmentMediaCoordinatorAdmissionAndSerialization(t *testing.T) {
 		t.Fatalf("media changed session: %+v", status)
 	}
 }
+
+type labelRuntime struct{ ownedMediaRuntime }
+
+func (r *labelRuntime) PadActions(ctx context.Context, id string, gen uint64) (map[string]string, bool) {
+	return map[string]string{"x": "Coin"}, true
+}
+
+func TestArcadeLoadReplacesShellButtonNames(t *testing.T) {
+	status := mediaStatus()
+	status.CorePackage.ActiveInterfaces = append(status.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: protocol.MediaStreamInterface().ID, Major: 1})
+	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 32768, ChunkBytes: 512}
+
+	status.CorePackage.ProgrammingProfile = protocol.MisterShellProfile
+	status.CorePackage.PadActions = map[string]string{"a": "Fire"}
+	rt := &labelRuntime{}
+	rt.reconciled = status
+	rt.stage = func(context.Context, context.Context, int64, io.Reader) *protocol.APIError { return nil }
+	c := agent.New(rt, time.Second, time.Second)
+	c.Initialize(context.Background())
+	b := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Stream: true}
+	got, err := c.LoadDevelopmentMedia(context.Background(), 32768, strings.NewReader(strings.Repeat("x", 32768)), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CorePackage.PadActions["x"] != "Coin" || len(got.CorePackage.PadActions) != 1 {
+		t.Fatalf("stale pad: %+v", got.CorePackage.PadActions)
+	}
+	got.CorePackage.PadActions["x"] = "updated by caller"
+	if c.Status().CorePackage.PadActions["x"] != "Coin" {
+		t.Fatal("caller mutated the active package")
+	}
+}

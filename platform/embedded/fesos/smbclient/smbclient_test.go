@@ -411,3 +411,101 @@ func TestRemoveDirNonRecursiveAndOpTimeouts(t *testing.T) {
 		t.Fatalf("expected reconnect on smb2.ContextError deadline exceeded, got opens=%d", opens.Load())
 	}
 }
+
+type fakeReaderAtShareFile struct {
+	fakeShareFile
+	readAtCalls atomic.Int32
+}
+
+func (f *fakeReaderAtShareFile) ReadAt(p []byte, off int64) (int, error) {
+	f.readAtCalls.Add(1)
+	if f.ctx != nil && f.ctx.Err() != nil {
+		return 0, f.ctx.Err()
+	}
+	return f.r.ReadAt(p, off)
+}
+
+type fakeReadSeekerShareFile struct {
+	fakeShareFile
+	seekCalls atomic.Int32
+}
+
+func (f *fakeReadSeekerShareFile) Seek(offset int64, whence int) (int64, error) {
+	f.seekCalls.Add(1)
+	return f.r.Seek(offset, whence)
+}
+
+func TestSMBTimedFileReadAt(t *testing.T) {
+	payload := []byte("0123456789abcdef")
+
+	for _, tc := range []struct {
+		name string
+		make func(context.CancelFunc) (*smbTimedFile, func() int32)
+	}{
+		{
+			name: "readerat",
+			make: func(cancel context.CancelFunc) (*smbTimedFile, func() int32) {
+				inner := &fakeReaderAtShareFile{
+					fakeShareFile: fakeShareFile{
+						info: fakeFileInfo{name: "disk.img", size: int64(len(payload))},
+						r:    bytes.NewReader(payload),
+					},
+				}
+				return &smbTimedFile{inner: inner, cancel: cancel, timeout: time.Second}, inner.readAtCalls.Load
+			},
+		},
+		{
+			name: "readseeker",
+			make: func(cancel context.CancelFunc) (*smbTimedFile, func() int32) {
+				inner := &fakeReadSeekerShareFile{
+					fakeShareFile: fakeShareFile{
+						info: fakeFileInfo{name: "disk.img", size: int64(len(payload))},
+						r:    bytes.NewReader(payload),
+					},
+				}
+				return &smbTimedFile{inner: inner, cancel: cancel, timeout: time.Second}, inner.seekCalls.Load
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cancel := context.WithCancel(context.Background())
+			tf, calls := tc.make(cancel)
+			defer func() { _ = tf.Close() }()
+
+			if n, err := tf.ReadAt(nil, 4); err != nil || n != 0 {
+				t.Fatalf("zero-length ReadAt = (%d, %v), want (0, nil)", n, err)
+			}
+			if _, err := tf.ReadAt(make([]byte, 2), -1); !errors.Is(err, fs.ErrInvalid) {
+				t.Fatalf("negative offset ReadAt err = %v, want fs.ErrInvalid", err)
+			}
+			buf := make([]byte, 4)
+			if n, err := tf.ReadAt(buf, 10); err != nil || n != 4 || string(buf) != "abcd" {
+				t.Fatalf("ReadAt(10) = (%d, %q, %v), want (4, abcd, nil)", n, buf, err)
+			}
+			tail := make([]byte, 5)
+			if n, err := tf.ReadAt(tail, 13); !errors.Is(err, io.EOF) || n != 3 || string(tail[:n]) != "def" {
+				t.Fatalf("tail ReadAt(13) = (%d, %q, %v), want (3, def, EOF)", n, tail[:n], err)
+			}
+			if n, err := tf.ReadAt(buf, 0); err != nil || n != 4 || string(buf) != "0123" {
+				t.Fatalf("backward ReadAt(0) = (%d, %q, %v), want (4, 0123, nil)", n, buf, err)
+			}
+			if calls() != 3 {
+				t.Fatalf("expected 3 underlying random-access calls, got %d", calls())
+			}
+		})
+	}
+
+	_, cancel := context.WithCancel(context.Background())
+	streamOnly := &smbTimedFile{
+		inner: &fakeShareFile{
+			info: fakeFileInfo{name: "stream.bin", size: int64(len(payload))},
+			r:    bytes.NewReader(payload),
+		},
+		cancel:  cancel,
+		timeout: time.Second,
+	}
+	defer func() { _ = streamOnly.Close() }()
+	if _, err := streamOnly.ReadAt(make([]byte, 4), 0); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("stream-only ReadAt err = %v, want fs.ErrInvalid", err)
+	}
+}

@@ -598,3 +598,11 @@ extended live limits. The boot BPB need not match; saved
 records use minor 1, retain guest BPB edits, and must match the base length
 before restore. Legacy 737280-byte behavior and minor-0 bytes are unchanged.
 This extension has software coverage; no new hardware acceptance is claimed.
+
+With the optional `fes.media.atari-st-floppy-tracks` 1.0 (DE25 only) the drive
+also takes the 2,752,512 bytes of an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#fesmediaatari-st-floppy-tracks-10),
+at launch and as a live library insert. Status lists the interface among the
+active ones, and the unit's minimum and maximum stay those above. Such a disk
+keeps its library binding, with the revision `absent` and `"saveable": false`:
+the runtime never reads it back and writes no record for it.

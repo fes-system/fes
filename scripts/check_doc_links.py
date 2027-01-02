@@ -6,7 +6,8 @@ anchors are not. Fenced code blocks are ignored. CI runs this for every change,
 including documentation-only changes that select no test lane.
 
 It also fails when the public overview, docs/what-fes-is-today.md, does not
-list exactly the registered native cores and pinned MiSTer ports.
+list exactly the registered native cores. MiSTer ports are pinned in
+fes-distribution, out of this check's reach.
 """
 import argparse
 from pathlib import Path
@@ -97,25 +98,20 @@ CORE_ROW = re.compile(r'^\| `((?:fes|mister)\.[a-z0-9-]+)` \|(.*)\|\s*$', re.M)
 
 
 def overview_errors(root):
-    """Compare the overview's core tables with the recipe registry and the port pins."""
+    """Compare the overview's native cores with the recipe registry."""
     overview = root / OVERVIEW
     if not overview.is_file():
         return []
-    rows = {}
+    rows = set()
     moved = set()
     errors = []
     for core_id, rest in CORE_ROW.findall(without_fences(overview.read_text())):
         if core_id in rows:
             errors.append(f'{core_id} is listed twice')
-        rows[core_id] = rest.rsplit('|', 1)[-1].strip()
+        rows.add(core_id)
         # A family that left the tree has no recipe here, but the page still lists it.
         if 'built from fes-' in rest:
             moved.add(core_id)
-
-    def compare(prefix, expected, source):
-        listed = {core_id for core_id in rows if core_id.startswith(prefix)}
-        errors.extend(f'{core_id} is in {source} but not listed' for core_id in sorted(expected - listed))
-        errors.extend(f'{core_id} is listed but not in {source}' for core_id in sorted(listed - expected))
 
     recipes = root / 'config' / 'core-recipes.toml'
     if recipes.is_file():
@@ -124,16 +120,12 @@ def overview_errors(root):
         # An in-tree family keeps its rows in its own fes/core.toml (ADR 0013).
         for family in registry.get('families', []):
             native |= {row['core_id'] for row in tomllib.loads((root / family).read_text())['recipes']}
-        compare('fes.', native | moved, 'config/core-recipes.toml')
-    pins = root / 'config' / 'cores.toml'
-    if pins.is_file():
-        ports = {row['core_id']: row['release_scope']
-                 for row in tomllib.loads(pins.read_text()).get('cores', [])
-                 if row['origin'] == 'mister-port'}
-        compare('mister.', set(ports), 'config/cores.toml')
-        errors.extend(f'{core_id} is {scope} in config/cores.toml but listed as {rows[core_id]}'
-                      for core_id, scope in sorted(ports.items())
-                      if core_id in rows and rows[core_id] != scope)
+        expected = native | moved
+        listed = {core_id for core_id in rows if core_id.startswith('fes.')}
+        errors.extend(f'{core_id} is in config/core-recipes.toml but not listed'
+                      for core_id in sorted(expected - listed))
+        errors.extend(f'{core_id} is listed but not in config/core-recipes.toml'
+                      for core_id in sorted(listed - expected))
     return errors
 
 

@@ -3,6 +3,7 @@ package misterruntime
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -367,6 +368,7 @@ func corePackageStatus(activation CoreActivation) *protocol.CorePackageStatus {
 			activation.Descriptor.Core.ID, activation.Descriptor.Core.Description, interfaces),
 		Generation: activation.Generation, PersistenceMode: activation.PersistenceMode,
 		SlotComposition: cloneSlotComposition(activation.SlotComposition), ExpansionSocket: ExpansionSocketReceipt(activation), MediaUnits: cloneMediaUnits(activation.MediaUnits),
+		PadActions:  maps.Clone(activation.PadActions),
 		MediaStream: activation.MediaStream,
 		ABI:         protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID, Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
 		BuildID:     activation.Descriptor.Build.ID, ActiveInterfaces: interfaces, Gamepad: activation.Gamepad}

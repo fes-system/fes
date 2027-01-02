@@ -44,20 +44,17 @@ class CheckDocLinksTests(unittest.TestCase):
         self.assertEqual(broken_links(root), ['docs/a.md:2: missing.md'])
 
     RECIPES = '[[recipes]]\ncore_id = "fes.zx81"\n[[recipes]]\ncore_id = "fes.zx81"\n'
-    PINS = ('[[cores]]\ncore_id = "mister.nes"\norigin = "mister-port"\nrelease_scope = "v2"\n'
-            '[[cores]]\nfamily = "spectrum"\norigin = "native"\n')
 
     def overview(self, page):
         return overview_errors(self.repo({
             'docs/what-fes-is-today.md': page,
-            'config/core-recipes.toml': self.RECIPES,
-            'config/cores.toml': self.PINS}))
+            'config/core-recipes.toml': self.RECIPES}))
 
-    def test_overview_matches_the_registries(self):
+    def test_overview_matches_the_registry(self):
         self.assertEqual(self.overview(
             '| `fes.zx81` | ZX81 | both | Catalog |\n'
             '| `fes.spectrum` | Spectrum | both | Catalog; built from fes-spectrum |\n'
-            '| `mister.nes` | NES | v2 |\n'), [])
+            '| `mister.nes` | NES |\n'), [])
 
     def test_overview_reads_in_tree_family_files(self):
         family = 'sources/misteross/cores/fes-toy/fes/core.toml'
@@ -67,21 +64,18 @@ class CheckDocLinksTests(unittest.TestCase):
             family: '[[recipes]]\ncore_id = "fes.toy"\n'})
         self.assertEqual(overview_errors(root), ['fes.toy is in config/core-recipes.toml but not listed'])
 
-    def test_overview_reports_missing_extra_and_wrong_rows(self):
+    def test_overview_reports_missing_extra_and_repeated_rows(self):
         self.assertEqual(self.overview('| `fes.old` | Old | DE10 | Catalog |\n'), [
             'fes.zx81 is in config/core-recipes.toml but not listed',
-            'fes.old is listed but not in config/core-recipes.toml',
-            'mister.nes is in config/cores.toml but not listed'])
+            'fes.old is listed but not in config/core-recipes.toml'])
         self.assertEqual(self.overview(
             '| `fes.zx81` | ZX81 | both | Catalog |\n'
-            '| `mister.nes` | NES | held-back |\n| `mister.nes` | NES | held-back |\n'), [
-            'mister.nes is listed twice',
-            'mister.nes is v2 in config/cores.toml but listed as held-back'])
+            '| `mister.nes` | NES |\n| `mister.nes` | NES |\n'), ['mister.nes is listed twice'])
 
     def test_overview_check_skips_absent_files(self):
         self.assertEqual(overview_errors(self.repo({'a.md': 'x\n'})), [])
         self.assertEqual(overview_errors(self.repo(
-            {'docs/what-fes-is-today.md': '| `mister.nes` | NES | v2 |\n'})), [])
+            {'docs/what-fes-is-today.md': '| `mister.nes` | NES |\n'})), [])
 
     def test_outdated_overview_fails_the_check(self):
         root = self.repo({'docs/what-fes-is-today.md': 'nothing\n',

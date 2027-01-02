@@ -62,6 +62,16 @@ static constexpr uint32_t INTC_IPRA = 0xFFD00004u;
 // Holly / PVR register addresses (P2 uncached aliases).
 static constexpr uint32_t PVR_ID            = 0xA05F8000u;
 static constexpr uint32_t PVR_SOFTRESET     = 0xA05F8008u;
+static constexpr uint32_t PVR_STARTRENDER   = 0xA05F8014u;
+static constexpr uint32_t PVR_PARAM_BASE    = 0xA05F8020u;
+static constexpr uint32_t PVR_REGION_BASE   = 0xA05F802Cu;
+static constexpr uint32_t PVR_FB_W_CTRL     = 0xA05F8048u;
+static constexpr uint32_t PVR_FB_W_LINESTR  = 0xA05F804Cu;
+static constexpr uint32_t PVR_FB_W_SOF1     = 0xA05F8060u;
+static constexpr uint32_t PVR_FB_X_CLIP     = 0xA05F8068u;
+static constexpr uint32_t PVR_FB_Y_CLIP     = 0xA05F806Cu;
+static constexpr uint32_t PVR_ISP_BACKGND_D = 0xA05F8088u;
+static constexpr uint32_t PVR_ISP_BACKGND_T = 0xA05F808Cu;
 static constexpr uint32_t PVR_TA_OL_BASE    = 0xA05F8124u;
 static constexpr uint32_t PVR_TA_ISP_BASE   = 0xA05F8128u;
 static constexpr uint32_t PVR_TA_OL_LIMIT   = 0xA05F812Cu;
@@ -70,6 +80,7 @@ static constexpr uint32_t PVR_TA_TILE_CLIP  = 0xA05F813Cu;
 static constexpr uint32_t PVR_TA_ALLOC_CTRL = 0xA05F8140u;
 static constexpr uint32_t PVR_TA_LIST_INIT  = 0xA05F8144u;
 static constexpr uint32_t PVR_TA_NEXT_OPB_I = 0xA05F8164u;
+static constexpr uint32_t kWinGrantBase     = 0x80000000u;
 
 struct CohRig;
 static CohRig *g_rig = nullptr;
@@ -101,10 +112,16 @@ struct CohRig {
     uint64_t ace_writes = 0;
     bool     ace_attr_error = false;
 
+    // 128-bit Avalon-MM HPS-window responder state.
+    bool     win_rd_pending = false;
+    bool     win_wr_resp_pending = false;
+    uint32_t win_rd_addr = 0;
+
     // Holly telemetry.
     uint64_t pvr_accept_count = 0;
     uint64_t pvr_accept_last_count = 0;
-    uint64_t pvr_mem_write_count = 0;
+    uint64_t win_write_count = 0;
+    uint64_t holly_frame_done_count = 0;
     uint64_t bus_timeout_errors = 0;
     uint32_t wait_hook_ticks = 0;
     uint32_t last_seen_seq = 0;
@@ -148,8 +165,9 @@ struct CohRig {
         dut.ext_mem_r_last = 1;
         dut.ext_mem_rdata = 0;
         dut.pvr_ready = 1;
-        dut.pvr_mem_ready = 0;
-        dut.pvr_mem_rdata = 0;
+        dut.win_waitrequest = 0;
+        for (int w = 0; w < 4; ++w) dut.win_readdata[w] = 0;
+        dut.win_readdatavalid = 0;
         dut.pvr_reference_tick = 0;
 
         dut.eval();
@@ -201,7 +219,17 @@ struct CohRig {
         dut.ext_mem_r_last = 1;
         ext_read_pending = false;
 
-        dut.pvr_mem_ready = 0;
+        dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = win_wr_resp_pending ? 1 : 0;
+        win_wr_resp_pending = false;
+        if (win_rd_pending) {
+            uint32_t voff = (win_rd_addr - kWinGrantBase) & (static_cast<uint32_t>(vram.size()) - 16u);
+            for (int w = 0; w < 4; ++w) {
+                dut.win_readdata[w] = load_u32(vram, voff + w * 4u);
+            }
+            dut.win_readdatavalid = 1;
+            win_rd_pending = false;
+        }
         dut.pvr_reference_tick = (ticks & 1u) ? 1 : 0;
         dut.eval();
 
@@ -225,17 +253,15 @@ struct CohRig {
             }
         }
 
-        if (dut.pvr_mem_valid) {
-            uint32_t voff = dut.pvr_mem_address & 0x007FFFFCu;
-            dut.pvr_mem_ready = 1;
-            if (dut.pvr_mem_write) {
-                store_u32(vram, voff, dut.pvr_mem_wdata, dut.pvr_mem_mask);
-                ++pvr_mem_write_count;
-            } else {
-                dut.pvr_mem_rdata = load_u32(vram, voff);
-            }
-            // Settle combinational ready paths before posedge clk (matching bios_probe.cpp).
-            dut.eval();
+        const bool win_wr_hs = dut.win_write && !dut.win_waitrequest;
+        const bool win_rd_hs = dut.win_read && !dut.win_waitrequest;
+        const uint32_t win_addr_s = dut.win_address;
+        const uint16_t win_be_s = static_cast<uint16_t>(dut.win_byteenable);
+        uint32_t win_wdata_s[4];
+        for (int w = 0; w < 4; ++w) win_wdata_s[w] = dut.win_writedata[w];
+
+        if (dut.holly_frame_done) {
+            ++holly_frame_done_count;
         }
 
         if (dut.pvr_accept) {
@@ -258,6 +284,23 @@ struct CohRig {
         dut.clk = 1;
         dut.eval();
         dut.clk = 0;
+
+        if (win_wr_hs) {
+            if (win_addr_s >= kWinGrantBase && win_addr_s + 16u <= kWinGrantBase + vram.size()) {
+                uint32_t voff = win_addr_s - kWinGrantBase;
+                for (int b = 0; b < 16; ++b) {
+                    if (win_be_s & (1u << b)) {
+                        vram[voff + b] = static_cast<uint8_t>((win_wdata_s[b / 4] >> ((b % 4) * 8)) & 0xFFu);
+                    }
+                }
+                ++win_write_count;
+            }
+            win_wr_resp_pending = true;
+        }
+        if (win_rd_hs) {
+            win_rd_pending = true;
+            win_rd_addr = win_addr_s;
+        }
         dut.eval();
         ++ticks;
 
@@ -638,15 +681,117 @@ static bool test_coherent_sq_ring_to_holly_ta(CohRig &rig) {
     const uint32_t drops = rig.coh()->sq_drops;
 
     if (accepted < 40u || sq_reads != 5u || sq_writes < 5u || tail != 5u || drops != 0u) {
-        std::fprintf(stderr, "FAIL: SQ ring->TA mismatch pvr_accept=%llu ace_rd=%llu ace_wr=%llu tail=%u drops=%u vram_wr=%llu\n",
+        std::fprintf(stderr, "FAIL: SQ ring->TA mismatch pvr_accept=%llu ace_rd=%llu ace_wr=%llu tail=%u drops=%u win_wr=%llu\n",
                      (unsigned long long)accepted, (unsigned long long)sq_reads,
                      (unsigned long long)sq_writes, tail, drops,
-                     (unsigned long long)rig.pvr_mem_write_count);
+                     (unsigned long long)rig.win_write_count);
         return false;
     }
 
-    std::printf("  PASS: 5 ACE5-Lite ReadOnce -> Holly TA pvr_accept=%llu tail=%u drops=0 vram_wr=%llu\n",
-                (unsigned long long)accepted, tail, (unsigned long long)rig.pvr_mem_write_count);
+    std::printf("  PASS: 5 ACE5-Lite ReadOnce -> Holly TA pvr_accept=%llu tail=%u drops=0 win_wr=%llu\n",
+                (unsigned long long)accepted, tail, (unsigned long long)rig.win_write_count);
+    return true;
+}
+
+static bool test_holly_startrender_to_vram_window(CohRig &rig) {
+    std::puts("[5/5] Holly STARTRENDER -> ISP/TSP -> fes_holly_vram_window -> 8 MiB VRAM ...");
+    sh4_state_t st;
+    init_sh4(&st, &rig);
+
+    const uint32_t fb_base     = 0x00200000u;
+    const uint32_t region_base = 0x00040000u;
+    const uint32_t opb_base    = 0x00040100u;
+    const uint32_t isp_base    = 0x00040200u;
+    std::memset(&rig.vram[fb_base], 0, 640u * 480u * 2u);
+    std::memset(&rig.vram[region_base], 0, 0x1000u);
+
+    auto put_vram = [&](uint32_t off, uint32_t val) {
+        std::memcpy(&rig.vram[off], &val, 4u);
+    };
+
+    // 5-word Region Array entry for tile (0,0) (32x32 px), last_region=1, presort=1.
+    put_vram(region_base + 0x00u, 0xA0000000u); // tile (0,0), last region, presort
+    put_vram(region_base + 0x04u, opb_base);    // opaque OPB
+    put_vram(region_base + 0x08u, 0x80000000u); // opaque modifier (empty)
+    put_vram(region_base + 0x0Cu, 0x80000000u); // translucent (empty)
+    put_vram(region_base + 0x10u, 0x80000000u); // translucent modifier (empty)
+
+    // Opaque OPB: 1 triangle strip pointing to ISP block at isp_base, then EOL.
+    put_vram(opb_base + 0x00u, 0x40200000u | (isp_base >> 2));
+    put_vram(opb_base + 0x04u, 0xF0000000u);
+
+    // Untextured opaque triangle covering tile (0,0) (0..31, 0..31), depth=ALWAYS.
+    put_vram(isp_base + 0x00u, 0xC8800000u);
+    put_vram(isp_base + 0x04u, 0x00000000u);
+    put_vram(isp_base + 0x08u, 0x00000000u);
+    put_vram(isp_base + 0x0Cu, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x10u, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x14u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x18u, 0xFFFF0000u);
+    put_vram(isp_base + 0x1Cu, sh4_f32_to_u32(31.0f));
+    put_vram(isp_base + 0x20u, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x24u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x28u, 0xFF00FF00u);
+    put_vram(isp_base + 0x2Cu, sh4_f32_to_u32(0.0f));
+    put_vram(isp_base + 0x30u, sh4_f32_to_u32(31.0f));
+    put_vram(isp_base + 0x34u, sh4_f32_to_u32(1.0f));
+    put_vram(isp_base + 0x38u, 0xFF0000FFu);
+
+    // Configure Holly PVR render pipeline targeting 640x480 RGB565 at VRAM 0x0020_0000.
+    sh4_write32(&st, PVR_PARAM_BASE, 0x00000000u);
+    sh4_write32(&st, PVR_REGION_BASE, region_base);
+    sh4_write32(&st, PVR_FB_W_CTRL, 0x00000001u);      // RGB565
+    sh4_write32(&st, PVR_FB_W_LINESTR, 160u);          // 640 * 2 / 8
+    sh4_write32(&st, PVR_FB_W_SOF1, fb_base);
+    sh4_write32(&st, PVR_FB_X_CLIP, (639u << 16) | 0u);
+    sh4_write32(&st, PVR_FB_Y_CLIP, (479u << 16) | 0u);
+    sh4_write32(&st, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f));
+    sh4_write32(&st, PVR_ISP_BACKGND_T, 0x00000000u);
+
+    const uint64_t rows0 = rig.dut.vram_row_count;
+    const uint64_t done0 = rig.holly_frame_done_count;
+    const uint64_t hits0 = rig.dut.vram_cache_hits;
+    const uint64_t rd0 = rig.dut.vram_rd_count;
+
+    sh4_write32(&st, PVR_STARTRENDER, 1u);
+
+    // Run until holly_frame_done fires or generous cap reached.
+    bool saw_done = false;
+    for (int i = 0; i < 600000; ++i) {
+        rig.tick();
+        if (rig.holly_frame_done_count > done0) {
+            saw_done = true;
+            for (int j = 0; j < 256; ++j) rig.tick();
+            break;
+        }
+    }
+
+    // Count non-zero RGB565 pixels in tile (0,0) (0..31, 0..31).
+    uint64_t nz_total = 0;
+    uint64_t nz_tile = 0;
+    for (uint32_t y = 0; y < 480u; ++y) {
+        for (uint32_t x = 0; x < 640u; ++x) {
+            uint16_t px = 0;
+            std::memcpy(&px, &rig.vram[fb_base + (y * 640u + x) * 2u], 2u);
+            if (px != 0u) {
+                ++nz_total;
+                if (x < 32u && y < 32u) ++nz_tile;
+            }
+        }
+    }
+
+    const uint64_t rows = rig.dut.vram_row_count - rows0;
+    const uint64_t hits = rig.dut.vram_cache_hits - hits0;
+    const uint64_t rds = rig.dut.vram_rd_count - rd0;
+    if (!saw_done || rows == 0u || nz_tile == 0u) {
+        std::fprintf(stderr, "FAIL: STARTRENDER mismatch done=%d rows=%llu rd=%llu hits=%llu nz_total=%llu nz_tile=%llu\n",
+                     (int)saw_done, (unsigned long long)rows, (unsigned long long)rds,
+                     (unsigned long long)hits, (unsigned long long)nz_total, (unsigned long long)nz_tile);
+        return false;
+    }
+    std::printf("  PASS: done=1 rows=%llu rd=%llu cache_hits=%llu nz_total=%llu nz_tile=%llu\n",
+                (unsigned long long)rows, (unsigned long long)rds, (unsigned long long)hits,
+                (unsigned long long)nz_total, (unsigned long long)nz_tile);
     return true;
 }
 
@@ -700,6 +845,7 @@ int main(int argc, char **argv) {
     ok = test_tmu0_autonomous_doorbell_wake(rig) && ok;
     ok = test_coherent_sq_ring_to_holly_ta(rig) && ok;
     ok = test_appcore_lifecycle_and_counters(rig) && ok;
+    ok = test_holly_startrender_to_vram_window(rig) && ok;
 
     if (rig.ace_attr_error || rig.bus_timeout_errors != 0u || rig.dut.holly_scene_fault) {
         std::fprintf(stderr, "FAIL: ace_attr_error=%d timeouts=%llu holly_fault=%u\n",
@@ -709,7 +855,7 @@ int main(int argc, char **argv) {
     }
 
     if (ok) {
-        std::printf("ALL 4/4 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY CO-SIM TESTS PASSED (ticks=%llu)\n",
+        std::printf("ALL 5/5 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY + VRAM WINDOW CO-SIM TESTS PASSED (ticks=%llu)\n",
                     (unsigned long long)rig.ticks);
         return 0;
     }

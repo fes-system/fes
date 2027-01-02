@@ -6,6 +6,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -17,6 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/systems"
@@ -43,52 +46,68 @@ func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
 	return FESData3MountPrefix + "/" + rel, rel, true
 }
 
-// findDreamcastFirmwarePath returns the first regular, non-hidden file of exact
-// size in Dreamcast's BIOS folders (games/dc/BIOS, BIOS/dc, games/BIOS/dc),
-// falling back to legacyPath when none is present.
-func findDreamcastFirmwarePath(ctx context.Context, store *packagestore.Store, size int64, legacyPath string) (string, error) {
-	if store == nil || ctx == nil {
-		return legacyPath, nil
+// readDreamcastFirmware reads Dreamcast's BIOS or flash of size bytes: a plain
+// file or one in a ZIP, in its BIOS folders (games/dc/BIOS, BIOS/dc,
+// games/BIOS/dc) or at legacyPath. Of several it takes the one of the highest
+// rank, and the first of those. It is fs.ErrNotExist when there is none, and
+// another error when legacyPath is all there is and isn't one.
+func readDreamcastFirmware(ctx context.Context, store *packagestore.Store, size int64, legacyPath string, rank func([]byte) int) ([]byte, error) {
+	var best []byte
+	bestRank := 0
+	try := func(name string) error {
+		info, err := store.StatDataFile(ctx, name)
+		if err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= contentpage.SystemBIOSMaxBytes &&
+			(info.Size() == size || romfiles.IsZIP(name)) {
+			var raw, data []byte
+			if raw, err = store.ReadDataFile(ctx, name, info.Size()); err == nil {
+				if data, err = dc.ReadFirmware(bytes.NewReader(raw), int64(len(raw)), size); err == nil {
+					if r := rank(data); best == nil || r > bestRank {
+						best, bestRank = data, r
+					}
+				}
+			}
+		}
+		// A file that can't be read is passed over, a lost lease is not.
+		_, err = store.ActiveReceipt()
+		return err
 	}
-	dirs := []string{
+	for _, dir := range []string{
 		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
 		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
 		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
-	}
-	for _, dir := range dirs {
+	} {
 		entries, err := store.ReadDataDir(ctx, dir)
 		if err != nil {
 			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-				return "", activeErr
+				return nil, activeErr
 			}
 			continue
 		}
-		var matches []string
+		var names []string
 		for _, entry := range entries {
-			name := entry.Name()
-			if entry.IsDir() || strings.HasPrefix(name, ".") {
-				continue
-			}
-			full := dir + "/" + name
-			info, statErr := store.StatDataFile(ctx, full)
-			if statErr != nil {
-				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-					return "", activeErr
-				}
-				continue
-			}
-			if info.Mode().IsRegular() && info.Size() == size {
-				matches = append(matches, full)
+			if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				names = append(names, entry.Name())
 			}
 		}
-		if len(matches) > 0 {
-			sort.SliceStable(matches, func(i, j int) bool {
-				return strings.ToLower(path.Base(matches[i])) < strings.ToLower(path.Base(matches[j]))
-			})
-			return matches[0], nil
+		sort.SliceStable(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+		for _, name := range names {
+			if err := try(dir + "/" + name); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return legacyPath, nil
+	if best == nil {
+		if err := try(legacyPath); err != nil {
+			return nil, err
+		}
+	}
+	if best == nil {
+		if _, err := store.StatDataFile(ctx, legacyPath); err == nil {
+			return nil, fmt.Errorf("Dreamcast expects a %d-byte %s", size, legacyPath)
+		}
+		return nil, errors.Join(fs.ErrNotExist, ctx.Err())
+	}
+	return best, ctx.Err()
 }
 
 // ScanFESData3BIOSSizes walks per-system BIOS folders (<games>/<sys>/BIOS),

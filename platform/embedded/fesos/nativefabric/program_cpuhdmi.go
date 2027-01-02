@@ -33,8 +33,9 @@ type programCpuHdmi struct {
 	overlayBufs      [2][]uint32
 	overlaySlot      int
 	overlayMask      [cpuhdmi.OutHeight]uint8
-	hasOverlay       bool
-	lastView         cpuhdmi.OverlayView
+	hasOverlay          bool
+	loadingOverlayShown bool
+	lastView            cpuhdmi.OverlayView
 	lastRevision     uint64
 	hasLastConfig    bool
 	lastConfig       cpuhdmi.Config
@@ -215,6 +216,7 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 
 func (c *programCpuHdmi) forgetOverlayLocked() {
 	c.hasOverlay = false
+	c.loadingOverlayShown = false
 	c.lastView = cpuhdmi.OverlayView{}
 	c.lastRevision = 0
 }

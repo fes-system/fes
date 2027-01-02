@@ -37,7 +37,17 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if gameID == "" {
 		return SessionResult{}, fmt.Errorf("game id is empty")
 	}
-	return c.launchStamped(ctx, gameID, nil, stamp)
+	return c.launchStamped(ctx, gameID, nil, false, stamp)
+}
+
+// LaunchLoaded is LaunchStamped for the menu: a computer that needs a command
+// to read its tape or disk has it typed by the host.
+func (c *Client) LaunchLoaded(ctx context.Context, gameID string, stamp ClientStamp) (SessionResult, error) {
+	gameID = strings.TrimSpace(gameID)
+	if gameID == "" {
+		return SessionResult{}, fmt.Errorf("game id is empty")
+	}
+	return c.launchStamped(ctx, gameID, nil, true, stamp)
 }
 
 func (c *Client) directMediaHTTP() *http.Client {
@@ -46,11 +56,12 @@ func (c *Client) directMediaHTTP() *http.Client {
 	return &client
 }
 
-func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, stamp ClientStamp) (SessionResult, error) {
+func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, load bool, stamp ClientStamp) (SessionResult, error) {
 	payload, err := json.Marshal(struct {
 		GameID string                 `json:"game_id"`
 		NDS    *protocol.NDSSelection `json:"nds,omitempty"`
-	}{GameID: gameID, NDS: nds})
+		Load   bool                   `json:"load,omitempty"`
+	}{GameID: gameID, NDS: nds, Load: load})
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -75,25 +86,46 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 // discPrepareTimeout is longer than the host's own limit for one disc.
 const discPrepareTimeout = 21 * time.Minute
 
-// NeedsDiscPreparation reports a game whose disc the host copies to the kit
-// before the core loads.
+// NeedsDiscPreparation reports a game whose disc or hard disk the host copies
+// to the kit before the core loads.
 func (g Game) NeedsDiscPreparation() bool {
+	if g.HasHardDisk() {
+		return true
+	}
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtapiCdUnit && m.Role == protocol.CDRole {
+			return true
+		}
+	}
 	switch protocol.System(g.System) {
-	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform:
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
 		return true
 	}
 	return false
 }
 
-// PrepareDisc copies a game's disc to the kit and returns once a launch can
-// use it. The running core and the menu stay as they are.
+// HasHardDisk reports a core entry with a hard disk image.
+func (g Game) HasHardDisk() bool {
+	for _, m := range g.Media {
+		if m.Unit == protocol.AtaDiskUnit && m.Role == protocol.HardDiskRole {
+			return true
+		}
+	}
+	return false
+}
+
+// PrepareDisc copies a game's disc or hard disk to the kit and returns once a
+// launch can use it. The running core and the menu stay as they are.
 func (c *Client) PrepareDisc(ctx context.Context, gameID string) error {
 	client := *c.launchHTTP
 	client.Timeout = discPrepareTimeout
+	if strings.HasPrefix(gameID, coreEntryIDPrefix) {
+		client.Timeout = diskLaunchTimeout
+	}
 	return c.doJSONWith(ctx, &client, http.MethodPost, "/api/v1/session/disc", map[string]string{"game_id": gameID}, nil, http.StatusNoContent)
 }
 
-// DiscProgress is how much of a game's disc has been copied. GameID is empty
+// DiscProgress is how much of a game's disc or hard disk has been copied. GameID is empty
 // when no copy is running.
 type DiscProgress struct {
 	GameID     string `json:"game_id"`

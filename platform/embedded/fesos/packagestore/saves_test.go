@@ -258,3 +258,145 @@ func TestSetSavesRootAndLegacyFallback(t *testing.T) {
 		t.Fatal("expected ATA delta chunks under fesdata3/saves/PC386_A")
 	}
 }
+
+type toggleFailFS struct {
+	fs.FS
+	offline bool
+	opens   int
+}
+
+func (t *toggleFailFS) Open(name string) (fs.File, error) {
+	t.opens++
+	if t.offline {
+		return nil, errors.New("network paused")
+	}
+	return t.FS.Open(name)
+}
+
+func TestRetainWithPreloadedSizesAndDeferredBaseImage(t *testing.T) {
+	body, request, _ := basic(t)
+	ataDisk := make([]byte, int(cg.FesDe25AtaPagedMinBytes))
+	ataDisk[512] = 0x5a
+	ataDisk[1024] = 0xa5
+	request.Disk = TapeRequest{
+		Path:   "smb0/pc386/dos.img",
+		Format: AtaDiskFormat,
+		SHA256: sumHex(ataDisk),
+		Size:   int64(len(ataDisk)),
+	}
+	backing := fstest.MapFS{
+		request.Disk.Path: &fstest.MapFile{Data: ataDisk},
+	}
+	toggle := &toggleFailFS{FS: backing, offline: true}
+	combined := &routeTestFS{pkgPath: request.Path, pkgData: body, smb: toggle}
+	s, _ := open(t, combined, lease())
+
+	ctx := context.Background()
+	// Plain Retain fails while smb0 is unreachable.
+	if _, err := s.Retain(ctx, request); err == nil {
+		t.Fatal("expected Retain to fail when smb0 is offline")
+	}
+	// RetainWithPreloadedSizes succeeds without touching smb0.
+	sel, err := s.RetainWithPreloadedSizes(ctx, request, nil, map[string]int64{request.Disk.Path: request.Disk.Size})
+	if err != nil {
+		t.Fatalf("RetainWithPreloadedSizes: %v", err)
+	}
+	if sel.DiskFormat() != AtaDiskFormat || sel.DiskRequest() != request.Disk {
+		t.Fatalf("unexpected selection disk metadata: %+v", sel.DiskRequest())
+	}
+	// OpenDeferredBaseImage succeeds while smb0 is offline and holds openBasePaths.
+	img, closer, err := s.OpenDeferredBaseImage(ctx, request.Disk)
+	if err != nil {
+		t.Fatalf("OpenDeferredBaseImage: %v", err)
+	}
+	// Bring smb0 back online and verify lazy open + ReadAt work.
+	toggle.offline = false
+	buf := make([]byte, 512)
+	if n, err := img.ReadAt(buf, 512); err != nil || n != 512 || buf[0] != 0x5a {
+		t.Fatalf("first lazy ReadAt = (%d, 0x%x, %v)", n, buf[0], err)
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("closer.Close: %v", err)
+	}
+	// Closing a deferred handle before its first ReadAt releases openBasePaths cleanly.
+	_, closer2, err := s.OpenDeferredBaseImage(ctx, request.Disk)
+	if err != nil {
+		t.Fatalf("second OpenDeferredBaseImage: %v", err)
+	}
+	if err := closer2.Close(); err != nil {
+		t.Fatalf("closer2.Close: %v", err)
+	}
+	s.mu.Lock()
+	openCount := s.openBasePaths[request.Disk.Path]
+	s.mu.Unlock()
+	if openCount != 0 {
+		t.Fatalf("expected openBasePaths == 0 after close, got %d", openCount)
+	}
+	// Size mismatch on lazy open is rejected.
+	badReq := request.Disk
+	badReq.Size += 512
+	badImg, badCloser, err := s.OpenDeferredBaseImage(ctx, badReq)
+	if err != nil {
+		t.Fatalf("OpenDeferredBaseImage(badReq): %v", err)
+	}
+	if _, err := badImg.ReadAt(buf, 0); err == nil {
+		t.Fatal("expected size mismatch error on lazy ReadAt")
+	}
+	_ = badCloser.Close()
+}
+
+type routeTestFS struct {
+	pkgPath string
+	pkgData []byte
+	smb     fs.FS
+}
+
+func (r *routeTestFS) Open(name string) (fs.File, error) {
+	if name == r.pkgPath {
+		return &preloadedFile{
+			Reader: bytes.NewReader(r.pkgData),
+			info:   preloadedFileInfo{name: name, size: int64(len(r.pkgData))},
+		}, nil
+	}
+	return r.smb.Open(name)
+}
+
+func TestStageWriteAndRemoveDataFile(t *testing.T) {
+	ctx := context.Background()
+	srcPayload := bytes.Repeat([]byte{0x3c, 0x91}, 70<<10) // > 128 KiB chunk boundary
+	mem := newWritableMemFS(1 << 20)
+	mem.files["smb0/dc/track03.bin"] = &fstest.MapFile{Data: bytes.Clone(srcPayload), Mode: 0o644}
+	s, err := New(mem, lease())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := "fesdata3/cache/smb-dc/active/track03.bin"
+	if err := s.StageDataFile(ctx, "smb0/dc/track03.bin", dst, int64(len(srcPayload))); err != nil {
+		t.Fatalf("StageDataFile: %v", err)
+	}
+	if mem.files[dst] == nil || !bytes.Equal(mem.files[dst].Data, srcPayload) {
+		t.Fatal("staged data mismatch")
+	}
+	// Wrong size fails without replacing destination.
+	badDst := "fesdata3/cache/smb-dc/active/bad.bin"
+	if err := s.StageDataFile(ctx, "smb0/dc/track03.bin", badDst, int64(len(srcPayload)+1)); err == nil {
+		t.Fatal("expected StageDataFile size mismatch error")
+	}
+	// WriteDataFile & RemoveDataFile round-trip.
+	manifest := "fesdata3/cache/smb-dc/active/manifest.json"
+	if err := s.WriteDataFile(ctx, manifest, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("WriteDataFile: %v", err)
+	}
+	if mem.files[manifest] == nil || string(mem.files[manifest].Data) != `{"ok":true}` {
+		t.Fatalf("manifest mismatch: %+v", mem.files[manifest])
+	}
+	if err := s.RemoveDataFile(ctx, manifest); err != nil {
+		t.Fatalf("RemoveDataFile: %v", err)
+	}
+	if _, exists := mem.files[manifest]; exists {
+		t.Fatal("expected manifest removed")
+	}
+	if err := s.RemoveDataFile(ctx, manifest); err != nil {
+		t.Fatalf("RemoveDataFile on missing file should ignore ErrNotExist, got %v", err)
+	}
+}

@@ -196,7 +196,7 @@ func (s *Service) replaceComputerUnitLocked(ctx, owner context.Context, prior pr
 		want = protocol.AtariStFloppyInterface()
 		expected = &want
 		admitName = protocol.AdmitAtariStFloppyName
-		admitSize = protocol.AdmitAtariStFloppySize
+		admitSize = func(sz int64) bool { return protocol.AtariStDriveTakes(prior.CorePackage, observed, sz) }
 		reqErr = protocol.DiskMediaRequestError
 	case protocol.PcxtFloppyInterface():
 		want = protocol.PcxtFloppyInterface()

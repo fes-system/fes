@@ -514,6 +514,18 @@ void AppendCapabilities(BoundedOutput* output, const Status& status)
 		output->Append(",\"rom_linking\":");
 		output->Append(std::to_string(status.capabilities.rom_linking));
 	}
+	if (!status.capabilities.pad_actions.empty()) {
+		output->Append(",\"pad_actions\":{");
+		bool first = true;
+		for (const auto& action : status.capabilities.pad_actions) {
+			if (!first) output->Append(',');
+			first = false;
+			AppendQuoted(output, action.first);
+			output->Append(':');
+			AppendQuoted(output, action.second);
+		}
+		output->Append("}");
+	}
 	const auto& media = status.capabilities.media_stream;
 	if (!media.interface.id.empty() && status.generation != 0 &&
 		!status.active_package.package_id.empty()) {

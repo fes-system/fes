@@ -7,16 +7,25 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestADiscIsPreparedWhileTheMenuStillDraws(t *testing.T) {
-	for _, fail := range []bool{false, true} {
+	disc := hostclient.Game{ID: "psx-disc", Title: "Disc", System: "psx", State: "available", RootOnline: true, Launchable: true}
+	disk := hostclient.Game{ID: "fpga-disk", Title: "Disk", System: "fpga", State: "available", RootOnline: true, Launchable: true,
+		Media: []hostclient.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: strings.Repeat("a", 64)}}}
+	for _, c := range []struct {
+		game    hostclient.Game
+		message string
+		fail    bool
+	}{{disc, "preparing the disc  42%", false}, {disc, "preparing the disc  42%", true}, {disk, "preparing the hard disk  42%", false}} {
+		fail := c.fail
 		prepare, prepared := make(chan struct{}), make(chan struct{})
 		client := &http.Client{Transport: kitHostSessionTransport(func(r *http.Request) (*http.Response, error) {
 			switch r.Method + " " + r.URL.Path {
 			case "GET /api/v1/session/disc":
-				return kitHostResponse(r, http.StatusOK, `{"game_id":"psx-disc","done_bytes":42,"total_bytes":100}`), nil
+				return kitHostResponse(r, http.StatusOK, `{"game_id":"`+c.game.ID+`","done_bytes":42,"total_bytes":100}`), nil
 			case "POST /api/v1/session/disc":
 				close(prepare)
 				<-prepared
@@ -30,7 +39,7 @@ func TestADiscIsPreparedWhileTheMenuStillDraws(t *testing.T) {
 		app := newTestApp(NewClient("http://kit-host.invalid", client), 1280, 720)
 		app.kitHost, app.menuDisplay = true, &gfx.MenuDisplay{}
 		app.mu.Lock()
-		app.startLaunchGameLocked(hostclient.Game{ID: "psx-disc", Title: "Disc", System: "psx", State: "available", RootOnline: true, Launchable: true})
+		app.startLaunchGameLocked(c.game)
 		launch := app.launch
 		app.mu.Unlock()
 		select {
@@ -52,7 +61,7 @@ func TestADiscIsPreparedWhileTheMenuStillDraws(t *testing.T) {
 				}
 			}
 		}
-		wait("no percentage", func() bool { return strings.Contains(app.launch.Message, "42%") })
+		wait("no percentage", func() bool { return app.launch.Message == c.message })
 		app.mu.Lock()
 		if app.hostPresentsPaused || app.hostLaunchPending != nil || app.launch.Phase != "launching" {
 			t.Fatalf("the menu stopped before the disc was ready: %+v", app.launch)

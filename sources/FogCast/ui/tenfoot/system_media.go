@@ -103,6 +103,7 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 }
 
 func (a *App) openSetupMediaFile(ctx context.Context, manager *storage.Manager, path, role string) (io.ReadCloser, int64, string, error) {
+	a.setImportStatus(ctx, "Copying "+filepath.Base(path)+"…")
 	if role == protocol.HardDiskRole {
 		return openHardDiskPickerFile(ctx, manager, a.client, path)
 	}
@@ -112,7 +113,16 @@ func (a *App) openSetupMediaFile(ctx context.Context, manager *storage.Manager, 
 	return openPickerFile(ctx, manager, a.client, path, storage.MaxFileBytes)
 }
 
-func (a *App) importSetupMedia(ctx context.Context, role string, size int64, content io.Reader) (hostclient.CoreMedia, error) {
+// importSetupMedia sends a file to the host's library and shows on the setup
+// page how far it is.
+func (a *App) importSetupMedia(ctx context.Context, role, name string, size int64, content io.Reader) (hostclient.CoreMedia, error) {
+	content = &importProgress{Reader: content, size: size, show: func(percent int64) {
+		status := fmt.Sprintf("Copying %d%%: %s", percent, name)
+		if percent == 100 {
+			status = "Checking " + name + "…"
+		}
+		a.setImportStatus(ctx, status)
+	}}
 	if role == protocol.HardDiskRole {
 		return a.client.ImportHardDiskMedia(ctx, size, content)
 	}
@@ -120,6 +130,42 @@ func (a *App) importSetupMedia(ctx context.Context, role string, size int64, con
 		return a.client.ImportCdMedia(ctx, size, content)
 	}
 	return a.client.ImportCoreMedia(ctx, size, content)
+}
+
+// importedMediaStatus is the setup page's line after an import: done, or why
+// the hard disk in the file can't start.
+func importedMediaStatus(media hostclient.CoreMedia, name, done string) string {
+	if media.GeometryError == "" {
+		return done
+	}
+	return name + " is kept, but it can't start as it is: " + media.GeometryError + "."
+}
+
+// setImportStatus changes the setup page's status line, unless the page was
+// closed, which ends ctx.
+func (a *App) setImportStatus(ctx context.Context, status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() == nil {
+		a.coreLibrary.Status = status
+	}
+}
+
+// importProgress calls show each time the percentage read of size changes.
+type importProgress struct {
+	io.Reader
+	size, done, shown int64
+	show              func(percent int64)
+}
+
+func (r *importProgress) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.done += int64(n)
+	if percent := min(r.done, r.size) * 100 / max(r.size, 1); percent != r.shown {
+		r.shown = percent
+		r.show(percent)
+	}
+	return n, err
 }
 
 func (a *App) openSystemMediaLocked(action rooms.Action) {
@@ -337,6 +383,8 @@ func (a *App) importSystemMediaLocked(path string) {
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
+	var media hostclient.CoreMedia
+	var picked string
 	var members []FirmwarePickerRow
 	if holdsDiskSet(role) {
 		members = pickedDiskSet(s.Files, path)
@@ -377,7 +425,8 @@ func (a *App) importSystemMediaLocked(path string) {
 		if !admitSetupMedia(capability, name, size) {
 			return fmt.Errorf("Choose %s", setupMediaText(capability))
 		}
-		media, err := a.importSetupMedia(ctx, role, size, f)
+		picked = name
+		media, err = a.importSetupMedia(ctx, role, name, size, f)
 		if err != nil {
 			return err
 		}
@@ -394,5 +443,8 @@ func (a *App) importSystemMediaLocked(path string) {
 			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, unit, media.MediaID, name)
 		}
 		return nil
-	}, func() { a.systemMediaSavedLocked(entry) })
+	}, func() {
+		a.systemMediaSavedLocked(entry)
+		s.Status = importedMediaStatus(media, picked, s.Status)
+	})
 }

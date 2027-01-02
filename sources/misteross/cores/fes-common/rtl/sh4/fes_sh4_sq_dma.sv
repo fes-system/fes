@@ -54,6 +54,8 @@ module fes_sh4_sq_dma (
     localparam logic [5:0] REG_COH_STATUS  = 6'h13; // 0x4C
     localparam logic [5:0] REG_COH_SQ_TAIL = 6'h14; // 0x50
     localparam logic [5:0] REG_COH_SEQ     = 6'h15; // 0x54
+    localparam logic [5:0] REG_COH_DIAG    = 6'h16; // 0x58
+    localparam logic [5:0] REG_COH_DIAG2   = 6'h17; // 0x5C
 
     localparam logic [31:0] COH_MAGIC   = 32'h5348_3443; // "SH4C"
     localparam logic [31:0] COH_VERSION = 32'd1;
@@ -90,6 +92,15 @@ module fes_sh4_sq_dma (
     logic [31:0] seq;
     logic [31:0] vblank_count;
     logic [31:0] ta_done_count;
+    logic [7:0]  diag_rd_faults;
+    logic [7:0]  diag_tail_faults;
+    logic [7:0]  diag_db_faults;
+    logic [3:0]  diag_first_state;
+    logic [7:0]  cur_we_cnt;
+    logic [7:0]  last_we_cnt;
+    logic [3:0]  cur_max_addr;
+    logic [3:0]  last_max_addr;
+    logic [7:0]  fault_we_cnt;
 
     // Last published and snapshotted IRQ/event state.
     logic [16:0] last_pub_irq;
@@ -168,6 +179,8 @@ module fes_sh4_sq_dma (
             REG_COH_STATUS:  local_read_mux = coh_status_word;
             REG_COH_SQ_TAIL: local_read_mux = sq_tail;
             REG_COH_SEQ:     local_read_mux = seq;
+            REG_COH_DIAG:    local_read_mux = {4'd0, diag_first_state, diag_db_faults, diag_tail_faults, diag_rd_faults};
+            REG_COH_DIAG2:   local_read_mux = {sq_words[0][7:0], fault_we_cnt, 4'd0, last_max_addr, last_we_cnt};
             default:         local_read_mux = 32'd0;
         endcase
     end
@@ -209,6 +222,15 @@ module fes_sh4_sq_dma (
             seq                <= 32'd0;
             vblank_count       <= 32'd0;
             ta_done_count      <= 32'd0;
+            diag_rd_faults     <= 8'd0;
+            diag_tail_faults   <= 8'd0;
+            diag_db_faults     <= 8'd0;
+            diag_first_state   <= 4'd0;
+            cur_we_cnt         <= 8'd0;
+            last_we_cnt        <= 8'd0;
+            cur_max_addr       <= 4'd0;
+            last_max_addr      <= 4'd0;
+            fault_we_cnt       <= 8'd0;
             last_pub_irq       <= 17'd0;
             pub_irq_pending    <= 1'b0;
             pub_irq_level      <= 4'd0;
@@ -260,6 +282,15 @@ module fes_sh4_sq_dma (
                             seq              <= 32'd0;
                             vblank_count     <= 32'd0;
                             ta_done_count    <= 32'd0;
+                            diag_rd_faults   <= 8'd0;
+                            diag_tail_faults <= 8'd0;
+                            diag_db_faults   <= 8'd0;
+                            diag_first_state <= 4'd0;
+                            cur_we_cnt       <= 8'd0;
+                            last_we_cnt      <= 8'd0;
+                            cur_max_addr     <= 4'd0;
+                            last_max_addr    <= 4'd0;
+                            fault_we_cnt     <= 8'd0;
                             last_pub_irq     <= 17'd0;
                             doorbell_force   <= 1'b0;
                             event_dirty      <= 1'b0;
@@ -290,6 +321,8 @@ module fes_sh4_sq_dma (
                         coh_req_offset   <= 32'h0000_0000;
                         state            <= ST_DB_REQ;
                     end else if (coh_enabled && sq_pending && !bridge_busy) begin
+                        cur_we_cnt       <= 8'd0;
+                        cur_max_addr     <= 4'd0;
                         coh_req_valid    <= 1'b1;
                         coh_req_write    <= 1'b0;
                         coh_req_doorbell <= 1'b0;
@@ -307,8 +340,12 @@ module fes_sh4_sq_dma (
 
                 ST_DB_WAIT: begin
                     if (coh_rsp_valid) begin
-                        if (coh_rsp_fault)
-                            coh_fault <= 1'b1;
+                        if (coh_rsp_fault) begin
+                            coh_fault      <= 1'b1;
+                            diag_db_faults <= diag_db_faults + 8'd1;
+                            if (diag_first_state == 4'd0)
+                                diag_first_state <= state;
+                        end
                         state <= ST_IDLE;
                     end
                 end
@@ -322,15 +359,25 @@ module fes_sh4_sq_dma (
 
                 ST_SQ_RD_WAIT: begin
                     if (coh_buf_we) begin
+                        cur_we_cnt <= cur_we_cnt + 8'd1;
+                        if (coh_buf_addr > cur_max_addr)
+                            cur_max_addr <= coh_buf_addr;
                         if (coh_buf_addr == 4'd0)
                             sq_dst_addr <= coh_buf_wdata;
                         else if (coh_buf_addr[3])
                             sq_words[coh_buf_addr[2:0]] <= coh_buf_wdata;
                     end
                     if (coh_rsp_valid) begin
+                        last_we_cnt   <= cur_we_cnt + (coh_buf_we ? 8'd1 : 8'd0);
+                        last_max_addr <= (coh_buf_we && coh_buf_addr > cur_max_addr) ? coh_buf_addr : cur_max_addr;
                         if (coh_rsp_fault) begin
-                            coh_fault <= 1'b1;
-                            state     <= ST_IDLE;
+                            coh_fault      <= 1'b1;
+                            diag_rd_faults <= diag_rd_faults + 8'd1;
+                            if (diag_first_state == 4'd0) begin
+                                diag_first_state <= state;
+                                fault_we_cnt     <= cur_we_cnt + (coh_buf_we ? 8'd1 : 8'd0);
+                            end
+                            state          <= ST_IDLE;
                         end else begin
                             state <= ST_SQ_WAIT_BRIDGE;
                         end
@@ -381,8 +428,12 @@ module fes_sh4_sq_dma (
 
                 ST_SQ_TAIL_WAIT: begin
                     if (coh_rsp_valid) begin
-                        if (coh_rsp_fault)
-                            coh_fault <= 1'b1;
+                        if (coh_rsp_fault) begin
+                            coh_fault        <= 1'b1;
+                            diag_tail_faults <= diag_tail_faults + 8'd1;
+                            if (diag_first_state == 4'd0)
+                                diag_first_state <= state;
+                        end
                         state <= ST_IDLE;
                     end
                 end

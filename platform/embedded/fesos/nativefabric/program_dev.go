@@ -37,6 +37,10 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	desc := p.activeDesc
 	romLink := p.activeROMLink
 	mediaUnits := p.mediaUnits
+	var actions map[string]string
+	if p.misterShellActive && p.view.Generation == v.Generation {
+		actions = p.misterPadActions
+	}
 	if p.atapiCdServer != nil {
 		mediaUnits[protocol.AtapiCdUnit].mounted = p.atapiCdServer.HasDisc()
 	}
@@ -130,6 +134,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		BuildID:            id.BuildID,
 		ActiveInterfaces:   ifaces,
 		Gamepad:            gamepad,
+		PadActions:         actions,
 	}
 	if id.ABI == runtimeadmission.DE25MisterShellABIID && hasProtocolInterface(ifaces, protocol.MediaStreamInterface().ID) {
 		maxBytes := uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes)
@@ -925,6 +930,9 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
+	if binding.Stream && t.service.showLoadingPicture(ctx) {
+		defer t.service.hideLoadingPicture()
+	}
 
 	coreID := st.CorePackage.CoreID
 	if binding.Stream && coreID == protocol.MisterPsxCore {
@@ -1020,7 +1028,10 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 	var ra io.ReaderAt
 	var closer io.Closer
 	var err error
+	digest := binding.BaseMediaID
 	if binding.Staged {
+		// The store checked this copy when it was made.
+		digest = ""
 		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
 	} else {
 		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
@@ -1045,7 +1056,7 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 		p.viewMu.Unlock()
 		boot = mistershell.MegaCdBoot(desc)
 	}
-	bios, disc, err := mistershell.OpenRawCD(ctx, magic, biosBytes, ra, closer, size, binding.BaseMediaID, boot)
+	bios, disc, err := mistershell.OpenRawCD(ctx, magic, biosBytes, ra, closer, size, digest, boot)
 	if err != nil {
 		if binding.Staged && errors.Is(err, computer.ErrArgument) {
 			if st, unl, sErr := t.lockLibraryStore(); sErr == nil {
@@ -1102,7 +1113,10 @@ func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, si
 	var ra io.ReaderAt
 	var closer io.Closer
 	var err error
+	digest := binding.BaseMediaID
 	if binding.Staged {
+		// The store checked this copy when it was made.
+		digest = ""
 		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
 	} else {
 		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
@@ -1117,9 +1131,9 @@ func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, si
 	var bios []byte
 	var disc *mistershell.PceCd
 	if strings.EqualFold(binding.Extension, "iso") {
-		bios, disc, err = mistershell.OpenPceCdIso(ctx, ra, closer, size, binding.BaseMediaID)
+		bios, disc, err = mistershell.OpenPceCdIso(ctx, ra, closer, size, digest)
 	} else {
-		bios, disc, err = mistershell.OpenPceCdRaw(ctx, ra, closer, size, binding.BaseMediaID)
+		bios, disc, err = mistershell.OpenPceCdRaw(ctx, ra, closer, size, digest)
 	}
 	if err != nil {
 		if binding.Staged && errors.Is(err, computer.ErrArgument) {

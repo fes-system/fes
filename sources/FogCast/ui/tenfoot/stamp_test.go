@@ -56,7 +56,7 @@ func TestClientLaunchAndStopSendStampHeaders(t *testing.T) {
 	if got.FlightID != stamp.FlightID {
 		t.Fatalf("launch flight_id = %q", got.FlightID)
 	}
-	if launchBody != `{"game_id":"snes-mario"}` {
+	if launchBody != `{"game_id":"snes-mario","load":true}` {
 		t.Fatalf("launch body = %q", launchBody)
 	}
 	if launchHeaders.Get(headerClientTsUTC) != stamp.TsUTC {

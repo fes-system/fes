@@ -312,6 +312,7 @@ public:
 	// The pad button that ends the arcade game's pause ("a", "l", "start"), or
 	// empty while it is not paused. Any thread may ask.
 	std::string PausedButton() const;
+ PadActions GamepadActions() const override;
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -387,6 +388,9 @@ private:
 	// The launched game's MisterArcadeLoad::turn, read by the presenter.
 	std::atomic<std::uint8_t> turn_{0};
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> joystick_;
+ // Status can be read while the FileIO thread owns the device.
+ std::shared_ptr<const PadActions> pad_actions_;
+ void SetJoystickMap(const std::string& names = "", const std::string& defaults = "");
 	// The arcade game's Pause button, which ports hold it, and its pad bit
 	// while the game is paused.
 	std::pair<std::uint32_t, std::uint32_t> pause_{};

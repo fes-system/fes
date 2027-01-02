@@ -568,9 +568,9 @@ func (s *smoke) withInput(ctx context.Context, id protocol.RuntimeInputIdentity,
 		press, release remoteinput.Event
 		score          int
 	}{
-		{"a-score", remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), 1},
+		{"a-score", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 1},
 		{"pen-score", down, up, 2},
-		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), 0},
+		{"b-reset", remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress), remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), 0},
 	} {
 		// Beacon responds only to edges. Hold the input while reading
 		// the tap, then check the new score. A slow FV56 capture must
@@ -618,15 +618,16 @@ func (s *smoke) buttons(ctx context.Context, id protocol.RuntimeInputIdentity, s
 		return err
 	}
 	// These are DS KEYINPUT and EXTKEYIN positions, independent of
-	// the host button numbering. Check the release after every press.
+	// the host button numbering. The host names a pad's buttons by place, so
+	// the DS's A, on the right, is ButtonB. Check the release after every press.
 	for _, k := range []struct {
 		name string
 		code remoteinput.Code
 		mask uint16
 	}{
-		{"x", remoteinput.ButtonX, 1 << 10}, {"y", remoteinput.ButtonY, 1 << 11},
+		{"x", remoteinput.ButtonY, 1 << 10}, {"y", remoteinput.ButtonX, 1 << 11},
 		{"l", remoteinput.ButtonL, 1 << 9}, {"r", remoteinput.ButtonR, 1 << 8},
-		{"a", remoteinput.ButtonA, 1}, {"b", remoteinput.ButtonB, 2},
+		{"a", remoteinput.ButtonB, 1}, {"b", remoteinput.ButtonA, 2},
 		{"select", remoteinput.ButtonSelect, 4}, {"start", remoteinput.ButtonStart, 8},
 		{"right", remoteinput.ButtonDPadRight, 16}, {"left", remoteinput.ButtonDPadLeft, 32},
 		{"up", remoteinput.ButtonDPadUp, 64}, {"down", remoteinput.ButtonDPadDown, 128},
@@ -640,7 +641,7 @@ func (s *smoke) buttons(ctx context.Context, id protocol.RuntimeInputIdentity, s
 	}
 	// Exercise the second port while the first and the stylus are held.
 	// Clearing one port must leave the other port and the stylus alone.
-	y := remoteinput.EventForCode(remoteinput.ButtonY, remoteinput.ActionPress)
+	y := remoteinput.EventForCode(remoteinput.ButtonX, remoteinput.ActionPress)
 	y.Player = 1
 	pen := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
 	down := pen

@@ -1,0 +1,5 @@
+`verilator_config
+// Where the disk under the head is.
+public_flat_rd -module "floppy_tracks" -var "state"
+public_flat_rd -module "floppy_tracks" -var "beat"
+public_flat_rd -module "floppy_tracks" -var "track_q"

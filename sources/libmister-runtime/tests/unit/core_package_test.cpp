@@ -1894,6 +1894,17 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  }
  // The pc386 window and recording marker cannot be borrowed by another machine.
  auto st=mister_test::De25AtariStDescriptor();
+ // fes.media.atari-st-floppy-tracks lets its drive take raw tracks too.
+ auto st_tracks=st;st_tracks.interfaces.push_back({"fes.media.atari-st-floppy-tracks",1,0,false});
+ assert(CheckDe25StandardComputerContract(st_tracks).ok()&&CheckCoreCompatibility(st_tracks,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<3;++fault) {
+  auto bad=st_tracks;
+  if(fault==0)bad.interfaces.back().minor=1;
+  if(fault==1)bad.interfaces.back().required=true;                       // older runtimes ignore it
+  if(fault==2)for(auto i=bad.interfaces.begin();i!=bad.interfaces.end();++i)
+   if(i->id=="fes.media.atari-st-floppy-geometry"){bad.interfaces.erase(i);break;}
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  auto with_capture=st;with_capture.interfaces.push_back(capture.interfaces.back());
  assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});

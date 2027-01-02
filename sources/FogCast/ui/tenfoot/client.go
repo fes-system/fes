@@ -186,7 +186,7 @@ func (c *Client) Launch(ctx context.Context, gameID string) (hostclient.SessionR
 }
 
 func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientStamp) (hostclient.SessionResult, error) {
-	return c.Client.LaunchStamped(ctx, gameID, hostStamp(stamp))
+	return c.Client.LaunchLoaded(ctx, gameID, hostStamp(stamp))
 }
 
 func (c *Client) Stop(ctx context.Context) (hostclient.SessionResult, error) {

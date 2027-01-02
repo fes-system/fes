@@ -421,7 +421,9 @@ func (l *Loader) StartGuest(_ context.Context) error {
 	})
 }
 
-var controllerKeyBits = [12]uint{6, 7, 5, 4, 0, 1, 2, 3, 10, 11, 9, 8}
+// controllerKeyBits puts each DS button where a real DS has it. A pad's A, B,
+// X and Y are its bottom, right, left and top buttons: the DS's B, A, Y and X.
+var controllerKeyBits = [12]uint{6, 7, 5, 4, 1, 0, 2, 3, 11, 10, 9, 8}
 
 // ApplyController remaps a Protocol 2 button mask (Up, Down, Left, Right, A, B,
 // Select, Start, X, Y, L, R) into active-high DS KEYINPUT/EXTKEYIN bits.

@@ -70,7 +70,8 @@ section is listed only when it has rows; Controllers appears while at least one 
   uses, such as a removed title's cartridge. A asks once, then A again
   removes them all. Anything imported in the last 15 minutes is kept, so a
   pick that is about to become a title is never removed. The catalog keeps
-  the freed space and new imports fill it first; the file does not shrink.
+  the freed space and new imports fill it first. The file shrinks
+  only after a large removal (32 MiB or more free, at most 64 MiB in use).
   Listed where the launcher edits the host's library, not on a paired kit.
 - **Deleting games:** Details on a game from a games folder (not a core
   title) offers Remove; confirming deletes its file from the card (with the
@@ -196,6 +197,15 @@ without reaching for a mouse. The left and right shoulders (LB and RB on
 Xbox) hold the left and right mouse buttons until released. A and B still
 fire. The surround shows the remapped buttons as LMB and RMB. Press Guide
 (hold Select on a pad without one) and choose Change disk for another disk.
+
+## Controller guide during play
+
+For arcade and console games, hold Select for one second or press F12.
+Choose **Controls** in the menu, or press the right shoulder (RB on Xbox) or `]`. Press a button
+to see it light up. The diagram follows the player using the pad and applies
+their saved remaps. Core actions shows names supplied by the running core
+or arcade game. FES inputs shows the buttons sent when names are unavailable.
+Use Back to return to the menu or Select to resume play.
 
 ## Physical controls
 

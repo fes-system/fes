@@ -90,6 +90,12 @@ Whoever creates a repository sets it up for Lander before its first PR:
 2. Add `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, on the branch PRs merge into. `make port-init` writes both for a MiSTer fork. For another repository, copy the ones from the closest repository above and correct the base branch, the checks and the kit-test rule.
 3. Add a row to the table above if it is a new kind of repository.
 
+Every repository's README and GitHub description say what it is today (Deano, 2 January 2027):
+
+- A PR that changes what a user or builder would read there updates the README in the same PR.
+- A fork's own README starts with what it is for, where it comes from and what we changed. In a MiSTer fork, `fes/README.md` has the full list with reasons. Keep upstream's text below.
+- The description names FES and, for a fork, its upstream: `gh repo edit <owner>/<name> --description "..."`. A cloud session can't change it, so it says what the description should be in its handoff.
+
 ### Review
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.
 - One full review, then re-reviews check only the fix.

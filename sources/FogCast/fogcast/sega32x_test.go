@@ -175,16 +175,15 @@ func TestTowerExtensionAdmission(t *testing.T) {
 
 func TestTowerSlotSeparation(t *testing.T) {
 	core := towerPort().Descriptor
-	disc := &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader([]byte("FESMCD1"))), stream: true, size: 7}
-	got, err := withMegaCDBootROMs(core, map[string]string{"sega32xcart": "missing"}, "exercise.cue", disc)
-	if got != disc || err != nil {
+	got, err := megaCDBootPrefix(core, map[string]string{"sega32xcart": "missing"}, "exercise.cue", 7)
+	if len(got) != 0 || err != nil {
 		t.Fatalf("cartridge firmware affected CD launch: %v", err)
 	}
-	if _, err = withMegaCDBootROMs(core, map[string]string{"sega32x": "missing"}, "exercise.chd", disc); err == nil {
+	if _, err = megaCDBootPrefix(core, map[string]string{"sega32x": "missing"}, "exercise.chd", 7); err == nil {
 		t.Fatal("configured CD firmware ignored")
 	}
 	core.Firmware.Slots[1].WhenExtensions = []string{".cue", ".32x"}
-	if _, err = withMegaCDBootROMs(core, nil, "exercise.cue", disc); err == nil {
+	if _, err = megaCDBootPrefix(core, nil, "exercise.cue", 7); err == nil {
 		t.Fatal("cartridge slot cannot match a disc")
 	}
 }

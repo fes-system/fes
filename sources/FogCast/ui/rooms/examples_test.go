@@ -19,7 +19,6 @@ func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 	want := map[string]bool{
 		"example.home":              true,
 		"example.game-info":         true,
-		"example.system":            true,
 		"example.core":              true,
 		"example.hardware":          true,
 		"example.catalog":           true,

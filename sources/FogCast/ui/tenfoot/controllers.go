@@ -271,6 +271,9 @@ func (a *App) NotePadButton(id int, code remoteinput.Code, down bool) {
 		if a.padDown[id] == nil {
 			a.padDown[id] = map[remoteinput.Code]bool{}
 		}
+		if a.padGuideOpen && a.pads[id].Player > 0 {
+			a.padGuideID = id
+		}
 		a.padDown[id][code] = true
 	} else {
 		delete(a.padDown[id], code)

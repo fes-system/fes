@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ type discStageClient struct {
 	uploads int
 	during  func()
 	corrupt bool
+	last    []byte // the last copy
 }
 
 func (c *discStageClient) DiscImage(_ context.Context, source string) (protocol.DiskImageStatus, error) {
@@ -30,7 +32,7 @@ func (c *discStageClient) DiscImage(_ context.Context, source string) (protocol.
 
 func (c *discStageClient) StageDiscImage(_ context.Context, source string, size int64, body io.Reader) (protocol.DiskImageStatus, error) {
 	c.uploads++
-	hash := sha256.New()
+	hash := protocol.NewDiscHash()
 	first := make([]byte, 16)
 	if _, err := io.ReadFull(body, first); err != nil {
 		return protocol.DiskImageStatus{}, err
@@ -42,11 +44,13 @@ func (c *discStageClient) StageDiscImage(_ context.Context, source string, size 
 	if c.corrupt {
 		hash.Write([]byte{1})
 	}
-	n, err := io.Copy(hash, body)
+	rest, err := io.ReadAll(body)
 	if err != nil {
 		return protocol.DiskImageStatus{}, err
 	}
-	status := protocol.DiskImageStatus{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: n + 16, Staged: true}
+	hash.Write(rest)
+	c.last = append(first, rest...)
+	status := protocol.DiskImageStatus{SHA256: hash.Digest(), Size: int64(len(c.last)), Staged: true}
 	c.held[source] = status
 	return status, nil
 }
@@ -141,4 +145,74 @@ func TestAPsxDiscIsCopiedOnceBeforeItsLaunches(t *testing.T) {
 	if err := s.PrepareDisc(ctx, game.ID); apiCode(err) != protocol.CodeDigestMismatch || client.uploads != 2 {
 		t.Fatalf("a damaged copy passed: %d uploads, %v", client.uploads, err)
 	}
+}
+
+func TestASegaCDDiscIsCopiedOnceBeforeItsLaunches(t *testing.T) {
+	ctx := t.Context()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	client := &discStageClient{fakeServiceClient: &fakeServiceClient{}, held: map[string]protocol.DiskImageStatus{}}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, client)
+	root := catalog.Root{ID: "discs", System: protocol.MegaCDPlatform, Path: t.TempDir()}
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	port := towerPort()
+	port.PackageID = strings.Repeat("a", 64)
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{port}}
+	firmware := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.megaCDBIOS = filepath.Join(firmware, "cd.bin")
+	s.misterBootROMs = map[string]string{"sega32x": firmware}
+	write(s.megaCDBIOS, bytes.Repeat([]byte{9}, 128<<10))
+	write(filepath.Join(firmware, "32x_m_bios.bin"), bytes.Repeat([]byte{1}, 2048))
+	write(filepath.Join(firmware, "32x_s_bios.bin"), bytes.Repeat([]byte{2}, 1024))
+	write(filepath.Join(root.Path, "Disc.bin"), bytes.Repeat([]byte{3}, 4*2352))
+	write(filepath.Join(root.Path, "Disc.cue"), []byte("FILE \"Disc.bin\" BINARY\n TRACK 01 MODE1/2352\n  INDEX 01 00:00:00\n"))
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, s.roots); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("scanned %+v, %v", games, err)
+	}
+	disc, err := catalog.OpenMegaCD(root.Path, "Disc.cue", s.megaCDBIOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disc.Close()
+	stream, err := io.ReadAll(disc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The boot ROMs go in front of the disc. Its own digest names its saves.
+	sum := sha256.Sum256(stream)
+	launch := func(copies int) {
+		t.Helper()
+		if err := s.PrepareDisc(ctx, games[0].ID); err != nil || client.uploads != copies {
+			t.Fatalf("prepare: %d copies, want %d: %v", client.uploads, copies, err)
+		}
+		media, digest, err := s.readDirectCD(ctx, games[0].ID, port.Descriptor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		media.Close()
+		if !media.staged || media.size != int64(28+3072+len(stream)) || digest != hex.EncodeToString(sum[:]) || client.uploads != copies {
+			t.Fatalf("media %+v, digest %s, %d copies", media, digest, client.uploads)
+		}
+		if !bytes.HasPrefix(client.last, []byte("FESBOOT1")) || !bytes.HasSuffix(client.last, stream) {
+			t.Fatal("the kit's copy is not the boot ROMs and the disc")
+		}
+	}
+	launch(1)
+	launch(1)
+	write(filepath.Join(firmware, "32x_s_bios.bin"), bytes.Repeat([]byte{4}, 1024))
+	launch(2)
 }

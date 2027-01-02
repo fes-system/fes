@@ -185,6 +185,7 @@ public:
  Error SetCpuHdmiScanoutCrop(bool) override;
  Error CpuHdmiPictureShape(std::uint16_t*,std::uint16_t*,std::uint8_t*) override;
  std::string PausedButton() const override;
+ PadActions GamepadActions() const override;
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
@@ -382,6 +383,7 @@ private:
 	std::vector<std::uint16_t> core_snapshot_;
 	bool core_data_flushed_ = false;
     Error FlushMediaSave();
+    bool RawTracksInserted() const;
     void ForgetMediaData();
 	void ReportAtaDisk(std::vector<MediaUnitCapability>*) const;
 	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;

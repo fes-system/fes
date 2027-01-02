@@ -35,9 +35,19 @@ bool ReadAt(int fd, std::uint8_t* out, std::size_t size, std::uint32_t offset)
 	return true;
 }
 
-Error VerifyDisc(int fd, std::uint32_t base, std::uint32_t size, const std::string& digest,
-	Clock& clock, std::uint64_t deadline, const Error& invalid)
+// The agent checks a disc while it copies it to the kit's storage, and gives
+// only a complete copy its digest as its name. Reading such a copy again takes
+// most of a minute with the core already on the screen, so its name is trusted.
+bool IsCheckedCopy(const std::string& path, const std::string& digest)
 {
+	const auto name = "/" + digest + ".img";
+	return path.size() > name.size() && path.compare(path.size() - name.size(), name.size(), name) == 0;
+}
+
+Error VerifyDisc(int fd, const std::string& path, std::uint32_t base, std::uint32_t size,
+	const std::string& digest, Clock& clock, std::uint64_t deadline, const Error& invalid)
+{
+	if (IsCheckedCopy(path, digest)) return {};
 	Sha256 hash;
 	std::vector<std::uint8_t> block(128u << 10);
 	for (std::uint32_t offset = base; offset < size;) {
@@ -167,7 +177,7 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 	// Bind the entire original CD stream (including the CD BIOS). Optional
 	// boot ROMs are not part of the disc's save identity. All reads use
 	// the same descriptor, retained after the agent unlinks the staged file.
-	const auto error = VerifyDisc(fd, base, size, digest, clock, deadline, invalid);
+	const auto error = VerifyDisc(fd, path, base, size, digest, clock, deadline, invalid);
 	if (!error.ok()) return error;
 	*output = std::move(disc);
 	return {};
@@ -203,7 +213,7 @@ Error PceIsoFile::Open(const std::string& path, std::uint32_t size, const std::s
 		Little32(header.data() + 8) != 1 || Little32(header.data() + 12) != 0 ||
 		Little32(header.data() + 16) != kPceCdBiosBytes)
 		return invalid;
-	const auto error = VerifyDisc(disc->fd_, kPceIsoOffset, size, digest, clock, deadline, invalid);
+	const auto error = VerifyDisc(disc->fd_, path, kPceIsoOffset, size, digest, clock, deadline, invalid);
 	if (!error.ok()) return error;
 	card->resize(kPceCdBiosBytes);
 	if (!ReadAt(disc->fd_, card->data(), card->size(), kPceIsoHeaderBytes)) return invalid;

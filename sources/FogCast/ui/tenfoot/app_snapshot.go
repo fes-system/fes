@@ -120,6 +120,7 @@ func (a *App) Snapshot() Snapshot {
 		KitPlay:             a.kitPlayStateLocked(),
 		Controllers:         a.controllersSnapshotLocked(),
 		Session:             session,
+		PadGuide:            a.padGuideSnapshotLocked(),
 		GPUParked:           a.gpuParked,
 		Surround:            a.surroundSnapshotLocked(),
 		GuestKeyboard:       a.guestKeyboard,

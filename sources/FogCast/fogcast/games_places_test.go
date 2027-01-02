@@ -367,6 +367,56 @@ func TestGamesPlacesAdoptTheFolderAroundTheFirstSetupsOwn(t *testing.T) {
 	f.want([]string{"Games/NES=nes", "Games/SNES=snes"}, []string{"nes:Quest", "snes:Star"})
 }
 
+// An FES that knew .ipf as an Amiga type alone took an Atari ST folder of them
+// for an Amiga folder. The folder's name puts that right at the next start,
+// but not a folder the player gave to the Amiga.
+func TestGamesPlacePutsAFolderRightThatOlderSoftwareTookForAnotherSystem(t *testing.T) {
+	f := newPlacesFixture(t, "Atari ST/a.ipf", "ST/Disks/b.ipf", "Amiga/c.ipf", "Arcade/Neo Geo/d.neo", "Arcade/e.zip")
+	f.add(f.drive)
+	want := []string{"Amiga=amiga", "Arcade/Neo Geo=neogeo", "Arcade=arcade", "Atari ST=atari-st", "ST=atari-st"}
+	wait := func(want []string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !f.settled() || !slices.Equal(f.folders(), want); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("folders %v, want %v", f.folders(), want)
+			}
+		}
+	}
+	wait(want)
+	older := func(automatic bool) {
+		t.Helper()
+		p := f.gamesPlaces
+		p.halt()
+		p.wait()
+		roots := f.libraryRootsSnapshot()
+		for i, root := range roots {
+			if root.System != "atari-st" {
+				continue
+			}
+			roots[i].ID, roots[i].System = "", "amiga"
+			if filepath.Base(root.Path) == "ST" {
+				roots[i].Path = filepath.Join(root.Path, "Disks")
+			}
+			roots = assignLibraryRootIDs(roots)
+			delete(p.state.Automatic, root.ID)
+			if automatic {
+				p.state.Automatic[roots[i].ID] = placedFolder{"amiga", roots[i].Path}
+			}
+		}
+		if err := f.changeLibraryRoots(t.Context(), func([]catalog.Root) ([]catalog.Root, error) { return roots, p.saveLocked() }); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Service.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.open()
+	}
+	older(true)
+	wait(want)
+	older(false)
+	wait([]string{"Amiga=amiga", "Arcade/Neo Geo=neogeo", "Arcade=arcade", "Atari ST=amiga", "ST/Disks=amiga", "ST=atari-st"})
+}
+
 func TestGamesPlacesNeverOfferTheFolderOfAllShares(t *testing.T) {
 	p := &gamesPlaces{}
 	offers := p.offersLocked([]catalog.Root{

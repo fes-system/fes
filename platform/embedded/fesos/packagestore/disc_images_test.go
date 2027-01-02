@@ -102,6 +102,13 @@ func TestDiscImageProbeStageOpenAndTempStream(t *testing.T) {
 	}
 	_ = closer.Close()
 
+	// Boot ROMs in front of a disc leave its name as it is.
+	withBoot := append([]byte("FESBOOT1\x01\x00\x00\x00\x06\x00\x00\x00\x04\x00\x00\x00rom1"), disc...)
+	staged, err = store.StageDiscImage(ctx, strings.Repeat("c", 64), int64(len(withBoot)), bytes.NewReader(withBoot))
+	if err != nil || staged.SHA256 != wantSHA || staged.Size != int64(len(withBoot)) {
+		t.Fatalf("stage with boot ROMs=%+v err=%v", staged, err)
+	}
+
 	// Eviction removes matching .source sidecar alongside .img.
 	srcKey := func(i byte) string { return strings.Repeat(string('0'+i), 64) }
 	for i := byte(1); i <= StagedDiskImagesKept; i++ {
