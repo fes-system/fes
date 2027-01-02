@@ -127,7 +127,7 @@ def _port_tcl(interface, prefix, ports):
                    for name, (direction, width) in ports.items())
 
 
-PLAYABLE_SCANOUT_SHA256 = "db5f69a352d29a344b45b429392f1f089449b327118ad0d065ce2b5279a40679"
+PLAYABLE_SCANOUT_SHA256 = "2f16305d1c495982eee3f0b0785435ef41c9e66cc0e3494fc12a7d2f34831d2b"
 
 
 def verify_playable_scanout(project):
@@ -138,7 +138,7 @@ def verify_playable_scanout(project):
 
 def compact_scanout(scanout, text):
     """Share submit writes, validate the fixed grant and qualify the snapshot payload."""
-    if hashlib.sha256(text.encode()).hexdigest() != "85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c":
+    if hashlib.sha256(text.encode()).hexdigest() != "41e694d6102aae3e0f0d9c785ea4e97168016d8f8d981ce38598d613760f0f9e":
         raise ValueError("Unexpected shared Dreamcast scanout template")
     text = scanout.replace_once(text,
         """

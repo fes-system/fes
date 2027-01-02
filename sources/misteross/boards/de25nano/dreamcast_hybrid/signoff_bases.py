@@ -9,7 +9,7 @@ from boards.de25nano.scanout.machine_findings import E, PIXEL, nodes
 TABLE = 'boards/de25nano/dreamcast_hybrid/signoff_bases.py'
 SOURCES = {
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        '85686f93f74118decbea2d0cdb4c56cdbd4b5bb669ee8c4ce98fde8151fec39c',
+        '41e694d6102aae3e0f0d9c785ea4e97168016d8f8d981ce38598d613760f0f9e',
     'boards/de25nano/scanout/clocks_min.sdc':
         '99cef3206ff8c1e0a751cc8da08ccbb0ea4d37f36f98162086417c9148a0e235',
 }
