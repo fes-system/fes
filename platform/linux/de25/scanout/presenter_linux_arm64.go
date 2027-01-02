@@ -286,19 +286,22 @@ func (s *Session) CaptureDisplay(ctx context.Context) (pixels []byte, sequence u
 	}()
 	// Keep the front slot stable even when the game is paused. Only
 	// publication and unmapping need to wait for the copy, not rendering.
-	b := s.backend
+	f := s.backend.snapshot(ctx)
+	return f.rgb24(), f.seq, f.err
+}
+
+func (b *presenter) snapshot(ctx context.Context) displayFrame {
 	b.front.Lock()
 	defer b.front.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, 0, err
+		return displayFrame{err: err}
 	}
 	if _, err := b.grant.waitBackSlot(b.generation); err != nil {
-		return nil, 0, err
+		return displayFrame{err: err}
 	}
 	info, err := b.grant.Poll(b.generation)
 	if err != nil {
-		return nil, 0, err
+		return displayFrame{err: err}
 	}
-	f := copyDisplayed(b.output, info, b.publishedCrop)
-	return f.rgb, f.seq, f.err
+	return copyDisplayed(b.output, info, b.publishedCrop)
 }

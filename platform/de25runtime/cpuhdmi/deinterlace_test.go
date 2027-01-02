@@ -3,6 +3,9 @@ package cpuhdmi
 
 import (
 	"testing"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 func TestParseCaptureDimsLegacyProgressive(t *testing.T) {
@@ -216,5 +219,19 @@ func TestDeinterlaceModeSwitch240pTo480i(t *testing.T) {
 	}
 	if d.woven[0] != 0x00000011 || d.woven[8] != 0x00000022 {
 		t.Fatalf("mode switch weave failed: %#x %#x", d.woven[0], d.woven[8])
+	}
+}
+
+func TestPackedFieldUsesCaptureStride(t *testing.T) {
+	const stride = CaptureStrideWordsBGR888 * 4
+	pixels := make([]byte, 2*stride)
+	copy(pixels, []byte{3, 2, 1, 6, 5, 4})
+	copy(pixels[stride:], []byte{9, 8, 7, 12, 11, 10})
+	base := unsafe.Pointer(&pixels[0])
+	kernels.RegisterCpuHdmiHostBuffer(base, uintptr(len(pixels)))
+	defer kernels.UnregisterCpuHdmiHostBuffer(base)
+	var dst [4]uint32
+	if !decodeCaptureFieldBGRX(uintptr(base), FormatBGR888, 2, 2, nil, dst[:]) || dst != [4]uint32{0x010203, 0x040506, 0x070809, 0x0a0b0c} {
+		t.Fatalf("unpacked field = %#x", dst)
 	}
 }

@@ -431,17 +431,21 @@ func TestDisplayReadbackUsesLatchedSlot(t *testing.T) {
 	info := Info{DisplayedSequence: 12, DisplayedSlot: 1}
 	for _, crop := range []bool{false, true} {
 		f := copyDisplayed(slots, info, crop)
-		if f.err != nil || f.seq != 12 || len(f.rgb) != 1280*720*3 {
+		// The worker can reuse this slot immediately after the snapshot.
+		slots[cpuhdmi.ScanoutSlotBytes] = 0
+		rgb := f.rgb24()
+		slots[cpuhdmi.ScanoutSlotBytes] = 3
+		if f.err != nil || f.seq != 12 || len(rgb) != 1280*720*3 {
 			t.Fatal(f.err)
 		}
 		x := 0
 		if crop {
 			x = 160
-			if f.rgb[0] != 0 {
+			if rgb[0] != 0 {
 				t.Fatal("missing pillarbox")
 			}
 		}
-		if string(f.rgb[x*3:x*3+3]) != "\x01\x02\x03" {
+		if string(rgb[x*3:x*3+3]) != "\x01\x02\x03" {
 			t.Fatal("wrong front slot or channel order")
 		}
 	}

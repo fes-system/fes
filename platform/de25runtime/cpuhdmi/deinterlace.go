@@ -263,10 +263,21 @@ func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, fie
 func decodeCaptureFieldBGRX(
 	base uintptr, format CaptureFormat, width, height int, palette *[256]uint32, dst []uint32,
 ) bool {
-	if base == 0 || width <= 0 || height <= 0 || len(dst) < width*height {
+	if base == 0 || width <= 0 || width > kernels.CpuHdmiMaxSrcWidth || height <= 0 || len(dst) < width*height {
 		return false
 	}
-	return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+	if format != FormatBGR888 {
+		return decodeStridedCapture(base, CaptureStrideWords(format), format, width, height, palette, dst)
+	}
+	// Packed MiSTer fields live in an uncached window. Copy each active row
+	// in bulk before unpacking, while its committed slot is still valid.
+	var row [kernels.CpuHdmiMaxSrcWidth * 3]byte
+	for y := 0; y < height; y++ {
+		addr := uint64(base) + uint64(y)*CaptureStrideWordsBGR888*4
+		copy(row[:width*3], unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(addr)), width*3))
+		unpackBGR888(dst[y*width:(y+1)*width], row[:width*3])
+	}
+	return true
 }
 
 // The field weaver returns tightly packed rows, unlike the original slot.
@@ -277,10 +288,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 		switch format {
 		case FormatBGR888:
 			row := unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(rowAddr)), width*3)
-			for x := 0; x < width; x++ {
-				i := 3 * x
-				out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
-			}
+			unpackBGR888(out, row)
 		case FormatIndex8:
 			if palette == nil {
 				return false
@@ -314,4 +322,11 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 		}
 	}
 	return true
+}
+
+func unpackBGR888(out []uint32, row []byte) {
+	for x := 0; x < len(out); x++ {
+		i := 3 * x
+		out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
+	}
 }

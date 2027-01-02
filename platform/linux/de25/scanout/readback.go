@@ -3,24 +3,42 @@ package scanout
 
 import (
 	"errors"
+
 	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 )
 
 type displayFrame struct {
-	rgb []byte
-	seq uint32
-	err error
+	bgrx []byte
+	crop bool
+	seq  uint32
+	err  error
 }
 
-// Convert one committed BGRX slot to the display-frame RGB24 contract.
+// Snapshot the latched slot while publication is excluded. Bulk reads avoid
+// three separate uncached bus transactions per pixel on the DMA mapping.
 func copyDisplayed(output []byte, info Info, crop bool) displayFrame {
 	if info.DisplayedSequence == 0 || info.State&(StateRevoked|StateUncertain|StatePending) != 0 || info.DisplayedSlot >= cpuhdmi.ScanoutSlotCount || len(output) < cpuhdmi.ScanoutSlotCount*cpuhdmi.ScanoutSlotBytes {
 		return displayFrame{err: errors.New("scanout: no stable displayed frame")}
 	}
 	src := output[int(info.DisplayedSlot)*cpuhdmi.ScanoutSlotBytes:]
+	width := cpuhdmi.OutWidth
+	if crop {
+		width = cpuhdmi.PictureWidth
+	}
+	pixels := make([]byte, width*cpuhdmi.OutHeight*4)
+	copy(pixels, src[:len(pixels)])
+	return displayFrame{bgrx: pixels, crop: crop, seq: info.DisplayedSequence}
+}
+
+// Convert from private memory after releasing the scanout lock.
+func (f displayFrame) rgb24() []byte {
+	if f.err != nil {
+		return nil
+	}
+	src := f.bgrx
 	rgb := make([]byte, cpuhdmi.OutWidth*cpuhdmi.OutHeight*3)
 	width, left := cpuhdmi.OutWidth, 0
-	if crop {
+	if f.crop {
 		width, left = cpuhdmi.PictureWidth, cpuhdmi.PictureLeft
 	}
 	for y := 0; y < cpuhdmi.OutHeight; y++ {
@@ -31,5 +49,5 @@ func copyDisplayed(output []byte, info Info, crop bool) displayFrame {
 			src = src[4:]
 		}
 	}
-	return displayFrame{rgb: rgb, seq: info.DisplayedSequence}
+	return rgb
 }
