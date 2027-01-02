@@ -6,13 +6,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -375,5 +379,39 @@ func TestCoreSetupIndependentLibrarySources(t *testing.T) {
 	}
 	if ea.GameID != eb.GameID || sa.LibrarySourceID == sb.LibrarySourceID || sa.SourceID != sb.SourceID {
 		t.Fatalf("library references %+v %+v %+v %+v", ea, eb, sa, sb)
+	}
+}
+
+// A core that was turned on without a game can still be set up under its name.
+func TestCoreSetupAfterTurningTheMachineOn(t *testing.T) {
+	s, pkg := catalogServiceFixture(t)
+	s.kitHost = true
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.pong", PackageID: pkg}}, nil
+	}
+	ctx := context.Background()
+	generated, err := s.KitHostEntry(ctx, pkg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := CoreSetupRequest{LibrarySourceID: "test-library", SourceID: "fes-first-party", CoreID: "fes.pong", PackageID: pkg, Title: generated.Title}
+	entry, err := s.CreateCoreSetupEntry(ctx, req)
+	if err != nil || entry.GameID == generated.GameID || entry.Title != generated.Title {
+		t.Fatalf("entry=%+v generated=%+v err=%v", entry, generated, err)
+	}
+	if again, err := s.CreateCoreSetupEntry(ctx, req); err != nil || again.GameID != entry.GameID {
+		t.Fatalf("again=%+v err=%v", again, err)
+	}
+	if started, err := s.KitHostEntry(ctx, pkg, ""); err != nil || started.GameID != generated.GameID {
+		t.Fatalf("started=%+v err=%v", started, err)
+	}
+	// The same name with other settings says what to do.
+	req.Title = "Taken"
+	if _, err := s.catalog.(*catalog.Store).CreateFirmwareRequiredEntry(ctx, req.Title, req.CoreID, pkg, nil); err != nil {
+		t.Fatal(err)
+	}
+	var refused *protocol.APIError
+	if _, err := s.CreateCoreSetupEntry(ctx, req); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "Choose another name") {
+		t.Fatalf("err=%v", err)
 	}
 }

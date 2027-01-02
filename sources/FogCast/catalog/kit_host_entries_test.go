@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,5 +105,60 @@ func TestKitHostExpansionEditsDetachMapping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A computer that was turned on has a hidden generated entry. The player can
+// still add a title of that name, with or without media, and remove it again.
+func TestGeneratedEntryLeavesItsTitleToThePlayer(t *testing.T) {
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	pkg := strings.Repeat("a", 64)
+	generated, err := s.CreateKitHostEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg, nil, KitHostEntryIdentity{Identity: strings.Repeat("b", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := s.ImportCoreMedia(ctx, []byte{1, 2, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first CoreEntry
+	for _, slots := range [][]SlotMedia{{{Unit: 0, Role: "blob", MediaID: media.MediaID}}, nil} {
+		entry, err := s.CreateCoreMediaEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg, slots)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.GameID == generated.GameID || (first.GameID != "" && entry.GameID != first.GameID) {
+			t.Fatalf("entry %+v, generated %+v, first %+v", entry, generated, first)
+		}
+		first = entry
+		listed, err := s.CoreEntries(ctx)
+		if err != nil || len(listed) != 1 || listed[0].GameID != entry.GameID {
+			t.Fatalf("listed %+v err=%v", listed, err)
+		}
+		if _, err := s.CreateCoreEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg); !errors.Is(err, ErrCoreEntryConflict) {
+			t.Fatalf("second title of the same name: %v", err)
+		}
+		if _, err := s.CreateKitHostEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg, nil, KitHostEntryIdentity{Identity: strings.Repeat("c", 64)}); !errors.Is(err, ErrCoreEntryConflict) {
+			t.Fatalf("generated entry took the player's title: %v", err)
+		}
+		if err := s.RemoveCoreEntry(ctx, entry.GameID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved, ok, err := s.KitHostEntry(ctx, strings.Repeat("b", 64))
+	if err != nil || !ok || moved.GameID != generated.GameID || moved.Title != "ZX Spectrum (2)" {
+		t.Fatalf("generated entry %+v %v %v", moved, ok, err)
+	}
+	// Edited, the generated entry is the player's too. With both removed, the
+	// name can still be used again.
+	if err := s.DetachKitHostEntry(ctx, moved.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveCoreEntry(ctx, moved.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.CreateCoreEntry(ctx, "ZX Spectrum", "fes.zxspectrum", pkg); err != nil || again.GameID != first.GameID {
+		t.Fatalf("again %+v err=%v", again, err)
 	}
 }
