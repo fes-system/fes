@@ -56,7 +56,6 @@ func (s *Service) CoreEntry(ctx context.Context, id string) (catalog.CoreEntry, 
 
 type removableCoreEntryCatalog interface {
 	RemoveCoreEntry(context.Context, string) error
-	KitHostPlaySource(context.Context, string) (string, bool, error)
 	RetainedCoreEntry(context.Context, string) (bool, error)
 	CoreEntry(context.Context, string) (catalog.CoreEntry, error)
 }
@@ -161,20 +160,7 @@ func (s *Service) removeCoreEntryLocked(ctx context.Context, store removableCore
 	if err := s.checkRemovalTargets(ctx, gameID); err != nil {
 		return err
 	}
-	_, generated, err := store.KitHostPlaySource(ctx, gameID)
-	if err != nil {
-		return canonicalError(protocol.CodeInternal, safeContextError(err))
-	}
-	if generated {
-		// Its removal leaves nothing to retry from, so the user state goes first.
-		if err := s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
-			return m.RemoveGameReferences(ctx, gameID)
-		}); err != nil {
-			return canonicalError(protocol.CodeInternal, safeContextError(err))
-		}
-		return mapCoreEntryError(store.RemoveCoreEntry(ctx, gameID))
-	}
-	err = s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
+	err := s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
 		if err := store.RemoveCoreEntry(ctx, gameID); err != nil {
 			return mapCoreEntryError(err)
 		}
