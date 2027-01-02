@@ -344,6 +344,16 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 		if retained != "" {
 			gameID = retained
+		} else {
+			// Starting a computer makes a hidden generated entry, often under
+			// the name the player now picks. It keeps its ID.
+			var generated bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kit_host_entries WHERE game_id = ?)`, gameID).Scan(&generated); err != nil {
+				return CoreEntry{}, fmt.Errorf("check generated core entry: %w", err)
+			}
+			if generated {
+				gameID = GameID(CorePlatform, corePackageLibraryID, coreID+"\x00"+title+"\x00player", title)
+			}
 		}
 	}
 	entry := CoreEntry{GameID: gameID, Title: title, CoreID: coreID, PackageID: packageID, Media: sortedMedia, FirmwareRequired: firmwareRequired}
@@ -393,11 +403,13 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
 	if remote == nil {
-		// A remote title may share its visible name with a local title.
+		// A remote title may share its visible name with a local title, and a
+		// player's title with a hidden generated one.
 		var exists int
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM core_entries e
 		  JOIN games g ON g.game_id = e.game_id WHERE e.core_id = ? AND g.title = ?
-		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id))`, coreID, title).Scan(&exists); err != nil {
+		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id)
+		  AND (? OR NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = e.game_id)))`, coreID, title, kit != nil).Scan(&exists); err != nil {
 			return CoreEntry{}, fmt.Errorf("check core entry conflict: %w", err)
 		}
 		if exists != 0 {

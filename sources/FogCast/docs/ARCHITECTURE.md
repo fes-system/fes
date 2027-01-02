@@ -4592,7 +4592,8 @@ a package that takes no cartridge (no `cartridge` ROM role and no required
 resolves a cartridge by catalog identity, imports its content, and reuses its
 own generated entry without changing an independently configured entry. These
 helper entries are omitted from ordinary library and core-entry lists, while
-exact-ID detail and launch remain available. Editing a helper's package, media,
+exact-ID detail and launch remain available. A helper's title is not taken: a
+player may add an entry of the same name. Editing a helper's package, media,
 ROM, expansion or settings turns it into a visible user entry; a later local
 launch creates a separate helper. Cartridge plays are recorded against their
 scanned source title for recents. Bare-core helpers have no source title and
