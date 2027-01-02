@@ -33,7 +33,7 @@ module fes_sst1_tb (
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
     output logic [31:0] mem_be,
-    output logic [31:0] fast_pairs, pair_count, reuse_count, empty_count
+    output logic [31:0] overlap_reads, fast_pairs, pair_count, reuse_count, empty_count
 );
     logic card_ready, in_ready, out_valid;
     logic [23:0] addr;
@@ -125,6 +125,10 @@ module fes_sst1_tb (
         end
     end
     always_ff @(posedge clk) begin
+        if (reset) overlap_reads <= 0;
+        else if (board.card.raster.dst_read && board.card.raster.dequeue &&
+                 board.card.raster.delayed.beat != board.card.raster.arriving.pixel.beat)
+            overlap_reads <= overlap_reads + 1'd1;
         if (reset) fast_pairs <= 0;
         else if (board.card.raster.pipeline.push && board.card.raster.pipeline.sample &&
                  board.card.raster.pipeline.wide)

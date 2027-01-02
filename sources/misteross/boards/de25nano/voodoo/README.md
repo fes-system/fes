@@ -327,6 +327,11 @@ alpha in parallel and truncates each horizontal result before vertical
 interpolation. Fog mode 9 uses the interpolated vertex alpha on the supported word and
 flat blend paths. Only a fractional
 source alpha needs a destination beat for source-over blending.
+A 16-entry queue decouples filtered pixels from retirement. A fractional
+lane can reserve one of two destination beats while earlier lanes are
+still draining. Per-slot reference counts prevent replacing a beat
+before the last dependent pixel retires. The card shares the non-depth
+response channel between these reads and texture refills.
 
 The four banks each supply one word. Column parity selects the first
 bank bit. The other bit uses row parity. For row sizes of 8 to 128
@@ -591,7 +596,9 @@ round-robin victim indexed by the first bank.
 The CPU checks instruction bounds before filling from the immutable
 executable range. It resolves direct branch targets at fill time.
 Single-bank direct jumps and calls predict the target. For conditional
-jumps a 4,096-bit table records the last retired direction. Wider branches
+jumps 4,096 two-bit counters train on retirement. A 16-entry circular
+return stack predicts the next fetch only. RET still loads and verifies
+the full return address, redirecting on a mismatch. Wider branches
 use the full target at execution.
 Speculative lookups can neither issue memory requests nor raise faults.
 
@@ -630,7 +637,8 @@ The terms can be a base register, a scaled index or a displacement.
 The matching bank selects the proposed address. A load can consume a hit
 at issue if neither source register changed and all the bytes lie in
 one valid RAM line. Aligned
-32-bit MOV stores and register or immediate pushes can update a hit at
+byte, word and dword MOV stores, register or immediate pushes and CALL
+return addresses can update a hit at
 issue after checking that the destination is writable. The probe
 checks the address early. The store takes its value from the register
 file at issue, including the preceding instruction's result, or from

@@ -7,6 +7,7 @@ module fes_ia32_cache (
     input logic [11:0] sweep_index,
     input logic start, write, cancel,
     input logic [24:0] preview,
+    input fes_ia32_pkg::width_t preview_width,
     input logic consume, quick_write, fp_word,
     input logic [31:0] issue_word,
     output logic preview_hit, real_word,
@@ -103,7 +104,7 @@ module fes_ia32_cache (
     // LOOK already holds the addressed line. Merge byte strobes into
     // that copy so each way needs one full-width RAM write enable.
     // Separate byte memories waste half a block at this set depth.
-    // A quick store is an aligned word at the current issue stage.
+    // A quick store is an aligned operand at the current issue stage.
     // Its data may have changed since the tag and byte enables were
     // read. Aligned x87 singles use the same path one cycle later,
     // with an explicit lookup and a value held through any refill.
@@ -155,7 +156,7 @@ module fes_ia32_cache (
         if (peek) begin
             current <= preview[24:5];
             offset <= preview[4:0];
-            strobe <= {8'd0,32'd15 << {preview[4:2],2'd0}};
+            strobe <= {32'd0,lanes(preview_width)} << preview[4:0];
             second <= 0;
         end
         if (reset) state <= IDLE;

@@ -55,7 +55,13 @@ module fes_ia32 (
     logic [63:0] fp_store;
     logic [31:0] post_data;
     logic fp_word;
-    wire [31:0] issue_word = fp_word ? fp_store[31:0] : u.immediate ? u.literal : gpr[u.rs];
+    // Replicate a narrow operand to avoid another barrel shifter on a
+    // preview hit. The write mask selects only the addressed bytes.
+    wire [31:0] store_value = u.immediate ? u.literal : gpr[u.rs];
+    wire [7:0] store_byte = u.immediate ? u.literal[7:0] :
+        u.rs[2] ? gpr[{1'b0,u.rs[1:0]}][15:8] : store_value[7:0];
+    wire [31:0] issue_word = fp_word ? fp_store[31:0] : u.op == CALL ? successor :
+        u.width == BYTE ? {4{store_byte}} : u.width == WORD ? {2{store_value[15:0]}} : store_value;
     assign bar_data = fp_word ? fp_store[31:0] : post_data;
     logic [31:0] proposed;
     assign condition = branch(u.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
@@ -101,7 +107,7 @@ module fes_ia32 (
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
-        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,.fp_word,.real_word,
+        .preview(proposed[24:0]),.preview_width(preview.width),.consume,.preview_hit,.quick_write,.issue_word,.fp_word,.real_word,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),.draining,
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
@@ -238,7 +244,7 @@ module fes_ia32 (
     // Predict the implicit stack adjustment in a train of pushes and
     // pops. Check it against the actual ESP before consuming the probe.
     // In particular a POP ESP can install an arbitrary stack address.
-    wire pushing = preview.op == PUSH && !preview.src_mem;
+    wire pushing = (preview.op == PUSH || preview.op == CALL) && !preview.src_mem;
     wire decrement = valid && (u.op == PUSH || u.op == PUSH_SEG || u.op == CALL);
     wire increment = valid && (u.op == POP || u.op == POP_SEG);
     wire [31:0] predicted_sp = decrement ? esp - 4 : increment ? esp + 4 : esp;
@@ -249,7 +255,7 @@ module fes_ia32 (
     logic previewed;
     logic [31:0] probed;
     logic [7:0] changed;
-    wire push_reg = u.op == PUSH && !u.src_mem;
+    wire push_reg = (u.op == PUSH || u.op == CALL) && !u.src_mem;
     wire stable_base = u.op == LEAVE ? !changed[5] :
                        stack_read || push_reg ? expected_sp == esp :
                        !u.use_base || !changed[u.base];
@@ -257,10 +263,13 @@ module fes_ia32 (
     wire stable_index = !u.use_index || ((!u.use_base || u.disp == 0) && !changed[u.index]);
     wire operand_hit = previewed && preview_hit && stable_index && u.op != MOVS &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
-    // Aligned dwords can commit directly to a checked line.
+    // Check the containing dword conservatively for narrow writes.
+    // The timer is aligned, but a text boundary need not be.
     // Code, the timer and the BAR still use the checked slow path.
-    wire immediate_write = operand_hit && (u.op == MOV || push_reg) && u.width == DWORD &&
-                           probed[1:0] == 0 &&
+    wire aligned_store = u.width == BYTE || (u.width == WORD && !probed[0]) ||
+                         (u.width == DWORD && probed[1:0] == 0);
+    wire immediate_write = operand_hit && (u.op == MOV || push_reg) && aligned_store &&
+                           probed[24:2] != clock_addr[24:2] &&
                            (probed[24:0] >= text_hi || probed + 4 <= {7'd0,text_lo});
     always_ff @(posedge clk) begin
         probed <= proposed;
@@ -418,8 +427,11 @@ module fes_ia32 (
                 // path through alignment and the folded decode index.
                 RET: begin jump = 1; target = loaded[31:0]; retire = 1; end
                 CALL, PUSH, PUSH_SEG: begin
-                    if (immediate_write) begin quick_write = 1; retire = 1; end
-                    else do_store = 1;
+                    if (immediate_write) begin
+                        quick_write = 1;
+                        retire = 1;
+                        jump = u.op == CALL;
+                    end else do_store = 1;
                     address = esp - 4;
                     if (u.op == CALL) wdata = {32'd0,successor};
                     if (u.op == PUSH_SEG) wdata = {32'd0,segment};
@@ -581,7 +593,7 @@ module fes_ia32 (
             assert (state == ISSUE && valid && address == probed && !read_operand &&
                     !posted && ~|address[31:25] && address[24:0] != clock_addr &&
                     !(address[24:0] < text_hi && address + 4 > {7'b0,text_lo}) &&
-                    address[1:0] == 0 && !cache_start && result == issue_word);
+                    aligned_store && !cache_start && narrow(wdata[31:0],size) == narrow(issue_word,size));
         end
         if (consume) assert (state == ISSUE && valid && address == probed &&
                             probed[31:25] == 0 && probed[24:0] != clock_addr &&

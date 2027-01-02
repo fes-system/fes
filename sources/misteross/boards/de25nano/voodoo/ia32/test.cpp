@@ -399,6 +399,17 @@ static void sib_matrix() {
 }
 
 static void early_lookup() {
+    // All four byte lanes share a line. AH must select the high byte
+    // of EAX, not ESP. Back-to-back narrow hits forward the merged line.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,0x34,0x12,0,0,
+          0x88,0x63,1, 0x66,0x89,0x43,2, 0x88,0x03, 0x8b,0x13, 0x49,0x75,0xf2,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0x12341234}}, 0x202, false, 0, 0, 6);
+    // Replace the return PC on the stack. A stale prediction to UD2
+    // must lose to the loaded address, including its high bits.
+    test({0xe8,2,0,0,0, 0x0f,0x0b, 0xc7,0x04,0x24,0x2d,0,0x10,0, 0xc3,
+          0xb8,7,0,0,0, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,7}});
+    test({0xe8,2,0,0,0, 0x0f,0x0b, 0xc7,0x04,0x24,0x23,0,0x10,2, 0xc3}, 1);
+
     // The address is available early. INC supplies fresh data for the
     // store, followed immediately by a read from the same word.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,0,0,0,

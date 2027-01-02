@@ -232,31 +232,48 @@ module fes_sst1_raster (
     logic [3:0] fast_level;
     logic [1:0] negative_st;
     logic [7:0] coverage, opacity;
-    logic outstanding, dst_pending, dst_valid;
-    logic [15:0] dst_beat;
-    logic [255:0] dst_line;
+    // Buffer the already filtered pixels, so a fractional lane can request
+    // colour while earlier lanes retire. Two line slots cover the current
+    // and following beat. References protect each line until its last user,
+    // even if the pipeline drains to the serial sampler mid-span.
+    typedef struct packed {
+        fes_sst1_pkg::pixel_t pixel;
+        logic [23:0] rgb, key;
+        logic [7:0] fog, alpha;
+        logic blend, slot;
+    } filtered_t;
+    filtered_t arriving, front_pixel;
+    (* ramstyle = "MLAB, no_rw_check" *) filtered_t pending_pixels [16];
+    logic [3:0] writer, reader;
+    logic [4:0] users [2];
+    logic [1:0] resident;
+    logic [15:0] destination [2];
+    logic [255:0] dst_data [2];
+    logic outstanding, dst_pending, response_slot, pipe_valid, pipe_busy;
+    logic [23:0] pipe_texel;
     wire paired_texel = tex.argb1555 || tex.ap88;
-    wire use_background = fast_valid && delayed.emit_pixel && paired_texel &&
-                          tex.blend && opacity != 0 && opacity != 255;
-    wire need_dst = use_background && (!dst_valid || dst_beat != delayed.beat);
-    // Only one non-Z response owner, even on the single-port bench.
-    // Finish a pending refill first, then hold the output token for blend.
-    wire dst_read = need_dst && !dst_pending && !outstanding && read_slot;
-    always_ff @(posedge clk) begin
-        if (sampler_reset || start) begin
-            dst_valid <= 0;
-            dst_pending <= 0;
-        end else if (dst_read) begin
-            dst_pending <= 1;
-            dst_beat <= delayed.beat;
-            dst_valid <= 0;
-        end else if (dst_pending && mem_rvalid && !mem_rdepth) begin
-            dst_line <= mem_rdata;
-            dst_valid <= 1;
-            dst_pending <= 0;
-        end
-    end
-    wire fast_read = !need_dst && !dst_pending && fast_request && !held && !wr_valid && texture_ready;
+    assign arriving.key = pipe_texel;
+    assign arriving.blend = arriving.pixel.emit_pixel && paired_texel && tex.blend &&
+                            arriving.alpha != 0 && arriving.alpha != 255;
+    wire hit0 = resident[0] && arriving.pixel.beat == destination[0];
+    wire hit1 = resident[1] && arriving.pixel.beat == destination[1];
+    assign arriving.slot = hit1 || (!hit0 && users[0] != 0);
+    wire space = writer + 4'd1 != reader;
+    wire allocate = pipe_valid && space && arriving.blend && !hit0 && !hit1;
+    // The single-port card model shares the non-depth response channel
+    // with texture refills. Accept the token and its first read together.
+    wire dst_read = allocate && users[arriving.slot] == 0 &&
+                    !dst_pending && !outstanding && read_slot;
+    wire pipe_ready = space && (!allocate || dst_read);
+    wire enqueue = pipe_valid && pipe_ready;
+    assign fast_valid = writer != reader;
+    assign fast_busy = pipe_busy || fast_valid;
+    assign {delayed,fast_rgb,fast_texel,coverage,opacity} =
+        {front_pixel.pixel,front_pixel.rgb,front_pixel.key,front_pixel.fog,front_pixel.alpha};
+    wire use_background = fast_valid && front_pixel.blend;
+    wire need_dst = use_background && dst_pending && response_slot == front_pixel.slot;
+    wire [255:0] dst_line = dst_data[front_pixel.slot];
+    wire fast_read = !dst_read && !dst_pending && fast_request && !held && !wr_valid && texture_ready;
     wire z_read = lookup_valid && room && !local_z && in_flight < 4 &&
                   !dst_read && !fast_request && !texture_read && read_slot;
     // A returning DDR beat owns the single write port. Hold a local
@@ -270,6 +287,51 @@ module fes_sst1_raster (
     fes_sst1_pkg::pixel_t out_pixel;
     wire flushing = retire && out_pixel.flush;
     wire advance = !(z_pending && flushing) && (!wr_valid || !held);
+    wire dequeue = fast_valid && !need_dst && advance;
+    always_ff @(posedge clk) begin
+        if (sampler_reset || start) begin
+            writer <= 0;
+            reader <= 0;
+            dst_pending <= 0;
+            resident <= 0;
+            users[0] <= 0;
+            users[1] <= 0;
+        end else begin
+            if (enqueue) begin
+                pending_pixels[writer] <= arriving;
+                writer <= writer + 1'b1;
+            end
+            if (dequeue) reader <= reader + 1'b1;
+            // Forward a new head on empty and single-entry replacement.
+            front_pixel <= enqueue && writer == reader + {3'd0,dequeue} ?
+                arriving : pending_pixels[reader + {3'd0,dequeue}];
+            for (int i=0; i<2; i++) begin
+                case ({enqueue && arriving.blend && arriving.slot == i[0],
+                       dequeue && front_pixel.blend && front_pixel.slot == i[0]})
+                    2'b10: users[i] <= users[i] + 1'b1;
+                    2'b01: users[i] <= users[i] - 1'b1;
+                    default: ;
+                endcase
+            end
+            if (dst_read) begin
+                dst_pending <= 1;
+                resident[arriving.slot] <= 1;
+                response_slot <= arriving.slot;
+                destination[arriving.slot] <= arriving.pixel.beat;
+            end else if (dst_pending && mem_rvalid && !mem_rdepth) begin
+                dst_data[response_slot] <= mem_rdata;
+                dst_pending <= 0;
+            end
+        end
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!sampler_reset && !start) begin
+        if (use_background) assert (users[front_pixel.slot] != 0 &&
+                                    destination[front_pixel.slot] == delayed.beat);
+        if (dst_pending) assert (!outstanding && fast_valid);
+        assert (users[0] + users[1] <= {1'b0,writer - reader});
+    end
+    // synthesis translate_on
     // The texture shape is fixed throughout a draw. Decode it during
     // setup so upload address selection cannot drive every plane enable.
     logic fast_mode;
@@ -298,7 +360,7 @@ module fes_sst1_raster (
     // synthesis translate_on
     assign mem_valid = held || wr_valid || mem_read;
     assign mem_read = dst_read || z_read || texture_read || fast_read;
-    assign mem_addr = dst_read ? {2'b0,delayed.beat} : fast_read ? {1'b1,fast_address} : z_read ? {2'b0,probe_addr} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
+    assign mem_addr = dst_read ? {2'b0,arriving.pixel.beat} : fast_read ? {1'b1,fast_address} : z_read ? {2'b0,probe_addr} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
     assign mem_be = mem_read ? '1 : held ? held_be : wr_be;
     assign mem_data = held ? held_data : wr_data;
     wire [9:0] step = state == CLEAR ? 10'd16 : 10'd1;
@@ -447,17 +509,17 @@ module fes_sst1_raster (
     assign token = '{emit_pixel: z_pass, flush: &x[3:0] || last_x,
                      beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
     fes_sst1_p8 pipeline (
-        .clk, .reset(sampler_reset), .invalidate, .advance(advance && !need_dst), .push(scan && fast), .sample(sample_needed),
+        .clk, .reset(sampler_reset), .invalidate, .advance(pipe_ready), .push(scan && fast), .sample(sample_needed),
         .argb1555(tex.argb1555), .ap88(tex.ap88), .s_wider(tex.s_wider),
         .clamp_s(tex.clamp_s), .clamp_t(tex.clamp_t), .aspect(tex.aspect),
-        .min_level(tex.level), .mip_base(tex.base), .coverage, .opacity, .outstanding, .fog(alpha), .level(fast_level), .negative(negative_st),
+        .min_level(tex.level), .mip_base(tex.base), .coverage(arriving.fog), .opacity(arriving.alpha), .outstanding, .fog(alpha), .level(fast_level), .negative(negative_st),
         .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]), .bilinear(tex.bilinear),
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
-        .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),
+        .pixel(token), .busy(pipe_busy), .ready(fast_ready), .valid(pipe_valid),
         .request(fast_request), .address(fast_address), .accepted(fast_read),
-        .response(tmu_rvalid || (mem_rvalid && !mem_rdepth)), .data(tmu_rvalid ? tmu_rdata : mem_rdata), .result(delayed),
-        .texel(fast_texel), .rgb(fast_rgb)
+        .response(tmu_rvalid || (mem_rvalid && !mem_rdepth)), .data(tmu_rvalid ? tmu_rdata : mem_rdata), .result(arriving.pixel),
+        .texel(pipe_texel), .rgb(arriving.rgb)
     );
     // Register the selected pixel before expanding the lane into two
     // 256-bit beats. Hold a flush until the writer can take both beats.

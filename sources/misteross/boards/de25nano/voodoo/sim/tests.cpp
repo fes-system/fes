@@ -256,7 +256,7 @@ static void word_pipeline_test() {
             b.run(s,stalls);
             b.require_success(s);
             verify_pixels(s,b);
-            check(b.dut.fast_pairs > 3000 && !b.dut.pair_count && b.ram.dst_reads,
+            check(b.dut.fast_pairs > 3000 && !b.dut.pair_count && b.ram.dst_reads && b.dut.overlap_reads,
                   "16-bit filter bypassed the pipeline or destination blend");
         }
     }

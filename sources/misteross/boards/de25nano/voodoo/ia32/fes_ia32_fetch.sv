@@ -116,7 +116,21 @@ module fes_ia32_fetch (
                (|select[3:1] || (same[0] && bank[0].format != 3) || paired);
     wire available = !valid || accept;
     logic predicted, taken;
-    wire redirect = jump ^ (accept && predicted);
+    // Predict nested returns using committed calls. A stack overwrite,
+    // a non-local jump or circular wrap can only cause a redirect. RET
+    // still reads architectural memory and checks the full loaded PC.
+    logic [3:0] top;
+    (* ramstyle = "MLAB" *) logic [24:0] returns [16];
+    always_ff @(posedge clk) begin
+        if (reset) top <= 0;
+        else if (sweep) returns[sweep_index[3:0]] <= 0;
+        else if (accept && insn.op == CALL) begin
+            returns[top] <= successor[24:0];
+            top <= top + 1'b1;
+        end else if (accept && insn.op == RET) top <= top - 1'b1;
+    end
+    wire return_miss = insn.op == RET && target != probing;
+    wire redirect = (jump ^ (accept && predicted)) || (jump && return_miss);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,extension(bank[1]));
@@ -143,10 +157,11 @@ module fes_ia32_fetch (
     wire lookup = redirect || reload || (pop && hit);
     wire [31:0] sequential = probing + {28'd0,selected.len};
     // A wide branch uses the full registered target at execution.
-    wire predict = selected.format == 0 && selected.immediate && ((selected.op == JCC && taken) ||
-                                          selected.op == JMP || selected.op == CALL);
+    wire predict = selected.op == RET || (selected.format == 0 && selected.immediate && ((selected.op == JCC && taken) ||
+                                          selected.op == JMP || selected.op == CALL));
     wire [31:0] address = redirect ? (jump ? target : successor) :
-                           reload ? pc : predict ? {{8{selected.data[23]}},selected.data} : sequential;
+                           reload ? pc : selected.op == RET ? {7'd0,returns[top - 1'b1]} :
+                           predict ? {{8{selected.data[23]}},selected.data} : sequential;
     wire [11:0] probe_index = index(0,address[24:0]);
     wire [11:0] write_index = sweep ? sweep_index[11:0] : index(0,pc[24:0]);
     // Prefer an empty slot. Advance the round-robin victim on a fill,
@@ -167,22 +182,28 @@ module fes_ia32_fetch (
         if (sweep || fill) replace_next[write_index] <= sweep ? 2'b0 : victim + 1'b1;
         if (lookup) replace_way <= replace_next[probe_index];
     end
-    // A one-bit last-direction table. A collision or stale entry can
-    // only cost a cycle. Train on retirement, never on a speculative hit.
-    (* ramstyle = "M20K, no_rw_check" *) logic directions [4096];
+    // Two-bit saturating counters fit the same M20K. Train only on
+    // retirement. Forward a same-index write instead of relying on the
+    // read-during-write behaviour of the memory.
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] directions [4096];
     wire train = accept && insn.op == JCC;
-    logic last_direction, bypass, direction;
+    logic bypass;
+    logic [1:0] last_direction, direction, current;
+    wire [1:0] history = bypass ? last_direction : direction;
+    wire [1:0] updated = jump ? (&current ? current : current + 1'b1) :
+                                (|current ? current - 1'b1 : current);
     always_ff @(posedge clk) begin
-        if (sweep || train) directions[write_index[11:0]] <= !sweep && jump;
+        if (sweep || train) directions[write_index] <= sweep ? 2'b01 : updated;
         if (lookup) begin
-            direction <= directions[probe_index[11:0]];
-            bypass <= train && write_index[11:0] == probe_index[11:0];
-            last_direction <= jump;
+            direction <= directions[probe_index];
+            bypass <= train && write_index == probe_index;
+            last_direction <= updated;
         end
+        if (pop) current <= history;
         if (reset) predicted <= 0;
         else if (pop) predicted <= predict && hit;
     end
-    assign taken = bypass ? last_direction : direction;
+    assign taken = history[1];
     always_ff @(posedge clk) begin
         if (lookup) probing <= address;
         reload <= !reset && fill;
@@ -234,9 +255,9 @@ module fes_ia32_fetch (
         if (same[3]) assert (bank[3].format != 3);
     end
     always_ff @(posedge clk) if (!reset && accept) begin
-        if (predicted) assert (active && insn.immediate &&
-            (insn.op == JCC || insn.op == JMP || insn.op == CALL));
-        if (predicted && jump) assert (target == probing);
+        if (predicted) assert (active && (insn.op == RET || (insn.immediate &&
+            (insn.op == JCC || insn.op == JMP || insn.op == CALL))));
+        if (predicted && jump && !return_miss) assert (target == probing);
         if (!predicted) assert (successor == probing);
     end
     // synthesis translate_on
