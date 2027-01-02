@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"github.com/fes-system/fes/platform/linux/de25/scanout"
 	"image"
 	"time"
 
@@ -67,6 +68,7 @@ type Transmitter struct {
 
 // MenuDisplayLive matches misterruntime.Protocol2MenuDisplayLive.
 type MenuDisplayLive struct {
+	ScanoutFrame      string       `json:"scanout_frame,omitempty"`
 	Enabled           bool         `json:"enabled"`
 	Faulted           bool         `json:"faulted"`
 	Quiesced          bool         `json:"quiesced"`
@@ -209,6 +211,11 @@ type OverlayBuilder func() ([]byte, error)
 
 // Config configures a DE25 runtime Engine instance.
 type Config struct {
+	StartMenu         func(context.Context) (IdleDisplay, error)
+	MenuPath          string
+	MenuID            string
+	BuildShellOverlay func(corepackage.Descriptor) ([]byte, error)
+
 	StartArcadeDisplay func(context.Context, ShellSession) (ArcadeDisplay, error)
 	FPGA               FPGABackend
 	OpenShell          ShellOpener
@@ -230,9 +237,14 @@ type Config struct {
 var _ ShellSession = (*mistershell.Driver)(nil)
 
 // ArcadeDisplay consumes premultiplied BGRA frames in HDMI coordinates.
-// Present takes ownership of the supplied pixels until the next update.
+// Submit takes ownership of the supplied pixels until the next update.
+type IdleDisplay interface {
+	ArcadeDisplay
+	ScanoutState() (scanout.Info, error)
+}
+
 type ArcadeDisplay interface {
 	Close() error
 	Picture() image.Rectangle
-	Present([]byte)
+	Submit(context.Context, []byte) error
 }

@@ -506,7 +506,9 @@ def publish_directory(candidate, output):
 
 
 def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_image=None,
-            de25_static_expansion=False):
+            de25_static_expansion=False, de25_go_runtime=False):
+    if de25_go_runtime and (board != 'de25-nano' or de25_static_expansion):
+        raise ValueError('shared Go presenter requires the DE25 full-programming kit profile')
     workflow_sha = sha(Path(__file__))
     if board not in TARGETS or (board == 'de25-nano') != (de25_image is not None):
         raise ValueError('DE25 software requires --board de25-nano and --de25-image together')
@@ -526,8 +528,11 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
         raise ValueError('output overlaps base input')
     env = software_environment()
     revision = run(['git', '-C', root, 'rev-parse', 'HEAD'], env=env)
+    source_paths = ['sources/FogCast', 'sources/libmister-runtime', 'image']
+    if de25_go_runtime:
+        source_paths.extend(['platform/linux/de25', 'platform/de25runtime', 'sources/FogCast/appliance', 'sources/misteross/expansion'])
     if run(['git', '-C', root, 'status', '--porcelain', '--untracked-files=all', '--',
-            'sources/FogCast', 'sources/libmister-runtime', 'image'], env=env):
+            *source_paths], env=env):
         raise ValueError('selected software/image sources have uncommitted changes; commit them first')
     if board == 'de25-nano':
         cache = Path(de25_image).resolve(strict=True)
@@ -561,7 +566,16 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
         (payload / 'bin').mkdir(parents=True)
         for name in ('mister-agent', 'fogcast-kit', 'fogcast-tenfoot'):
             shutil.copyfile(fogcast / ('bin/' + name + '-linux-' + TARGETS[board][0]), payload / 'bin' / name)
-        shutil.copyfile(image / 'build/software/runtime/build/mister-runtime', payload / 'bin/mister-runtime')
+        if de25_go_runtime:
+            # Qualification is an explicit choice on the immutable bundle.
+            # Build from the same detached checkout as the host and launcher.
+            target_env = dict(env, CGO_ENABLED='0', GOOS='linux', GOARCH='arm64', GOARM64='v8.0')
+            run(['go', 'build', '-buildvcs=false', '-trimpath',
+                 '-ldflags', '-s -w -X main.managedGoRuntime=1',
+                 '-o', payload / 'bin/mister-runtime', './cmd/mister-runtime-de25'],
+                cwd=snapshot / 'platform/linux/de25', env=target_env)
+        else:
+            shutil.copyfile(image / 'build/software/runtime/build/mister-runtime', payload / 'bin/mister-runtime')
         shutil.copyfile(image / 'build/software/pc386-native-capture-reader',
                         payload / 'bin/pc386-native-capture-reader')
         shutil.copytree(image / 'buildroot/board/fogcast-target/native-rootfs-overlay/usr/share/fogcast',
@@ -606,8 +620,9 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
         receipt = {'format': 1, 'deployed': False, 'source_commit': revision,
                    'board': board, 'architecture': TARGETS[board][0],
                    'runtime_make_variables': variables,
+                   **({'de25_go_runtime': True} if de25_go_runtime else {}),
                    'source_trees': {name: run(['git', '-C', snapshot, 'rev-parse', 'HEAD:' + name], env=env)
-                                    for name in ('sources/FogCast', 'sources/libmister-runtime', 'image')},
+                                    for name in source_paths},
                    'base_image_sha256': base_sha, 'base_contract': factory['base_contract'],
                    'base_factory_manifest_sha256': sha(image / 'build/software/base/usr/share/fes/software/manifest.json'),
                    'toolchain': toolchain, 'go_toolchain': go_version,
@@ -644,11 +659,14 @@ def main():
                         help='verified DE25 headless-image output containing its AArch64 SDK')
     parser.add_argument('--de25-static-expansion', type=int, choices=(0, 1), default=0,
                         help='build the DE25 static-expansion qualification runtime (default: 0)')
+    parser.add_argument('--de25-go-runtime', action='store_true',
+                        help='qualify the ADR 0019 Go runtime on DE25 Linux')
     args = parser.parse_args()
     output = args.output or ROOT / 'out/kit-software' / args.version
     receipt = publish(ROOT, args.base, args.base_sha256, args.version, output,
                       board=args.board, de25_image=args.de25_image,
-                      de25_static_expansion=bool(args.de25_static_expansion))
+                      de25_static_expansion=bool(args.de25_static_expansion),
+                      de25_go_runtime=args.de25_go_runtime)
     print(json.dumps({'output': str(output.absolute()), 'deployed': False, 'bundle': receipt['bundle']['id']}))
 
 

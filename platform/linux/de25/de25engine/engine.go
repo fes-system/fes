@@ -29,6 +29,8 @@ const (
 
 // Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
 type Engine struct {
+	idleDisplay      IdleDisplay
+	displayEpoch     uint64
 	frames           frameWindow
 	arcadeDisplay    ArcadeDisplay
 	mu               sync.Mutex
@@ -106,7 +108,7 @@ func (e *Engine) InstanceID() string {
 func defaultCapabilities() Capabilities {
 	// Strictly sorted and unique to satisfy misterruntime.validCapabilities.
 	return Capabilities{
-		ProgrammingProfiles: []string{"de25-mister-shell-v1", containedDevProfile},
+		ProgrammingProfiles: []string{"de25-linux-menu-v1", "de25-mister-shell-v1", containedDevProfile},
 		ABIs: []ABI{
 			{
 				ID:    "fes.mister-shell",
@@ -155,9 +157,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	if e.state == "running_development" {
 		gen := e.generation
 		resp.Generation = &gen
-		if e.arcadeDisplay != nil {
-			resp.MenuDisplay = e.menuStatusLocked()
-		}
+	}
+	if e.arcadeDisplay != nil {
+		resp.MenuDisplay = e.menuStatusLocked()
 	}
 	return resp
 }
@@ -170,15 +172,15 @@ func (e *Engine) Status(ctx context.Context) Response {
 	txReader := e.cfg.ReadTransmitter
 	e.mu.Unlock()
 
-	if txReader != nil && resp.MenuDisplay == nil {
+	if txReader != nil {
 		if tx, err := txReader(ctx); err == nil && tx != nil {
-			resp.MenuDisplay = &MenuDisplay{
-				Available: false,
-				Format:    "",
-				Live: &MenuDisplayLive{
-					Transmitter: tx,
-				},
+			if resp.MenuDisplay == nil {
+				resp.MenuDisplay = &MenuDisplay{}
 			}
+			if resp.MenuDisplay.Live == nil {
+				resp.MenuDisplay.Live = &MenuDisplayLive{}
+			}
+			resp.MenuDisplay.Live.Transmitter = tx
 		}
 	}
 	return resp
@@ -380,11 +382,14 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	if e.rebootRequired {
 		return e.snapshotLocked(e.lastError)
 	}
+	if e.idleDisplay != nil {
+		return e.snapshotLocked(nil)
+	}
 	if !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
-		return e.snapshotLocked(nil)
+		return e.bootMenuLocked(ctx)
 	}
 	stopErr := e.closeDisplayLocked()
 	if e.shell != nil {
@@ -422,7 +427,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	e.state = "idle"
 	e.execution = "none"
 	e.lastError = nil
-	return e.snapshotLocked(nil)
+	return e.bootMenuLocked(ctx)
 }
 
 // SetController forwards gamepad button state to the active MiSTer shell session.
@@ -449,6 +454,9 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Message: fmt.Sprintf("controller port %d out of range [0, 3]", req.Port),
 			Phase:   "input",
 		})
+	}
+	if e.frames.focus == "launcher" && e.arcadeDisplay != nil {
+		return e.snapshotLocked(nil)
 	}
 	if err := e.shell.SetButtonsForPort(ctx, req.Port, req.Buttons); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
@@ -619,9 +627,14 @@ func (e *Engine) SetOSD(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	if e.arcadeDisplay != nil {
+	if e.arcadeDisplay != nil && e.idleDisplay == nil {
+		e.frames.visible = req.Open
 		if !req.Open {
-			e.arcadeDisplay.Present(nil)
+			e.frames.visible = false
+			e.frames.focus = "machine"
+			if err := e.arcadeDisplay.Submit(ctx, nil); err != nil {
+				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "overlay"})
+			}
 		}
 		return e.snapshotLocked(nil)
 	}
@@ -650,7 +663,13 @@ func (e *Engine) ReadUart(maxBytes int) ([]byte, bool, error) {
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return errors.Join(e.closeDisplayLocked(), e.cfg.FPGA.ReleaseLease())
+	if e.idleDisplay != nil {
+		return e.releaseMenuLocked()
+	}
+	if err := e.closeDisplayLocked(); err != nil {
+		return err
+	}
+	return e.cfg.FPGA.ReleaseLease()
 }
 
 func (e *Engine) closeDisplayLocked() error {
@@ -660,5 +679,6 @@ func (e *Engine) closeDisplayLocked() error {
 	e.frames.close()
 	err := e.arcadeDisplay.Close()
 	e.arcadeDisplay = nil
+	e.idleDisplay = nil
 	return err
 }

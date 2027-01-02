@@ -180,20 +180,30 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 			Phase:   "admission",
 		})
 	}
-	if e.cfg.BuildOverlay == nil {
+	if e.cfg.BuildOverlay == nil && e.cfg.BuildShellOverlay == nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "unsupported_interface",
 			Message: "overlay builder not configured",
 			Phase:   "programming",
 		})
 	}
-	dtbo, err := e.cfg.BuildOverlay()
+	var dtbo []byte
+	if e.cfg.BuildShellOverlay != nil {
+		dtbo, err = e.cfg.BuildShellOverlay(insp.Descriptor)
+	} else {
+		dtbo, err = e.cfg.BuildOverlay()
+	}
 	if err != nil || len(dtbo) == 0 {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "program_failed",
 			Message: fmt.Sprintf("build overlay: %v", err),
 			Phase:   "programming",
 		})
+	}
+	if e.idleDisplay != nil {
+		if err := e.releaseMenuLocked(); err != nil {
+			return e.menuFailureLocked(err)
+		}
 	}
 	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
 	defer leaseCancel()
@@ -349,7 +359,7 @@ func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data [
 	switch {
 	case mistershell.IsArcadeStream(data):
 		if err := e.closeDisplayLocked(); err != nil {
-			return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "display_stop"}
+			return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "video"}
 		}
 		if err := e.shell.LoadArcade(ctx, data, nil); err != nil {
 			return &ErrorPayload{
@@ -361,9 +371,9 @@ func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data [
 		if e.cfg.StartArcadeDisplay != nil {
 			display, err := e.cfg.StartArcadeDisplay(ctx, e.shell)
 			if err != nil {
-				return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "display_start"}
+				return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "video"}
 			}
-			e.arcadeDisplay = display
+			e.bindDisplayLocked(display)
 		}
 		return nil
 	case coreID == mistershell.NeoGeoCoreID:

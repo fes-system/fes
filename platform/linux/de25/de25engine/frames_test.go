@@ -3,6 +3,7 @@ package de25engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"image"
 	"net"
@@ -15,13 +16,13 @@ import (
 
 type testPlane struct{ pixels []byte }
 
-func (d *testPlane) Present(p []byte)       { d.pixels = p }
-func (*testPlane) Picture() image.Rectangle { return image.Rect(370, 0, 910, 720) }
-func (*testPlane) Close() error             { return nil }
+func (d *testPlane) Submit(_ context.Context, p []byte) error { d.pixels = p; return nil }
+func (*testPlane) Picture() image.Rectangle                   { return image.Rect(370, 0, 910, 720) }
+func (*testPlane) Close() error                               { return nil }
 
 func TestArcadeOverlaySession(t *testing.T) {
 	plane := &testPlane{}
-	e := &Engine{generation: 7, state: "running_development", activePackage: &ActivePackage{PackageID: "game"}, arcadeDisplay: plane}
+	e := &Engine{generation: 7, displayEpoch: 7, state: "running_development", activePackage: &ActivePackage{PackageID: "game"}, arcadeDisplay: plane}
 	defer e.closeDisplayLocked()
 	visible := true
 	req := Request{ExpectedPackageID: "game", ExpectedGeneration: 7, Visible: &visible, Focus: "launcher"}

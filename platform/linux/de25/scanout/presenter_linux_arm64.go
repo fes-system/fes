@@ -44,8 +44,8 @@ func (b *presenter) Open() (cpuhdmi.Mapping, error) {
 	if err != nil {
 		return m, err
 	}
-	if info.Slots != cpuhdmi.ScanoutSlotCount || info.SlotBytes != cpuhdmi.ScanoutSlotBytes || info.AllocationBytes != cpuhdmi.ScanoutSlotCount*cpuhdmi.ScanoutSlotBytes || info.Width != cpuhdmi.OutWidth || info.Height != cpuhdmi.OutHeight || info.Stride != cpuhdmi.OutWidth*4 {
-		return m, errors.New("scanout: incompatible grant geometry")
+	if err = checkGeometry(info); err != nil {
+		return m, err
 	}
 	capture, err := b.window.Slice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)
 	if err != nil {
@@ -215,7 +215,13 @@ func (s *Session) Close() error {
 }
 
 func (s *Session) Picture() image.Rectangle { return s.worker.Picture() }
-func (s *Session) Present(pixels []byte) {
+func (s *Session) Submit(ctx context.Context, pixels []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(pixels) != 0 && len(pixels) != cpuhdmi.OutWidth*cpuhdmi.OutHeight*4 {
+		return errors.New("scanout: invalid overlay geometry")
+	}
 	if len(pixels) == 0 {
 		s.worker.SetOverlay(nil)
 	} else {
@@ -226,4 +232,5 @@ func (s *Session) Present(pixels []byte) {
 		s.worker.SetOverlay(&view)
 	}
 	s.pixels = pixels
+	return nil
 }

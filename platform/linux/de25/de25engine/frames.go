@@ -3,12 +3,14 @@ package de25engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net"
 	"os"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -45,13 +47,36 @@ func (f *frameWindow) close() {
 }
 
 func (e *Engine) menuStatusLocked() *MenuDisplay {
-	r := e.arcadeDisplay.Picture()
-	var id string
+	id := e.cfg.MenuID
+	menu := &MenuDisplay{Available: true, PackageID: &id, Generation: e.displayEpoch,
+		Width: cpuhdmi.OutWidth, Height: cpuhdmi.OutHeight, Stride: cpuhdmi.OutWidth * 4, ByteCount: frameBytes, SlotBytes: slotBytes, Slots: 2, Format: "bgrx8888", DisplayedSequence: e.frames.sequence}
+	if e.idleDisplay != nil {
+		info, err := e.idleDisplay.ScanoutState()
+		if err != nil {
+			menu.Available = false
+			menu.Error = &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "overlay"}
+			return menu
+		}
+		menu.DisplayedSequence = uint64(info.DisplayedSequence)
+		menu.Underflows = uint64(info.Underflows)
+		menu.Live = &MenuDisplayLive{Enabled: info.HardwareStatus&2 != 0, Faulted: info.HardwareStatus&0x30 != 0 || info.HardwareErrors != 0, DisplayedSequence: menu.DisplayedSequence, UnderflowsTotal: menu.Underflows, ScanoutFrame: "unknown"}
+		if uint64(info.DisplayedSlot) < menu.Slots && info.DisplayedSequence != 0 && info.DisplayedSequence == info.AcceptedSequence && menu.Live.Enabled && !menu.Live.Faulted {
+			menu.Live.ScanoutFrame = "matching"
+		}
+
+		return menu
+	}
 	if e.activePackage != nil {
 		id = e.activePackage.PackageID
 	}
-	return &MenuDisplay{Available: true, Session: true, Focus: e.frames.focus, PackageID: &id, CoreGeneration: e.generation, Generation: e.generation,
-		Width: cpuhdmi.OutWidth, Height: cpuhdmi.OutHeight, Stride: cpuhdmi.OutWidth * 4, ByteCount: frameBytes, SlotBytes: slotBytes, Slots: 2, Format: "bgrx8888", DisplayedSequence: e.frames.sequence, Picture: []int{r.Min.X, r.Min.Y, r.Dx(), r.Dy()}}
+	r := e.arcadeDisplay.Picture()
+	menu.Session = true
+	menu.Focus = e.frames.focus
+	menu.CoreGeneration = e.generation
+	if !r.Empty() {
+		menu.Picture = []int{r.Min.X, r.Min.Y, r.Dx(), r.Dy()}
+	}
+	return menu
 }
 
 func (e *Engine) grantLocked(conn *net.UnixConn, resp Response) {
@@ -73,7 +98,7 @@ func (e *Engine) grantLocked(conn *net.UnixConn, resp Response) {
 		_ = e.frames.file.Close()
 	}
 	e.frames.file = file
-	resp.MenuFrame = &menuFrame{Generation: e.generation, Format: "bgrx8888", Slots: 2, SlotBytes: slotBytes}
+	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Format: "bgrx8888", Slots: 2, SlotBytes: slotBytes}
 	data, err := json.Marshal(resp)
 	if err == nil {
 		_, _, _ = conn.WriteMsgUnix(append(data, '\n'), unix.UnixRights(fd), nil)
@@ -87,7 +112,7 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	socket, ok := conn.(*net.UnixConn)
-	if !ok || e.arcadeDisplay == nil || req.ExpectedGeneration != e.generation || e.frames.busy {
+	if !ok || e.arcadeDisplay == nil || req.ExpectedGeneration != e.displayEpoch || e.frames.busy {
 		writeResponse(conn, e.snapshotLocked(&ErrorPayload{Code: "invalid_request", Message: "display unavailable or stale", Phase: "overlay"}))
 		return
 	}
@@ -109,7 +134,7 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 	}()
 	e.frames.preparation++
 	slot := int(e.frames.sequence % 2)
-	resp.MenuFrame = &menuFrame{Generation: e.generation, Slot: &slot, Preparation: e.frames.preparation}
+	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Slot: &slot, Preparation: e.frames.preparation}
 	e.mu.Unlock()
 	writeResponse(conn, resp)
 	line, prefix, err := reader.ReadLine()
@@ -120,7 +145,7 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 		Generation uint64 `json:"generation"`
 		Slot       *int   `json:"slot"`
 	}
-	if err != nil || prefix || len(line) >= MaxLineBytes || json.Unmarshal(line, &commit) != nil || commit.Protocol != ProtocolVersion || commit.Operation != "menu_frame_commit" || commit.Generation != e.generation || file != e.frames.file || commit.Slot == nil || *commit.Slot != slot {
+	if err != nil || prefix || len(line) >= MaxLineBytes || json.Unmarshal(line, &commit) != nil || commit.Protocol != ProtocolVersion || commit.Operation != "menu_frame_commit" || commit.Generation != e.displayEpoch || file != e.frames.file || commit.Slot == nil || *commit.Slot != slot {
 		writeResponse(conn, e.snapshotLocked(&ErrorPayload{Code: "invalid_request", Message: "invalid overlay commit", Phase: "overlay"}))
 		return
 	}
@@ -130,12 +155,18 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 		return
 	}
 	if e.frames.visible {
-		e.arcadeDisplay.Present(pixels)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err = e.arcadeDisplay.Submit(ctx, pixels)
+		cancel()
+		if err != nil {
+			writeResponse(conn, e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "overlay"}))
+			return
+		}
 	}
 	e.frames.sequence++
-	seq := e.frames.sequence
 	resp = e.snapshotLocked(nil)
-	resp.MenuFrame = &menuFrame{Generation: e.generation, Slot: &slot, DisplayedSequence: &seq}
+	seq := resp.MenuDisplay.DisplayedSequence
+	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Slot: &slot, DisplayedSequence: &seq}
 	writeResponse(conn, resp)
 }
 
@@ -145,10 +176,21 @@ func (e *Engine) sessionDisplay(req Request) Response {
 	if e.arcadeDisplay == nil || e.activePackage == nil || req.ExpectedPackageID != e.activePackage.PackageID || req.ExpectedGeneration != e.generation || req.Visible == nil || (req.Focus != "machine" && req.Focus != "launcher") || (!*req.Visible && req.Focus == "launcher") {
 		return e.snapshotLocked(&ErrorPayload{Code: "invalid_request", Message: "invalid session display binding, visibility or focus", Phase: "overlay"})
 	}
+	if req.Focus == "launcher" && e.frames.focus != "launcher" && e.shell != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		for port := uint8(0); port < 4; port++ {
+			if err := e.shell.SetButtonsForPort(ctx, port, 0); err != nil {
+				return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "input"})
+			}
+		}
+	}
+	if !*req.Visible {
+		if err := e.arcadeDisplay.Submit(context.Background(), nil); err != nil {
+			return e.snapshotLocked(&ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "overlay"})
+		}
+	}
 	e.frames.focus = req.Focus
 	e.frames.visible = *req.Visible
-	if !e.frames.visible {
-		e.arcadeDisplay.Present(nil)
-	}
 	return e.snapshotLocked(nil)
 }
