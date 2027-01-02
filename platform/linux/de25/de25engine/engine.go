@@ -45,9 +45,10 @@ type Engine struct {
 	kbDrainRunning   bool
 	kbDrainCancel    context.CancelFunc
 	lastAnalog       [4][4]int8
-	lastError        *ErrorPayload
-	rebootRequired  bool
-	hasActiveBitmap bool
+	lastError         *ErrorPayload
+	rebootRequired    bool
+	hasActiveBitmap   bool
+	specializedActive bool
 }
 
 // New constructs and validates an Engine instance.
@@ -254,6 +255,17 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.InspectCoreData(ctx, req)
 	case "update_core_settings":
 		return e.UpdateCoreSettings(ctx, req)
+	case "load_dreamcast_core":
+		return e.LoadDreamcastCore(ctx, req)
+	case "load_nds_core":
+		return e.LoadNDSCore(ctx, req)
+	case "load_model3_core":
+		return e.LoadModel3Core(ctx, req)
+	case "dreamcast_framebuffer":
+		resp, _ := e.DreamcastFramebuffer(ctx, req)
+		return resp
+	case "stop_dreamcast":
+		return e.StopDreamcast(ctx)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -417,13 +429,22 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	if e.rebootRequired {
 		return e.snapshotLocked(e.lastError)
 	}
-	if !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+	if !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
 	var stopErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			stopErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			stopErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
 	if e.shell != nil {
 		if err := e.shell.Quiesce(ctx); err != nil {
 			stopErr = fmt.Errorf("quiesce shell: %w", err)
@@ -468,13 +489,22 @@ func (e *Engine) Stop(ctx context.Context) Response {
 func (e *Engine) RecoverIdle(ctx context.Context) Response {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.rebootRequired && !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+	if !e.rebootRequired && !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
 	var recErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			recErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			recErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
 	if e.shell != nil {
 		e.shell.StopDisc()
 		if err := e.shell.Quiesce(ctx); err != nil {
