@@ -79,6 +79,7 @@ type fakeOps struct {
 	stat      StatInfo
 	nextFD    int
 	idleErr   error
+	modeErr   error
 	infoErr   error
 	reapErr   error
 	revokeErr error
@@ -145,6 +146,9 @@ func (f *fakeOps) Ioctl(_ int, req uintptr, arg unsafe.Pointer) (uintptr, error)
 		r.Flags = RetirementValid
 		return 0, nil
 	case IoctlMode:
+		if f.modeErr != nil {
+			return 0, f.modeErr
+		}
 		m := (*Mode)(arg)
 		m.ActiveHz = m.RefreshHz
 		return 0, nil
@@ -388,5 +392,17 @@ func TestMenuRetiresOwnerBeforeOverlayRemoval(t *testing.T) {
 	}
 	if ops.drains != 2 || ops.idleChecks != 2 || len(ops.closed) != 2 {
 		t.Fatalf("drains=%d idle checks=%d closed=%v", ops.drains, ops.idleChecks, ops.closed)
+	}
+}
+
+func TestArcadeFixedRefresh(t *testing.T) {
+	ops := &fakeOps{modeErr: unix.EOPNOTSUPP}
+	g := &Grant{ops: ops, fd: 7}
+	if hz, err := g.arcadeRefresh(1); hz != 60 || err != nil {
+		t.Fatalf("fixed raster: %d %v", hz, err)
+	}
+	ops.modeErr = unix.EIO
+	if _, err := g.arcadeRefresh(1); !errors.Is(err, unix.EIO) {
+		t.Fatalf("mode error: %v", err)
 	}
 }

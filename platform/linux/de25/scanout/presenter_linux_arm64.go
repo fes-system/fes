@@ -191,11 +191,10 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	mode, err := s.grant.SetRefresh(grantInfo.Generation, 0)
+	hz, err := s.grant.arcadeRefresh(grantInfo.Generation)
 	if err != nil {
 		return nil, err
 	}
-	hz := mode.ActiveHz
 	s.worker, err = newPresenter(s.window, s.grant, d.Display(), hz, d.DisplayTurn())
 	if err != nil {
 		return nil, err
@@ -212,11 +211,13 @@ func (s *Session) Close() error {
 	if s.worker != nil {
 		err = s.worker.Stop(nil)
 	}
-	if s.grant != nil {
-		err = errors.Join(err, s.owner.retireScanout(s.grant))
-	}
+	// The owner idleness check covers both grants. Close the window
+	// descriptor before retiring scanout, in the kernel's revoke order.
 	if s.window != nil {
 		err = errors.Join(err, waitDrain(s.owner.ReapWindow), s.window.Close())
+	}
+	if s.grant != nil {
+		err = errors.Join(err, s.owner.retireScanout(s.grant))
 	}
 	return errors.Join(err, s.owner.Close())
 }
