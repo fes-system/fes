@@ -287,7 +287,7 @@ def fetch(relative):
 
 
 # Cores whose kit check reads files of the core itself: a font, a test disk.
-CORE_FILE_CHECKS = {"fes.pcxt-dos"}
+CORE_FILE_CHECKS = {"fes.pcxt-dos", "fes.pc386", "fes.pcp5"}
 
 
 def stage_native_tree(native, output):

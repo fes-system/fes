@@ -58,7 +58,6 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -72,17 +71,6 @@ DRIVE = 'wfw-msdos'
 FAT = '/media/fat/fogcast'
 DATA_DIRS = (f'{FAT}/disk-images', f'{FAT}/core-data/games', f'{FAT}/core-data/media')
 RUN_TREE = re.compile(rf'^{re.escape(FAT)}/(core-data/(games|media)/[0-9a-f]{{64}}|disk-images/[0-9a-f]{{64}}\.img)$')
-# Powerboat's capture devices and FogCast target names for the test kits.
-KITS = {
-    'A': {'target': 'dev', 'video': '/dev/v4l/by-id/fes-shadowcast-hil', 'capture_profile': 'default'},
-    'B': {'target': 'kit2', 'video': '/dev/v4l/by-id/fes-4kpro-hil', 'capture_profile': 'default'},
-    'D25': {
-        'target': 'de25',
-        'video': '/dev/v4l/by-id/fes-ms2109-hil',
-        'status_file': 'kit-status/de25-TRWU8J8G-STATUS.md',
-        'capture_profile': 'ms2109',
-    },
-}
 KEYS = {**{chr(ord('a') + i): 0x04 + i for i in range(26)}, **{str(i): 0x1e + i - 1 for i in range(1, 10)},
         '0': 0x27, 'enter': 0x28, 'esc': 0x29, 'backspace': 0x2a, 'tab': 0x2b, 'space': 0x2c, '-': 0x2d,
         '=': 0x2e, '[': 0x2f, ']': 0x30, '\\': 0x31, ';': 0x33, "'": 0x34, '`': 0x35, ',': 0x36, '.': 0x37,
@@ -279,16 +267,6 @@ def post(client, path, headers, token=None, body_path=None, body=None, timeout=6
         connection.close()
 
 
-def target_client(config: Path, target: str):
-    """The kit's agent client from the FogCast host config's target entry."""
-    with config.open('rb') as stream:
-        data = tomllib.load(stream)
-    found = [entry for entry in data.get('targets', []) if entry.get('name') == target]
-    if len(found) != 1:
-        raise AcceptanceError(f'{config} has {len(found)} targets named {target}')
-    return kitlib.Client(found[0].get('address', ''), found[0].get('agent', ''))
-
-
 def check_claim(status_file: Path, kit: str, owner: str) -> str:
     """The latest state line of the kit's status file must be an IN USE claim by owner."""
     lines = [line for line in status_file.read_text().splitlines()
@@ -309,7 +287,7 @@ class Run:
         self.args = args
         self.out = args.out
         (self.out / 'frames').mkdir(parents=True, exist_ok=True)
-        self.client = target_client(args.config, args.target)
+        self.client = kitlib.target_client(args.config, args.target)
         self.image, self.record = drives.resolve(args.drive)
         self.nonce = make_nonce()
         self.game = f'wfw-acceptance-{self.nonce.lower()}'
@@ -676,7 +654,7 @@ class Run:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--kit', choices=sorted(KITS), required=True)
+    parser.add_argument('--kit', choices=sorted(kitlib.KITS), required=True)
     parser.add_argument('--owner', required=True, help='the owner named in the kit status file\'s IN USE claim')
     parser.add_argument('--package', type=Path, required=True, help='the sealed fes.pc386 package (.fcore)')
     parser.add_argument('--out', type=Path, required=True, help='a new directory for result.json and frames')
@@ -692,10 +670,10 @@ def main(argv=None) -> int:
     parser.add_argument('--scrub', help='a memory-scrub drive to boot first (kits whose baseline does not zero RAM)')
     parser.add_argument('--scrub-seconds', type=float, default=25)
     args = parser.parse_args(argv)
-    args.status_file = args.status_file or Path.home() / KITS[args.kit].get('status_file', f'kit-status/kit{args.kit}-STATUS.md')
-    args.target = args.target or KITS[args.kit]['target']
-    args.video = args.video or KITS[args.kit]['video']
-    args.capture_profile = args.capture_profile or KITS[args.kit].get('capture_profile', 'default')
+    args.status_file = args.status_file or Path.home() / kitlib.KITS[args.kit].get('status_file', f'kit-status/kit{args.kit}-STATUS.md')
+    args.target = args.target or kitlib.KITS[args.kit]['target']
+    args.video = args.video or kitlib.KITS[args.kit]['video']
+    args.capture_profile = args.capture_profile or kitlib.KITS[args.kit].get('capture_profile', 'default')
     if args.out.exists() and any(args.out.iterdir()):
         parser.error(f'{args.out} is not empty')
 

@@ -211,7 +211,7 @@ def main():
     acceptance.CORE = core
     args.kit = "D25"
     args.target = "de25"
-    args.video = acceptance.KITS["D25"]["video"]
+    args.video = acceptance.kitlib.KITS["D25"]["video"]
     args.capture_profile = "ms2109"
     args.status_file = Path.home() / "kit-status/de25-TRWU8CBL-STATUS.md"
     args.drive = "wfw-msdos"

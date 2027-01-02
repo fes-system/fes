@@ -6,7 +6,7 @@ from pathlib import Path
 hil = Path(__file__).resolve().parent
 repo = hil.parents[2] / 'sources/misteross'
 sys.path.insert(0,str(repo))
-from scripts.pc386_wfw_kit_acceptance import target_client
+from scripts.kit import target_client
 fs = Path(os.environ['FES_QUAL_SOFTWARE_CLIENT'])
 def cli(*args, timeout=70):
     result = subprocess.run([str(fs), *args], capture_output=True, text=True, timeout=timeout)

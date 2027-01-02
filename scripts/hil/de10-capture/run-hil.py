@@ -573,7 +573,7 @@ def main():
     args.config=Path(os.environ['FES_QUAL_CONFIG'])
     args.target='kit2'
     args.kit_ssh=HERE/'kit-b-ssh'
-    args.video=acc.KITS[args.kit]['video']
+    args.video=acc.kitlib.KITS[args.kit]['video']
     args.drive='real'
     def deadline(*_):
         raise TimeoutError('active host/hardware case exceeded its 72-minute work cap')

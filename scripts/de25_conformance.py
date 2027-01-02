@@ -56,7 +56,8 @@ from pcxt_game_audio_capture import AudioError, AudioRecorder  # noqa: E402
 import de25_boot_screen  # noqa: E402
 
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
-MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
+# The tree with the core's own files: a native family's, when the nightly kit worker names one.
+CORE_MISTEROSS = Path(os.environ.get("FES_NIGHTLY_CORE_TREE", SPEC.parent.parent)) / "sources" / "misteross"
 HID_BASE = 0x1000
 COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.", "fes.machine.")
 
@@ -1010,10 +1011,10 @@ def pc386_freedos() -> bytes:
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
     FESBEEP.COM and FESMOUSE.COM added in C:\\ at the builder's fixed file time."""
     subprocess.run([sys.executable, "scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"],
-                   cwd=MISTEROSS, check=True, capture_output=True, timeout=1800)
+                   cwd=CORE_MISTEROSS, check=True, capture_output=True, timeout=1800)
     with tempfile.TemporaryDirectory() as tmp:
         disk = Path(tmp) / "freedos.img"
-        shutil.copyfile(MISTEROSS / "build/sim/fes-pc386/freedos.img", disk)
+        shutil.copyfile(CORE_MISTEROSS / "build/sim/fes-pc386/freedos.img", disk)
         for name, program in (("FESBEEP.COM", fesbeep_com()), ("FESMOUSE.COM", fesmouse_com())):
             (Path(tmp) / name).write_bytes(program)
             # The FAT16 partition starts at cylinder 0, head 1: sector 63.

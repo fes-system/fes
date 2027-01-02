@@ -771,7 +771,8 @@ exit 3
         folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
         self.native_request(folder, build)
         self.set_status("CBL", "## KIT D25 FREE")
-        raw, error, _, _ = self.invoke()
+        with patch("native_core.assemble", return_value={"fes_ref": "b" * 40, "assembled_commit": "f" * 40}):
+            raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
         env = self.driver_envs[0]
         self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))

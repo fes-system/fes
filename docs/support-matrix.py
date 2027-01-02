@@ -924,9 +924,9 @@ def validate(root: Path, data: dict) -> list[str]:
             relative = Path(path)
             if relative.parent.as_posix() == rtl_root:
                 named_rtl.add(relative.name)
-    # A family's contract directory (fes/core.toml, core.mk) holds no core; its machines have their own.
+    # A family's contract directory (fes/core.toml, core.mk, the Verilator waiver in sim) holds no core; its machines have their own.
     actual = {path.name for path in (root / CORES).iterdir() if path.is_dir()
-              and not {child.name for child in path.iterdir()} <= {'fes', 'core.mk'}} - SKIP_CORE_DIRS
+              and not {child.name for child in path.iterdir()} <= {'fes', 'core.mk', 'sim'}} - SKIP_CORE_DIRS
     missing = actual - covered
     extra = covered - actual
     if missing:

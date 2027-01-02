@@ -370,9 +370,9 @@ class KitGoalTest(unittest.TestCase):
         self.assertTrue(found['caption']['y0'] <= y <= found['caption']['y1'])
 
     def test_d25_kit_defaults_and_status_claim(self):
-        self.assertEqual(kit.KITS['D25']['target'], 'de25')
-        self.assertEqual(kit.KITS['D25']['video'], '/dev/v4l/by-id/fes-ms2109-hil')
-        self.assertEqual(kit.KITS['D25']['capture_profile'], 'ms2109')
+        self.assertEqual(kit.kitlib.KITS['D25']['target'], 'de25')
+        self.assertEqual(kit.kitlib.KITS['D25']['video'], '/dev/v4l/by-id/fes-ms2109-hil')
+        self.assertEqual(kit.kitlib.KITS['D25']['capture_profile'], 'ms2109')
         with tempfile.TemporaryDirectory() as directory:
             status = Path(directory) / 'de25-TRWU8J8G-STATUS.md'
             status.write_text('## KIT D25 FREE\n## KIT D25 IN USE (de25-j8g) — owner Claude-pc386, PR 2405\n')
