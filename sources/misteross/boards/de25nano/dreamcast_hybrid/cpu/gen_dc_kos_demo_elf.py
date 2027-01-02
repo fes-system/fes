@@ -518,6 +518,20 @@ def build_code() -> bytes:
     a.label("render_done")
     a.store_reg(0xA05F6900, 0x00000004)
 
+    # VSync-lock front buffer flip: wait for ASIC_ISTNRM VBLANK_IN (bit 3) before swapping SOF1/SOF2.
+    a.store_reg(0xA05F6900, 0x00000008)
+    a.movl_lit(0xA05F6900, 0)
+    a.movl_lit(500000, 6)
+    a.label("wait_vblank")
+    a.movl_ld(0, 1)
+    a.mov_i(8, 2)
+    a.tst_r(2, 1)
+    a.bf("vblank_hit")
+    a.dt(6)
+    a.bf("wait_vblank")
+    a.label("vblank_hit")
+    a.store_reg(0xA05F6900, 0x00000008)
+
     # Flip front scanout register to the completed 640x480 framebuffer.
     a.movl_lit(0xA05F8050, 0)
     a.movl_st(12, 0)

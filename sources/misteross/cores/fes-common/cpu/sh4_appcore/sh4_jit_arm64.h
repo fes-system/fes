@@ -22,7 +22,10 @@ extern "C" {
  * Block cache metadata and dirty-page tracking live inside ctx->scratch_mem.
  */
 
-#define SH4_JIT_CACHE_ENTRIES   4096u /* Power of two */
+#define SH4_JIT_CACHE_ENTRIES   16384u /* Power of two */
+#define SH4_JIT_WAYS            2u
+#define SH4_JIT_SETS            (SH4_JIT_CACHE_ENTRIES / SH4_JIT_WAYS)
+#define SH4_JIT_SET_MASK        (SH4_JIT_SETS - 1u)
 #define SH4_JIT_CACHE_MASK      (SH4_JIT_CACHE_ENTRIES - 1u)
 #define SH4_JIT_MAX_BLOCK_INSNS 64u
 #define SH4_JIT_MAX_EMIT_WORDS  1024u
@@ -35,7 +38,7 @@ typedef struct sh4_jit_entry {
     uint32_t jit_offset; /* Byte offset inside jit_rw / jit_rx */
     uint32_t jit_bytes;  /* Emitted AArch64 bytes */
     uint32_t insn_count; /* SH-4 instructions covered */
-    uint32_t ram_page;   /* 4 KiB page index for SMC invalidation, or ~0u */
+    uint32_t ram_off;    /* Main RAM byte offset for byte-accurate SMC, or ~0u */
 } sh4_jit_entry_t;
 
 typedef struct sh4_jit_ctx {
@@ -43,6 +46,9 @@ typedef struct sh4_jit_ctx {
     sh4_jit_entry_t   *table;      /* SH4_JIT_CACHE_ENTRIES entries */
     uint8_t           *dirty_pages;
     uint32_t           dirty_count;
+    uint32_t          *code_lines;
+    uint32_t           code_lines_words;
+    sh4_state_t       *cpu;
     uint32_t           jit_cursor; /* Next free byte offset in jit_rw */
     uint32_t           jit_cap;    /* Total bytes in jit_rw / jit_rx */
     uint32_t           blocks_compiled;
@@ -51,10 +57,12 @@ typedef struct sh4_jit_ctx {
     uint32_t           last_cache_flush_seq;
 } sh4_jit_ctx_t;
 
-/* Minimum scratch_mem required to host the JIT metadata table + dirty bitmap. */
+/* Minimum scratch_mem required to host the JIT metadata table + dirty bitmap + 64B line bitmap. */
 static inline uint64_t sh4_jit_scratch_bytes(uint32_t ram_size) {
-    uint32_t pages = (ram_size + 4095u) >> 12;
-    return (uint64_t)sizeof(sh4_jit_entry_t) * SH4_JIT_CACHE_ENTRIES + (uint64_t)pages;
+    uint64_t pages = ((uint64_t)ram_size + 4095ULL) >> 12;
+    uint64_t dirty_aligned = (pages + 3ULL) & ~3ULL;
+    uint64_t line_words = ((((uint64_t)ram_size + 63ULL) >> 6) + 31ULL) >> 5;
+    return (uint64_t)sizeof(sh4_jit_entry_t) * SH4_JIT_CACHE_ENTRIES + dirty_aligned + line_words * 4ULL;
 }
 
 /* AArch64 instruction encoder helpers (exposed for host unit verification). */
@@ -79,6 +87,7 @@ uint32_t sh4_a64_blr(uint32_t rn);
 uint32_t sh4_a64_subs_reg(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t rm);
 uint32_t sh4_a64_subs_imm(uint32_t sf, uint32_t rd, uint32_t rn, uint32_t imm12);
 uint32_t sh4_a64_cset(uint32_t rd, uint32_t cond);
+uint32_t sh4_a64_csel(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t cond);
 uint32_t sh4_a64_b_cond(uint32_t cond, int32_t byte_off);
 uint32_t sh4_a64_neon_fmul_4s(uint32_t vd, uint32_t vn, uint32_t vm);
 uint32_t sh4_a64_neon_fmla_4s_elem(uint32_t vd, uint32_t vn, uint32_t vm, uint32_t idx);

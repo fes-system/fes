@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "dc_bios_periph.h"
 #include "fes_appcore_cosim.h"
 #include "fes_sh4_bridge.h"
 #include "sh4_jit_arm64.h"
@@ -343,6 +344,20 @@ static void test_sq_coherent_ring(uint8_t *ram) {
     sh4_pref(&st, 0xE0000000u);
     CHECK(coh->sq_drops == 1u);
 
+    /* Main RAM Store Queue burst (QACR0 = 0x0C) writes 32 B into st->ram without hitting TA ring. */
+    uint32_t prev_flushes = mb.sq_flush_calls;
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x0Cu);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        sh4_write32(&st, 0xE0000000u + i * 4u, 0xCAFE0000u + i);
+    }
+    sh4_pref(&st, 0xE0050000u);
+    CHECK(mb.sq_flush_calls == prev_flushes);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        uint32_t got = 0u;
+        memcpy(&got, ram + 0x050000u + i * 4u, 4u);
+        CHECK(got == (0xCAFE0000u + i));
+    }
+
     free(coh);
 }
 
@@ -368,6 +383,7 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     put_op(ram, pc, 0xF1FDu); pc += 2; /* FTRV XMTRX, FV0 (NEON) */
     put_op(ram, pc, 0x4108u); pc += 2; /* SHLL2 R1 */
     put_op(ram, pc, 0x000Bu); pc += 2; /* RTS (ends block) */
+    put_op(ram, pc, 0x0000u);          /* Sentinel keeps block at 4 insns */
 
     uint32_t out_words[SH4_JIT_MAX_EMIT_WORDS];
     uint32_t insns = 0u;
@@ -398,11 +414,62 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     CHECK(ent->insn_count == 4u);
     CHECK(jctx.blocks_compiled == 1u);
 
-    /* Writing into the same 4 KiB RAM page marks it dirty and invalidates the block. */
-    sh4_write16(&st, start_pc, 0xE109u);
+    /* Writing to a non-code 64-byte line on the same 4 KiB page must NOT trigger SMC invalidation. */
+    sh4_write32(&st, start_pc + 0x200u, 0x12345678u);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 0u);
+    CHECK(ent->jit_bytes > 0u);
+
+    /* Writing to data in the SAME 64-byte line outside the compiled 8-byte block must NOT invalidate. */
+    sh4_write32(&st, start_pc + 16u, 0xCAFEBABEu);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 0u);
+    CHECK(ent->jit_bytes > 0u);
+
+    /* Main RAM Store Queue burst (QACR0 = 0x0C) on the compiled 64-byte line MUST invalidate it. */
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x0Cu);
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        sh4_write32(&st, 0xE0000000u + i * 4u, 0xE109E109u);
+    }
+    sh4_pref(&st, 0xE0000000u | (start_pc & 0x00FFFFE0u));
     sh4_jit_invalidate_dirty(&jctx);
     CHECK(jctx.smc_invalidations == 1u);
     CHECK(ent->jit_bytes == 0u);
+
+    /* Recompile and confirm direct 16-bit write onto the compiled line also invalidates. */
+    ent = sh4_jit_lookup_or_compile(&jctx, &st);
+    CHECK(ent != NULL);
+    sh4_write16(&st, start_pc, 0xE109u);
+    sh4_jit_invalidate_dirty(&jctx);
+    CHECK(jctx.smc_invalidations == 2u);
+    CHECK(ent->jit_bytes == 0u);
+
+    /* Native branch and delay-slot pair compilation (BT, BF, BRA, BSR, JSR, BF/S, RTS). */
+    CHECK(sh4_a64_csel(20u, 10u, 11u, 0u) == 0x1A8B0154u);
+    uint32_t br_words[SH4_JIT_MAX_EMIT_WORDS];
+    uint32_t br_insns = 0u;
+    uint32_t br_pc = 0x8C050100u;
+    put_op(ram, br_pc, 0x8904u); /* BT +8 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 1u);
+    put_op(ram, br_pc, 0x8B04u); /* BF +8 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 1u);
+    put_op(ram, br_pc, 0xA005u); put_op(ram, br_pc + 2u, 0x0009u); /* BRA; NOP */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0xB005u); put_op(ram, br_pc + 2u, 0x0009u); /* BSR; NOP */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x410Bu); put_op(ram, br_pc + 2u, 0xE100u); /* JSR @R1; MOV #0, R1 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x8FFCu); put_op(ram, br_pc + 2u, 0x3220u); /* BF/S; CMP/EQ R2, R2 */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
+    put_op(ram, br_pc, 0x000Bu); put_op(ram, br_pc + 2u, 0x4F26u); /* RTS; LDS.L @R15+, PR */
+    CHECK(sh4_jit_compile_words(&st, br_pc, br_words, SH4_JIT_MAX_EMIT_WORDS, &br_insns) > 0u);
+    CHECK(br_insns == 2u);
 
     /* Verify sh4_state_t.fr and xf are 16-byte aligned and LDR Q0/Q4 encode exact offsets. */
     CHECK((offsetof(sh4_state_t, fr) & 15u) == 0u);
@@ -588,11 +655,12 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     sh4_step_one(&st);
     CHECK_NEAR(sh4_u32_to_f32(st.fpul), 28.0f, 1e-5f);
 
-    /* SZ=1 FMOV little-endian double load/store must agree with PR=1 DR arithmetic & FNEG. */
+    /* SZ=1 FMOV pair order matches SH-4 hardware (fes_sh4.sv:1635):
+     * lower address holds even register (FR[idx], MSW), addr+4 holds odd (FR[idx+1], LSW). */
     union { double d; uint64_t u; } d9;
     d9.d = 9.0;
-    sh4_write32(&st, 0x8C052200u, (uint32_t)d9.u);
-    sh4_write32(&st, 0x8C052204u, (uint32_t)(d9.u >> 32));
+    sh4_write32(&st, 0x8C052200u, (uint32_t)(d9.u >> 32));
+    sh4_write32(&st, 0x8C052204u, (uint32_t)d9.u);
     st.r[1] = 0x8C052200u;
     st.r[2] = 0x8C052210u;
     put_op(ram, st.pc, 0xF3FDu); /* FSCHG -> SZ=1 (PR already 1) */
@@ -606,9 +674,32 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     sh4_step_one(&st);
     put_op(ram, st.pc, 0xF20Au); /* FMOV DR0, @R2 */
     sh4_step_one(&st);
-    uint64_t got_neg9 = (uint64_t)sh4_read32(&st, 0x8C052210u) |
-                        ((uint64_t)sh4_read32(&st, 0x8C052214u) << 32);
+    uint64_t got_neg9 = ((uint64_t)sh4_read32(&st, 0x8C052210u) << 32) |
+                        (uint64_t)sh4_read32(&st, 0x8C052214u);
     CHECK(got_neg9 == (d9.u ^ 0x8000000000000000ULL));
+
+    /* SZ=1 FMOV @R1+, XD0 must load [addr+0] -> XF0 (X scale) and [addr+4] -> XF1 (Y shear=0). */
+    sh4_write32(&st, 0x8C052220u, sh4_f32_to_u32(2.0f)); /* XF0 */
+    sh4_write32(&st, 0x8C052224u, sh4_f32_to_u32(0.0f)); /* XF1 */
+    st.r[1] = 0x8C052220u;
+    put_op(ram, st.pc, 0xF119u); /* FMOV @R1+, XD0 */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.xf[0]), 2.0f, 1e-5f);
+    CHECK_NEAR(sh4_u32_to_f32(st.xf[1]), 0.0f, 1e-5f);
+    put_op(ram, st.pc, 0xF7FDu); /* FPRCHG -> PR=0 so FTRV is valid */
+    sh4_step_one(&st);
+    for (int i = 2; i < 16; ++i) st.xf[i] = 0u;
+    st.xf[5] = sh4_f32_to_u32(3.0f);
+    st.xf[10] = sh4_f32_to_u32(1.0f);
+    st.xf[15] = sh4_f32_to_u32(1.0f);
+    st.fr[0] = sh4_f32_to_u32(5.0f);
+    st.fr[1] = sh4_f32_to_u32(7.0f);
+    st.fr[2] = sh4_f32_to_u32(1.0f);
+    st.fr[3] = sh4_f32_to_u32(1.0f);
+    put_op(ram, st.pc, 0xF1FDu); /* FTRV XMTRX, FV0 */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.fr[0]), 10.0f, 1e-5f);
+    CHECK_NEAR(sh4_u32_to_f32(st.fr[1]), 21.0f, 1e-5f);
 
     /* sh4_pref to non-TA destination (QACR0=0x10, addr=0xE1000000 -> 0x11000000) calls sq_flush_cb without pushing to coh->sq_ring. */
     sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
@@ -653,6 +744,499 @@ static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
     free(coh);
 }
 
+static void test_dc_bios_periph_units(uint8_t *ram) {
+    uint8_t *aica_ram = (uint8_t *)calloc(1u, DC_AICA_RAM_SIZE);
+    uint8_t *flash = (uint8_t *)calloc(1u, DC_FLASH_SIZE);
+    CHECK(aica_ram != NULL && flash != NULL);
+
+    dc_flash_seed_default(flash);
+    CHECK(memcmp(flash + 0x1A000u, "00110Dreamcast  ", 16u) == 0);
+    CHECK(memcmp(flash + 0x1A0A0u, "00110Dreamcast  ", 16u) == 0);
+    CHECK(memcmp(flash + 0x1C000u, "KATANA_FLASH____", 16u) == 0);
+
+    dc_bios_periph_t p;
+    dc_periph_init(&p, aica_ram, flash);
+
+    /* AMD/Fujitsu NOR byte program allowed at 0x1C100, blocked in protected 0x1A000..0x1BFFF. */
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x555u, 0xAAu, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x2AAu, 0x55u, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x555u, 0xA0u, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x1C100u, 0x5Au, 1u) == 1);
+    uint32_t fv = 0u;
+    CHECK(dc_periph_read(&p, 0u, DC_FLASH_BASE + 0x1C100u, 1u, &fv) == 1 && fv == 0x5Au);
+
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x555u, 0xAAu, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x2AAu, 0x55u, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x555u, 0xA0u, 1u) == 1);
+    CHECK(dc_periph_write(&p, 0u, DC_FLASH_BASE + 0x1A000u, 0x00u, 1u) == 1);
+    CHECK(dc_periph_read(&p, 0u, DC_FLASH_BASE + 0x1A000u, 1u, &fv) == 1 && fv == '0');
+
+    /* G1RESET -> G1ROMSTATUS == 3. */
+    CHECK(dc_periph_write(&p, 0u, 0x005F74E4u, 0x001FFFFFu, 4u) == 1);
+    CHECK(dc_periph_read(&p, 0u, 0x005F74ECu, 4u, &fv) == 1 && fv == 3u);
+
+    /* GD-ROM PACKET TEST UNIT READY returns no_disc / not_ready (sense=2, asc=0x3A) + IRQ. */
+    CHECK(dc_periph_write(&p, 10u, 0x005F709Cu, 0xA0u, 1u) == 1);
+    dc_periph_tick(&p, 100u, 0u);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(dc_periph_write(&p, 100u, 0x005F7080u, 0u, 2u) == 1);
+    }
+    CHECK((dc_periph_ext_irq_level(&p) & 1u) != 0u);
+    CHECK(p.gdrom.sense == 2u && p.gdrom.asc == 0x3Au);
+
+    /* Acknowledge IRQ via primary status read. */
+    CHECK(dc_periph_read(&p, 100u, 0x005F709Cu, 1u, &fv) == 1);
+    CHECK((dc_periph_ext_irq_level(&p) & 1u) == 0u);
+
+    /* OfflineModem self-test transitions to idle with TX empty (0x08). */
+    CHECK(dc_periph_write(&p, 10u, 0x00600480u, 0u, 1u) == 1);
+    CHECK(dc_periph_write(&p, 20u, 0x00600480u, 0x80u, 1u) == 1);
+    dc_periph_tick(&p, 100000u, 0u);
+    CHECK(dc_periph_read(&p, 100000u, 0x00600478u, 1u, &fv) == 1 && fv == 0x08u);
+
+    /* AICA ARM7 executes NOP/write loop from Wave RAM when reset pin cleared. */
+    uint32_t arm_prog[2] = { 0xE5801000u, 0xEAFFFFFEu }; /* STR R1, [R0]; B . */
+    memcpy(aica_ram, arm_prog, sizeof(arm_prog));
+    CHECK(dc_periph_write(&p, 0u, 0x00702C00u, 0u, 4u) == 1);
+    dc_periph_tick(&p, 100000u, 1u);
+    CHECK(p.aica.arm.enabled == 1u && p.aica.arm.fault == 0u);
+
+    /* Full 29-word SEGA-licensed Maple DEVINFO response. */
+    uint32_t desc[3] = { 0x80000000u, 0x00020100u, 0x00002001u };
+    memcpy(ram + 0x20000u, desc, sizeof(desc));
+    dc_maple_handle_dma(&p, ram, SH4_RAM_SIZE, 0x00020000u, 1u, 0u, 128u, 128u, 0u, 0u);
+    CHECK(p.maple_devinfo_count == 1u);
+    CHECK(memcmp(ram + 0x20100u + 20u + 32u, "Produced By or Under License From SEGA ENTERPRISES,LTD.", 55u) == 0);
+
+    free(flash);
+    free(aica_ram);
+}
+
+/* Lightweight host mock of SH7091 + Holly root/display/PVR for real dc_boot.bin trace. */
+typedef struct bios_host {
+    dc_bios_periph_t periph;
+    sh4_state_t *st;
+    uint8_t *ram;
+    uint32_t gpio_pctra, gpio_pdtra, bsc_rfcr, bsc_rtcnt;
+    uint32_t tmu_tstr, tmu_tcor[3], tmu_tcnt[3], tmu_tcr[3];
+    uint32_t intc_ipra, intc_iprb, intc_iprc;
+    uint32_t istnrm, isterr;
+    uint32_t iml2nrm, iml2ext, iml2err;
+    uint32_t iml4nrm, iml4ext, iml4err;
+    uint32_t iml6nrm, iml6ext, iml6err;
+    uint32_t mdstar, mden, mdst;
+    uint32_t c2dstat, c2dlen, c2dst;
+    uint32_t sar2, dmatcr2, chcr2, dmaor;
+    int ta_active_list;
+    int ta_rem_64b;
+    uint32_t fb_r_ctrl, fb_r_size, fb_r_sof1, fb_r_sof2, spg_ctl, spg_load;
+    uint32_t startrender_count;
+    uint32_t ta_list_init_count;
+    uint32_t ta_sq_bursts;
+    uint32_t render_countdown;
+    uint32_t vblank_line;
+    uint32_t vblank_field;
+    uint32_t vblank_count;
+    uint32_t scif_log_count;
+    uint32_t last_pc;
+    uint64_t cur_cycles;
+} bios_host_t;
+
+static void bios_host_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]);
+static uint32_t rd32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void bios_host_update_irq(bios_host_t *h, sh4_state_t *st) {
+    uint32_t ext = dc_periph_ext_irq_level(&h->periph);
+    int p6 = ((h->istnrm & h->iml6nrm) || (ext & h->iml6ext) || (h->isterr & h->iml6err));
+    int p4 = ((h->istnrm & h->iml4nrm) || (ext & h->iml4ext) || (h->isterr & h->iml4err));
+    int p2 = ((h->istnrm & h->iml2nrm) || (ext & h->iml2ext) || (h->isterr & h->iml2err));
+    uint32_t tmu_irq_lvl = 0u, tmu_irq_evt = 0u;
+    if ((h->tmu_tcr[0] & 0x120u) == 0x120u) {
+        uint32_t l = (h->intc_ipra >> 12) & 0xFu;
+        if (l > tmu_irq_lvl) { tmu_irq_lvl = l; tmu_irq_evt = 0x400u; }
+    }
+    if ((h->tmu_tcr[1] & 0x120u) == 0x120u) {
+        uint32_t l = (h->intc_ipra >> 8) & 0xFu;
+        if (l > tmu_irq_lvl) { tmu_irq_lvl = l; tmu_irq_evt = 0x420u; }
+    }
+    if ((h->tmu_tcr[2] & 0x120u) == 0x120u) {
+        uint32_t l = (h->intc_ipra >> 4) & 0xFu;
+        if (l > tmu_irq_lvl) { tmu_irq_lvl = l; tmu_irq_evt = 0x440u; }
+    }
+    uint32_t hlvl = 0u, hevt = 0u;
+    if (p6)      { hlvl = 6u; hevt = 0x320u; }
+    else if (p4) { hlvl = 4u; hevt = 0x360u; }
+    else if (p2) { hlvl = 2u; hevt = 0x3A0u; }
+    if (tmu_irq_lvl > hlvl) { st->pending_irq_level = tmu_irq_lvl; st->pending_irq_event = tmu_irq_evt; }
+    else                    { st->pending_irq_level = hlvl;        st->pending_irq_event = hevt; }
+}
+
+static uint32_t bios_host_read(void *user, uint32_t phys, uint32_t size) {
+    bios_host_t *h = (bios_host_t *)user;
+    uint32_t p29 = phys & 0x1FFFFFFFu;
+    uint32_t val = 0u;
+    int hit = dc_periph_read(&h->periph, h->cur_cycles, p29, size, &val);
+    if (!hit) {
+    switch (p29) {
+    case 0x005F689Cu: val = 0x0000000Bu; break; /* SBREV */
+    case 0x005F6900u: {
+        uint32_t ext = dc_periph_ext_irq_level(&h->periph);
+        val = (h->isterr ? (1u << 31) : 0u) | (ext ? (1u << 30) : 0u) | (h->istnrm & 0x3FFFFFu);
+        break;
+    }
+    case 0x005F6904u: val = dc_periph_ext_irq_level(&h->periph); break;
+    case 0x005F6908u: val = h->isterr; break;
+    case 0x005F6910u: val = h->iml2nrm; break;
+    case 0x005F6914u: val = h->iml2ext; break;
+    case 0x005F6918u: val = h->iml2err; break;
+    case 0x005F6920u: val = h->iml4nrm; break;
+    case 0x005F6924u: val = h->iml4ext; break;
+    case 0x005F6928u: val = h->iml4err; break;
+    case 0x005F6930u: val = h->iml6nrm; break;
+    case 0x005F6934u: val = h->iml6ext; break;
+    case 0x005F6938u: val = h->iml6err; break;
+    case 0x005F6C04u: val = h->mdstar; break;
+    case 0x005F6C14u: val = h->mden; break;
+    case 0x005F6C18u: val = h->mdst; break;
+    case 0x005F6800u: val = h->c2dstat; break;
+    case 0x005F6804u: val = h->c2dlen; break;
+    case 0x005F6808u: val = h->c2dst; break;
+    case 0x1FA00020u: val = h->sar2; break;
+    case 0x1FA00028u: val = h->dmatcr2; break;
+    case 0x1FA0002Cu: val = h->chcr2; break;
+    case 0x1FA00040u: val = h->dmaor; break;
+    case 0x005F8000u: val = 0x17FD11DBu; break; /* PVR_ID */
+    case 0x005F8004u: val = 0x00000011u; break; /* PVR_REV */
+    case 0x005F8044u: val = h->fb_r_ctrl; break;
+    case 0x005F8050u: val = h->fb_r_sof1; break;
+    case 0x005F8054u: val = h->fb_r_sof2; break;
+    case 0x005F805Cu: val = h->fb_r_size; break;
+    case 0x005F80D0u: val = h->spg_ctl; break;
+    case 0x005F80D8u: val = h->spg_load; break;
+    case 0x005F810Cu: { /* SPG_STATUS */
+        uint32_t vb = (h->vblank_line >= 240u) ? (1u << 13) : 0u;
+        val = vb | ((h->vblank_field & 1u) << 10) | (h->vblank_line & 0x3FFu);
+        break;
+    }
+    case 0x1F800020u: val = (h->bsc_rtcnt++ & 0xFFu); break; /* BSC RTCNT */
+    case 0x1F800028u: val = (h->bsc_rfcr++ & 0x3FFu); break; /* BSC RFCR */
+    case 0x1F80002Cu: val = h->gpio_pctra; break;
+    case 0x1F800030u: {
+        uint32_t oe = (h->gpio_pctra & 1u) | ((h->gpio_pctra >> 1) & 2u);
+        uint32_t low = (oe & ~h->gpio_pdtra & 3u) != 0u;
+        val = low ? 0xFFFCu : 0xFFFFu; /* VA0 A0/A1 tie + composite cable strap */
+        break;
+    }
+    case 0x1FD00004u: val = h->intc_ipra; break;
+    case 0x1FD00008u: val = h->intc_iprb; break;
+    case 0x1FD0000Cu: val = h->intc_iprc; break;
+    case 0x1FD80004u: val = h->tmu_tstr; break;
+    case 0x1FD8000Cu: val = h->tmu_tcnt[0]; break;
+    case 0x1FD80018u: val = h->tmu_tcnt[1]; break;
+    case 0x1FD80024u: val = h->tmu_tcnt[2]; break;
+    case 0x1FD80010u: val = h->tmu_tcr[0]; break;
+    case 0x1FD8001Cu: val = h->tmu_tcr[1]; break;
+    case 0x1FD80028u: val = h->tmu_tcr[2]; break;
+    case 0x1FE80010u: val = 0x0060u; break;
+    default:
+        val = 0u;
+        break;
+    }
+    }
+    return val;
+}
+
+static void bios_host_write(void *user, uint32_t phys, uint32_t val, uint32_t size) {
+    bios_host_t *h = (bios_host_t *)user;
+    uint32_t p29 = phys & 0x1FFFFFFFu;
+    if (dc_periph_write(&h->periph, h->cur_cycles, p29, val, size)) {
+        if (h->st) bios_host_update_irq(h, h->st);
+        return;
+    }
+    switch (p29) {
+    case 0x005F6900u: h->istnrm &= ~val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6908u: h->isterr &= ~val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6910u: h->iml2nrm = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6914u: h->iml2ext = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6918u: h->iml2err = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6920u: h->iml4nrm = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6924u: h->iml4ext = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6928u: h->iml4err = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6930u: h->iml6nrm = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6934u: h->iml6ext = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6938u: h->iml6err = val; if (h->st) bios_host_update_irq(h, h->st); break;
+    case 0x005F6C04u: h->mdstar = val; break;
+    case 0x005F6C14u: h->mden = val; break;
+    case 0x005F6C18u:
+        if (val & 1u) {
+            dc_maple_handle_dma(&h->periph, h->ram, SH4_RAM_SIZE, h->mdstar, h->mden, 0u, 128u, 128u, 0u, 0u);
+            h->istnrm |= (1u << 12); /* MAPLE_DMA */
+            if (h->st) bios_host_update_irq(h, h->st);
+        }
+        h->mdst = 0u;
+        break;
+    case 0x005F6800u: h->c2dstat = val; break;
+    case 0x005F6804u: h->c2dlen = val; break;
+    case 0x005F6808u:
+        if (val & 1u) {
+            uint32_t src = h->sar2 & 0x00FFFFE0u;
+            uint32_t len = h->c2dlen & 0x00FFFFE0u;
+            for (uint32_t pos = 0u; pos < len && (src + pos + 32u) <= SH4_RAM_SIZE; pos += 32u) {
+                uint32_t pkt[8];
+                for (int w = 0; w < 8; ++w) {
+                    pkt[w] = rd32_le(h->ram + src + pos + (uint32_t)w * 4u);
+                }
+                bios_host_sq_flush(h, h->c2dstat + pos, pkt);
+            }
+            h->sar2 += len;
+            h->dmatcr2 = 0u;
+            h->chcr2 |= 2u;
+            h->c2dlen = 0u;
+            h->istnrm |= (1u << 19); /* PVR_DMA */
+            if (h->st) bios_host_update_irq(h, h->st);
+        }
+        h->c2dst = 0u;
+        break;
+    case 0x1FA00020u: h->sar2 = val; break;
+    case 0x1FA00028u: h->dmatcr2 = val; break;
+    case 0x1FA0002Cu: h->chcr2 = val; break;
+    case 0x1FA00040u: h->dmaor = val; break;
+    case 0x005F8014u:
+        h->startrender_count += 1u;
+        h->render_countdown = 200u;
+        break;
+    case 0x005F8044u: h->fb_r_ctrl = val; break;
+    case 0x005F8050u: h->fb_r_sof1 = val; break;
+    case 0x005F8054u: h->fb_r_sof2 = val; break;
+    case 0x005F805Cu: h->fb_r_size = val; break;
+    case 0x005F80D0u: h->spg_ctl = val; break;
+    case 0x005F80D8u: h->spg_load = val; break;
+    case 0x005F8144u:
+        h->ta_list_init_count += 1u;
+        h->ta_active_list = -1;
+        h->ta_rem_64b = 0;
+        break;
+    case 0x1F800020u: h->bsc_rtcnt = val & 0xFFu; break;
+    case 0x1F800028u: h->bsc_rfcr = val & 0x3FFu; break;
+    case 0x1F80002Cu: h->gpio_pctra = val; break;
+    case 0x1F800030u: h->gpio_pdtra = val; break;
+    case 0x1FD00004u: h->intc_ipra = val; break;
+    case 0x1FD00008u: h->intc_iprb = val; break;
+    case 0x1FD0000Cu: h->intc_iprc = val; break;
+    case 0x1FD80004u: h->tmu_tstr = val; break;
+    case 0x1FD80008u: h->tmu_tcor[0] = val; break;
+    case 0x1FD8000Cu: h->tmu_tcnt[0] = val; break;
+    case 0x1FD80010u: h->tmu_tcr[0] = val; break;
+    case 0x1FD80014u: h->tmu_tcor[1] = val; break;
+    case 0x1FD80018u: h->tmu_tcnt[1] = val; break;
+    case 0x1FD8001Cu: h->tmu_tcr[1] = val; break;
+    case 0x1FD80020u: h->tmu_tcor[2] = val; break;
+    case 0x1FD80024u: h->tmu_tcnt[2] = val; break;
+    case 0x1FD80028u: h->tmu_tcr[2] = val; break;
+    case 0x1FE8000Cu: h->scif_log_count += 1u; break;
+    default: break;
+    }
+}
+
+static void bios_host_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]) {
+    bios_host_t *h = (bios_host_t *)user;
+    uint32_t area = (dst_addr >> 24) & 0x1Fu;
+    if (area != 0x10u && area != 0x12u) {
+        return;
+    }
+    h->ta_sq_bursts += 1u;
+    if (h->ta_rem_64b > 0) {
+        h->ta_rem_64b = 0;
+        return;
+    }
+    uint32_t pcw = words[0];
+    uint32_t ptype = (pcw >> 29) & 7u;
+    if (ptype == 4u || ptype == 5u) {
+        h->ta_active_list = (int)((pcw >> 24) & 7u);
+        int is_mod = (h->ta_active_list == 1 || h->ta_active_list == 3);
+        int col_type = (int)((pcw >> 4) & 3u);
+        int two_vol = (pcw & (1u << 6)) != 0u;
+        int offset = (pcw & (1u << 2)) != 0u;
+        if (!is_mod && ptype == 4u && two_vol && (col_type == 2 || (col_type == 3 && offset))) {
+            h->ta_rem_64b = 1;
+        }
+        return;
+    }
+    if (ptype == 7u && h->ta_active_list >= 0) {
+        return;
+    }
+    if (ptype == 0u) {
+        int lst = h->ta_active_list;
+        uint32_t bit = 0u;
+        if (lst == 0)      bit = (1u << 7);  /* OPAQUEDONE */
+        else if (lst == 1) bit = (1u << 8);  /* OPAQUEMODDONE */
+        else if (lst == 2) bit = (1u << 9);  /* TRANSDONE */
+        else if (lst == 3) bit = (1u << 10); /* TRANSMODDONE */
+        else if (lst == 4) bit = (1u << 21); /* PUNCHTHROUGHDONE */
+        if (bit != 0u) {
+            h->istnrm |= bit;
+            if (h->st) bios_host_update_irq(h, h->st);
+        }
+        h->ta_active_list = -1;
+    }
+}
+
+static void test_real_dc_bios_boot(uint8_t *ram) {
+    const char *bios_path = getenv("DC_BIOS_PATH");
+    if (!bios_path || bios_path[0] == '\0') {
+        printf("test_real_dc_bios_boot: skipped (DC_BIOS_PATH unset)\n");
+        return;
+    }
+    FILE *f = fopen(bios_path, "rb");
+    CHECK(f != NULL);
+    uint8_t *bios = (uint8_t *)calloc(1u, SH4_BIOS_SIZE);
+    uint8_t *aica_ram = (uint8_t *)calloc(1u, DC_AICA_RAM_SIZE);
+    uint8_t *flash = (uint8_t *)calloc(1u, DC_FLASH_SIZE);
+    CHECK(bios != NULL && aica_ram != NULL && flash != NULL);
+    size_t nread = fread(bios, 1u, SH4_BIOS_SIZE, f);
+    fclose(f);
+    CHECK(nread == SH4_BIOS_SIZE);
+    CHECK(dc_is_bios_header(bios, 4096u, SH4_BIOS_SIZE) == 1);
+    CHECK(dc_is_bios_header(bios, 0x7B0u, SH4_BIOS_SIZE) == 0);
+    CHECK(dc_is_bios_header(bios, 4096u, SH4_BIOS_SIZE - 1u) == 0);
+    CHECK(dc_is_bios_header((const uint8_t *)"\x7f" "ELF", 4u, SH4_BIOS_SIZE) == 0);
+    {
+        uint8_t fake_hdr[4096];
+        memset(fake_hdr, 0, sizeof(fake_hdr));
+        memcpy(fake_hdr, "\x7f" "ELF", 4u);
+        CHECK(dc_is_bios_header(fake_hdr, sizeof(fake_hdr), SH4_BIOS_SIZE) == 0);
+    }
+    CHECK(dc_is_bios_image(bios, SH4_BIOS_SIZE) == 1);
+    dc_flash_seed_default(flash);
+
+    bios_host_t *h = (bios_host_t *)calloc(1u, sizeof(*h));
+    CHECK(h != NULL);
+    h->ram = ram;
+    h->ta_active_list = -1;
+    dc_periph_init(&h->periph, aica_ram, flash);
+
+    sh4_state_t st;
+    memset(&st, 0, sizeof(st));
+    h->st = &st;
+    st.ram = ram;
+    st.ram_size = SH4_RAM_SIZE;
+    st.bios = bios;
+    st.bios_size = SH4_BIOS_SIZE;
+    st.read_cb = bios_host_read;
+    st.write_cb = bios_host_write;
+    st.sq_flush_cb = bios_host_sq_flush;
+    st.bus_user = h;
+    sh4_reset(&st);
+
+    uint64_t sbytes = sh4_jit_scratch_bytes(SH4_RAM_SIZE);
+    uint8_t *jit_scratch = (uint8_t *)calloc(1u, (size_t)sbytes);
+    uint8_t *jit_buf = (uint8_t *)calloc(1u, 4u * 1024u * 1024u);
+    CHECK(jit_scratch != NULL && jit_buf != NULL);
+    fes_host_api_v1_t host_api;
+    memset(&host_api, 0, sizeof(host_api));
+    fes_routine_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.host = &host_api;
+    actx.jit_rw = jit_buf;
+    actx.jit_rx = jit_buf;
+    actx.jit_bytes = 4u * 1024u * 1024u;
+    sh4_jit_ctx_t bjctx;
+    CHECK(sh4_jit_init(&bjctx, &actx, &st, jit_scratch, sbytes) == 0);
+
+    const uint64_t max_steps = 120000000ULL;
+    uint64_t step = 0u;
+    uint64_t next_jit_check = 0u;
+    int rc = SH4_STEP_OK;
+    for (; step < max_steps; ++step) {
+        h->last_pc = st.pc;
+        h->cur_cycles = st.cycles;
+        if ((step & 0xFFFu) == 0u) {
+            dc_periph_tick(&h->periph, st.cycles, 4u);
+            for (int ti = 0; ti < 3; ++ti) {
+                if (h->tmu_tstr & (1u << ti)) {
+                    uint32_t dec = 256u;
+                    if (h->tmu_tcnt[ti] < dec) {
+                        h->tmu_tcnt[ti] = h->tmu_tcor[ti];
+                        h->tmu_tcr[ti] |= 0x100u; /* UNF */
+                    } else {
+                        h->tmu_tcnt[ti] -= dec;
+                    }
+                }
+            }
+            h->vblank_line += 1u;
+            if (h->vblank_line == 240u) {
+                h->istnrm |= (1u << 3); /* VBLANK_IN */
+            }
+            if (h->vblank_line >= 263u) {
+                h->vblank_line = 0u;
+                h->vblank_field ^= 1u;
+                h->vblank_count += 1u;
+                h->istnrm |= (1u << 4); /* VBLANK_OUT */
+            }
+            if (h->render_countdown > 0u) {
+                if (h->render_countdown <= 4096u) {
+                    h->render_countdown = 0u;
+                    h->istnrm |= 0x7u; /* RENDERDONE_TSP | ISP | VIDEO */
+                } else {
+                    h->render_countdown -= 4096u;
+                }
+            }
+            bios_host_update_irq(h, &st);
+        }
+        if (step >= next_jit_check && !st.in_delay_slot && !st.sleeping) {
+            sh4_jit_entry_t *ent = sh4_jit_lookup_or_compile(&bjctx, &st);
+            if (ent) {
+                next_jit_check = step + ent->insn_count;
+            }
+        }
+        rc = sh4_step_one(&st);
+        if (rc == SH4_STEP_SLEEP) {
+            st.cycles += 64u;
+            continue;
+        }
+        if (rc == SH4_STEP_UNHANDLED) {
+            fprintf(stderr, "REAL BIOS UNHANDLED OPCODE: pc=0x%08x op=0x%04x step=%llu\n",
+                    st.unhandled_pc, st.unhandled_opcode, (unsigned long long)step);
+            break;
+        }
+        if (rc != SH4_STEP_OK) {
+            break;
+        }
+        if (h->startrender_count >= 5u) {
+            break;
+        }
+    }
+    printf("real dc_boot.bin trace: steps=%llu pc=0x%08x rc=%d g1_reset=%u gd_pkts=%u "
+           "modem=%u modem_stage=%u aica_en=%u aica_fault=%u maple_info=%u ta_init=%u ta_sq=%u "
+           "startrender=%u fb_r_ctrl=0x%08x fb_r_size=0x%08x sof1=0x%08x sof2=0x%08x vbl=%u "
+           "jit_compiled=%u jit_smc=%u\n",
+           (unsigned long long)step, st.pc, rc,
+           h->periph.gdrom.g1_reset_seen, h->periph.gdrom.pkt_cmds,
+           h->periph.modem.accessed, h->periph.modem.stage,
+           h->periph.aica.arm.enabled, h->periph.aica.arm.fault,
+           h->periph.maple_devinfo_count, h->ta_list_init_count, h->ta_sq_bursts,
+           h->startrender_count, h->fb_r_ctrl, h->fb_r_size, h->fb_r_sof1, h->fb_r_sof2, h->vblank_count,
+           bjctx.blocks_compiled, bjctx.smc_invalidations);
+    CHECK(rc != SH4_STEP_UNHANDLED);
+    CHECK(h->periph.aica.arm.fault == 0u);
+    CHECK(h->periph.gdrom.g1_reset_seen >= 1u);
+    CHECK(h->periph.gdrom.pkt_cmds >= 1u);
+    CHECK(h->periph.maple_devinfo_count >= 1u);
+    CHECK(h->ta_sq_bursts >= 2000u);
+    CHECK(h->startrender_count >= 5u);
+    CHECK((h->fb_r_ctrl & 1u) != 0u);
+    CHECK(bjctx.smc_invalidations < 2000u);
+
+    free(jit_buf);
+    free(jit_scratch);
+    free(h);
+    free(flash);
+    free(aica_ram);
+    free(bios);
+}
+
 int main(void) {
     uint8_t *ram = (uint8_t *)calloc(1u, SH4_RAM_SIZE);
     CHECK(ram != NULL);
@@ -664,6 +1248,8 @@ int main(void) {
     test_a64_jit_encoder_and_cache(ram);
     test_appcore_cosim_lifecycle(ram);
     test_kos_isa_ocram_p4_and_double_fpu(ram);
+    test_dc_bios_periph_units(ram);
+    test_real_dc_bios_boot(ram);
 
     free(ram);
     printf("sh4_appcore: PASS\n");

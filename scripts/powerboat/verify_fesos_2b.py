@@ -289,8 +289,44 @@ def _paeth_predictor(a: int, b: int, c: int) -> int:
     return c
 
 
-def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | None:
-    """Decode a non-interlaced PNG using stdlib only and return (last_row_rgb24, w, h)."""
+def _row_to_rgb24(row: bytes, width: int, color_type: int, bit_depth: int, plte: bytes) -> bytes | None:
+    out = bytearray(width * 3)
+    if color_type == 2:
+        out[:] = row[: width * 3]
+    elif color_type == 6:
+        for x in range(width):
+            out[x * 3] = row[x * 4]
+            out[x * 3 + 1] = row[x * 4 + 1]
+            out[x * 3 + 2] = row[x * 4 + 2]
+    elif color_type == 3:
+        mask = (1 << bit_depth) - 1
+        ppb = 8 // bit_depth
+        n_entries = len(plte) // 3
+        for x in range(width):
+            byte_val = row[x // ppb]
+            shift = 8 - bit_depth * ((x % ppb) + 1)
+            idx = (byte_val >> shift) & mask
+            if idx >= n_entries:
+                return None
+            out[x * 3] = plte[idx * 3]
+            out[x * 3 + 1] = plte[idx * 3 + 1]
+            out[x * 3 + 2] = plte[idx * 3 + 2]
+    elif color_type == 0:
+        for x in range(width):
+            v = row[x]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    elif color_type == 4:
+        for x in range(width):
+            v = row[x * 2]
+            out[x * 3] = v
+            out[x * 3 + 1] = v
+            out[x * 3 + 2] = v
+    return bytes(out)
+
+
+def _decode_png_info(png_bytes: bytes) -> tuple[int, int, int, int, bytes, bytes, int, int] | None:
     if not png_bytes or len(png_bytes) < 33 or png_bytes[:8] != PNG_SIGNATURE:
         return None
     pos = 8
@@ -348,71 +384,89 @@ def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | Non
     stride = row_bytes + 1
     if len(raw) < height * stride:
         return None
+    return width, height, bit_depth, color_type, plte, raw, row_bytes, bpp
 
+
+def _unfilter_png_row(src: bytes, prev: bytearray, cur: bytearray, ftype: int, row_bytes: int, bpp: int) -> bool:
+    if ftype == 0:
+        cur[:] = src
+    elif ftype == 1:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + left) & 0xFF
+    elif ftype == 2:
+        for i in range(row_bytes):
+            cur[i] = (src[i] + prev[i]) & 0xFF
+    elif ftype == 3:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+    elif ftype == 4:
+        for i in range(row_bytes):
+            left = cur[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            up_left = prev[i - bpp] if i >= bpp else 0
+            cur[i] = (src[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+    else:
+        return False
+    return True
+
+
+def summarize_png_visible_display(png_bytes: bytes) -> dict | None:
+    """Hash and count unique colors in visible non-footer rows (0..height-2) of a PNG."""
+    info = _decode_png_info(png_bytes)
+    if info is None:
+        return None
+    width, height, bit_depth, color_type, plte, raw, row_bytes, bpp = info
+    if height < 2:
+        return None
+    stride = row_bytes + 1
+    x0, x1 = (160, 1120) if width == 1280 else (0, width)
+    prev = bytearray(row_bytes)
+    cur = bytearray(row_bytes)
+    h = hashlib.sha256()
+    colors: set[bytes] = set()
+    for y in range(height - 1):
+        off = y * stride
+        if not _unfilter_png_row(raw[off + 1 : off + stride], prev, cur, raw[off], row_bytes, bpp):
+            return None
+        rgb = _row_to_rgb24(cur, width, color_type, bit_depth, plte)
+        if rgb is None:
+            return None
+        region = rgb[x0 * 3 : x1 * 3]
+        h.update(region)
+        if len(colors) < 64:
+            for i in range(0, len(region), 3):
+                colors.add(region[i : i + 3])
+                if len(colors) >= 64:
+                    break
+        prev, cur = cur, prev
+    return {
+        "visible_sha256": h.hexdigest(),
+        "unique_colors": len(colors),
+        "width": width,
+        "height": height,
+    }
+
+
+def extract_png_last_row_rgb24(png_bytes: bytes) -> tuple[bytes, int, int] | None:
+    """Decode a non-interlaced PNG using stdlib only and return (last_row_rgb24, w, h)."""
+    info = _decode_png_info(png_bytes)
+    if info is None:
+        return None
+    width, height, bit_depth, color_type, plte, raw, row_bytes, bpp = info
+    stride = row_bytes + 1
     prev = bytearray(row_bytes)
     cur = bytearray(row_bytes)
     for y in range(height):
         off = y * stride
-        ftype = raw[off]
-        src = raw[off + 1 : off + stride]
-        if ftype == 0:
-            cur[:] = src
-        elif ftype == 1:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + left) & 0xFF
-        elif ftype == 2:
-            for i in range(row_bytes):
-                cur[i] = (src[i] + prev[i]) & 0xFF
-        elif ftype == 3:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
-        elif ftype == 4:
-            for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                up = prev[i]
-                up_left = prev[i - bpp] if i >= bpp else 0
-                cur[i] = (src[i] + _paeth_predictor(left, up, up_left)) & 0xFF
-        else:
+        if not _unfilter_png_row(raw[off + 1 : off + stride], prev, cur, raw[off], row_bytes, bpp):
             return None
         prev, cur = cur, prev
-
-    last = prev
-    out = bytearray(width * 3)
-    if color_type == 2:
-        out[:] = last[: width * 3]
-    elif color_type == 6:
-        for x in range(width):
-            out[x * 3] = last[x * 4]
-            out[x * 3 + 1] = last[x * 4 + 1]
-            out[x * 3 + 2] = last[x * 4 + 2]
-    elif color_type == 3:
-        mask = (1 << bit_depth) - 1
-        ppb = 8 // bit_depth
-        n_entries = len(plte) // 3
-        for x in range(width):
-            byte_val = last[x // ppb]
-            shift = 8 - bit_depth * ((x % ppb) + 1)
-            idx = (byte_val >> shift) & mask
-            if idx >= n_entries:
-                return None
-            out[x * 3] = plte[idx * 3]
-            out[x * 3 + 1] = plte[idx * 3 + 1]
-            out[x * 3 + 2] = plte[idx * 3 + 2]
-    elif color_type == 0:
-        for x in range(width):
-            v = last[x]
-            out[x * 3] = v
-            out[x * 3 + 1] = v
-            out[x * 3 + 2] = v
-    elif color_type == 4:
-        for x in range(width):
-            v = last[x * 2]
-            out[x * 3] = v
-            out[x * 3 + 1] = v
-            out[x * 3 + 2] = v
-    return bytes(out), width, height
+    out = _row_to_rgb24(prev, width, color_type, bit_depth, plte)
+    if out is None:
+        return None
+    return out, width, height
 
 
 def _decode_dc_hybrid_footer_row(row_rgb: bytes, w: int, h: int) -> dict | None:
@@ -878,6 +932,7 @@ class Runner:
         core_pilot_fcore: Path | None = None,
         appcore_bench_fcore: Path | None = None,
         dreamcast_hybrid_fcore: Path | None = None,
+        dreamcast_bios: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
@@ -904,6 +959,7 @@ class Runner:
         self.core_pilot_fcore = core_pilot_fcore
         self.appcore_bench_fcore = appcore_bench_fcore
         self.dreamcast_hybrid_fcore = dreamcast_hybrid_fcore
+        self.dreamcast_bios = dreamcast_bios
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
@@ -1265,9 +1321,24 @@ class Runner:
             hdrs.update(headers)
         for attempt in range(6):
             data = body
-            if method == "POST" and path == "/v1/development/core" and body:
+            if (
+                method == "POST"
+                and body
+                and (
+                    path == "/v1/development/core"
+                    or (
+                        path in (
+                            "/v1/development/insert-media",
+                            "/v1/development/live-media",
+                            "/v1/development/media",
+                        )
+                        and len(body) > 16384
+                    )
+                )
+            ):
                 # The agent requires one length-delimited request and rejects
-                # HTTP chunked transfer encoding. Media operations stay unpaced.
+                # HTTP chunked transfer encoding. Pace large uploads below one
+                # Ethernet MSS so FesOS's three-MSS receive window cannot stall.
                 hdrs["Content-Length"] = str(len(body))
                 data = _paced_core_upload(body, timeout)
             req = urllib.request.Request(base_url + path, data=data, headers=hdrs, method=method)
@@ -1385,6 +1456,7 @@ class Runner:
         core_pilot_fcore_bytes: bytes | None = None,
         appcore_bench_fcore_bytes: bytes | None = None,
         dreamcast_hybrid_fcore_bytes: bytes | None = None,
+        dreamcast_bios_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -2107,10 +2179,12 @@ class Runner:
                         break
                     time.sleep(0.5)
 
-            # Milestone 7+9: if removable unit 0 is advertised, hot-load the standalone
-            # 640x480 textured+translucent EM_SH KOS demo ELF, verify animation + input,
-            # and eject back to 320x240 Holly Breakout before stopping.
+            # Milestone 7+9 / BIOS boot: if removable unit 0 is advertised, optionally
+            # hot-load a 2 MiB Dreamcast BIOS (dc_boot.bin) through swirl -> System Menu,
+            # then hot-load the standalone 640x480 textured+translucent EM_SH KOS demo ELF,
+            # verify animation + input, and eject back to 320x240 Holly Breakout before stopping.
             kos_result = None
+            bios_result = None
             media_units = dl_st.get("media_units") or dl_st.get("mediaUnits") or dl_info.get("media_units") or []
             has_unit0 = any(
                 isinstance(u, dict) and int(u.get("unit", -1)) == 0
@@ -2118,6 +2192,113 @@ class Runner:
             )
             dl_gen = int(dl_info.get("generation", 0))
             if has_unit0 and dl_gen >= 1 and metrics is not None and metrics.get("status") == 2:
+                media_hdrs = {
+                    **lease_hdr,
+                    "X-FogCast-Package-ID": dh_pkg_id,
+                    "X-FogCast-Core-Generation": str(dl_gen),
+                    "X-FogCast-Media-Unit": "0",
+                }
+                expected_kos_loads = 1
+                if dreamcast_bios_bytes is not None:
+                    assert len(dreamcast_bios_bytes) == 2 * 1024 * 1024, (
+                        f"dreamcast-bios must be 2 MiB, got {len(dreamcast_bios_bytes)} bytes"
+                    )
+                    st_bins, _, raw_bins = self.http_req(
+                        base_url,
+                        tok,
+                        "POST",
+                        "/v1/development/insert-media",
+                        body=dreamcast_bios_bytes,
+                        headers={**media_hdrs, "Content-Type": "application/octet-stream"},
+                        timeout=180.0,
+                    )
+                    assert st_bins == 200, f"dreamcast-bios insert-media failed: {st_bins} {raw_bins[:300]!r}"
+                    time.sleep(1.5)
+
+                    bios_deadline = time.time() + 90.0
+                    bios_m1 = None
+                    bios_vis1 = None
+                    bios_png1 = b""
+                    while time.time() < bios_deadline:
+                        try:
+                            st_bd, _hdrs_bd, raw_bd = self.http_req(
+                                base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                            )
+                        except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
+                            time.sleep(0.75)
+                            continue
+                        if st_bd == 200 and raw_bd[:8] == PNG_SIGNATURE:
+                            dec_b = decode_dc_hybrid_footer_png(raw_bd)
+                            if (
+                                dec_b is not None
+                                and dec_b.get("disp_w") == 640
+                                and dec_b.get("disp_h") == 480
+                                and dec_b.get("live_loads", 0) >= 1
+                                and dec_b.get("live_frames", 0) >= 18
+                            ):
+                                vis_b = summarize_png_visible_display(raw_bd)
+                                if vis_b is not None and vis_b["unique_colors"] >= 4:
+                                    bios_m1 = dec_b
+                                    bios_vis1 = vis_b
+                                    bios_png1 = raw_bd
+                                    (self.D / "dreamcast-hybrid-bios-swirl.png").write_bytes(bios_png1)
+                                    break
+                        time.sleep(0.75)
+
+                    bios_m2 = None
+                    bios_vis2 = None
+                    bios_png2 = b""
+                    if bios_m1 is not None and bios_vis1 is not None:
+                        time.sleep(16.0)
+                        menu_deadline = time.time() + 45.0
+                        while time.time() < menu_deadline:
+                            try:
+                                st_bd2, _hdrs_bd2, raw_bd2 = self.http_req(
+                                    base_url, tok, "GET", "/v1/display/frame?source=display&format=png", timeout=6.0,
+                                )
+                            except (http.client.IncompleteRead, TimeoutError, OSError, urllib.error.URLError):
+                                time.sleep(0.75)
+                                continue
+                            if st_bd2 == 200 and raw_bd2[:8] == PNG_SIGNATURE:
+                                dec_b2 = decode_dc_hybrid_footer_png(raw_bd2)
+                                if dec_b2 is not None and dec_b2.get("live_frames", 0) > bios_m1.get("live_frames", 0):
+                                    vis_b2 = summarize_png_visible_display(raw_bd2)
+                                    if (
+                                        vis_b2 is not None
+                                        and vis_b2["unique_colors"] >= 4
+                                        and vis_b2["visible_sha256"] != bios_vis1["visible_sha256"]
+                                    ):
+                                        bios_m2 = dec_b2
+                                        bios_vis2 = vis_b2
+                                        bios_png2 = raw_bd2
+                                        (self.D / "dreamcast-hybrid-bios-menu.png").write_bytes(bios_png2)
+                                        break
+                            time.sleep(0.75)
+
+                    assert bios_m1 is not None and bios_vis1 is not None, (
+                        "dreamcast-hybrid BIOS visible 640x480 swirl frame never observed"
+                    )
+                    assert bios_m2 is not None and bios_vis2 is not None and bios_m2.get("live_frames", 0) > bios_m1.get("live_frames", 0), (
+                        f"dreamcast-hybrid BIOS did not visibly advance past swirl: m1={bios_m1} m2={bios_m2}"
+                    )
+                    assert bios_vis1["visible_sha256"] != bios_vis2["visible_sha256"], (
+                        "dreamcast-hybrid BIOS visible display rows 0..718 did not change between swirl and menu"
+                    )
+                    expected_kos_loads = int(bios_m2["live_loads"]) + 1
+                    bios_result = {
+                        "bios_bytes": len(dreamcast_bios_bytes),
+                        "bios_sha256": sha_bytes(dreamcast_bios_bytes),
+                        "disp_w": bios_m2["disp_w"],
+                        "disp_h": bios_m2["disp_h"],
+                        "live_loads": bios_m2["live_loads"],
+                        "live_frames_swirl": bios_m1["live_frames"],
+                        "live_frames_menu": bios_m2["live_frames"],
+                        "visible_sha256_swirl": bios_vis1["visible_sha256"],
+                        "visible_sha256_menu": bios_vis2["visible_sha256"],
+                        "unique_colors_swirl": bios_vis1["unique_colors"],
+                        "unique_colors_menu": bios_vis2["unique_colors"],
+                    }
+
                 gen_script = (
                     Path(__file__).resolve().parents[2]
                     / "sources/misteross/boards/de25nano/dreamcast_hybrid/cpu/gen_dc_kos_demo_elf.py"
@@ -2125,12 +2306,6 @@ class Runner:
                 kos_elf = self.D / "dc_kos_demo.elf"
                 subprocess.check_call([sys.executable, str(gen_script), "--output", str(kos_elf)])
                 kos_bytes = kos_elf.read_bytes()
-                media_hdrs = {
-                    **lease_hdr,
-                    "X-FogCast-Package-ID": dh_pkg_id,
-                    "X-FogCast-Core-Generation": str(dl_gen),
-                    "X-FogCast-Media-Unit": "0",
-                }
                 st_ins, _, raw_ins = self.http_req(
                     base_url,
                     tok,
@@ -2160,7 +2335,7 @@ class Runner:
                             dec_k is not None
                             and dec_k.get("disp_w") == 640
                             and dec_k.get("disp_h") == 480
-                            and dec_k.get("live_loads", 0) >= 1
+                            and dec_k.get("live_loads", 0) >= expected_kos_loads
                             and dec_k.get("live_frames", 0) >= 3
                         ):
                             kos_m1 = dec_k
@@ -2280,6 +2455,8 @@ class Runner:
             assert metrics.get("vram_direct_ok") == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
             assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
             metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
+            if bios_result is not None:
+                metrics["bios_boot"] = bios_result
             if kos_result is not None:
                 metrics["kos_demo"] = kos_result
             assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
@@ -2443,6 +2620,9 @@ class Runner:
         if self.dreamcast_hybrid_fcore is not None:
             dreamcast_hybrid_fcore_bytes = self.dreamcast_hybrid_fcore.read_bytes()
             images[self.dreamcast_hybrid_fcore.name] = sha_bytes(dreamcast_hybrid_fcore_bytes)
+        dreamcast_bios_bytes: bytes | None = None
+        if self.dreamcast_bios is not None:
+            dreamcast_bios_bytes = self.dreamcast_bios.read_bytes()
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -2593,6 +2773,7 @@ class Runner:
                 core_pilot_fcore_bytes=core_pilot_fcore_bytes,
                 appcore_bench_fcore_bytes=appcore_bench_fcore_bytes,
                 dreamcast_hybrid_fcore_bytes=dreamcast_hybrid_fcore_bytes,
+                dreamcast_bios_bytes=dreamcast_bios_bytes,
             )
             if "contract5" in results:
                 uart_markers = assert_contract5_uart_markers(self.uart_text(boot_off))
@@ -2743,6 +2924,7 @@ def main() -> int:
     ap.add_argument("--core-pilot-fcore", default="")
     ap.add_argument("--appcore-bench-fcore", default="")
     ap.add_argument("--dreamcast-hybrid-fcore", default="")
+    ap.add_argument("--dreamcast-bios", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -2765,6 +2947,7 @@ def main() -> int:
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         appcore_bench_fcore=Path(args.appcore_bench_fcore) if args.appcore_bench_fcore else None,
         dreamcast_hybrid_fcore=Path(args.dreamcast_hybrid_fcore) if args.dreamcast_hybrid_fcore else None,
+        dreamcast_bios=Path(args.dreamcast_bios) if args.dreamcast_bios else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,

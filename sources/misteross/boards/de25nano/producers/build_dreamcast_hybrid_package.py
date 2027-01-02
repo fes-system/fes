@@ -83,6 +83,7 @@ MACHINE = Machine(
     appcore_sources=(
         'cores/fes-common/cpu/sh4_appcore/sh4_interp.c',
         'cores/fes-common/cpu/sh4_appcore/sh4_jit_arm64.c',
+        'cores/fes-common/cpu/sh4_appcore/dc_bios_periph.c',
         'boards/de25nano/dreamcast_hybrid/cpu/dreamcast_hybrid_appcore.c',
     ),
     appcore_include_dirs=(

@@ -38,12 +38,56 @@ static inline void sh4_store_u32_le(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
 
-static inline void sh4_mark_code_dirty(sh4_state_t *st, uint32_t ram_off) {
-    if (st->code_dirty_pages && st->code_dirty_count > 0u) {
-        uint32_t page = ram_off >> 12;
-        if (page < st->code_dirty_count) {
-            st->code_dirty_pages[page] = 1u;
+static inline void sh4_mark_code_dirty_span(sh4_state_t *st, uint32_t ram_off, uint32_t bytes) {
+    if (st->code_dirty_pages && st->code_dirty_count > 0u && bytes > 0u) {
+        uint32_t end_off = ram_off + bytes - 1u;
+        uint32_t p0 = ram_off >> 12;
+        uint32_t p1 = end_off >> 12;
+        if (p0 >= st->code_dirty_count) {
+            return;
         }
+        if (p1 >= st->code_dirty_count) {
+            p1 = st->code_dirty_count - 1u;
+            end_off = (st->code_dirty_count << 12) - 1u;
+        }
+        if (st->jit_code_lines && st->jit_code_lines_words > 0u) {
+            uint32_t l0 = ram_off >> 6;
+            uint32_t l1 = end_off >> 6;
+            uint32_t hit = 0u;
+            for (uint32_t ln = l0; ln <= l1; ++ln) {
+                uint32_t w = ln >> 5;
+                if (w < st->jit_code_lines_words && (st->jit_code_lines[w] & (1u << (ln & 31u)))) {
+                    hit = 1u;
+                    break;
+                }
+            }
+            if (!hit) {
+                return;
+            }
+        }
+        uint32_t wend = end_off + 1u;
+        if (st->smc_span_count > 0u) {
+            uint32_t idx = st->smc_span_count - 1u;
+            uint32_t lo = (ram_off < st->smc_span_off[idx]) ? ram_off : st->smc_span_off[idx];
+            uint32_t hi = (wend > st->smc_span_end[idx]) ? wend : st->smc_span_end[idx];
+            if (ram_off <= st->smc_span_end[idx] && wend >= st->smc_span_off[idx] && (hi - lo) <= 256u) {
+                st->smc_span_off[idx] = lo;
+                st->smc_span_end[idx] = hi;
+                st->jit_smc_pending = 1u;
+                return;
+            }
+        }
+        if (st->smc_span_count < SH4_SMC_SPAN_CAP) {
+            uint32_t idx = st->smc_span_count++;
+            st->smc_span_off[idx] = ram_off;
+            st->smc_span_end[idx] = wend;
+        } else {
+            for (uint32_t p = p0; p <= p1; ++p) {
+                st->code_dirty_pages[p] = 1u;
+            }
+            st->smc_span_overflow = 1u;
+        }
+        st->jit_smc_pending = 1u;
     }
 }
 
@@ -58,6 +102,8 @@ void sh4_reset(sh4_state_t *st) {
     fes_sh4_coherent_t *coh = st->coherent;
     uint8_t *dirty = st->code_dirty_pages;
     uint32_t dirty_cnt = st->code_dirty_count;
+    uint32_t *clines = st->jit_code_lines;
+    uint32_t clines_words = st->jit_code_lines_words;
     sh4_bus_read_fn rcb = st->read_cb;
     sh4_bus_write_fn wcb = st->write_cb;
     sh4_sq_flush_fn scb = st->sq_flush_cb;
@@ -79,6 +125,8 @@ void sh4_reset(sh4_state_t *st) {
     st->coherent = coh;
     st->code_dirty_pages = dirty;
     st->code_dirty_count = dirty_cnt;
+    st->jit_code_lines = clines;
+    st->jit_code_lines_words = clines_words;
     st->read_cb = rcb;
     st->write_cb = wcb;
     st->sq_flush_cb = scb;
@@ -163,7 +211,131 @@ static inline int sh4_is_ocram(const sh4_state_t *st, uint32_t phys) {
     return (st->ccr & 0x20u) != 0u && phys < 0x20000000u && (phys & 0x1C000000u) == 0x1C000000u;
 }
 
+static int sh4_p4_read(const sh4_state_t *st, uint32_t addr, uint32_t size, uint32_t *out) {
+    /* Memory-mapped IC/OC/ITLB/UTLB address & data arrays (0xF000_0000..0xF7FF_FFFF). */
+    if (addr >= 0xF0000000u && addr < 0xF8000000u) {
+        *out = 0u;
+        return 1;
+    }
+    /* SDMR2 / SDMR3 SDRAM mode register dummy aperture (0xFF90_0000..0xFF97_FFFF). */
+    if (addr >= 0xFF900000u && addr < 0xFF980000u) {
+        *out = 0u;
+        return 1;
+    }
+    uint32_t aligned = addr & ~3u;
+    uint32_t val = 0u;
+    int hit = 0;
+    if (aligned >= 0xFF000000u && aligned <= 0xFF000044u) {
+        switch (aligned) {
+        case 0xFF000000u: val = st->pteh; hit = 1; break;
+        case 0xFF000004u: val = st->ptel; hit = 1; break;
+        case 0xFF000008u: val = st->ttb; hit = 1; break;
+        case 0xFF00000Cu: val = st->tea; hit = 1; break;
+        case 0xFF000010u: val = st->mmucr; hit = 1; break;
+        case 0xFF000014u: val = st->basra; hit = 1; break;
+        case 0xFF000018u: val = st->basrb; hit = 1; break;
+        case 0xFF00001Cu: val = st->ccr; hit = 1; break;
+        case 0xFF000020u: val = st->tra; hit = 1; break;
+        case 0xFF000024u: val = st->last_expevt; hit = 1; break;
+        case 0xFF000028u: val = st->last_intevt; hit = 1; break;
+        case 0xFF000030u: val = 0x040205C1u; hit = 1; break; /* SH7091 PVR */
+        case 0xFF000034u: val = st->ptea; hit = 1; break;
+        case SH4_MMIO_QACR0: val = st->qacr0; hit = 1; break;
+        case SH4_MMIO_QACR1: val = st->qacr1; hit = 1; break;
+        case 0xFF000044u: val = 0x00000100u; hit = 1; break; /* SH7091 PRR */
+        default: break;
+        }
+    } else if (aligned >= 0xFF200000u && aligned <= 0xFF200024u) {
+        switch (aligned) {
+        case 0xFF200000u: val = st->bara; hit = 1; break;
+        case 0xFF200004u: val = st->bamra; hit = 1; break;
+        case 0xFF200008u: val = st->bbra; hit = 1; break;
+        case 0xFF20000Cu: val = st->barb; hit = 1; break;
+        case 0xFF200010u: val = st->bamrb; hit = 1; break;
+        case 0xFF200014u: val = st->bbrb; hit = 1; break;
+        case 0xFF200018u: val = st->bdrb; hit = 1; break;
+        case 0xFF20001Cu: val = st->bdmrb; hit = 1; break;
+        case 0xFF200020u: val = st->brcr; hit = 1; break;
+        default: break;
+        }
+    }
+    if (!hit) {
+        return 0;
+    }
+    uint32_t sh = (addr & 3u) * 8u;
+    if (size == 1u)      *out = (val >> sh) & 0xFFu;
+    else if (size == 2u) *out = (val >> sh) & 0xFFFFu;
+    else                 *out = val;
+    return 1;
+}
+
+static int sh4_p4_write(sh4_state_t *st, uint32_t addr, uint32_t val, uint32_t size) {
+    /* Memory-mapped IC/OC/ITLB/UTLB address & data arrays (0xF000_0000..0xF7FF_FFFF). */
+    if (addr >= 0xF0000000u && addr < 0xF8000000u) {
+        if (addr < 0xF1000000u) {
+            st->cache_flush_seq += 1u;
+        }
+        return 1;
+    }
+    /* SDMR2 / SDMR3 SDRAM mode register dummy aperture (0xFF90_0000..0xFF97_FFFF). */
+    if (addr >= 0xFF900000u && addr < 0xFF980000u) {
+        return 1;
+    }
+    uint32_t aligned = addr & ~3u;
+    uint32_t sh = (addr & 3u) * 8u;
+    uint32_t mask = (size == 1u) ? (0xFFu << sh) :
+                    (size == 2u) ? (0xFFFFu << sh) : 0xFFFFFFFFu;
+    uint32_t wval = (size == 4u) ? val : ((val << sh) & mask);
+
+    if (aligned >= 0xFF000000u && aligned <= 0xFF000044u) {
+        switch (aligned) {
+        case 0xFF000000u: st->pteh = (st->pteh & ~mask) | wval; return 1;
+        case 0xFF000004u: st->ptel = (st->ptel & ~mask) | wval; return 1;
+        case 0xFF000008u: st->ttb = (st->ttb & ~mask) | wval; return 1;
+        case 0xFF00000Cu: st->tea = (st->tea & ~mask) | wval; return 1;
+        case 0xFF000010u: st->mmucr = ((st->mmucr & ~mask) | wval) & ~0x04u; return 1; /* TI self-clears */
+        case 0xFF000014u: st->basra = (st->basra & ~mask) | (wval & 0xFFu); return 1;
+        case 0xFF000018u: st->basrb = (st->basrb & ~mask) | (wval & 0xFFu); return 1;
+        case 0xFF00001Cu: {
+            uint32_t nv = (st->ccr & ~mask) | wval;
+            if (nv & 0x0808u) { /* CCR.ICI | CCR.OCI */
+                st->cache_flush_seq += 1u;
+            }
+            st->ccr = nv & ~0x0808u; /* ICI/OCI self-clear */
+            return 1;
+        }
+        case 0xFF000020u: st->tra = (st->tra & ~mask) | wval; return 1;
+        case 0xFF000024u: st->last_expevt = (st->last_expevt & ~mask) | wval; return 1;
+        case 0xFF000028u: st->last_intevt = (st->last_intevt & ~mask) | wval; return 1;
+        case 0xFF000034u: st->ptea = (st->ptea & ~mask) | wval; return 1;
+        case SH4_MMIO_QACR0: st->qacr0 = ((st->qacr0 & ~mask) | wval) & 0x1Cu; return 1;
+        case SH4_MMIO_QACR1: st->qacr1 = ((st->qacr1 & ~mask) | wval) & 0x1Cu; return 1;
+        case 0xFF000030u:
+        case 0xFF000044u: return 1;
+        default: break;
+        }
+    } else if (aligned >= 0xFF200000u && aligned <= 0xFF200024u) {
+        switch (aligned) {
+        case 0xFF200000u: st->bara = (st->bara & ~mask) | wval; return 1;
+        case 0xFF200004u: st->bamra = (st->bamra & ~mask) | wval; return 1;
+        case 0xFF200008u: st->bbra = (st->bbra & ~mask) | wval; return 1;
+        case 0xFF20000Cu: st->barb = (st->barb & ~mask) | wval; return 1;
+        case 0xFF200010u: st->bamrb = (st->bamrb & ~mask) | wval; return 1;
+        case 0xFF200014u: st->bbrb = (st->bbrb & ~mask) | wval; return 1;
+        case 0xFF200018u: st->bdrb = (st->bdrb & ~mask) | wval; return 1;
+        case 0xFF20001Cu: st->bdmrb = (st->bdmrb & ~mask) | wval; return 1;
+        case 0xFF200020u: st->brcr = (st->brcr & ~mask) | wval; return 1;
+        default: break;
+        }
+    }
+    return 0;
+}
+
 uint32_t sh4_read8(sh4_state_t *st, uint32_t addr) {
+    uint32_t p4 = 0u;
+    if (addr >= 0xF0000000u && sh4_p4_read(st, addr, 1u, &p4)) {
+        return p4;
+    }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
         return st->ocram[sh4_ocram_offset(phys)];
@@ -181,6 +353,10 @@ uint32_t sh4_read8(sh4_state_t *st, uint32_t addr) {
 }
 
 uint32_t sh4_read16(sh4_state_t *st, uint32_t addr) {
+    uint32_t p4 = 0u;
+    if (addr >= 0xF0000000u && sh4_p4_read(st, addr, 2u, &p4)) {
+        return p4;
+    }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
         return sh4_load_u16_le(st->ocram + (sh4_ocram_offset(phys) & ~1u));
@@ -201,23 +377,9 @@ uint32_t sh4_read32(sh4_state_t *st, uint32_t addr) {
     if (addr >= SH4_SQ_BASE && addr < SH4_SQ_END) {
         return st->sq[(addr >> 5) & 1u][(addr >> 2) & 7u];
     }
-    if (addr >= 0xFF000000u && addr <= 0xFF000044u) {
-        switch (addr) {
-        case 0xFF000000u: return st->pteh;
-        case 0xFF000004u: return st->ptel;
-        case 0xFF000008u: return st->ttb;
-        case 0xFF00000Cu: return st->tea;
-        case 0xFF000010u: return st->mmucr;
-        case 0xFF00001Cu: return st->ccr;
-        case 0xFF000020u: return st->tra;
-        case 0xFF000024u: return st->last_expevt;
-        case 0xFF000028u: return st->last_intevt;
-        case 0xFF000030u: return 0x040205C1u; /* SH7091 PVR */
-        case SH4_MMIO_QACR0: return st->qacr0;
-        case SH4_MMIO_QACR1: return st->qacr1;
-        case 0xFF000044u: return 0x00000100u; /* SH7091 PRR */
-        default: break;
-        }
+    uint32_t p4 = 0u;
+    if (addr >= 0xF0000000u && sh4_p4_read(st, addr, 4u, &p4)) {
+        return p4;
     }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
@@ -236,6 +398,9 @@ uint32_t sh4_read32(sh4_state_t *st, uint32_t addr) {
 }
 
 void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
+    if (addr >= 0xF0000000u && sh4_p4_write(st, addr, val, 1u)) {
+        return;
+    }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
         st->ocram[sh4_ocram_offset(phys)] = (uint8_t)(val & 0xFFu);
@@ -244,7 +409,7 @@ void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         st->ram[off] = (uint8_t)(val & 0xFFu);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 1u);
         return;
     }
     if (st->write_cb) {
@@ -253,6 +418,9 @@ void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
 }
 
 void sh4_write16(sh4_state_t *st, uint32_t addr, uint32_t val) {
+    if (addr >= 0xF0000000u && sh4_p4_write(st, addr, val, 2u)) {
+        return;
+    }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
         sh4_store_u16_le(st->ocram + (sh4_ocram_offset(phys) & ~1u), val);
@@ -261,7 +429,7 @@ void sh4_write16(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys + 1u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u16_le(st->ram + off, val);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 2u);
         return;
     }
     if (st->write_cb) {
@@ -274,26 +442,8 @@ void sh4_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
         st->sq[(addr >> 5) & 1u][(addr >> 2) & 7u] = val;
         return;
     }
-    if (addr >= 0xFF000000u && addr <= 0xFF000044u) {
-        switch (addr) {
-        case 0xFF000000u: st->pteh = val; return;
-        case 0xFF000004u: st->ptel = val; return;
-        case 0xFF000008u: st->ttb = val; return;
-        case 0xFF00000Cu: st->tea = val; return;
-        case 0xFF000010u: st->mmucr = val & ~0x04u; return; /* TI self-clears */
-        case 0xFF00001Cu:
-            if (val & 0x0808u) { /* CCR.ICI | CCR.OCI */
-                st->cache_flush_seq += 1u;
-            }
-            st->ccr = val & ~0x0808u; /* ICI/OCI self-clear */
-            return;
-        case 0xFF000020u: st->tra = val; return;
-        case 0xFF000024u: st->last_expevt = val; return;
-        case 0xFF000028u: st->last_intevt = val; return;
-        case SH4_MMIO_QACR0: st->qacr0 = val & 0x1Cu; return;
-        case SH4_MMIO_QACR1: st->qacr1 = val & 0x1Cu; return;
-        default: return;
-        }
+    if (addr >= 0xF0000000u && sh4_p4_write(st, addr, val, 4u)) {
+        return;
     }
     uint32_t phys = sh4_virt_to_phys(addr);
     if (sh4_is_ocram(st, phys)) {
@@ -303,7 +453,7 @@ void sh4_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
     if (phys >= SH4_RAM_BASE && phys + 3u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u32_le(st->ram + off, val);
-        sh4_mark_code_dirty(st, off);
+        sh4_mark_code_dirty_span(st, off, 4u);
         return;
     }
     if (st->write_cb) {
@@ -319,6 +469,14 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
     uint32_t qacr = bank ? st->qacr1 : st->qacr0;
     uint32_t dst = ((qacr & 0x1Cu) << 24) | (addr & 0x03FFFFE0u);
     const uint32_t *words = st->sq[bank];
+    if (dst >= SH4_RAM_BASE && dst + 32u <= (SH4_RAM_BASE + st->ram_size) && st->ram) {
+        uint32_t roff = dst - SH4_RAM_BASE;
+        for (uint32_t w = 0u; w < 8u; ++w) {
+            sh4_store_u32_le(st->ram + roff + w * 4u, words[w]);
+        }
+        sh4_mark_code_dirty_span(st, roff, 32u);
+        return;
+    }
     /* Push only Holly TA polygon/YUV bursts (0x10xxxxxx / 0x12xxxxxx) to the
      * coherent L3 ring; direct VRAM/LMMODE destinations go straight to sq_flush_cb. */
     uint32_t area = (dst >> 24) & 0x1Fu;
@@ -326,11 +484,17 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
 
     if (is_ta && st->coherent) {
         if (fes_sh4_sq_try_push(st->coherent, dst, words) != 0 && st->sq_flush_cb) {
-            st->sq_flush_cb(st->bus_user, dst, words);
-            uint32_t head = __atomic_load_n(&st->coherent->sq_head, __ATOMIC_RELAXED);
-            uint32_t tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
-            if ((head - tail) < FES_SH4_SQ_RING_CAPACITY) {
-                (void)fes_sh4_sq_try_push(st->coherent, dst, words);
+            uint32_t prev_tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
+            for (uint32_t retry = 0u; retry < 64u; ++retry) {
+                st->sq_flush_cb(st->bus_user, dst, words);
+                uint32_t cur_tail = __atomic_load_n(&st->coherent->sq_tail, __ATOMIC_ACQUIRE);
+                if (cur_tail == prev_tail) {
+                    break;
+                }
+                prev_tail = cur_tail;
+                if (fes_sh4_sq_try_push(st->coherent, dst, words) == 0) {
+                    break;
+                }
             }
         }
     }
@@ -523,13 +687,14 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         uint32_t addr = st->r[0] + st->r[m];
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = n & 0xEu;
-            /* Little-endian SH-4 DR/XD pair: MSW in even reg (idx), LSW in odd reg (idx+1). */
+            /* On SH-4 hardware (matching fes_sh4.sv:1635), SZ=1 FMOV maps the
+             * lower address (addr+0) to the even register (idx) and addr+4 to idx+1. */
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, addr);
-                st->xf[idx]     = sh4_read32(st, addr + 4u);
+                st->xf[idx]     = sh4_read32(st, addr);
+                st->xf[idx + 1] = sh4_read32(st, addr + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, addr);
-                st->fr[idx]     = sh4_read32(st, addr + 4u);
+                st->fr[idx]     = sh4_read32(st, addr);
+                st->fr[idx + 1] = sh4_read32(st, addr + 4u);
             }
         } else {
             st->fr[n] = sh4_read32(st, addr);
@@ -541,11 +706,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = m & 0xEu;
             if (m & 1u) {
-                sh4_write32(st, addr, st->xf[idx + 1]);
-                sh4_write32(st, addr + 4u, st->xf[idx]);
+                sh4_write32(st, addr, st->xf[idx]);
+                sh4_write32(st, addr + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, addr, st->fr[idx + 1]);
-                sh4_write32(st, addr + 4u, st->fr[idx]);
+                sh4_write32(st, addr, st->fr[idx]);
+                sh4_write32(st, addr + 4u, st->fr[idx + 1]);
             }
         } else {
             sh4_write32(st, addr, st->fr[m]);
@@ -556,11 +721,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = n & 0xEu;
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, st->r[m]);
-                st->xf[idx]     = sh4_read32(st, st->r[m] + 4u);
+                st->xf[idx]     = sh4_read32(st, st->r[m]);
+                st->xf[idx + 1] = sh4_read32(st, st->r[m] + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, st->r[m]);
-                st->fr[idx]     = sh4_read32(st, st->r[m] + 4u);
+                st->fr[idx]     = sh4_read32(st, st->r[m]);
+                st->fr[idx + 1] = sh4_read32(st, st->r[m] + 4u);
             }
         } else {
             st->fr[n] = sh4_read32(st, st->r[m]);
@@ -571,11 +736,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             uint32_t idx = n & 0xEu;
             uint32_t a = st->r[m];
             if (n & 1u) {
-                st->xf[idx + 1] = sh4_read32(st, a);
-                st->xf[idx]     = sh4_read32(st, a + 4u);
+                st->xf[idx]     = sh4_read32(st, a);
+                st->xf[idx + 1] = sh4_read32(st, a + 4u);
             } else {
-                st->fr[idx + 1] = sh4_read32(st, a);
-                st->fr[idx]     = sh4_read32(st, a + 4u);
+                st->fr[idx]     = sh4_read32(st, a);
+                st->fr[idx + 1] = sh4_read32(st, a + 4u);
             }
             st->r[m] = a + 8u;
         } else {
@@ -587,11 +752,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         if (st->fpscr & SH4_FPSCR_SZ) {
             uint32_t idx = m & 0xEu;
             if (m & 1u) {
-                sh4_write32(st, st->r[n], st->xf[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->xf[idx]);
+                sh4_write32(st, st->r[n], st->xf[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, st->r[n], st->fr[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->fr[idx]);
+                sh4_write32(st, st->r[n], st->fr[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->fr[idx + 1]);
             }
         } else {
             sh4_write32(st, st->r[n], st->fr[m]);
@@ -602,11 +767,11 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             uint32_t idx = m & 0xEu;
             st->r[n] -= 8u;
             if (m & 1u) {
-                sh4_write32(st, st->r[n], st->xf[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->xf[idx]);
+                sh4_write32(st, st->r[n], st->xf[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->xf[idx + 1]);
             } else {
-                sh4_write32(st, st->r[n], st->fr[idx + 1]);
-                sh4_write32(st, st->r[n] + 4u, st->fr[idx]);
+                sh4_write32(st, st->r[n], st->fr[idx]);
+                sh4_write32(st, st->r[n] + 4u, st->fr[idx + 1]);
             }
         } else {
             st->r[n] -= 4u;
@@ -782,7 +947,7 @@ int sh4_step_one(sh4_state_t *st) {
                 if (st->code_dirty_pages && st->code_dirty_count > 0u) {
                     uint32_t phys = sh4_virt_to_phys(st->r[n]);
                     if (phys >= SH4_RAM_BASE && phys < SH4_RAM_BASE + st->ram_size) {
-                        sh4_mark_code_dirty(st, phys - SH4_RAM_BASE);
+                        sh4_mark_code_dirty_span(st, (phys - SH4_RAM_BASE) & ~31u, 32u);
                     }
                 }
                 break;
