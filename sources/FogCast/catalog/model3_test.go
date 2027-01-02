@@ -31,12 +31,13 @@ func TestIsModel3Set(t *testing.T) {
 		"daytona2.zip", "daytona2.zip#dayto2pe", "dayto2pe.zip",
 		"swtrilgy.zip", "swtrilgy.zip#swtrilgya", "swtrilgy.zip#swtrilgyp",
 		"spikeout.zip", "spikeofe.zip",
+		"dirtdvls.zip", "dirtdvls.zip#dirtdvlsu", "dirtdvls.zip#dirtdvlsau", "dirtdvls.zip#dirtdvlsj", "dirtdvls.zip#dirtdvlsg",
 	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "dirtdvls.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
+	for _, badName := range []string{"vf3.bin", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb", "dirtdvls.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -63,7 +64,7 @@ func TestModel3ScannerRecognition(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Unknown zip in model3 library -> ignored (not a supported set).
-	if err := os.WriteFile(filepath.Join(dir, "dirtdvls.zip"), []byte("ignored"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "unknown_m3.zip"), []byte("ignored"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store := openScannerStore(t)
@@ -87,8 +88,8 @@ func TestModel3ScannerRecognition(t *testing.T) {
 	if !ok || b.State != SourceStateInvalid || b.Reason != reasonZIPCorrupt {
 		t.Fatalf("bassdx.zip game = %+v (ok=%v)", b, ok)
 	}
-	if _, ok := byPath["dirtdvls.zip"]; ok {
-		t.Fatalf("dirtdvls.zip should not be listed as a supported game")
+	if _, ok := byPath["unknown_m3.zip"]; ok {
+		t.Fatalf("unknown_m3.zip should not be listed as a supported game")
 	}
 }
 
@@ -255,8 +256,8 @@ func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
 	for _, g := range games {
 		byPath[g.RelativePath] = g
 	}
-	// Unsupported Step 2.1 parents such as dirtdvls.zip must not be listed yet.
-	for _, badParent := range []string{"dirtdvls.zip"} {
+	// Unknown/unsupported zips must not be listed.
+	for _, badParent := range []string{"unknown_m3.zip"} {
 		if g, ok := byPath[badParent]; ok {
 			t.Fatalf("unsupported parent %s should not be scanned: %+v", badParent, g)
 		}
@@ -480,7 +481,7 @@ func TestRemoveScannedGameAllowsHashOnNonModel3(t *testing.T) {
 // its other zips: they are Model 3 games there, and the rest stay as they are.
 func TestArcadeFolderListsModel3Sets(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"mame/scud.zip", "mame/dirtdvls.zip", "timeplt.zip", "unknown.zip"} {
+	for _, name := range []string{"mame/scud.zip", "mame/unknown_m3.zip", "timeplt.zip", "unknown.zip"} {
 		writeArcadeZip(t, filepath.Join(dir, name), zipMember{"rom", []byte(name)})
 	}
 	if err := os.WriteFile(filepath.Join(dir, "vf3.zip"), []byte("not a zip"), 0o600); err != nil {
@@ -560,7 +561,7 @@ func TestArcadeFolderListsRealModel3Clones(t *testing.T) {
 		return listed
 	}
 	first := scan()
-	for _, name := range []string{"vf3.zip", "vf3.zip#vf3tb", "scud.zip", "daytona2.zip"} {
+	for _, name := range []string{"vf3.zip", "vf3.zip#vf3tb", "scud.zip", "daytona2.zip", "dirtdvls.zip", "dirtdvls.zip#dirtdvlsu"} {
 		game, ok := first[name]
 		if !ok || game.State != SourceStateAvailable {
 			t.Fatalf("%s = %+v (listed %v)", name, game, ok)

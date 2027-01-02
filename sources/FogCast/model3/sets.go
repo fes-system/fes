@@ -76,8 +76,10 @@ func (s *Set) allROMs() []ROM {
 	out = append(out, s.VROM[:]...)
 	out = append(out, s.SoundPrg)
 	out = append(out, s.SoundSamples[:]...)
-	if s.SoundSamplesHi[0].Size > 0 || s.SoundSamplesHi[1].Size > 0 {
-		out = append(out, s.SoundSamplesHi[:]...)
+	for _, r := range s.SoundSamplesHi {
+		if r.Size > 0 {
+			out = append(out, r)
+		}
 	}
 	if s.Dsb2Prg.Size > 0 {
 		out = append(out, s.Dsb2Prg)
@@ -1235,7 +1237,88 @@ var (
 				{"mpr-21651.ic22", 4 << 20, 0x81715565}, {"mpr-21652.ic24", 4 << 20, 0xe7c8c9bf},
 			},
 		},
+		"dirtdvls": {
+			Name: "dirtdvls", Title: "Dirt Devils (Export, Revision A)",
+			Stepping: Stepping21, EncryptionKey: 0x29290f17, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:        dirtdvlsPatches,
+			FixedCrom:      [4]ROM{{"epr-21065a.20", 2 << 20, 0x3223db1a}, {"epr-21064a.19", 2 << 20, 0x2a01f9ad}, {"epr-21063a.18", 2 << 20, 0x6ab7eb32}, {"epr-21062a.17", 2 << 20, 0x64b55254}},
+			BankedCrom:     dirtdvlsBanks,
+			VROM:           dirtdvlsVROM,
+			SoundPrg:       dirtdvlsSoundPrg,
+			SoundSamples:   dirtdvlsSoundSamples,
+			SoundSamplesHi: dirtdvlsSoundSamplesHi,
+		},
+		"dirtdvlsu": {
+			Name: "dirtdvlsu", Title: "Dirt Devils (USA, Revision A)", Parent: "dirtdvls",
+			Stepping: Stepping21, EncryptionKey: 0x29290f17, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:        dirtdvlsPatches,
+			FixedCrom:      [4]ROM{{"epr-21057a.20", 2 << 20, 0x36065989}, {"epr-21056a.19", 2 << 20, 0xb7c18b60}, {"epr-21055a.18", 2 << 20, 0x539b3d7f}, {"epr-21054a.17", 2 << 20, 0xe9717fc6}},
+			BankedCrom:     dirtdvlsBanks,
+			VROM:           dirtdvlsVROM,
+			SoundPrg:       dirtdvlsSoundPrg,
+			SoundSamples:   dirtdvlsSoundSamples,
+			SoundSamplesHi: dirtdvlsSoundSamplesHi,
+		},
+		"dirtdvlsau": {
+			Name: "dirtdvlsau", Title: "Dirt Devils (Australia, Revision A)", Parent: "dirtdvls",
+			Stepping: Stepping21, EncryptionKey: 0x29290f17, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:        dirtdvlsPatches,
+			FixedCrom:      [4]ROM{{"epr-21061a.20", 2 << 20, 0x755ca612}, {"epr-21060a.19", 2 << 20, 0x5ebe2816}, {"epr-21059a.18", 2 << 20, 0xf31a2aa4}, {"epr-21058a.17", 2 << 20, 0x4d7fdc8d}},
+			BankedCrom:     dirtdvlsBanks,
+			VROM:           dirtdvlsVROM,
+			SoundPrg:       dirtdvlsSoundPrg,
+			SoundSamples:   dirtdvlsSoundSamples,
+			SoundSamplesHi: dirtdvlsSoundSamplesHi,
+		},
+		"dirtdvlsj": {
+			Name: "dirtdvlsj", Title: "Dirt Devils (Japan, Revision A)", Parent: "dirtdvls",
+			Stepping: Stepping21, EncryptionKey: 0x29290f17, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:        dirtdvlsPatches,
+			FixedCrom:      [4]ROM{{"epr-21053a.20", 2 << 20, 0xade1826f}, {"epr-21052a.19", 2 << 20, 0xc37e5adb}, {"epr-21051a.18", 2 << 20, 0x84f72aa2}, {"epr-21050a.17", 2 << 20, 0x37204fe6}},
+			BankedCrom:     dirtdvlsBanks,
+			VROM:           dirtdvlsVROM,
+			SoundPrg:       dirtdvlsSoundPrg,
+			SoundSamples:   dirtdvlsSoundSamples,
+			SoundSamplesHi: dirtdvlsSoundSamplesHi,
+		},
+		"dirtdvlsg": {
+			Name: "dirtdvlsg", Title: "Dirt Devils (Export, Ver. G?)", Parent: "dirtdvls",
+			Stepping: Stepping21, EncryptionKey: 0x29290f17, InputMode: InputModeVehicleShiftUpDown, InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches:        dirtdvlsPatches,
+			FixedCrom:      [4]ROM{{"ic20.20", 2 << 20, 0x345829b5}, {"ic19.19", 2 << 20, 0x01b2a2dc}, {"ic18.18", 2 << 20, 0xee859e65}, {"ic17.17", 2 << 20, 0xec16bcdf}},
+			BankedCrom:     dirtdvlsBanks,
+			VROM:           dirtdvlsVROM,
+			SoundPrg:       dirtdvlsSoundPrg,
+			SoundSamples:   dirtdvlsSoundSamples,
+			SoundSamplesHi: dirtdvlsSoundSamplesHi,
+		},
 	}
+)
+
+var (
+	// 0x000830 / 0x700A28: cmp with L=1 (ignored on MPC603e hardware, trapped as
+	// illegal by ppc603e_decode); clear L to cmpw (L=0).
+	dirtdvlsPatches = []CromPatch{
+		{Offset: 0x000830, Value: 0x7C051800},
+		{Offset: 0x700A28, Value: 0x7C083800},
+	}
+	dirtdvlsBanks = [][4]ROM{
+		{{"mpr-21026.4", 4 << 20, 0xf4937e3f}, {"mpr-21025.3", 4 << 20, 0x6591c66e}, {"mpr-21024.2", 4 << 20, 0xede859b0}, {"mpr-21023.1", 4 << 20, 0x932a3724}},
+		{{"mpr-21030.8", 4 << 20, 0xf8e51bec}, {"mpr-21029.7", 4 << 20, 0x89867d8a}, {"mpr-21028.6", 4 << 20, 0xdb11f50a}, {"mpr-21027.5", 4 << 20, 0x74e1496a}},
+	}
+	dirtdvlsVROM = [16]ROM{
+		{"mpr-21034.26", 4 << 20, 0xacba5ca6}, {"mpr-21035.27", 4 << 20, 0x618b7d6a},
+		{"mpr-21036.28", 4 << 20, 0x0e665bb2}, {"mpr-21037.29", 4 << 20, 0x90b98493},
+		{"mpr-21038.30", 4 << 20, 0x9b59d2c2}, {"mpr-21039.31", 4 << 20, 0x61407b07},
+		{"mpr-21040.32", 4 << 20, 0xb550c229}, {"mpr-21041.33", 4 << 20, 0x8f1ac988},
+		{"mpr-21042.34", 4 << 20, 0x1dab621d}, {"mpr-21043.35", 4 << 20, 0x707015c8},
+		{"mpr-21044.36", 4 << 20, 0x776f9580}, {"mpr-21045.37", 4 << 20, 0xa28ad02f},
+		{"mpr-21046.38", 4 << 20, 0x05c995ae}, {"mpr-21047.39", 4 << 20, 0x06b7826f},
+		{"mpr-21048.40", 4 << 20, 0x96849974}, {"mpr-21049.41", 4 << 20, 0x91e8161a},
+	}
+	dirtdvlsSoundPrg       = ROM{"epr-21066.21", 512 << 10, 0xf7ed2582}
+	dirtdvlsSoundSamples   = [2]ROM{{"mpr-21031.22", 4 << 20, 0x32f6b23a}, {"mpr-21033.24", 4 << 20, 0x253d3c70}}
+	dirtdvlsSoundSamplesHi = [2]ROM{{"mpr-21032.23", 4 << 20, 0x3d3ff407}}
 )
 
 // BuildFromZIPs resolves every ROM required by set across archives (first by
@@ -1463,14 +1546,10 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		return nil, err
 	}
 	if hasHiSamples {
-		if s.SoundSamplesHi[0].Size != (4<<20) || s.SoundSamplesHi[1].Size != (4<<20) {
+		if s.SoundSamplesHi[0].Size != (4<<20) || (s.SoundSamplesHi[1].Size != 0 && s.SoundSamplesHi[1].Size != (4<<20)) {
 			return nil, fmt.Errorf("model3 set %s has invalid upper sound sample sizes (%d, %d)", s.Name, s.SoundSamplesHi[0].Size, s.SoundSamplesHi[1].Size)
 		}
 		s2, err := readROM(s.SoundSamplesHi[0])
-		if err != nil {
-			return nil, err
-		}
-		s3, err := readROM(s.SoundSamplesHi[1])
 		if err != nil {
 			return nil, err
 		}
@@ -1478,7 +1557,13 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		copy(sndSamples[0:4<<20], s0)
 		copy(sndSamples[4<<20:8<<20], s1)
 		copy(sndSamples[8<<20:12<<20], s2)
-		copy(sndSamples[12<<20:16<<20], s3)
+		if s.SoundSamplesHi[1].Size > 0 {
+			s3, err := readROM(s.SoundSamplesHi[1])
+			if err != nil {
+				return nil, err
+			}
+			copy(sndSamples[12<<20:16<<20], s3)
+		}
 		sndMirror = 0
 	} else {
 		sndSamples = make([]byte, BankBSoundSamplesSize)

@@ -777,6 +777,32 @@ exit 3
         self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("a" * 40, "a" * 40))
         self.assertEqual(json.loads(raw)["smoke"]["head"], "a" * 40)
 
+    def test_native_core_check_reads_the_files_of_the_packaged_core(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pcxt-dos")
+        self.native_request(folder, build)
+        self.set_status("CBL", "## KIT D25 FREE")
+        record = {"fes_ref": "b" * 40, "assembled_commit": "f" * 40}
+        with patch("native_core.assemble", return_value=record) as assemble:
+            _, error, _, _ = self.invoke()
+            self.assertIsNone(error)
+            tree = assemble.call_args.args[3]
+            self.assertEqual(assemble.call_args.args[:3],
+                             (self.repo, "https://github.com/fes-system/fes-demo", "c" * 40))
+            env = self.driver_envs[0]
+            self.assertEqual((env["FES_NIGHTLY_CORE_TREE"], env["FES_NIGHTLY_PACKAGE_REVISION"]), (str(tree), "f" * 40))
+            self.assertFalse(tree.parent.exists())
+        with patch("native_core.assemble", return_value=dict(record, assembled_commit="e" * 40)), \
+                self.assertRaisesRegex(ValueError, "differs from the request"):
+            worker.stage_native_tree(self.request["native"], self.base / "tree")
+
+    def test_pcxt_checker_copies_no_font_of_fes_for_a_native_package(self):
+        check = "scripts/pcxt_dos_hil_acceptance.py"
+        with patch.object(worker.subprocess, "check_output", return_value=b"checker") as shown:
+            path = worker.stage_hil_check("a" * 40, "b" * 40, {"check": check, "sha256": worker.sha(b"checker")},
+                                          self.base / "checker", native=True)
+        self.assertEqual(shown.call_count, 1)
+        self.assertFalse((path.parents[1] / "sources").exists())
+
     def test_native_cell_prepared_elsewhere_is_refused(self):
         folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
         self.native_request(folder, build)

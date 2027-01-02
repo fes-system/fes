@@ -1620,7 +1620,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	assert(computer_interfaces == std::vector<std::string>({"fes.audio.pcm-s16-stereo-48k",
 		"fes.expansion.apple2-bus", "fes.expansion.atari-st-bus", "fes.expansion.c64-bus", "fes.expansion.spectrum-bus",
 		"fes.gamepad.ports", "fes.keyboard.hid", "fes.media.apple2-floppy",
-		"fes.media.atari-st-floppy", "fes.media.atari-st-floppy-geometry", "fes.media.atari-st-floppy-write", "fes.media.c64-disk", "fes.media.spectrum-disk", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3", "fes.media.spectrum-tape", "fes.media.zx81-tape", "fes.media.zx81-tape-write",
+		"fes.media.atari-st-floppy", "fes.media.atari-st-floppy-geometry", "fes.media.atari-st-floppy-tracks", "fes.media.atari-st-floppy-write", "fes.media.c64-disk", "fes.media.spectrum-disk", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3", "fes.media.spectrum-tape", "fes.media.zx81-tape", "fes.media.zx81-tape-write",
 		"fes.memory.hps-ddr", "fes.mouse.relative", "fes.video.fixed-720p60"}));
 	// 1.1 is its own entry: the 1.0 interfaces and identity word 16's.
 	const auto& computer_11 = capabilities.abis[2];
@@ -6169,6 +6169,73 @@ void TestWritableLibraryDiskCaptureRestoreAndFailedSave()
     const std::string ns=storage.path+"/"+MediaDataNamespace(identity);record.reset();assert(unlink((ns+"/record.bin").c_str())==0);assert(rmdir(ns.c_str())==0);
 }
 
+// A DE10 ST whose package declares raw tracks starts with such a disk, and the
+// status names the interface: the agent checks the started disk against it.
+void TestInitialSTRawTracks(bool declared)
+{
+    using namespace mister::native;
+    using namespace mister::native::generated;
+    constexpr unsigned size = 2752512;
+    mister_test::ComputerEndpoint endpoint(15 | FesComputerCapabilityMediaAtariStFloppy |
+        FesComputerCapabilityMediaAtariStFloppyWrite | FesComputerCapabilityMediaAtariStFloppyGeometry,
+        {{0, {368640u, 839680u}}}, "0123456789abcdef0123456789abcdef");
+    endpoint.st_tracks = true;  // only the declaration lets one through
+    FixedClock clock(100);
+    FesGp gp(endpoint, clock);
+    FesGpCoreDriver driver(gp);
+    IntegratedFixture fixture(&driver);
+    fixture.Start();
+    fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+    TempDirectory package, media, storage;
+    auto manifest = ComputerManifest();
+    ReplaceAll(&manifest, "format = 2", "format = 3");
+    ReplaceAll(&manifest, "fes.pong", "fes.atari-st");
+    ReplaceAll(&manifest, "fes.media.apple2-floppy", "fes.media.atari-st-floppy");
+    ReplaceAll(&manifest, "fes.expansion.apple2-bus", "fes.expansion.atari-st-bus");
+    const std::string map = "{}\n";
+    Sha256 map_hash; map_hash.Update(map.data(), map.size());
+    for (const char* id : {"write", "geometry"})
+        manifest += std::string("\n[[interfaces]]\nid = \"fes.media.atari-st-floppy-") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+    if (declared) manifest += "\n[[interfaces]]\nid = \"fes.media.atari-st-floppy-tracks\"\nmajor = 1\nminor = 0\nrequired = false\n";
+    manifest += "\n[rom]\nid = \"bios.main\"\nrole = \"firmware\"\nsource_size = 8192\n"
+        "file = \"rom-map.json\"\nsize = 3\nsha256 = \"" + Sha256Hex(map_hash.Final()) + "\"\n";
+    package.File("manifest.toml", manifest);
+    const auto programmed = package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+    package.File("rom-map.json", map);
+    OpenedCorePackage opened;
+    assert(OpenCorePackage(package.path, "", &opened).ok());
+    mister::CoreROMLink link;
+    link.rom_id = opened.descriptor.rom.id;
+    link.map_sha256 = opened.descriptor.rom.sha256;
+    link.source_sha256 = std::string(64, 'a');
+    link.source_size = opened.descriptor.rom.source_size;
+    link.programmed_sha256 = opened.descriptor.payload.sha256;
+    link.programmed_size = opened.descriptor.payload.size;
+    const auto original = ComputerDisk(size);
+    mister::InitialComputerMedia initial;
+    initial.path = media.File("protected.st", original);
+    initial.size = size;
+    initial.data_root = storage.path;
+    Sha256 source; source.Update(original.data(), original.size());
+    initial.binding = {"st-tracks", Sha256Hex(source.Final()), 0};
+    const auto programs = fixture.native.fpga.calls;
+    const auto loaded = fixture.runtime.LoadROMCore(package.path, opened.package_id, programmed, link, &initial);
+    assert(loaded.ok() == declared);
+    if (!declared) { assert(fixture.native.fpga.calls == programs); return; }
+    const auto status = fixture.runtime.status();
+    unsigned active = 0;
+    for (const auto& interface : status.capabilities.active_interfaces)
+        active += interface.id == "fes.media.atari-st-floppy-tracks";
+    assert(active == 1 && status.core_data.mode == "persistent");
+    const auto& unit = status.capabilities.media_units[0];
+    assert(unit.state == mister::MediaUnitState::ready && unit.base_media_id == initial.binding.base_media_id);
+    assert(endpoint.unit(0).data == std::vector<std::uint8_t>(original.begin(), original.end()));
+    assert(fixture.runtime.Stop().ok());
+    // Nothing was saved: only the game's empty folder is left.
+    const MediaDataIdentity identity{"fes.atari-st", initial.binding.game_id, initial.binding.base_media_id, 0};
+    assert(rmdir((storage.path + "/" + MediaDataNamespace(identity)).c_str()) == 0);
+}
+
 void TestInitialSTDiskBeforeExecution(unsigned size = 737280)
 {
     using namespace mister::native;
@@ -10363,6 +10430,8 @@ int main(int argc,char** argv)
 	TestInitialSTDiskBeforeExecution();
     TestInitialSTDiskBeforeExecution(409600);
     TestInitialSTDiskBeforeExecution(839680);
+    TestInitialSTRawTracks(true);
+    TestInitialSTRawTracks(false);
 	TestInitialSTDiskAmbiguousReleaseSavesOrRetainsOwner();
 	TestDiskBindingRetiresAfterProgramming();
 	TestWritableLibraryDiskCaptureRestoreAndFailedSave();

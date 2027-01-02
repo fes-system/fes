@@ -187,8 +187,8 @@ def native_cells(store, sha, registry, pinned=None):
                         continue
                     if core in registry[board]:
                         raise ValueError(f"{core} is also built from fes main")
-                    if recipe.hil_check:
-                        raise ValueError(f"{core}: a native family's own HIL check is not supported yet")
+                    if recipe.hil_check and not (ROOT / recipe.hil_check).is_file():
+                        raise ValueError(f"{core}: fes main has no HIL check {recipe.hil_check}")
                     found[board + "/" + core] = (board, core, recipe)
             for name, (board, core, recipe) in found.items():
                 registry[board][core] = recipe
