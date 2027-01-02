@@ -125,6 +125,7 @@ module fes_ia32 (
         .clk,.reset,.start(state == DECODE),.bytes,.following,.done(decoded),.result(entry_op)
     );
     wire [4:0] lane_offset;
+    wire [31:0] hit_value;
     logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
     logic [63:0] wdata, rdata;
@@ -134,7 +135,7 @@ module fes_ia32 (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
         .preview(proposed[24:0]),.preview_width(preview.width),.consume,.preview_hit,.quick_write,.issue_word,.fp_word,.real_word,
-        .address(address[24:0]),.wdata,.offset(lane_offset),.done(cache_done),.missed(memory_miss),.draining,
+        .address(address[24:0]),.wdata,.offset(lane_offset),.lane_data(hit_value),.done(cache_done),.missed(memory_miss),.draining,
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
 
@@ -290,7 +291,6 @@ module fes_ia32 (
     // file changes. Use the aligned lane directly, without waiting
     // for the load's tag, alignment, or writeback mux. A wrong guess
     // can only lose a preview. Check all 32 bits at issue below.
-    wire [31:0] hit_value = line[32*lane_offset[4:2] +: 32];
     wire pointer_move = u.op == MOV && !u.dst_mem && !u.immediate &&
                         u.width == DWORD && preview.base == u.rd;
     wire stack_base = preview.base == 4 && (decrement || increment);
@@ -298,7 +298,7 @@ module fes_ia32 (
                         (pointer_move || stack_base);
     wire [31:0] guess = stack_base ? predicted_sp :
                         u.src_mem ? hit_value : gpr[u.rs];
-    wire [7:0] hit_byte = line[8*lane_offset +: 8];
+    wire [7:0] hit_byte = hit_value[8*lane_offset[1:0] +: 8];
     // A byte load often indexes a table. Predict zero upper bits and
     // share the pointer displacement adder for index-only addresses.
     wire table_read = preview.use_index && !preview.use_base &&

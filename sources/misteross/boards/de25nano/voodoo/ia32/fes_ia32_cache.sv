@@ -16,6 +16,7 @@ module fes_ia32_cache (
     input logic [63:0] wdata,
     output logic done, missed, draining,
     output logic [4:0] offset,
+    output logic [31:0] lane_data,
     output logic [63:0] rdata,
     output logic [255:0] line,
     output logic request, store,
@@ -62,7 +63,7 @@ module fes_ia32_cache (
     logic lru;
     wire victim = tag[0].valid && (!tag[1].valid || lru);
     wire dirty = tag[victim].valid && tag[victim].dirty;
-    assign line = bypass ? bypass_line : lines[match_way[1]];
+    assign line = bypass ? bypass_line : lines[tag_hit[1]];
     wire cross_line = |strobe[39:32] && !second;
     // Forwarding only applies to an idle preview. Keep its select
     // out of the checked completion path back to instruction issue.
@@ -125,8 +126,14 @@ module fes_ia32_cache (
         assign normal[n] = |exponent && !(&exponent);
     end
     wire [2:0] lane = offset[4:2];
+    // Select the addressed word from each way while the tags compare.
+    // Forwarding and hit arithmetic only need the final three-way mux.
+    wire [31:0] word0 = lines[0][32*lane +: 32];
+    wire [31:0] word1 = lines[1][32*lane +: 32];
+    assign lane_data = bypass ? bypass_line[32*lane +: 32] :
+                       tag_hit[1] ? word1 : word0;
     assign real_word = offset[1:0] == 0 && !second &&
-                       (bypass ? bypass_type[lane] : match_way[1] ? tag[1].normal[lane] : tag[0].normal[lane]);
+                       (bypass ? bypass_type[lane] : tag_hit[1] ? tag[1].normal[lane] : tag[0].normal[lane]);
     for (genvar way=0; way<2; way++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
@@ -199,6 +206,7 @@ module fes_ia32_cache (
         if (ack) assert (request);
         if (update) assert (|mask);
         if (update && fp_word) assert (writing && offset[1:0] == 0 && !second && !quick_write);
+        if (done || preview_hit) assert (lane_data == line[32*lane +: 32]);
         if ((done || preview_hit) && offset[1:0] == 0 && !second)
             assert (real_word == (|rdata[30:23] && !(&rdata[30:23])));
     end
