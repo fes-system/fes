@@ -294,9 +294,11 @@ type AdvancedLoaderRequest struct {
 // AdvancedLoadSession carries the active runtime ownership established by a
 // successful M13 core load so Engine publishes state atomically under e.mu.
 type AdvancedLoadSession struct {
-	ActivePackage *ActivePackage
-	Shell         ShellSession
-	Overlay       string
+	ActivePackage    *ActivePackage
+	ActiveInterfaces []Interface
+	MediaUnits       []protocol.MediaUnitStatus
+	Shell            ShellSession
+	Overlay          string
 }
 
 // AdvancedLoaderBackend backs load_composed_core, load_rom_*, load_initialized_*,

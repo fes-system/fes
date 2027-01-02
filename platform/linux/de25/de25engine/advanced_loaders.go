@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const atariSTTrackImageBytes = uint32(2752512)
@@ -234,8 +235,18 @@ func (e *Engine) dispatchAdvancedLoad(ctx context.Context, out AdvancedLoaderReq
 	} else {
 		e.activeCore = nil
 	}
-	e.activeInterfaces = nil
-	e.mediaUnits = nil
+	var activeIfaces []Interface
+	if sess.ActiveInterfaces != nil {
+		activeIfaces = append([]Interface(nil), sess.ActiveInterfaces...)
+	} else if derived, compatErr := checkPackageCompatibility(copied.Descriptor, defaultCapabilities()); compatErr == nil {
+		activeIfaces = derived
+	}
+	e.activeInterfaces = activeIfaces
+	if len(sess.MediaUnits) > 0 {
+		e.mediaUnits = append([]protocol.MediaUnitStatus(nil), sess.MediaUnits...)
+	} else {
+		e.mediaUnits = nil
+	}
 	e.shell = sess.Shell
 	e.activeOverlay = sess.Overlay
 	e.resetInputLocked()

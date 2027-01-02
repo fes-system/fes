@@ -106,9 +106,25 @@ func TestAdvancedLoadersValidationAndDispatch(t *testing.T) {
 		t.Fatalf("mismatched session package: got %+v", resp)
 	}
 	al.session = nil
+	// Verify negotiated ActiveInterfaces are published in load and status responses.
+	wantIfaces := []Interface{{ID: "fes.gamepad", Major: 1, Minor: 0}}
+	al.session = &AdvancedLoadSession{
+		ActivePackage: &ActivePackage{
+			PackageID:  pkgID,
+			Descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.test"}},
+		},
+		ActiveInterfaces: wantIfaces,
+	}
 	resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_composed_core", PackagePath: "/opt/c", PackageID: pkgID, Composition: json.RawMessage(`{"base_sha256":"` + testM13Hex64("9") + `"}`)})
+	al.session = nil
 	if !resp.OK || resp.State != "running_development" || resp.Generation == nil || *resp.Generation != 1 || resp.ActivePackage == nil || resp.ActivePackage.PackageID != pkgID {
 		t.Fatalf("static composed failed: %+v", resp)
+	}
+	if len(resp.Capabilities.ActiveInterfaces) != 1 || resp.Capabilities.ActiveInterfaces[0] != wantIfaces[0] {
+		t.Fatalf("load active_interfaces = %+v, want %+v", resp.Capabilities.ActiveInterfaces, wantIfaces)
+	}
+	if st := eng.Status(ctx); len(st.Capabilities.ActiveInterfaces) != 1 || st.Capabilities.ActiveInterfaces[0] != wantIfaces[0] {
+		t.Fatalf("status active_interfaces = %+v, want %+v", st.Capabilities.ActiveInterfaces, wantIfaces)
 	}
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_library_core", PackagePath: "/opt/c", PackageID: pkgID, DataRoot: "/var/d"}); resp.OK || resp.Error.Code != "busy" {
 		t.Fatalf("busy load_library_core after load: got %+v", resp)
