@@ -185,6 +185,7 @@ type Service struct {
 	// still backs a remaining play stays here and is not released.
 	stoppedKitLeases       []*targetclient.KitLease
 	stoppedKitLeaseTargets map[*targetclient.KitLease]string
+	lastTargetStop         map[string]time.Time
 	// placementHolds counts in-flight launches that share one placement
 	// claim. The key is the target client. A failed launch releases the
 	// grant only when it is the last in-flight holder and the session did

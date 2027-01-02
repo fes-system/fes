@@ -887,3 +887,39 @@ func TestClaimEndpointRespectsContextDuringRevoking(t *testing.T) {
 		t.Fatalf("settled=%+v err=%v, want free", settled, err)
 	}
 }
+
+func TestClaimEndpointWaitsLongerThanTwoSecondsForRevokingCleanup(t *testing.T) {
+	startup := true
+	manager := kitlease.New(time.Minute, func(context.Context) error {
+		if startup {
+			startup = false
+			return nil
+		}
+		time.Sleep(2200 * time.Millisecond)
+		return nil
+	})
+	defer manager.Close()
+	if _, err := manager.Settled(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	grant := claimKit(t, manager)
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager))
+
+	relReq := httptest.NewRequest(http.MethodPost, "/v1/kit/release", nil)
+	relReq.Header.Set("Authorization", "Bearer bearer")
+	relReq.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+	relResp := httptest.NewRecorder()
+	handler.ServeHTTP(relResp, relReq)
+	if relResp.Code != http.StatusOK {
+		t.Fatalf("release status=%d body=%s", relResp.Code, relResp.Body.String())
+	}
+
+	claimBody := `{"request_id":"` + strings.Repeat("f", 32) + `","owner":"next","purpose":"test"}`
+	claimReq := httptest.NewRequest(http.MethodPost, "/v1/kit/claim", strings.NewReader(claimBody))
+	claimReq.Header.Set("Authorization", "Bearer bearer")
+	claimResp := httptest.NewRecorder()
+	handler.ServeHTTP(claimResp, claimReq)
+	if claimResp.Code != http.StatusOK {
+		t.Fatalf("claim after 2.2s revoking cleanup status=%d body=%s, want 200", claimResp.Code, claimResp.Body.String())
+	}
+}

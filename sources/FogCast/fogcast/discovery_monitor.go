@@ -166,6 +166,122 @@ func (s *Service) protocolAdmissionEnabled() bool {
 	return real
 }
 
+const (
+	postStopLaunchSettleWindow = 20 * time.Second
+	postStopLaunchRetryBudget  = 10 * time.Second
+	postStopLaunchPollInterval = 200 * time.Millisecond
+)
+
+func (s *Service) noteTargetStopLocked(target string) {
+	if target == "" {
+		return
+	}
+	if s.lastTargetStop == nil {
+		s.lastTargetStop = make(map[string]time.Time)
+	}
+	s.lastTargetStop[target] = time.Now()
+}
+
+func (s *Service) recentTargetStop(target string, window time.Duration) bool {
+	if target == "" || window <= 0 {
+		return false
+	}
+	s.executionMu.Lock()
+	last := s.lastTargetStop[target]
+	s.executionMu.Unlock()
+	return !last.IsZero() && time.Since(last) < window
+}
+
+func transientPostStopAdmissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *protocol.APIError
+	if errors.As(err, &apiErr) && (apiErr.Code == protocol.CodeVersionMismatch || apiErr.Code == protocol.CodeUnauthorized) {
+		return false
+	}
+	var obs *targetObservationError
+	if errors.As(err, &obs) {
+		switch obs.stage {
+		case "admission_health", "admission_ownership", "admission_status":
+			return true
+		default:
+			return false
+		}
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
+// Explicit Launch is an interactive request, not a background observation.
+// Ignore the monitor's lookup backoff timer while retaining fresh protocol,
+// identity, ownership and status checks. Right after a Stop or lease release,
+// retry transient admission errors across a bounded settle window while the
+// target reloads its idle MENU. This never retries a mutation.
+func (s *Service) refreshLaunchAdmission(ctx context.Context) (protocol.Health, error) {
+	admit := func() (protocol.Health, error) {
+		target := SessionTargetFromContext(ctx)
+		if target == "" && s.discoveryEnabledForContext(ctx) {
+			return s.refreshTargetConnectionWithBackoff(ctx, false)
+		}
+		s.targetMu.Lock()
+		var client serviceClient
+		var ok bool
+		if target == "" {
+			client, ok = s.selectedClientLocked()
+		} else {
+			client, ok = s.targetClientLocked(target)
+		}
+		s.targetMu.Unlock()
+		if !ok {
+			return protocol.Health{}, errors.New("target unavailable")
+		}
+		health, err := client.Health(ctx)
+		if err == nil {
+			err = protocol.CheckAPIVersion(health.APIVersion)
+		}
+		if err != nil {
+			if target != "" {
+				return protocol.Health{}, err
+			}
+			return s.connectionFailed(s.TargetConnection(), &targetObservationError{"admission_health", err})
+		}
+		if target == "" {
+			connection := s.TargetConnection()
+			if connection.State == "version_mismatch" {
+				connection.State, connection.Message = "connecting", ""
+				s.publishConnection(connection)
+			}
+		}
+		return health, nil
+	}
+	health, err := admit()
+	if err == nil || ctx.Err() != nil || !transientPostStopAdmissionError(err) {
+		return health, err
+	}
+	name := SessionTargetFromContext(ctx)
+	if name == "" {
+		name = s.SessionTargetName()
+	}
+	if !s.recentTargetStop(name, postStopLaunchSettleWindow) {
+		return health, err
+	}
+	deadline := time.Now().Add(postStopLaunchRetryBudget)
+	for time.Now().Before(deadline) {
+		timer := time.NewTimer(postStopLaunchPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return protocol.Health{}, err
+		case <-timer.C:
+		}
+		health, err = admit()
+		if err == nil || ctx.Err() != nil || !transientPostStopAdmissionError(err) {
+			return health, err
+		}
+	}
+	return health, err
+}
+
 // Explicit Stop is a recovery request, not a background observation. Ignore only
 // the lookup timer; retain the same fresh protocol, identity, ownership and status
 // checks and their existing deadlines. This never retries a mutation.

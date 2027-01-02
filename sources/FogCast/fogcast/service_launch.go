@@ -328,7 +328,7 @@ func (s *Service) LoadDevelopmentRBF(parent context.Context, size int64, content
 		}
 	}
 	if s.protocolAdmissionEnabled() {
-		if _, err := s.refreshTargetAdmission(ctx); err != nil {
+		if _, err := s.refreshLaunchAdmission(ctx); err != nil {
 			return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 		}
 	}
@@ -422,7 +422,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 	}
 	size, content := selected.size, selected.body
 	if s.protocolAdmissionEnabled() {
-		if _, err := s.refreshTargetAdmission(ctx); err != nil {
+		if _, err := s.refreshLaunchAdmission(ctx); err != nil {
 			return protocol.Status{}, corePackageRequestFailure(canonicalRemoteError(err, protocol.CodeMiSTerUnavailable))
 		}
 	}

@@ -1186,16 +1186,20 @@ generation and runtime-created preparation identity bind `PresentMenuFrame`.
 Presentation holds the existing busy fence through write-back, submission and
 displayed-sequence polling. ACK alone never releases the previous slot. Only
 one submission is pending. Launch, core-data, Stop, contained development
-load, idle recovery, session-plane hiding and menu configure share one named
-two-second wait (`kMenuFrameMutationWait`) while a frame is being drawn or
-presented: from begin, whose expiry is polled because an abandoned
-preparation does not notify, to the end of its commit. While any of them
-waits, new menu frames cannot enter. After the frame fence drops, the
-operation applies its existing busy checks and either claims the fence or
-returns busy. It then revokes the window before it quiesces or programs, so a
-client still drawing past the bound faults instead of writing a core's
-memory. A same-thread re-entry still returns busy after the bound, because the
-frame cannot finish until the caller returns. Stop reactivates an explicitly
+load, idle recovery, session-plane hiding and menu configure wait on
+`WaitForMenuFrame`: a named two-second wait (`kMenuFrameMutationWait`) while a
+client menu frame is being drawn or presented (`menu_frame_busy_` or an
+unexpired preparation, whose expiry is polled because an abandoned preparation
+does not notify), and a separate 15-second wait (`kMenuReactivationWait`) while
+`CheckIdleDisplayHealth()` is actively reprogramming the display via
+`FinishLaunchFailure(..., FailureScope::menu_frame)` (`menu_reactivating_`).
+While any of them waits, new menu frames cannot enter. After the wait returns
+and the frame fence drops, the operation applies its existing busy checks and
+either claims the fence or returns busy. It then revokes the window before it
+quiesces or programs, so a client still drawing past the two-second frame bound
+faults instead of writing a core's memory. A same-thread re-entry still
+returns busy after the bound, because the frame cannot finish until the caller
+returns. Stop reactivates an explicitly
 configured menu with a fresh generation, including Stop from menu idle; that
 reprograms the FPGA and blips HDMI. Splash Stop stays idempotent. If both
 the menu reload and the splash reload fail, Stop ends in `reboot_required`.

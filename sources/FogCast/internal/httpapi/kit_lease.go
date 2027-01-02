@@ -32,7 +32,7 @@ func leaseError(w http.ResponseWriter, err error) {
 	writeError(w, status, code, code)
 }
 
-const kitLeaseRevokingClaimWait = 2 * time.Second
+const kitLeaseRevokingClaimWait = 20 * time.Second
 
 func claimWithRevokingWait(ctx context.Context, manager *internallease.Manager, claim func() (contractlease.Grant, error)) (contractlease.Grant, error) {
 	grant, err := claim()

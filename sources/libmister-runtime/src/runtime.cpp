@@ -41,9 +41,11 @@ namespace mister {
 namespace {
 
 // Shared by launch, core-data, Stop, development load, idle recovery and
-// menu configure. Only a menu frame being drawn or presented is waited out;
-// every other busy reason still rejects immediately after the wait returns.
+// menu configure. Only a menu frame being drawn or presented is waited out
+// (2s); idle-display reactivation (menu_reactivating_) may run longer on DE25
+// and gets 15s. Every other busy reason still rejects immediately afterward.
 constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
+constexpr std::chrono::milliseconds kMenuReactivationWait(15000);
 
 Error Busy(const char* message)
 {
@@ -525,14 +527,14 @@ public:
    condition_.notify_all();return {};
   }
   // From here the display is being reprogrammed, which no frame waits for.
-  { std::lock_guard<std::mutex> lock(mutex_);menu_read_busy_=false; }
+  { std::lock_guard<std::mutex> lock(mutex_);menu_read_busy_=false;menu_reactivating_=true; }
   condition_.notify_all();
   // Hardware kept the menu package while its bounded reactivation budget
   // allowed one; LoadIdle reprograms that package, or the splash once the
   // budget is gone. The failure path already revoked the window.
   const Error failure=FinishLaunchFailure("menu_display_health","","fes.menu",
    {error,true,"fes.menu"},nullptr,nullptr,FailureScope::menu_frame);
-  { std::lock_guard<std::mutex> lock(mutex_);menu_frame_busy_=false; }
+  { std::lock_guard<std::mutex> lock(mutex_);menu_reactivating_=false;menu_frame_busy_=false; }
   condition_.notify_all();return failure;
  }
  Error ShareMenuWindow(std::uint64_t generation,int* fd,bool* blitter,std::uint16_t* blitter_minor,
@@ -3198,11 +3200,20 @@ public:
  void WaitForMenuFrame(std::unique_lock<std::mutex>& lock) {
   if(!MenuFrameOutstanding())return;
   ++menu_mutation_waiters_;
-  // An abandoned preparation expires without a notification, so the wait
-  // also polls. A client still drawing past the bound is revoked.
-  const auto until=std::chrono::steady_clock::now()+kMenuFrameMutationWait;
-  while(MenuFrameOutstanding()&&std::chrono::steady_clock::now()<until)
+  // An abandoned client preparation or stalled frame present is bounded at
+  // kMenuFrameMutationWait (2s). An active idle-display reactivation
+  // (menu_reactivating_) may reprogram fes.menu for several seconds on DE25
+  // and gets kMenuReactivationWait.
+  const auto now=std::chrono::steady_clock::now();
+  const auto frame_until=now+kMenuFrameMutationWait;
+  const auto reactivate_until=now+kMenuReactivationWait;
+  while(true) {
+   const auto current=std::chrono::steady_clock::now();
+   const bool waiting_reactivate=menu_reactivating_&&current<reactivate_until;
+   const bool waiting_frame=(menu_frame_busy_||!preparation_.expired())&&current<frame_until;
+   if(!waiting_reactivate&&!waiting_frame)break;
    condition_.wait_for(lock,std::chrono::milliseconds(10));
+  }
   --menu_mutation_waiters_;
  }
  // A capture or a health read holds the display for a moment without changing
@@ -3661,6 +3672,7 @@ public:
 	bool hdmi_pr_shell_restore_menu_ = false;
 	bool keyboard_service_busy_ = false;
 	bool menu_frame_busy_=false;
+	bool menu_reactivating_=false;
 	bool menu_read_busy_=false;
 	unsigned menu_client_waiters_=0;
 	unsigned menu_mutation_waiters_=0;
