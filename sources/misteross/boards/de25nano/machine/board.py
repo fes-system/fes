@@ -579,6 +579,8 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         )
         if is_window and window_on_appcore_mmio(spec):
             exports += window_script(window_offset(sources), on_appcore=True)
+        if bool(getattr(spec, "APPCORE_AUDIO", False)):
+            exports += "add_connection fes_appcore_mmio.appcore_audio fes_scanout.appcore_audio\n"
     script = replace_once(script, anchor, exports + anchor)
     anchor = ("add_interface fes_scanout_video conduit end\n"
               "set_interface_property fes_scanout_video EXPORT_OF subsys_periph.fes_scanout_video\n")

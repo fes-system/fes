@@ -249,15 +249,27 @@ static uint32_t jit_helper_read32(sh4_state_t *st, uint32_t addr) {
     return sh4_read32(st, addr);
 }
 
+static uint32_t jit_helper_read16s(sh4_state_t *st, uint32_t addr) {
+    return (uint32_t)(int32_t)(int16_t)sh4_read16(st, addr);
+}
+
 static void jit_helper_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
     sh4_write32(st, addr, val);
+}
+
+static inline uint32_t sh4_a64_ldr_s_uoff(uint32_t st, uint32_t rn, uint32_t byte_off) {
+    return 0xBD400000u | (((byte_off >> 2) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (st & 31u);
+}
+
+static inline uint32_t sh4_a64_str_s_uoff(uint32_t st, uint32_t rn, uint32_t byte_off) {
+    return 0xBD000000u | (((byte_off >> 2) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (st & 31u);
 }
 
 /* ------------------------------------------------------------------ */
 /* Basic-block compiler                                                */
 /* ------------------------------------------------------------------ */
 
-static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint16_t op, int *is_end) {
+static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint32_t pc, uint16_t op, int *is_end) {
     uint32_t hi = (op >> 12) & 0xFu;
     uint32_t n  = (op >> 8) & 0xFu;
     uint32_t m  = (op >> 4) & 0xFu;
@@ -281,6 +293,41 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint16_t op, 
         emit_mov_u32(b, 10u, 1u);
         emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
         emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        return 1;
+    }
+    if (hi == 0x0u && m == 0x2u && lo == 0x9u) { /* MOVT Rn */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+        emit(b, 0x12000129u); /* AND W9, W9, #1 */
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0xDu) { /* MOV.L @(disp*4, PC), Rn */
+        uint32_t addr = (pc & ~3u) + 4u + ((uint32_t)(op & 0xFFu) << 2);
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit_mov_u32(b, 1u, addr);
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read32);
+        emit(b, sh4_a64_blr(12u));
+        emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x9u) { /* MOV.W @(disp*2, PC), Rn */
+        uint32_t addr = pc + 4u + ((uint32_t)(op & 0xFFu) << 1);
+        emit(b, 0xAA0003E0u | (A64_ST << 16)); /* MOV X0, X19 */
+        emit_mov_u32(b, 1u, addr);
+        emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_read16s);
+        emit(b, sh4_a64_blr(12u));
+        emit(b, sh4_a64_str_uoff(2u, 0u, A64_ST, off_r(n)));
+        return 1;
+    }
+    if (hi == 0x6u && (lo == 0x7u || lo == 0xBu || lo >= 0xCu)) { /* NOT / NEG / EXTU / EXTS */
+        emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(m)));
+        if (lo == 0x7u)      emit(b, 0x2A2003E0u | (9u << 16) | 9u); /* ORN W9, WZR, W9 */
+        else if (lo == 0xBu) emit(b, sh4_a64_sub_reg(0u, 9u, A64_ZR, 9u));
+        else if (lo == 0xCu) emit(b, 0x53001C00u | (9u << 5) | 9u); /* UXTB */
+        else if (lo == 0xDu) emit(b, 0x53003C00u | (9u << 5) | 9u); /* UXTH */
+        else if (lo == 0xEu) emit(b, 0x13001C00u | (9u << 5) | 9u); /* SXTB */
+        else                 emit(b, 0x13003C00u | (9u << 5) | 9u); /* SXTH */
+        emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
         return 1;
     }
     if (hi == 0xEu) { /* MOV #imm, Rn */
@@ -356,6 +403,32 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint16_t op, 
             emit_set_t(b, A64_COND_EQ);
             return 1;
         }
+        if (sub == 0x15u || sub == 0x11u) { /* CMP/PL / CMP/PZ */
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit(b, sh4_a64_subs_reg(0u, A64_ZR, 9u, A64_ZR));
+            emit_set_t(b, (sub == 0x15u) ? A64_COND_GT : A64_COND_GE);
+            return 1;
+        }
+        if (sub == 0x00u || sub == 0x20u || sub == 0x01u || sub == 0x21u) { /* SHLL/SHAL/SHLR/SHAR */
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, off_r(n)));
+            if (sub == 0x00u || sub == 0x20u) {
+                emit(b, sh4_a64_lsr_imm(10u, 9u, 31u));
+                emit(b, sh4_a64_lsl_imm(9u, 9u, 1u));
+            } else if (sub == 0x01u) {
+                emit(b, 0x1200012Au); /* AND W10, W9, #1 */
+                emit(b, sh4_a64_lsr_imm(9u, 9u, 1u));
+            } else {
+                emit(b, 0x1200012Au); /* AND W10, W9, #1 */
+                emit(b, 0x13017C00u | (9u << 5) | 9u); /* ASR W9, W9, #1 */
+            }
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, off_r(n)));
+            emit(b, sh4_a64_ldr_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+            emit(b, sh4_a64_lsr_imm(9u, 9u, 1u));
+            emit(b, sh4_a64_lsl_imm(9u, 9u, 1u));
+            emit(b, sh4_a64_orr_reg(0u, 9u, 9u, 10u));
+            emit(b, sh4_a64_str_uoff(2u, 9u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
+            return 1;
+        }
     }
     if (hi == 0x8u && n == 0x8u) { /* CMP/EQ #imm, R0 */
         uint32_t imm = (uint32_t)(int32_t)(int8_t)(op & 0xFFu);
@@ -385,6 +458,17 @@ static int emit_one_sh4_insn(emit_buf_t *b, const sh4_state_t *st, uint16_t op, 
         emit(b, sh4_a64_ldr_uoff(2u, 2u, A64_ST, off_r(m)));
         emit_mov_u64(b, 12u, (uint64_t)(uintptr_t)&jit_helper_write32);
         emit(b, sh4_a64_blr(12u));
+        return 1;
+    }
+    if (hi == 0xFu && (lo == 0x0u || lo == 0x1u || lo == 0x2u) &&
+        !(st->sr & SH4_SR_FD) && !(st->fpscr & SH4_FPSCR_PR)) {
+        /* Single-precision FADD / FSUB / FMUL FRm, FRn */
+        emit(b, sh4_a64_ldr_s_uoff(0u, A64_ST, off_fr(n)));
+        emit(b, sh4_a64_ldr_s_uoff(1u, A64_ST, off_fr(m)));
+        if (lo == 0x0u)      emit(b, 0x1E212800u); /* FADD S0, S0, S1 */
+        else if (lo == 0x1u) emit(b, 0x1E213800u); /* FSUB S0, S0, S1 */
+        else                 emit(b, 0x1E210800u); /* FMUL S0, S0, S1 */
+        emit(b, sh4_a64_str_s_uoff(0u, A64_ST, off_fr(n)));
         return 1;
     }
     if (hi == 0xFu && lo == 0xDu && m == 0xFu && (n & 3u) == 0x1u && !(st->sr & SH4_SR_FD)) {
@@ -426,7 +510,7 @@ uint32_t sh4_jit_compile_words(const sh4_state_t *st,
         }
         uint16_t op = (uint16_t)sh4_read16((sh4_state_t *)st, pc);
         int is_end = 0;
-        if (!emit_one_sh4_insn(&b, st, op, &is_end)) {
+        if (!emit_one_sh4_insn(&b, st, pc, op, &is_end)) {
             break;
         }
         compiled++;
