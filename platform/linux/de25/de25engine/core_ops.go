@@ -348,12 +348,22 @@ func mediaSizeLimit(coreID string) int64 {
 func (e *Engine) loadMediaBytesLocked(ctx context.Context, coreID string, data []byte, ext string) *ErrorPayload {
 	switch {
 	case mistershell.IsArcadeStream(data):
+		if err := e.closeDisplayLocked(); err != nil {
+			return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "display_stop"}
+		}
 		if err := e.shell.LoadArcade(ctx, data, nil); err != nil {
 			return &ErrorPayload{
 				Code:    "io_failed",
 				Message: fmt.Sprintf("load arcade: %v", err),
 				Phase:   "media_data",
 			}
+		}
+		if e.cfg.StartArcadeDisplay != nil {
+			display, err := e.cfg.StartArcadeDisplay(ctx, e.shell)
+			if err != nil {
+				return &ErrorPayload{Code: "io_failed", Message: err.Error(), Phase: "display_start"}
+			}
+			e.arcadeDisplay = display
 		}
 		return nil
 	case coreID == mistershell.NeoGeoCoreID:

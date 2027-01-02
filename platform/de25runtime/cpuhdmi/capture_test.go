@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 func publishFakeSlot(fb *fakeWorkerBackend, slot int, seq uint32, w, h int, format CaptureFormat, fill func(slot []uint32)) {
@@ -245,8 +245,8 @@ func TestCaptureFrameStoppedAndOverlayUncropped(t *testing.T) {
 	ovBuf := make([]uint32, OutWidth*OutHeight)
 	ovBuf[0] = 0xFFCC3344
 	p := unsafe.Pointer(&ovBuf[0])
-	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovBuf))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovBuf))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(p)
 	w.SetOverlay(&OverlayView{
 		Pixels:       uintptr(p),
 		StrideWords:  OutWidth,
@@ -430,10 +430,10 @@ func TestNDSStackedCaptureAndPictureRect(t *testing.T) {
 	dst := make([]uint32, OutWidth*OutHeight)
 	srcPtr := unsafe.Pointer(&srcWords[0])
 	dstPtr := unsafe.Pointer(&dst[0])
-	smp.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(srcWords))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(srcPtr)
-	smp.RegisterCpuHdmiHostBuffer(dstPtr, uintptr(len(dst))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(dstPtr)
+	kernels.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(srcWords))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(srcPtr)
+	kernels.RegisterCpuHdmiHostBuffer(dstPtr, uintptr(len(dst))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(dstPtr)
 
 	scaler := NewScaler(nil)
 	defer scaler.Close()

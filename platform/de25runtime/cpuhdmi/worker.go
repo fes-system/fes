@@ -13,7 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 // ErrCropUnsupported may be returned by Backend.SetScanoutCrop (alongside
@@ -177,7 +177,7 @@ func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]u
 			continue
 		}
 		w, h, interlaced, fieldOdd := ParseCaptureDims(dims)
-		if w <= 0 || w > smp.CpuHdmiMaxSrcWidth || h <= 0 || h > smp.CpuHdmiMaxSrcHeight {
+		if w <= 0 || w > kernels.CpuHdmiMaxSrcWidth || h <= 0 || h > kernels.CpuHdmiMaxSrcHeight {
 			continue
 		}
 		best = capturedFrame{
@@ -206,8 +206,8 @@ func chooseStripeCandidate(b Backend, mapping *Mapping, initial *[CaptureSlotCou
 			continue
 		}
 		seenProgress = true
-		if !prog.frameValid || prog.width <= 0 || prog.width > smp.CpuHdmiMaxSrcWidth ||
-			prog.height <= 0 || prog.height > smp.CpuHdmiMaxSrcHeight {
+		if !prog.frameValid || prog.width <= 0 || prog.width > kernels.CpuHdmiMaxSrcWidth ||
+			prog.height <= 0 || prog.height > kernels.CpuHdmiMaxSrcHeight {
 			continue
 		}
 		if prog.token != initial[i] {
@@ -286,8 +286,8 @@ func beamSafetyMargin(estV uint32, oyBegin, oyEnd int) int32 {
 // Worker drives continuous FPGA capture-to-HDMI scanout scaling with SMP
 // Cortex-A76 workers and optional premultiplied ARGB8888 UI overlay blending.
 type Worker struct {
-	pool     *smp.Pool
-	slotSess *smp.SlotSession
+	pool     Pool
+	slotSess SlotSession
 	backend  Backend
 
 	mu      sync.Mutex
@@ -329,7 +329,7 @@ func (w *Worker) Picture() image.Rectangle {
 }
 
 // NewWorker creates a Worker in the idle state.
-func NewWorker(pool *smp.Pool, backend Backend) *Worker {
+func NewWorker(pool Pool, backend Backend) *Worker {
 	def := DefaultConfig()
 	return &Worker{
 		pool:    pool,
@@ -348,7 +348,7 @@ func NewWorker(pool *smp.Pool, backend Backend) *Worker {
 
 // SetSlotSession binds the worker to an active App Core SlotSession (ADR 0020).
 // Call before Start (or while stopped).
-func (w *Worker) SetSlotSession(sess *smp.SlotSession) {
+func (w *Worker) SetSlotSession(sess SlotSession) {
 	if w == nil {
 		return
 	}
@@ -441,7 +441,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	sess := w.slotSess
 	w.mu.Unlock()
 	if sess != nil && !sess.HasHDMIScanout() {
-		return smp.ErrHDMISlotDisabled
+		return kernels.ErrHDMISlotDisabled
 	}
 
 	cfg = cfg.normalized()
@@ -524,7 +524,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		w.ndsLayout.Store(uint32(NDSLayoutNone))
 		w.drainFrameWaiters(ErrCaptureStopped)
 		if ndsArranged != nil {
-			smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+			kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
 		}
 		if cropArmed {
 			_ = w.backend.SetScanoutCrop(false)
@@ -920,14 +920,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			needWords := int(panelStride) * panelH
 			if len(ndsArranged) != needWords {
 				if ndsArranged != nil {
-					smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+					kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
 				}
 				ndsArranged = make([]uint32, needWords)
-				smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]), uintptr(needWords)*4)
+				kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]), uintptr(needWords)*4)
 			} else if cfg.NDSLayout == NDSLayoutSideBySide {
 				clear(ndsArranged)
 			}
-			srcWords := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(scaleSrc))), int(capStride)*NDSHeight)
+			srcWords := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(uint64(scaleSrc))), int(capStride)*NDSHeight)
 			if cfg.NDSLayout == NDSLayoutStacked {
 				for y := 0; y < NDSHeight; y++ {
 					copy(ndsArranged[y*int(panelStride):(y+1)*int(panelStride)], srcWords[y*int(capStride):y*int(capStride)+int(panelStride)])

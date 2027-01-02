@@ -11,7 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 type fakeWorkerBackend struct {
@@ -36,14 +36,14 @@ func newFakeWorkerBackend(t *testing.T) *fakeWorkerBackend {
 	for i := range fb.capSlots {
 		fb.capSlots[i] = make([]uint32, CaptureSlotBytes/4)
 		p := unsafe.Pointer(&fb.capSlots[i][0])
-		smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.capSlots[i]))*4)
-		t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(p) })
+		kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.capSlots[i]))*4)
+		t.Cleanup(func() { kernels.UnregisterCpuHdmiHostBuffer(p) })
 	}
 	for i := range fb.scanSlots {
 		fb.scanSlots[i] = make([]uint32, ScanoutSlotBytes/4)
 		p := unsafe.Pointer(&fb.scanSlots[i][0])
-		smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.scanSlots[i]))*4)
-		t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(p) })
+		kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.scanSlots[i]))*4)
+		t.Cleanup(func() { kernels.UnregisterCpuHdmiHostBuffer(p) })
 	}
 	return fb
 }
@@ -177,8 +177,8 @@ func TestWorkerFrameOverlayAndCrop(t *testing.T) {
 	// Set visible overlay before Start -> should render overlay over black (uncropped) once started.
 	ov := make([]uint32, OutWidth*OutHeight)
 	ovPtr := unsafe.Pointer(&ov[0])
-	smp.RegisterCpuHdmiHostBuffer(ovPtr, uintptr(len(ov))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(ovPtr)
+	kernels.RegisterCpuHdmiHostBuffer(ovPtr, uintptr(len(ov))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(ovPtr)
 	ov[10*OutWidth+PictureLeft+20] = 0xFF0A0B0C
 
 	view := &OverlayView{
@@ -466,8 +466,8 @@ func TestWorkerBeamModeOverlayRefreshUsesBackSlot(t *testing.T) {
 
 	ovPixels := make([]uint32, OutWidth*OutHeight)
 	p := unsafe.Pointer(&ovPixels[0])
-	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovPixels))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovPixels))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(p)
 	ovPixels[10*OutWidth+PictureLeft+5] = 0x80402010
 	ov := OverlayView{
 		Pixels:            uintptr(p),

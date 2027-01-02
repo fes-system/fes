@@ -4,11 +4,6 @@
 
 #include "textflag.h"
 
-TEXT ·copyWordsEntry(SB),NOSPLIT|NOFRAME,$0-8
-	MOVD	$·kernelCopyWords(SB), R0
-	MOVD	R0, ret+0(FP)
-	RET
-
 TEXT ·fill32Entry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	$·kernelFill32(SB), R0
 	MOVD	R0, ret+0(FP)
@@ -22,41 +17,6 @@ TEXT ·rgbaToXRGBEntry(SB),NOSPLIT|NOFRAME,$0-8
 TEXT ·rgbaToXRGBDualEntry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	$·kernelRGBAToXRGBDual(SB), R0
 	MOVD	R0, ret+0(FP)
-	RET
-
-// kernelCopyWords(X0=dst, X1=src, X2=wordCount) -> X0=wordsCopied
-TEXT ·kernelCopyWords(SB),NOSPLIT|NOFRAME,$0
-	MOVD	R2, R9
-	CBZ	R0, copy_done_zero
-	CBZ	R1, copy_done_zero
-	CBZ	R2, copy_done
-copy_neon:
-	CMP	$8, R2
-	BLO	copy_vec
-	WORD	$0xacc10420		// LDP Q0, Q1, [X1], #32
-	WORD	$0xac810400		// STP Q0, Q1, [X0], #32
-	SUB	$8, R2
-	B	copy_neon
-copy_vec:
-	CMP	$4, R2
-	BLO	copy_tail
-	MOVD.P	8(R1), R3
-	MOVD.P	8(R1), R4
-	MOVD.P	R3, 8(R0)
-	MOVD.P	R4, 8(R0)
-	SUB	$4, R2
-	B	copy_vec
-copy_tail:
-	CBZ	R2, copy_done
-	MOVWU.P	4(R1), R3
-	MOVW.P	R3, 4(R0)
-	SUB	$1, R2
-	B	copy_tail
-copy_done:
-	MOVD	R9, R0
-	RET
-copy_done_zero:
-	MOVD	ZR, R0
 	RET
 
 // kernelFill32(X0=dst, X1=value, X2=wordCount) -> X0=wordsFilled

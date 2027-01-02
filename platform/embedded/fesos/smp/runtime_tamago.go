@@ -113,7 +113,6 @@ func (b *nativeBackend) ExecLocal(k Kernel, arg0, arg1, arg2, arg3 uint64) uint6
 }
 func (b *nativeBackend) Now() time.Time { return time.Now() }
 
-func copyWordsEntry() uintptr
 func fill32Entry() uintptr
 func rgbaToXRGBEntry() uintptr
 func rgbaToXRGBDualEntry() uintptr

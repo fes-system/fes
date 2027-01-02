@@ -16,7 +16,7 @@ import (
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	ec "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
@@ -794,7 +794,9 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 				}
 			}
 		}
-		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		var pool cpuhdmi.Pool
+        if p.workerPool != nil { pool=p.workerPool }
+        w := cpuhdmi.NewWorker(pool, backend)
 		if p.computer != nil && !isPRShell && protocol.DeclaresArcadeRotation(p.activeDesc) {
 			if d := p.computer.MisterShell(); d != nil {
 				w.SetArcadeTurn(d.DisplayTurn())
@@ -1331,7 +1333,9 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 				}
 			}
 		}
-		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		var pool cpuhdmi.Pool
+        if p.workerPool != nil { pool=p.workerPool }
+        w := cpuhdmi.NewWorker(pool, backend)
 		if p.cpuHdmi.slotSess != nil {
 			w.SetSlotSession(p.cpuHdmi.slotSess)
 		}

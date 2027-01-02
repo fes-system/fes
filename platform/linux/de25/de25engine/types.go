@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"image"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -77,6 +78,11 @@ type MenuDisplayLive struct {
 
 // MenuDisplay matches misterruntime.Protocol2MenuDisplay.
 type MenuDisplay struct {
+	Focus          string `json:"focus,omitempty"`
+	Session        bool   `json:"session,omitempty"`
+	CoreGeneration uint64 `json:"core_generation,omitempty"`
+	Picture        []int  `json:"picture,omitempty"`
+
 	Available         bool             `json:"available"`
 	PackageID         *string          `json:"package_id"`
 	Generation        uint64           `json:"generation"`
@@ -118,44 +124,48 @@ type Inspection struct {
 
 // Response matches misterruntime.Protocol2Response on the wire.
 type Response struct {
-	RuntimeInstance  *string               `json:"runtime_instance"`
-	Protocol         int                   `json:"protocol"`
-	OK               bool                  `json:"ok"`
-	State            string                `json:"state"`
-	Execution        string                `json:"execution"`
-	System           *string               `json:"system"`
-	Core             *string               `json:"core"`
-	Error            *ErrorPayload         `json:"error"`
-	Version          string                `json:"version"`
-	Capabilities     Capabilities          `json:"capabilities"`
-	ActivePackage    *ActivePackage        `json:"active_package"`
-	Generation       *uint64               `json:"generation"`
-	InspectedPackage *Inspection           `json:"inspected_package"`
-	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
+	MenuFrame        *menuFrame             `json:"menu_frame,omitempty"`
+	RuntimeInstance  *string                `json:"runtime_instance"`
+	Protocol         int                    `json:"protocol"`
+	OK               bool                   `json:"ok"`
+	State            string                 `json:"state"`
+	Execution        string                 `json:"execution"`
+	System           *string                `json:"system"`
+	Core             *string                `json:"core"`
+	Error            *ErrorPayload          `json:"error"`
+	Version          string                 `json:"version"`
+	Capabilities     Capabilities           `json:"capabilities"`
+	ActivePackage    *ActivePackage         `json:"active_package"`
+	Generation       *uint64                `json:"generation"`
+	InspectedPackage *Inspection            `json:"inspected_package"`
+	MenuDisplay      *MenuDisplay           `json:"menu_display,omitempty"`
 	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
 type Request struct {
-	Protocol           int    `json:"protocol"`
-	Operation          string `json:"operation"`
-	RBF                string `json:"rbf,omitempty"`
-	ProgrammingProfile string `json:"programming_profile,omitempty"`
-	PackagePath        string `json:"package_path,omitempty"`
-	PackageID          string `json:"package_id,omitempty"`
-	ExpectedPackageID  string `json:"expected_package_id,omitempty"`
-	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
-	Path               string `json:"path,omitempty"`
-	Size               int64  `json:"size,omitempty"`
-	Extension          string `json:"extension,omitempty"`
+	Visible *bool  `json:"visible,omitempty"`
+	Focus   string `json:"focus,omitempty"`
+
+	Protocol           int       `json:"protocol"`
+	Operation          string    `json:"operation"`
+	RBF                string    `json:"rbf,omitempty"`
+	ProgrammingProfile string    `json:"programming_profile,omitempty"`
+	PackagePath        string    `json:"package_path,omitempty"`
+	PackageID          string    `json:"package_id,omitempty"`
+	ExpectedPackageID  string    `json:"expected_package_id,omitempty"`
+	ExpectedGeneration uint64    `json:"expected_generation,omitempty"`
+	Path               string    `json:"path,omitempty"`
+	Size               int64     `json:"size,omitempty"`
+	Extension          string    `json:"extension,omitempty"`
 	Port               uint8     `json:"port,omitempty"`
 	Buttons            uint16    `json:"buttons,omitempty"`
 	Axes               *[4]int16 `json:"axes,omitempty"`
 	Rows               [9]uint16 `json:"rows,omitempty"`
 	Open               bool      `json:"open,omitempty"`
 	Keypad             uint16    `json:"keypad,omitempty"`
-	ID                 uint   `json:"id,omitempty"`
-	Value              uint   `json:"value,omitempty"`
+	ID                 uint      `json:"id,omitempty"`
+	Value              uint      `json:"value,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -199,21 +209,30 @@ type OverlayBuilder func() ([]byte, error)
 
 // Config configures a DE25 runtime Engine instance.
 type Config struct {
-	FPGA              FPGABackend
-	OpenShell         ShellOpener
-	ReadTransmitter   TransmitterReader
-	BuildOverlay      OverlayBuilder
-	OverlayName       string
-	FirmwareName      string
-	MaxFirmwareBytes  int
-	SkipBoardCheck    bool
-	ReadFile          func(path string) ([]byte, error)
-	InspectPackage    func(dir string) (corepackage.Inspection, error)
-	Now               func() time.Time
-	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
+	StartArcadeDisplay func(context.Context, ShellSession) (ArcadeDisplay, error)
+	FPGA               FPGABackend
+	OpenShell          ShellOpener
+	ReadTransmitter    TransmitterReader
+	BuildOverlay       OverlayBuilder
+	OverlayName        string
+	FirmwareName       string
+	MaxFirmwareBytes   int
+	SkipBoardCheck     bool
+	ReadFile           func(path string) ([]byte, error)
+	InspectPackage     func(dir string) (corepackage.Inspection, error)
+	Now                func() time.Time
+	RuntimeInstanceID  string // optional 32-char non-zero lowercase hex for tests
 	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
 	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.
 var _ ShellSession = (*mistershell.Driver)(nil)
+
+// ArcadeDisplay consumes premultiplied BGRA frames in HDMI coordinates.
+// Present takes ownership of the supplied pixels until the next update.
+type ArcadeDisplay interface {
+	Close() error
+	Picture() image.Rectangle
+	Present([]byte)
+}

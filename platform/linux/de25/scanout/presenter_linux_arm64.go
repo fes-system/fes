@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package scanout
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"image"
+	"time"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+)
+
+// presenter borrows the active session's mapped grants. Their owner must
+// stop the worker before unmapping either grant or retiring the shell.
+type presenter struct {
+	window     *WindowGrant
+	grant      *Grant
+	display    *mistershell.Display
+	hz         uint32
+	generation uint64
+	capture    []byte
+	output     []byte
+}
+
+// newPresenter binds the shared worker to a Linux session with an allocated
+// scanout slot on the calling CPU. The grant owns the output mapping.
+func newPresenter(window *WindowGrant, grant *Grant, display *mistershell.Display, hz uint32, turn uint8) (*cpuhdmi.Worker, error) {
+	if window == nil || grant == nil || display == nil || (hz != 50 && hz != 60) || turn > 4 {
+		return nil, errors.New("scanout: invalid presenter session")
+	}
+	b := &presenter{window: window, grant: grant, display: display, hz: hz}
+	w := cpuhdmi.NewWorker(nil, b)
+	w.SetSlotSession(NEON{})
+	w.SetArcadeTurn(turn)
+	return w, nil
+}
+
+func (b *presenter) Open() (cpuhdmi.Mapping, error) {
+	var m cpuhdmi.Mapping
+	info, err := b.grant.Info()
+	if err != nil {
+		return m, err
+	}
+	if info.Slots != cpuhdmi.ScanoutSlotCount || info.SlotBytes != cpuhdmi.ScanoutSlotBytes || info.AllocationBytes != cpuhdmi.ScanoutSlotCount*cpuhdmi.ScanoutSlotBytes || info.Width != cpuhdmi.OutWidth || info.Height != cpuhdmi.OutHeight || info.Stride != cpuhdmi.OutWidth*4 {
+		return m, errors.New("scanout: incompatible grant geometry")
+	}
+	capture, err := b.window.Slice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)
+	if err != nil {
+		return m, err
+	}
+	output, err := b.grant.Map(int(info.AllocationBytes))
+	if err != nil {
+		return m, err
+	}
+	b.generation = info.Generation
+	b.capture, b.output = capture, output
+	for i := range m.CaptureSlots {
+		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&capture[i*cpuhdmi.CaptureSlotBytes]))
+	}
+	for i := range m.ScanoutSlots {
+		m.ScanoutSlots[i] = uintptr(unsafe.Pointer(&output[i*cpuhdmi.ScanoutSlotBytes]))
+	}
+	if direct, err := b.window.Slice(cpuhdmi.DirectWindowOffset, cpuhdmi.DirectWindowBytes); err == nil {
+		m.DirectFrames = uintptr(unsafe.Pointer(&direct[0]))
+	}
+	return m, nil
+}
+
+func (b *presenter) Close() {
+	if b.output != nil {
+		_ = b.grant.Unmap()
+	}
+	b.capture, b.output = nil, nil
+}
+
+func (b *presenter) ReadTrailerWord(slot, word int) uint32 {
+	if slot < 0 || slot >= cpuhdmi.CaptureSlotCount || word < 0 || word >= 16 || b.capture == nil {
+		return 0
+	}
+	off := slot*cpuhdmi.CaptureSlotBytes + cpuhdmi.CaptureTrailerOffset + word*4
+	v := binary.LittleEndian.Uint32(b.capture[off:])
+	b.window.Barrier()
+	return v
+}
+func (b *presenter) ReadPalette(slot int, dst *[256]uint32) {
+	if slot < 0 || slot >= cpuhdmi.CaptureSlotCount || b.capture == nil {
+		return
+	}
+	off := slot*cpuhdmi.CaptureSlotBytes + cpuhdmi.CapturePaletteByteOffset
+	for i := range dst {
+		dst[i] = binary.LittleEndian.Uint32(b.capture[off+i*4:])
+	}
+	b.window.Barrier()
+}
+func (b *presenter) BackSlot() (uint8, error) {
+	info, err := b.grant.Poll(b.generation)
+	if err != nil {
+		return 0, err
+	}
+	if info.BackSlot >= cpuhdmi.ScanoutSlotCount {
+		return 0, errors.New("scanout: no writable slot")
+	}
+	return uint8(info.BackSlot), nil
+}
+func (b *presenter) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo, error) {
+	info, err := b.grant.Poll(b.generation)
+	if err != nil {
+		return cpuhdmi.ScanoutInfo{}, err
+	}
+	if slot >= cpuhdmi.ScanoutSlotCount || uint32(slot) != info.BackSlot {
+		return cpuhdmi.ScanoutInfo{}, errors.New("scanout: stale slot")
+	}
+	seq := info.AcceptedSequence + 1
+	if seq == 0 {
+		seq = 1
+	}
+	if err = b.grant.Publish(b.generation, seq, uint32(slot)); err != nil {
+		return cpuhdmi.ScanoutInfo{}, err
+	}
+	return b.PollScanout()
+}
+func (b *presenter) PollScanout() (cpuhdmi.ScanoutInfo, error) {
+	info, err := b.grant.Poll(b.generation)
+	return cpuhdmi.ScanoutInfo{DisplayedSequence: info.DisplayedSequence, Underflows: info.Underflows}, err
+}
+func (b *presenter) SetScanoutCrop(crop bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return b.display.SetSessionDisplayScanoutCrop(ctx, crop)
+}
+func (b *presenter) SetPresenterSuppressed(suppress bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return b.display.SetSessionDisplayPresenterSuppressed(ctx, suppress)
+}
+func (b *presenter) RefreshHz() uint32 { return b.hz }
+func (b *presenter) Now() time.Time    { return time.Now() }
+
+// Linux's DMA publish ioctl handles cache maintenance for the submitted slot.
+func (b *presenter) CleanScanoutRange(int, uintptr) {}
+func (b *presenter) WriteFence()                    { b.window.Barrier() }
+
+// Session owns both DMA grants for the lifetime of an arcade game.
+type Session struct {
+	pixels []byte
+	owner  *Owner
+	window *WindowGrant
+	grant  *Grant
+	worker *cpuhdmi.Worker
+}
+
+func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
+	owner, err := OpenOwner(DefaultDevicePath)
+	if err != nil {
+		return nil, err
+	}
+	s := &Session{owner: owner}
+	started := false
+	defer func() {
+		if !started {
+			_ = s.Close()
+		}
+	}()
+	s.window, err = owner.AllocWindow()
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.window.Info()
+	if err != nil {
+		return nil, err
+	}
+	if err = s.window.Map(int(info.Span)); err != nil {
+		return nil, err
+	}
+	s.grant, err = owner.AllocGrant()
+	if err != nil {
+		return nil, err
+	}
+	grantInfo, err := s.grant.Info()
+	if err != nil {
+		return nil, err
+	}
+	mode, err := s.grant.SetRefresh(grantInfo.Generation, 0)
+	if err != nil {
+		return nil, err
+	}
+	hz := mode.ActiveHz
+	s.worker, err = newPresenter(s.window, s.grant, d.Display(), hz, d.DisplayTurn())
+	if err != nil {
+		return nil, err
+	}
+	if err = s.worker.Start(ctx, cpuhdmi.DefaultConfig()); err != nil {
+		return nil, err
+	}
+	started = true
+	return s, nil
+}
+
+func (s *Session) Close() error {
+	var err error
+	if s.worker != nil {
+		err = s.worker.Stop(nil)
+	}
+	if s.grant != nil {
+		_, revokeErr := s.grant.Revoke()
+		err = errors.Join(err, revokeErr, s.grant.Close())
+	}
+	if s.window != nil {
+		err = errors.Join(err, s.window.Revoke(), s.window.Close())
+	}
+	return errors.Join(err, s.owner.Close())
+}
+
+func (s *Session) Picture() image.Rectangle { return s.worker.Picture() }
+func (s *Session) Present(pixels []byte) {
+	if len(pixels) == 0 {
+		s.worker.SetOverlay(nil)
+	} else {
+		view := cpuhdmi.OverlayView{Pixels: uintptr(unsafe.Pointer(&pixels[0])), StrideWords: cpuhdmi.OutWidth, LeftNonEmpty: true, RightNonEmpty: true, CenterNonEmpty: true}
+		for i := range view.RowCenterNonEmpty {
+			view.RowCenterNonEmpty[i] = 1
+		}
+		s.worker.SetOverlay(&view)
+	}
+	s.pixels = pixels
+}

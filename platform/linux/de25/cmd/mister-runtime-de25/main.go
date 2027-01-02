@@ -68,6 +68,7 @@ func main() {
 		BuildOverlay: func() ([]byte, error) {
 			return fpgamgr.BuildOverlay(fpgamgr.ProfileFirmwareOnly)
 		},
+		StartArcadeDisplay: startArcadeDisplay,
 		OpenShell: func(openCtx context.Context) (de25engine.ShellSession, error) {
 			limits := computer.Limits{
 				Now:      time.Now,

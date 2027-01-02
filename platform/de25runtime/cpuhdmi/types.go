@@ -7,7 +7,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 var (
@@ -63,11 +63,11 @@ const (
 
 	ScanoutSlotCount = 2
 	ScanoutSlotBytes = 4 << 20
-	OutWidth         = smp.CpuHdmiOutWidth
-	OutHeight        = smp.CpuHdmiOutHeight
-	PictureLeft      = smp.CpuHdmiPictureLeft
-	PictureWidth     = smp.CpuHdmiPictureWidth
-	PictureHeight    = smp.CpuHdmiPictureHeight
+	OutWidth         = kernels.CpuHdmiOutWidth
+	OutHeight        = kernels.CpuHdmiOutHeight
+	PictureLeft      = kernels.CpuHdmiPictureLeft
+	PictureWidth     = kernels.CpuHdmiPictureWidth
+	PictureHeight    = kernels.CpuHdmiPictureHeight
 )
 
 type ScaleMode uint8

@@ -18,7 +18,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"

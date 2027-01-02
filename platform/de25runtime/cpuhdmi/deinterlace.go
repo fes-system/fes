@@ -4,12 +4,12 @@ package cpuhdmi
 import (
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 const (
 	deinterlaceMotionPerPixel = 18
-	deinterlaceMaxFieldHeight = smp.CpuHdmiMaxSrcHeight / 2
+	deinterlaceMaxFieldHeight = kernels.CpuHdmiMaxSrcHeight / 2
 )
 
 // deinterlacer turns committed interlaced fields into a phase-aligned
@@ -48,14 +48,14 @@ type fieldHistory struct {
 }
 
 func newDeinterlacer() *deinterlacer {
-	n := smp.CpuHdmiMaxSrcWidth * smp.CpuHdmiMaxSrcHeight
+	n := kernels.CpuHdmiMaxSrcWidth * kernels.CpuHdmiMaxSrcHeight
 	d := &deinterlacer{
 		woven: make([]uint32, n),
 		field: make([]uint32, n),
 	}
-	d.even.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
-	d.odd.pixels = make([]uint32, smp.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
-	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]), uintptr(len(d.woven))*4)
+	d.even.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	d.odd.pixels = make([]uint32, kernels.CpuHdmiMaxSrcWidth*deinterlaceMaxFieldHeight)
+	kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]), uintptr(len(d.woven))*4)
 	return d
 }
 
@@ -63,7 +63,7 @@ func (d *deinterlacer) Close() {
 	if d == nil || d.woven == nil {
 		return
 	}
-	smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]))
+	kernels.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&d.woven[0]))
 	d.woven = nil
 }
 
@@ -193,13 +193,13 @@ func bobFillMissing(dst, field []uint32, width, fieldH, wovenH int, fieldOdd boo
 // Process weaves or bobs one decoded BGRX field into d.woven. The returned
 // height is twice the field height, clamped to the scaler maximum.
 func (d *deinterlacer) Process(seq uint32, width, fieldH int, fieldOdd bool, field []uint32) (wovenH int, ok bool) {
-	if d == nil || width <= 0 || fieldH <= 0 || width > smp.CpuHdmiMaxSrcWidth ||
+	if d == nil || width <= 0 || fieldH <= 0 || width > kernels.CpuHdmiMaxSrcWidth ||
 		fieldH > deinterlaceMaxFieldHeight || len(field) < width*fieldH {
 		return 0, false
 	}
 	wovenH = fieldH * 2
-	if wovenH > smp.CpuHdmiMaxSrcHeight {
-		wovenH = smp.CpuHdmiMaxSrcHeight
+	if wovenH > kernels.CpuHdmiMaxSrcHeight {
+		wovenH = kernels.CpuHdmiMaxSrcHeight
 	}
 
 	if d.haveLast && (d.lastW != width || d.lastH != fieldH) {
@@ -276,7 +276,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 		out := dst[y*width : (y+1)*width]
 		switch format {
 		case FormatBGR888:
-			row := unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), width*3)
+			row := unsafe.Slice((*byte)(kernels.ResolveCpuHdmiPointer(rowAddr)), width*3)
 			for x := 0; x < width; x++ {
 				i := 3 * x
 				out[x] = uint32(row[i]) | uint32(row[i+1])<<8 | uint32(row[i+2])<<16
@@ -286,7 +286,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 				return false
 			}
 			packedWords := (width + 3) >> 2
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < width; x++ {
 				word := words[x>>2]
 				idx := byte(word >> ((x & 3) * 8))
@@ -294,7 +294,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 			}
 		case FormatRGB565:
 			packedWords := (width + 1) >> 1
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), packedWords)
 			for x := 0; x < width; x++ {
 				word := words[x>>1]
 				v := uint16(word >> ((x & 1) * 16))
@@ -307,7 +307,7 @@ func decodeStridedCapture(base uintptr, strideWords uint64, format CaptureFormat
 				out[x] = b | g<<8 | r<<16
 			}
 		default:
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), width)
+			words := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(rowAddr)), width)
 			for x := 0; x < width; x++ {
 				out[x] = words[x] & 0x00FFFFFF
 			}

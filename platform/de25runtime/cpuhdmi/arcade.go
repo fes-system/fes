@@ -5,7 +5,7 @@ import (
 	"image"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 // A quarter turn exchanges the axes of the shell's 4:3 picture. The
@@ -26,7 +26,7 @@ type arcadePicture struct {
 // BGR888 one byte at a time can take longer than the producer keeps a slot.
 // The output scratch is free until we have decoded this snapshot.
 func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, format CaptureFormat) bool {
-	if width < 1 || height < 1 || width > smp.CpuHdmiMaxSrcWidth || height > smp.CpuHdmiMaxSrcHeight {
+	if width < 1 || height < 1 || width > kernels.CpuHdmiMaxSrcWidth || height > kernels.CpuHdmiMaxSrcHeight {
 		return false
 	}
 	rowWords := width
@@ -47,11 +47,11 @@ func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, 
 	n := width * height
 	if cap(p.output) < n {
 		p.output = make([]uint32, n)
-		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
+		kernels.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
 	}
 	for y := 0; y < height; y++ {
 		addr := uint64(src) + uint64(y)*stride*4
-		row := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(addr)), rowWords)
+		row := unsafe.Slice((*uint32)(kernels.ResolveCpuHdmiPointer(addr)), rowWords)
 		copy(p.output[y*rowWords:(y+1)*rowWords], row)
 	}
 	p.source = uintptr(unsafe.Pointer(&p.output[0]))
@@ -64,7 +64,7 @@ func (p *arcadePicture) orient(width, height int, turn uint8, format CaptureForm
 	if turn != 4 {
 		w, h = height, width
 	}
-	if w > smp.CpuHdmiMaxSrcWidth || h > smp.CpuHdmiMaxSrcHeight {
+	if w > kernels.CpuHdmiMaxSrcWidth || h > kernels.CpuHdmiMaxSrcHeight {
 		return false
 	}
 	n := width * height

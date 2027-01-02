@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 func TestParsersAndStrings(t *testing.T) {
@@ -74,21 +74,14 @@ func TestComputeAxisSampleAndSourceRows(t *testing.T) {
 	}
 }
 
-func TestSelfTestOnHardwareWithScalarPool(t *testing.T) {
-	// nil pool returns explicit error
-	if _, err := SelfTestOnHardware(nil); err == nil {
-		t.Fatalf("expected error on nil pool")
-	}
-}
-
 func TestScalerOverlayOverBlackAndCrop(t *testing.T) {
 	s := NewScaler(nil)
 	defer s.Close()
 
 	dst := make([]uint32, OutWidth*OutHeight)
 	dstPtr := unsafe.Pointer(&dst[0])
-	smp.RegisterCpuHdmiHostBuffer(dstPtr, uintptr(len(dst))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(dstPtr)
+	kernels.RegisterCpuHdmiHostBuffer(dstPtr, uintptr(len(dst))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(dstPtr)
 
 	if err := s.FillCroppedBlack(uintptr(dstPtr)); err != nil {
 		t.Fatalf("FillCroppedBlack: %v", err)
@@ -99,8 +92,8 @@ func TestScalerOverlayOverBlackAndCrop(t *testing.T) {
 
 	ov := make([]uint32, OutWidth*OutHeight)
 	ovPtr := unsafe.Pointer(&ov[0])
-	smp.RegisterCpuHdmiHostBuffer(ovPtr, uintptr(len(ov))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(ovPtr)
+	kernels.RegisterCpuHdmiHostBuffer(ovPtr, uintptr(len(ov))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(ovPtr)
 
 	ov[5*OutWidth+4] = 0x11223344
 	ov[5*OutWidth+PictureLeft+7] = 0xFF556677

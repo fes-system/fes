@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package de25engine
+
+import (
+	"bufio"
+	"encoding/json"
+	"image"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+type testPlane struct{ pixels []byte }
+
+func (d *testPlane) Present(p []byte)       { d.pixels = p }
+func (*testPlane) Picture() image.Rectangle { return image.Rect(370, 0, 910, 720) }
+func (*testPlane) Close() error             { return nil }
+
+func TestArcadeOverlaySession(t *testing.T) {
+	plane := &testPlane{}
+	e := &Engine{generation: 7, state: "running_development", activePackage: &ActivePackage{PackageID: "game"}, arcadeDisplay: plane}
+	defer e.closeDisplayLocked()
+	visible := true
+	req := Request{ExpectedPackageID: "game", ExpectedGeneration: 7, Visible: &visible, Focus: "launcher"}
+	if !e.sessionDisplay(req).OK {
+		t.Fatal("open popup")
+	}
+	path := filepath.Join(t.TempDir(), "runtime.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	connect := func(op string) *net.UnixConn {
+		c, err := net.DialUnix("unix", nil, ln.Addr().(*net.UnixAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		server, err := ln.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer server.Close()
+			e.handleFrame(server, bufio.NewReader(server), Request{Protocol: 2, Operation: op, ExpectedGeneration: 7})
+		}()
+		return c
+	}
+	c := connect("menu_frame_grant")
+	data := make([]byte, MaxLineBytes)
+	rights := make([]byte, unix.CmsgSpace(4))
+	n, nr, _, _, err := c.ReadMsgUnix(data, rights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp Response
+	if json.Unmarshal(data[:n], &resp) != nil || !resp.OK || resp.MenuFrame == nil || resp.MenuFrame.Slots != 2 {
+		t.Fatal("missing frame grant")
+	}
+	msgs, err := unix.ParseSocketControlMessage(rights[:nr])
+	if err != nil || len(msgs) != 1 {
+		t.Fatal("missing staging descriptor")
+	}
+	fds, err := unix.ParseUnixRights(&msgs[0])
+	if err != nil || len(fds) != 1 {
+		t.Fatal("invalid staging descriptor")
+	}
+	defer unix.Close(fds[0])
+	c = connect("menu_frame_begin")
+	dec := json.NewDecoder(c)
+	if err = dec.Decode(&resp); err != nil || resp.MenuFrame.Slot == nil {
+		t.Fatal("begin", err)
+	}
+	slot := *resp.MenuFrame.Slot
+	if _, err = unix.Pwrite(fds[0], []byte{9, 8, 7, 255}, int64(slot*slotBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.NewEncoder(c).Encode(map[string]any{"protocol": 2, "operation": "menu_frame_commit", "generation": 7, "slot": slot}); err != nil {
+		t.Fatal(err)
+	}
+	resp = Response{}
+	if err = dec.Decode(&resp); err != nil || !resp.OK || resp.MenuFrame == nil || resp.MenuFrame.DisplayedSequence == nil || *resp.MenuFrame.DisplayedSequence != 1 {
+		t.Fatal("commit", err, resp.Error)
+	}
+	visible = false
+	req.Focus = "machine"
+	e.mu.Lock()
+	if len(plane.pixels) != frameBytes || plane.pixels[0] != 9 {
+		t.Fatal("missing HDMI overlay")
+	}
+	e.mu.Unlock()
+	req.ExpectedGeneration = 6
+	if e.sessionDisplay(req).OK {
+		t.Fatal("stale close succeeded")
+	}
+	req.ExpectedGeneration = 7
+	if !e.sessionDisplay(req).OK || plane.pixels != nil {
+		t.Fatal("popup still visible")
+	}
+}

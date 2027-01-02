@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,11 +29,13 @@ const (
 
 // Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
 type Engine struct {
-	mu              sync.Mutex
-	cfg             Config
-	instance        string
-	state           string
-	execution       string
+	frames           frameWindow
+	arcadeDisplay    ArcadeDisplay
+	mu               sync.Mutex
+	cfg              Config
+	instance         string
+	state            string
+	execution        string
 	generation       uint64
 	activeOverlay    string
 	activePackage    *ActivePackage
@@ -44,8 +47,8 @@ type Engine struct {
 	kbDrainCancel    context.CancelFunc
 	lastAnalog       [4][4]int8
 	lastError        *ErrorPayload
-	rebootRequired  bool
-	hasActiveBitmap bool
+	rebootRequired   bool
+	hasActiveBitmap  bool
 }
 
 // New constructs and validates an Engine instance.
@@ -110,12 +113,14 @@ func defaultCapabilities() Capabilities {
 				Major: 1,
 				Minor: 12,
 				Interfaces: []Interface{
+					{ID: "fes.arcade.rotation", Major: 1, Minor: 0},
 					{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
 					{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
 					{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0},
 					{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
 					{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
 					{ID: "fes.gamepad", Major: 1, Minor: 0},
+					{ID: "fes.gamepad.analog", Major: 1, Minor: 0},
 					{ID: "fes.keyboard.hid", Major: 1, Minor: 0},
 					{ID: "fes.media.blob", Major: 1, Minor: 0},
 					{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
@@ -150,6 +155,9 @@ func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	if e.state == "running_development" {
 		gen := e.generation
 		resp.Generation = &gen
+		if e.arcadeDisplay != nil {
+			resp.MenuDisplay = e.menuStatusLocked()
+		}
 	}
 	return resp
 }
@@ -162,7 +170,7 @@ func (e *Engine) Status(ctx context.Context) Response {
 	txReader := e.cfg.ReadTransmitter
 	e.mu.Unlock()
 
-	if txReader != nil {
+	if txReader != nil && resp.MenuDisplay == nil {
 		if tx, err := txReader(ctx); err == nil && tx != nil {
 			resp.MenuDisplay = &MenuDisplay{
 				Available: false,
@@ -182,6 +190,8 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.errorResponse("unsupported_protocol", fmt.Sprintf("protocol %d unsupported (want %d)", req.Protocol, ProtocolVersion), "request")
 	}
 	switch req.Operation {
+	case "session_display":
+		return e.sessionDisplay(req)
 	case "status":
 		return e.Status(ctx)
 	case "stop":
@@ -376,10 +386,10 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
-	var stopErr error
+	stopErr := e.closeDisplayLocked()
 	if e.shell != nil {
 		if err := e.shell.Quiesce(ctx); err != nil {
-			stopErr = fmt.Errorf("quiesce shell: %w", err)
+			stopErr = errors.Join(stopErr, fmt.Errorf("quiesce shell: %w", err))
 		}
 		e.shell = nil
 		e.resetInputLocked()
@@ -609,6 +619,12 @@ func (e *Engine) SetOSD(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
+	if e.arcadeDisplay != nil {
+		if !req.Open {
+			e.arcadeDisplay.Present(nil)
+		}
+		return e.snapshotLocked(nil)
+	}
 	if err := e.shell.SetOsd(ctx, req.Open); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
@@ -634,5 +650,15 @@ func (e *Engine) ReadUart(maxBytes int) ([]byte, bool, error) {
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.cfg.FPGA.ReleaseLease()
+	return errors.Join(e.closeDisplayLocked(), e.cfg.FPGA.ReleaseLease())
+}
+
+func (e *Engine) closeDisplayLocked() error {
+	if e.arcadeDisplay == nil {
+		return nil
+	}
+	e.frames.close()
+	err := e.arcadeDisplay.Close()
+	e.arcadeDisplay = nil
+	return err
 }

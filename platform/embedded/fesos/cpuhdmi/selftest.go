@@ -6,6 +6,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi"
+
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
@@ -32,13 +34,13 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	}
 
 	// 1. OverlayConvert RGBA->premult ARGB check.
-	rgba := make([]uint32, OutWidth*OutHeight)
-	argbHW := make([]uint32, OutWidth*OutHeight)
-	argbRef := make([]uint32, OutWidth*OutHeight)
-	var maskHW, maskRef [OutHeight]uint8
-	rgba[3*OutWidth+12] = 0x80332211
-	rgba[25*OutWidth+500] = 0x40ABCDEF
-	rgba[700*OutWidth+1250] = 0xFF010203
+	rgba := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+	argbHW := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+	argbRef := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+	var maskHW, maskRef [cpuhdmi.OutHeight]uint8
+	rgba[3*cpuhdmi.OutWidth+12] = 0x80332211
+	rgba[25*cpuhdmi.OutWidth+500] = 0x40ABCDEF
+	rgba[700*cpuhdmi.OutWidth+1250] = 0xFF010203
 
 	rgbaPtr := unsafe.Pointer(&rgba[0])
 	argbHWPtr := unsafe.Pointer(&argbHW[0])
@@ -56,8 +58,8 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	}()
 
 	lHW, rHW, cHW, err := pool.ConvertRGBAToPremultARGB(
-		uintptr(rgbaPtr), OutWidth*4,
-		uintptr(argbHWPtr), OutWidth*4,
+		uintptr(rgbaPtr), cpuhdmi.OutWidth*4,
+		uintptr(argbHWPtr), cpuhdmi.OutWidth*4,
 		&maskHW,
 	)
 	if err != nil {
@@ -70,12 +72,12 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	convArgs := smp.CpuHdmiOverlayConvertArgs{
 		Src:        uint64(uintptr(rgbaPtr)),
 		Dst:        uint64(uintptr(argbRefPtr)),
-		SrcStride:  OutWidth * 4,
-		DstStride:  OutWidth * 4,
+		SrcStride:  cpuhdmi.OutWidth * 4,
+		DstStride:  cpuhdmi.OutWidth * 4,
 		RowMaskOut: uint64(uintptr(maskRefPtr)),
 		SummaryOut: uint64(uintptr(sumRefPtr)),
-		Width:      OutWidth,
-		Height:     OutHeight,
+		Width:      cpuhdmi.OutWidth,
+		Height:     cpuhdmi.OutHeight,
 	}
 	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&convArgs), unsafe.Sizeof(convArgs))
 	defer smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&convArgs))
@@ -96,9 +98,9 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	res.CasesPassed++
 
 	// 2. CompositeOverlayBand (over game + over black).
-	game := make([]uint32, OutWidth*OutHeight)
-	dstHW := make([]uint32, OutWidth*OutHeight)
-	dstRef := make([]uint32, OutWidth*OutHeight)
+	game := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+	dstHW := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+	dstRef := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
 	for i := range game {
 		game[i] = uint32((i*17)&0xFF) | (uint32((i*31)&0xFF) << 8) | (uint32((i*7)&0xFF) << 16)
 	}
@@ -122,12 +124,12 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 		Overlay:            uint64(uintptr(argbHWPtr)),
 		Dst:                uint64(uintptr(dstHWPtr)),
 		RowMask:            uint64(uintptr(maskHWPtr)),
-		GameStrideWords:    OutWidth,
-		OverlayStrideWords: OutWidth,
-		DstStrideWords:     OutWidth,
-		DstXOffset:         PictureLeft,
+		GameStrideWords:    cpuhdmi.OutWidth,
+		OverlayStrideWords: cpuhdmi.OutWidth,
+		DstStrideWords:     cpuhdmi.OutWidth,
+		DstXOffset:         cpuhdmi.PictureLeft,
 		OyBegin:            0,
-		OyEnd:              PictureHeight,
+		OyEnd:              cpuhdmi.PictureHeight,
 		Flags:              smp.CpuHdmiCompositeDoPillarboxes | smp.CpuHdmiCompositeLeftNonEmpty | smp.CpuHdmiCompositeRightNonEmpty,
 	}
 	if err := pool.CompositeOverlayBand(&compArgsHW); err != nil {
@@ -146,9 +148,9 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	res.CasesPassed++
 
 	// 3. Matrix of scaling modes, formats, CRT pipelines, and overlays.
-	scalerHW := NewScaler(pool)
+	scalerHW := cpuhdmi.NewScaler(pool)
 	defer scalerHW.Close()
-	scalerRef := NewScaler(nil)
+	scalerRef := cpuhdmi.NewScaler(nil)
 	defer scalerRef.Close()
 
 	palette := &[256]uint32{}
@@ -159,28 +161,28 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	matrix := []struct {
 		name   string
 		w, h   int
-		mode   ScaleMode
-		crt    CRTMode
-		format CaptureFormat
+		mode   cpuhdmi.ScaleMode
+		crt    cpuhdmi.CRTMode
+		format cpuhdmi.CaptureFormat
 		hasOv  bool
 	}{
-		{"320_bilinear_crtfull_bgrx_ov", 320, 240, ScaleBilinear, CRTFull, FormatBGRX8888, true},
-		{"640_nearest_scanlines_bgrx", 640, 480, ScaleNearest, CRTScanlines, FormatBGRX8888, false},
-		{"720_bilinear_grille_bgrx", 720, 400, ScaleBilinear, CRTGrille, FormatBGRX8888, false},
-		{"800_bilinear_shadow_rgb565", 800, 600, ScaleBilinear, CRTShadowMask, FormatRGB565, false},
-		{"256_bilinear_none_index8_ov", 256, 192, ScaleBilinear, CRTNone, FormatIndex8, true},
+		{"320_bilinear_crtfull_bgrx_ov", 320, 240, cpuhdmi.ScaleBilinear, cpuhdmi.CRTFull, cpuhdmi.FormatBGRX8888, true},
+		{"640_nearest_scanlines_bgrx", 640, 480, cpuhdmi.ScaleNearest, cpuhdmi.CRTScanlines, cpuhdmi.FormatBGRX8888, false},
+		{"720_bilinear_grille_bgrx", 720, 400, cpuhdmi.ScaleBilinear, cpuhdmi.CRTGrille, cpuhdmi.FormatBGRX8888, false},
+		{"800_bilinear_shadow_rgb565", 800, 600, cpuhdmi.ScaleBilinear, cpuhdmi.CRTShadowMask, cpuhdmi.FormatRGB565, false},
+		{"256_bilinear_none_index8_ov", 256, 192, cpuhdmi.ScaleBilinear, cpuhdmi.CRTNone, cpuhdmi.FormatIndex8, true},
 	}
 
-	ovView := OverlayView{
+	ovView := cpuhdmi.OverlayView{
 		Pixels:            uintptr(argbHWPtr),
-		StrideWords:       OutWidth,
+		StrideWords:       cpuhdmi.OutWidth,
 		LeftNonEmpty:      lHW,
 		RightNonEmpty:     rHW,
 		CenterNonEmpty:    cHW,
 		RowCenterNonEmpty: maskHW,
 	}
 
-	srcBuf := make([]uint32, CaptureStrideWordsBGRX*smp.CpuHdmiMaxSrcHeight)
+	srcBuf := make([]uint32, cpuhdmi.CaptureStrideWordsBGRX*smp.CpuHdmiMaxSrcHeight)
 	srcPtr := unsafe.Pointer(&srcBuf[0])
 	smp.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(srcBuf))*4)
 	defer smp.UnregisterCpuHdmiHostBuffer(srcPtr)
@@ -191,24 +193,24 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	for _, tc := range matrix {
 		clear(dstHW)
 		clear(dstRef)
-		stride := CaptureStrideWords(tc.format)
-		var ov *OverlayView
+		stride := cpuhdmi.CaptureStrideWords(tc.format)
+		var ov *cpuhdmi.OverlayView
 		if tc.hasOv {
 			ov = &ovView
 		}
 		if err := scalerHW.ScaleBand(
 			uintptr(srcPtr), stride, tc.w, tc.h,
 			tc.mode, tc.crt, tc.format, palette,
-			uintptr(dstHWPtr), OutWidth, PictureLeft,
-			0, PictureHeight, true, ov,
+			uintptr(dstHWPtr), cpuhdmi.OutWidth, cpuhdmi.PictureLeft,
+			0, cpuhdmi.PictureHeight, true, ov,
 		); err != nil {
 			return res, fmt.Errorf("cpuhdmi selftest %s hw: %w", tc.name, err)
 		}
 		if err := scalerRef.ScaleBand(
 			uintptr(srcPtr), stride, tc.w, tc.h,
 			tc.mode, tc.crt, tc.format, palette,
-			uintptr(dstRefPtr), OutWidth, PictureLeft,
-			0, PictureHeight, true, ov,
+			uintptr(dstRefPtr), cpuhdmi.OutWidth, cpuhdmi.PictureLeft,
+			0, cpuhdmi.PictureHeight, true, ov,
 		); err != nil {
 			return res, fmt.Errorf("cpuhdmi selftest %s ref: %w", tc.name, err)
 		}
@@ -234,8 +236,8 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	clear(argbHW)
 	clear(maskHW[:])
 	lSlot, rSlot, cSlot, err := sess.ConvertRGBAToPremultARGB(
-		uintptr(rgbaPtr), OutWidth*4,
-		uintptr(argbHWPtr), OutWidth*4,
+		uintptr(rgbaPtr), cpuhdmi.OutWidth*4,
+		uintptr(argbHWPtr), cpuhdmi.OutWidth*4,
 		&maskHW,
 	)
 	if err != nil {
@@ -269,25 +271,25 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	}
 	res.CasesPassed++ // 4b
 
-	scalerSlot := NewScaler(pool)
+	scalerSlot := cpuhdmi.NewScaler(pool)
 	defer scalerSlot.Close()
 	scalerSlot.SetSlotSession(sess)
 	clear(dstHW)
 	clear(dstRef)
 	if err := scalerSlot.ScaleBand(
-		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
-		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
-		uintptr(dstHWPtr), OutWidth, PictureLeft,
-		0, PictureHeight, true, &ovView,
+		uintptr(srcPtr), cpuhdmi.CaptureStrideWordsBGRX, 320, 240,
+		cpuhdmi.ScaleBilinear, cpuhdmi.CRTFull, cpuhdmi.FormatBGRX8888, palette,
+		uintptr(dstHWPtr), cpuhdmi.OutWidth, cpuhdmi.PictureLeft,
+		0, cpuhdmi.PictureHeight, true, &ovView,
 	); err != nil {
 		stopSess()
 		return res, fmt.Errorf("cpuhdmi selftest slot scale default: %w", err)
 	}
 	if err := scalerRef.ScaleBand(
-		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
-		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
-		uintptr(dstRefPtr), OutWidth, PictureLeft,
-		0, PictureHeight, true, &ovView,
+		uintptr(srcPtr), cpuhdmi.CaptureStrideWordsBGRX, 320, 240,
+		cpuhdmi.ScaleBilinear, cpuhdmi.CRTFull, cpuhdmi.FormatBGRX8888, palette,
+		uintptr(dstRefPtr), cpuhdmi.OutWidth, cpuhdmi.PictureLeft,
+		0, cpuhdmi.PictureHeight, true, &ovView,
 	); err != nil {
 		stopSess()
 		return res, fmt.Errorf("cpuhdmi selftest slot scale ref: %w", err)
@@ -337,10 +339,10 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	scalerSlot.SetSlotSession(sess2)
 	clear(dstHW)
 	if err := scalerSlot.ScaleBand(
-		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
-		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
-		uintptr(dstHWPtr), OutWidth, PictureLeft,
-		0, PictureHeight, true, &ovView,
+		uintptr(srcPtr), cpuhdmi.CaptureStrideWordsBGRX, 320, 240,
+		cpuhdmi.ScaleBilinear, cpuhdmi.CRTFull, cpuhdmi.FormatBGRX8888, palette,
+		uintptr(dstHWPtr), cpuhdmi.OutWidth, cpuhdmi.PictureLeft,
+		0, cpuhdmi.PictureHeight, true, &ovView,
 	); err != nil {
 		_ = sess2.Stop()
 		return res, fmt.Errorf("cpuhdmi selftest slot scale single: %w", err)

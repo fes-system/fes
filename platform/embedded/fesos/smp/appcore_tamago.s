@@ -323,16 +323,16 @@ TEXT ·appStepHDMIHelper(SB),NOSPLIT|NOFRAME,$0
 	BEQ	helper_full_frame
 	CMP	$4, R2
 	BEQ	helper_copy
-	BL	·kernelCpuHdmiScaleBand(SB)
+	BL	fesCpuHdmiScaleBand(SB)
 	B	helper_store
 helper_composite:
-	BL	·kernelCpuHdmiCompositeBand(SB)
+	BL	fesCpuHdmiCompositeBand(SB)
 	B	helper_store
 helper_full_frame:
-	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	BL	fesCpuHdmiCompositeFullFrame(SB)
 	B	helper_store
 helper_copy:
-	BL	·kernelCpuHdmiCopy(SB)
+	BL	fesCpuHdmiCopy(SB)
 helper_store:
 	MOVD	R0, 0x48(R19)		// result
 helper_ack:
@@ -398,19 +398,19 @@ pri_run_a:
 	BEQ	pri_a_full_frame
 	CMP	$4, R23
 	BEQ	pri_a_copy
-	BL	·kernelCpuHdmiScaleBand(SB)
+	BL	fesCpuHdmiScaleBand(SB)
 	B	pri_a_done
 pri_a_composite:
-	BL	·kernelCpuHdmiCompositeBand(SB)
+	BL	fesCpuHdmiCompositeBand(SB)
 	B	pri_a_done
 pri_a_convert:
-	BL	·kernelCpuHdmiOverlayConvert(SB)
+	BL	fesCpuHdmiOverlayConvert(SB)
 	B	pri_a_done
 pri_a_full_frame:
-	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	BL	fesCpuHdmiCompositeFullFrame(SB)
 	B	pri_a_done
 pri_a_copy:
-	BL	·kernelCpuHdmiCopy(SB)
+	BL	fesCpuHdmiCopy(SB)
 pri_a_done:
 	MOVD	R0, 0x48(R19)
 pri_after_a:
@@ -425,19 +425,19 @@ pri_after_a:
 	BEQ	pri_b_full_frame
 	CMP	$4, R23
 	BEQ	pri_b_copy
-	BL	·kernelCpuHdmiScaleBand(SB)
+	BL	fesCpuHdmiScaleBand(SB)
 	B	pri_b_done
 pri_b_composite:
-	BL	·kernelCpuHdmiCompositeBand(SB)
+	BL	fesCpuHdmiCompositeBand(SB)
 	B	pri_b_done
 pri_b_convert:
-	BL	·kernelCpuHdmiOverlayConvert(SB)
+	BL	fesCpuHdmiOverlayConvert(SB)
 	B	pri_b_done
 pri_b_full_frame:
-	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	BL	fesCpuHdmiCompositeFullFrame(SB)
 	B	pri_b_done
 pri_b_copy:
-	BL	·kernelCpuHdmiCopy(SB)
+	BL	fesCpuHdmiCopy(SB)
 pri_b_done:
 	MOVD	0x48(R19), R1
 	ADD	R0, R1
@@ -984,7 +984,7 @@ el0_present_revoked:
 	WORD	$0xac81755c		// STP Q28, Q29, [X10], #32
 	WORD	$0xac817d5e		// STP Q30, Q31, [X10], #32
 	ADD	$0x80, R11, R0		// arg0 = &mb.compArgs
-	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	BL	fesCpuHdmiCompositeFullFrame(SB)
 	DSB	$15			// DSB SY: drain Normal-NC/WB composited writes
 	ADD	$0xc0, RSP, R10
 	WORD	$0xacc10540		// LDP Q0, Q1, [X10], #32

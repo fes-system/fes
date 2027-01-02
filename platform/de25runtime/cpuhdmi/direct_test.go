@@ -8,7 +8,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 type directBackend struct {
@@ -44,8 +44,8 @@ func TestWorkerDirectFrames(t *testing.T) {
 				b.frames[i] = uint32(i) * 2654435761 // the top byte is not alpha
 			}
 			p := unsafe.Pointer(&b.frames[0])
-			smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(b.frames))*4)
-			t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(p) })
+			kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(b.frames))*4)
+			t.Cleanup(func() { kernels.UnregisterCpuHdmiHostBuffer(p) })
 			if mode == ModeBeam {
 				b.capTrailers[0][beaconWord].Store(1<<10 | 730)
 				b.capTrailers[0][beaconMagicWord].Store(RasterBeaconMagic)
@@ -110,8 +110,8 @@ func TestWorkerDirectFrames(t *testing.T) {
 			menu := make([]uint32, OutWidth*OutHeight)
 			menu[0] = 0xFFCC3344
 			mp := unsafe.Pointer(&menu[0])
-			smp.RegisterCpuHdmiHostBuffer(mp, uintptr(len(menu))*4)
-			defer smp.UnregisterCpuHdmiHostBuffer(mp)
+			kernels.RegisterCpuHdmiHostBuffer(mp, uintptr(len(menu))*4)
+			defer kernels.UnregisterCpuHdmiHostBuffer(mp)
 			w.SetOverlay(&OverlayView{Pixels: uintptr(mp), StrideWords: OutWidth, LeftNonEmpty: true})
 			for source, v := range map[string]uint32{"raw": b.frames[0], "display": menu[0]} {
 				waitUntil(t, 5*time.Second, func() bool {
@@ -142,8 +142,8 @@ func TestDirectFrameOverlay(t *testing.T) {
 	src, over, out := make([]uint32, OutWidth*OutHeight), make([]uint32, OutWidth*OutHeight), make([]uint32, OutWidth*OutHeight)
 	for _, buf := range [][]uint32{src, over, out} {
 		p := unsafe.Pointer(&buf[0])
-		smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(buf))*4)
-		defer smp.UnregisterCpuHdmiHostBuffer(p)
+		kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(buf))*4)
+		defer kernels.UnregisterCpuHdmiHostBuffer(p)
 	}
 	for i := range src {
 		src[i] = 0x55C08040
@@ -177,8 +177,8 @@ func TestRacedDirectCapture(t *testing.T) {
 	src := make([]uint32, OutWidth*OutHeight)
 	src[0], src[len(src)-1] = 0xFF112233, 0xFF445566
 	p := unsafe.Pointer(&src[0])
-	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(src))*4)
-	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	kernels.RegisterCpuHdmiHostBuffer(p, uintptr(len(src))*4)
+	defer kernels.UnregisterCpuHdmiHostBuffer(p)
 	b.capTrailers[0][trailerSeqWord].Store(1)
 	b.capTrailers[0][trailerMagicWord].Store(CaptureMagicDirect)
 	s := NewScaler(nil)

@@ -88,8 +88,6 @@ const (
 var (
 	// ErrSlotsActive is returned when AcquireSlotSession is called while another session is active.
 	ErrSlotsActive = errors.New("smp: app core slot session already active")
-	// ErrHDMISlotDisabled is returned when scaling is requested without fes.routine.hdmi_scanout allocated.
-	ErrHDMISlotDisabled = errors.New("smp: fes.routine.hdmi_scanout is not allocated in current [cpu] topology")
 )
 
 // SlotConfig configures one App Core slot for a core session.

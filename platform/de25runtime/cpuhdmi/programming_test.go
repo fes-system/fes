@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/platform/de25runtime/cpuhdmi/kernels"
 )
 
 func TestProgrammingPicture(t *testing.T) {
@@ -41,8 +41,8 @@ func TestProgrammingPicture(t *testing.T) {
 			ov[7*OutWidth+600] = 0xffaa9955
 			ov[p.Max.Y*OutWidth+640] = 0xff336699
 			ptr := unsafe.Pointer(&ov[0])
-			smp.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(ov))*4)
-			defer smp.UnregisterCpuHdmiHostBuffer(ptr)
+			kernels.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(ov))*4)
+			defer kernels.UnregisterCpuHdmiHostBuffer(ptr)
 			view := &OverlayView{Pixels: uintptr(ptr), Picture: p, LeftNonEmpty: true, CenterNonEmpty: true}
 			view.RowCenterNonEmpty[7], view.RowCenterNonEmpty[p.Max.Y] = 1, 1
 			cfg := DefaultConfig()
@@ -205,8 +205,8 @@ func TestProgrammingTransitionKeepsInFlightOverlayPixels(t *testing.T) {
 	for i := range buffers {
 		buffers[i] = make([]uint32, OutWidth*OutHeight)
 		ptr := unsafe.Pointer(&buffers[i][0])
-		smp.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(buffers[i]))*4)
-		defer smp.UnregisterCpuHdmiHostBuffer(ptr)
+		kernels.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(buffers[i]))*4)
+		defer kernels.UnregisterCpuHdmiHostBuffer(ptr)
 		views[i] = OverlayView{Pixels: uintptr(ptr), LeftNonEmpty: true}
 	}
 	buffers[0][0], buffers[1][0] = 0xff112233, 0xff445566
