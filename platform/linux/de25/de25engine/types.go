@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -203,10 +204,10 @@ type Request struct {
 	GameID             string                `json:"game_id,omitempty"`
 	BaseMediaID        string                `json:"base_media_id,omitempty"`
 	ExpectedRevision   string                `json:"expected_revision,omitempty"`
-	PaddleSpeed        *int64                `json:"paddle_speed,omitempty"`
-	Machine            *PC386MachineSettings `json:"machine,omitempty"`
-	PCXTMachine        *PCXTMachineSettings  `json:"pcxt_machine,omitempty"`
-	MachineModel       *MachineModelSettings `json:"machine_model,omitempty"`
+	PaddleSpeed        *int64          `json:"paddle_speed,omitempty"`
+	Machine            json.RawMessage `json:"machine,omitempty"`
+	PCXTMachine        json.RawMessage `json:"pcxt_machine,omitempty"`
+	MachineModel       json.RawMessage `json:"machine_model,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).

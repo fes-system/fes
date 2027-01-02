@@ -4,10 +4,9 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
-
-	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 type fakeMediaDataStore struct {
@@ -82,6 +81,16 @@ func TestM10MediaDataRPCs(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "discard_media_data", DataRoot: "/data", CoreID: "fes.c64", GameID: "game-1", BaseMediaID: hex64, ExpectedRevision: rev}); !resp.OK || store.lastRevision != rev {
 		t.Fatalf("discard_media_data = %+v", resp)
 	}
+	// Discard must fail with busy when engine is not idle.
+	eng.mu.Lock()
+	eng.state = "running_development"
+	eng.mu.Unlock()
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "discard_media_data", DataRoot: "/data", CoreID: "fes.c64", GameID: "game-1", BaseMediaID: hex64, ExpectedRevision: rev}); resp.OK || resp.Error.Code != "busy" {
+		t.Fatalf("discard while running = %+v, want busy", resp)
+	}
+	eng.mu.Lock()
+	eng.state = "idle"
+	eng.mu.Unlock()
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "export_media_data", DataRoot: "/data", CoreID: "fes.c64", GameID: "game-1", BaseMediaID: hex64, ExpectedRevision: rev, Path: "/tmp/out.d64"}); !resp.OK || store.lastPath != "/tmp/out.d64" {
 		t.Fatalf("export_media_data = %+v", resp)
 	}
@@ -110,20 +119,34 @@ func TestM10CoreDataRPCs(t *testing.T) {
 		t.Fatalf("bad expected_revision = %+v", resp)
 	}
 	speed := int64(2)
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", PaddleSpeed: &speed, Machine: &PC386MachineSettings{}}); resp.OK || resp.Error.Code != "invalid_request" {
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", PaddleSpeed: &speed, Machine: json.RawMessage(`{"preset":0,"frequency":0,"code_profile":0,"turbo":0,"sb_base":0,"sb_irq":0,"sb_dma":0}`)}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("multiple layouts = %+v", resp)
 	}
 	badSpeed := int64(3)
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", PaddleSpeed: &badSpeed}); resp.OK || resp.Error.Code != "invalid_request" {
 		t.Fatalf("paddle speed 3 = %+v", resp)
 	}
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", PCXTMachine: &PCXTMachineSettings{VideoCard: uint16(cg.FesComputerPcxtVideoCardMax) + 1}}); resp.OK || resp.Error.Code != "invalid_request" {
-		t.Fatalf("pcxt video_card overflow = %+v", resp)
+	// Missing fields, nulls, unknown keys, and range overflows are rejected.
+	for _, raw := range []string{
+		`{"video_card":1}`,
+		`{"video_card":1,"mono_tint":null}`,
+		`{"video_card":1,"mono_tint":0,"extra":1}`,
+		`{"video_card":9,"mono_tint":0}`,
+		`null`,
+	} {
+		if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", PCXTMachine: json.RawMessage(raw)}); resp.OK || resp.Error.Code != "invalid_request" {
+			t.Fatalf("bad pcxt_machine %s = %+v", raw, resp)
+		}
 	}
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: rev, MachineModel: &MachineModelSettings{Model: uint16(cg.FesComputerMachineModelModelMax) + 1}}); resp.OK || resp.Error.Code != "invalid_request" {
-		t.Fatalf("machine_model overflow = %+v", resp)
+	for _, raw := range []string{`{}`, `{"model":1}`, `{"model":99,"memory":0}`} {
+		if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: rev, MachineModel: json.RawMessage(raw)}); resp.OK || resp.Error.Code != "invalid_request" {
+			t.Fatalf("bad machine_model %s = %+v", raw, resp)
+		}
 	}
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", GameID: "dos-1", ExpectedRevision: "absent", Machine: &PC386MachineSettings{Preset: 1, Frequency: 33, Gameport: 1}}); !resp.OK || store.lastUpdate.Machine == nil || store.lastUpdate.Machine.Gameport != 1 {
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: "absent", Machine: json.RawMessage(`{"preset":1,"frequency":33}`)}); resp.OK || resp.Error.Code != "invalid_request" {
+		t.Fatalf("incomplete pc386 machine = %+v", resp)
+	}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", GameID: "dos-1", ExpectedRevision: "absent", Machine: json.RawMessage(`{"preset":1,"frequency":33,"code_profile":0,"turbo":1,"sb_base":544,"sb_irq":7,"sb_dma":1,"gameport":1}`)}); !resp.OK || store.lastUpdate.Machine == nil || store.lastUpdate.Machine.Gameport != 1 {
 		t.Fatalf("valid pc386 update_core_settings = %+v upd=%+v", resp, store.lastUpdate)
 	}
 	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "update_core_settings", PackagePath: "/cores/a.fcore", PackageID: hex64, DataRoot: "/data", ExpectedRevision: rev, PaddleSpeed: &speed}); !resp.OK || store.lastUpdate.PaddleSpeed == nil || *store.lastUpdate.PaddleSpeed != 2 {
