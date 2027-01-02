@@ -25,6 +25,13 @@
         from sources/misteross, under `run`. fes-gcp-burst is never chosen
         unless --burst or that host is named.
 
+    verilator_jobs.py prune [--dry-run] [--json]
+        Delete completed run directories outside the retention window.
+        Unowned finished runs expire after a short default age. An OWNER
+        file with a future expires: date keeps the run. A run is left alone
+        while it is queued or running, or when a retained or baseline record
+        names it. --dry-run reports each candidate and the total bytes.
+
 `run` holds the slot until every process of the job has exited, prints a
 heartbeat every minute, and stops the job at its time cap (default 120
 minutes; exit 124). Both `run` and `remote` refuse a filesystem with under
@@ -45,6 +52,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -54,6 +62,7 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts import run_owner  # noqa: E402
 from scripts import verilator_tools as vt  # noqa: E402
 
 LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
@@ -90,6 +99,15 @@ VERILATOR_CANDIDATES = (
     "/usr/bin/verilator",
 )
 RUN_OWNER_KEEP_DAYS = 2
+RUNS_ROOT = Path(PROJECTS) / "runs"
+PRUNE_KEEP_LAST = 10
+PRUNE_MAX_AGE_SECONDS = run_owner.DEFAULT_UNOWNED_MAX_AGE_HOURS * 60 * 60
+PRUNE_OWNER_MAX_AGE_SECONDS = run_owner.DEFAULT_OWNER_MAX_AGE_HOURS * 60 * 60
+PRUNE_HANDOVER_SECONDS = 2 * 60 * 60
+PRUNE_ENV = "FES_VERILATOR_AUTO_PRUNE"
+PRUNE_KEEP_LAST_ENV = "FES_VERILATOR_PRUNE_KEEP_LAST"
+PRUNE_MAX_AGE_ENV = "FES_VERILATOR_PRUNE_MAX_AGE"
+PRUNE_OWNER_MAX_AGE_ENV = "FES_VERILATOR_PRUNE_OWNER_MAX_AGE"
 
 PROBE = r"""
 import json, os, shutil, sys, time
@@ -793,6 +811,7 @@ def run(label: str, command: list[str], sample_seconds: float = 5.0,
     if outcome.get("other_host"):
         base["other_host"] = outcome["other_host"]
     notify(dict(base, finished_utc=datetime.now(timezone.utc).isoformat(), status=status_name, exit=code))
+    auto_prune_best_effort()
     return code
 
 
@@ -1267,6 +1286,313 @@ def yield_after_minutes(text: str) -> float:
     return value
 
 
+def parse_age(value: str) -> float | None:
+    text = value.strip().lower()
+    if text in {"none", "off", "disabled"}:
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", text)
+    if not match:
+        raise ValueError(f"invalid max age {value!r}; use a number with s, m, h, or d")
+    amount = float(match.group(1))
+    return amount * {"": 3600, "s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+
+
+def _pid_is_live(pid: int, start: str) -> bool | None:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return None
+    current = _start_time(pid)
+    if not current:
+        return None
+    return current == start
+
+
+def _run_pid_state(run_dir: Path, pid_check=_pid_is_live) -> str:
+    try:
+        record = (run_dir / "run.pid").read_text(encoding="ascii").strip()
+    except OSError:
+        return "unknown"
+    if record == "finished":
+        return "idle"
+    parts = record.split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return "unknown"
+    live = pid_check(int(parts[0]), parts[1])
+    return "unknown" if live is None else "live" if live else "idle"
+
+
+def _run_holds_lease(run_dir: Path) -> bool | None:
+    try:
+        slots = vt.lease_pool()
+    except Exception:
+        return None
+    if not slots:
+        return False
+    try:
+        run_resolved = run_dir.resolve()
+    except OSError:
+        return None
+    recorded = None
+    try:
+        parts = (run_dir / "run.pid").read_text(encoding="ascii").split()
+        if len(parts) == 2 and parts[0].isdigit():
+            recorded = int(parts[0])
+    except OSError:
+        recorded = None
+    for slot in slots:
+        try:
+            holders = vt.flock_holders(slot)
+        except Exception:
+            return None
+        for pid in holders:
+            if recorded is not None and pid == recorded:
+                return True
+            try:
+                cwd = Path(os.readlink(f"/proc/{pid}/cwd"))
+            except OSError:
+                cwd = None
+            if cwd is not None and (cwd == run_resolved or run_resolved in cwd.parents):
+                return True
+    return False
+
+
+def _safe_run_dirs(runs_root: Path) -> tuple[Path, list[Path]]:
+    root = runs_root.expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(f"runs root is not a directory: {root}")
+    dirs: list[Path] = []
+    for candidate in root.iterdir():
+        try:
+            candidate.lstat()
+        except OSError:
+            continue
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        resolved = candidate.resolve(strict=True)
+        if resolved.parent != root:
+            raise ValueError(f"refusing run path outside runs root: {candidate}")
+        dirs.append(candidate)
+    return root, dirs
+
+
+def _remove_run(run_dir: Path, runs_root: Path) -> None:
+    resolved = run_dir.resolve(strict=True)
+    if resolved.parent != runs_root or run_dir.is_symlink():
+        raise ValueError(f"refusing path outside runs root: {run_dir}")
+    pending = [resolved]
+    while pending:
+        current = pending.pop()
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        if not info.st_mode & 0o200:
+            current.chmod(info.st_mode | 0o200)
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                pending.extend(current.iterdir())
+            except OSError:
+                pass
+    shutil.rmtree(resolved)
+
+
+def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
+               max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
+               now: float | None = None, lease_check=_run_holds_lease,
+               pid_check=_pid_is_live, handover_age: float = PRUNE_HANDOVER_SECONDS,
+               owner_max_age: float | None = PRUNE_OWNER_MAX_AGE_SECONDS,
+               protect_roots: tuple[Path, ...] | None = None,
+               live_paths: set[Path] | None = None) -> dict:
+    """Prune completed Verilator run directories with the same OWNER rules as Quartus."""
+    if keep_last < 0 or (max_age is not None and max_age < 0) or (
+            owner_max_age is not None and owner_max_age < 0):
+        raise ValueError("retention thresholds must be non-negative")
+    completed: list[tuple[Path, float]] = []
+    skipped: list[dict] = []
+    owner_without_expiry: list[dict] = []
+    try:
+        root, dirs = _safe_run_dirs(Path(runs_root))
+    except OSError as error:
+        root, dirs = Path(runs_root), []
+        skipped.append({"path": str(runs_root), "action": "skip", "reason": str(error)})
+    for run_dir in dirs:
+        result = run_dir / "result.json"
+        try:
+            result_mode = result.lstat().st_mode
+        except OSError:
+            result_mode = 0
+        if not stat.S_ISREG(result_mode):
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "missing result.json"})
+            continue
+        try:
+            stamp = result.stat().st_mtime
+        except OSError as error:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": f"result stat failed: {error}"})
+            continue
+        completed.append((run_dir, stamp))
+    completed.sort(key=lambda item: (item[1], item[0].name), reverse=True)
+    now = time.time() if now is None else now
+    newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
+    if live_paths is None:
+        live_paths = set()
+        try:
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit():
+                    continue
+                pid = int(entry)
+                try:
+                    live_paths.add(Path(os.readlink(f"/proc/{pid}/cwd")))
+                except OSError:
+                    pass
+                live_paths.update(run_owner.process_open_paths(pid))
+                try:
+                    raw = Path(f"/proc/{pid}/environ").read_bytes()
+                except OSError:
+                    continue
+                prefix = b"FES_VERILATOR_RUN_DIR="
+                for item in raw.split(b"\0"):
+                    if item.startswith(prefix):
+                        live_paths.add(Path(item[len(prefix):].decode(errors="surrogateescape")))
+        except OSError:
+            return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
+                    "owner_max_age_seconds": owner_max_age, "dry_run": dry_run, "kept": [],
+                    "deleted": [], "skipped": skipped + [{
+                        "path": str(root), "action": "skip",
+                        "reason": "could not list live processes"}],
+                    "owner_without_expiry": [], "deleted_bytes": 0}
+    protect = ((root.parent / "retained"), (root.parent / "baseline")) if protect_roots is None \
+        else tuple(protect_roots)
+    referenced, protect_error = run_owner.referenced_runs(
+        root, [path for path, _ in completed], protect)
+    kept, deleted = [], []
+    deleted_bytes = 0
+    for run_dir, stamp in completed:
+        if now - stamp < handover_age:
+            kept.append(str(run_dir))
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "finished recently; results may not be copied yet"})
+            continue
+        pid_state = _run_pid_state(run_dir, pid_check)
+        if pid_state != "idle":
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": f"run pid {pid_state}"})
+            continue
+        try:
+            held = lease_check(run_dir)
+        except Exception as error:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": f"lease state unknown: {error}"})
+            continue
+        if held is None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "lease state unknown"})
+            continue
+        if held:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "run holds Verilator lease"})
+            continue
+        busy = None
+        try:
+            resolved = run_dir.resolve()
+        except OSError:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "run path unreadable"})
+            continue
+        for live in live_paths:
+            try:
+                child = live.resolve()
+            except OSError:
+                busy = f"live path {live}"
+                break
+            if child == resolved or resolved in child.parents:
+                busy = f"live path {live}"
+                break
+        if busy is not None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": busy})
+            continue
+        if protect_error is not None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": protect_error})
+            continue
+        if run_dir in referenced:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "referenced by a retained or baseline path"})
+            kept.append(str(run_dir))
+            continue
+        owner = run_owner.read_owner(run_dir)
+        if isinstance(owner, str):
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": owner})
+            continue
+        if owner is not None:
+            decision = run_owner.owner_decision(
+                owner, finished_at=stamp, now=now, owner_max_age=owner_max_age)
+            if decision.missing_expiry:
+                owner_without_expiry.append({
+                    "path": str(run_dir), "reason": decision.reason,
+                    "bytes": run_owner.tree_bytes(run_dir), "expires": owner.expires_raw,
+                })
+            should_keep = decision.keep
+        else:
+            recent = max_age is not None and now - stamp <= max_age
+            should_keep = run_dir in newest or recent
+        try:
+            if should_keep:
+                kept.append(str(run_dir))
+            else:
+                size = run_owner.tree_bytes(run_dir)
+                deleted_bytes += size
+                if dry_run:
+                    deleted.append({"path": str(run_dir), "action": "would-delete", "bytes": size})
+                else:
+                    _remove_run(run_dir, root)
+                    deleted.append({"path": str(run_dir), "action": "delete", "bytes": size})
+        except Exception as error:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": f"{type(error).__name__}: {error}"})
+    return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
+            "owner_max_age_seconds": owner_max_age, "dry_run": dry_run, "kept": kept,
+            "deleted": deleted, "skipped": skipped,
+            "owner_without_expiry": owner_without_expiry, "deleted_bytes": deleted_bytes}
+
+
+def _prune_settings() -> tuple[bool, int, float | None, float | None]:
+    enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
+    keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
+    owner_max_age = PRUNE_OWNER_MAX_AGE_SECONDS
+    if PRUNE_KEEP_LAST_ENV in os.environ:
+        keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
+    if PRUNE_MAX_AGE_ENV in os.environ:
+        max_age = parse_age(os.environ[PRUNE_MAX_AGE_ENV])
+    if PRUNE_OWNER_MAX_AGE_ENV in os.environ:
+        owner_max_age = parse_age(os.environ[PRUNE_OWNER_MAX_AGE_ENV])
+    if PRUNE_ENV in os.environ:
+        enabled = os.environ[PRUNE_ENV].strip().lower() in {"1", "true", "yes", "on"}
+    return bool(enabled), keep_last, max_age, owner_max_age
+
+
+def auto_prune_best_effort() -> None:
+    try:
+        enabled, keep_last, max_age, owner_max_age = _prune_settings()
+        if not enabled:
+            return
+        run_dir = os.environ.get("FES_VERILATOR_RUN_DIR")
+        if run_dir:
+            _best_effort_write(Path(run_dir, "run.pid"), "finished\n")
+        runs_root = Path(os.environ.get("FES_VERILATOR_RUNS_ROOT", RUNS_ROOT))
+        if not runs_root.is_dir():
+            return
+        result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age,
+                            owner_max_age=owner_max_age)
+        print(f"verilator_jobs: automatic prune: {len(result['deleted'])} removed, "
+              f"{run_owner.format_bytes(result['deleted_bytes'])}",
+              file=sys.stderr, flush=True)
+    except Exception as error:
+        print(f"verilator_jobs: automatic prune failed (job result unchanged): {error}",
+              file=sys.stderr, flush=True)
+
+
 def positive_int(text: str) -> int:
     value = int(text)
     if value <= 0:
@@ -1282,6 +1608,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--json", action="store_true")
     sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
                      help="also consider the paid cloud burst host when no local host is ready")
+    sub = commands.add_parser("prune", help="prune completed Verilator run directories")
+    sub.add_argument("--runs-root", type=Path,
+                     default=Path(os.environ.get("FES_VERILATOR_RUNS_ROOT", RUNS_ROOT)))
+    sub.add_argument("--keep-last", type=int, default=argparse.SUPPRESS)
+    sub.add_argument("--max-age", type=parse_age, default=argparse.SUPPRESS)
+    sub.add_argument("--owner-max-age", type=parse_age, default=argparse.SUPPRESS)
+    sub.add_argument("--dry-run", action="store_true", help="report actions without changing files")
+    sub.add_argument("--json", action="store_true", help="print a JSON action report")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--label", default="")
@@ -1324,6 +1658,27 @@ def main(argv: list[str] | None = None) -> int:
                    deadline_epoch=args.deadline_epoch, stay=args.stay,
                    yield_after_seconds=yield_after_seconds,
                    allow_yield=args.allow_yield, jobs=args.jobs)
+    if args.action == "prune":
+        _enabled, keep_last, max_age, owner_max_age = _prune_settings()
+        keep_last = getattr(args, "keep_last", keep_last)
+        max_age = getattr(args, "max_age", max_age)
+        owner_max_age = getattr(args, "owner_max_age", owner_max_age)
+        result = prune_runs(args.runs_root, keep_last=keep_last, max_age=max_age,
+                            dry_run=args.dry_run, owner_max_age=owner_max_age)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            verb = "would remove" if args.dry_run else "removed"
+            print(f"verilator_jobs: {len(result['deleted'])} {verb}, {len(result['kept'])} retained, "
+                  f"{len(result['skipped'])} skipped, {run_owner.format_bytes(result['deleted_bytes'])}")
+            for entry in result["deleted"]:
+                print(f"verilator_jobs: {entry['action']} {entry['path']} "
+                      f"({run_owner.format_bytes(entry.get('bytes', 0))})")
+            for entry in result["owner_without_expiry"]:
+                print(f"verilator_jobs: OWNER without expires {entry['path']}: {entry['reason']}")
+            for entry in result["skipped"]:
+                print(f"verilator_jobs: skipped {entry['path']}: {entry['reason']}")
+        return 0
     return remote(args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=args.burst, jobs=args.jobs)
 

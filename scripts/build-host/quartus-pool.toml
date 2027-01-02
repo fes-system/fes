@@ -19,4 +19,5 @@ lite = 4
 [runs]
 keep_last = 20
 max_age_hours = 48
+owner_max_age_hours = 168
 auto_prune = true

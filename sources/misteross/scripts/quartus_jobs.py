@@ -44,9 +44,13 @@ a free slot.
         Delete completed runs outside the host retention window and slim the
         ones that stay. Another slot's lease does not stop the pass. A run is
         left alone for two hours after it finished, when its own PID is live
-        or unverifiable, or when that run holds a lease. Configured extra
-        roots are aged by the runs age limit and stay a dry-run until
-        runs.extra_roots_apply is true.
+        or unverifiable, when that run holds a lease, or when a retained or
+        baseline record names it. An OWNER file with a future expires: date
+        keeps the run; an OWNER file with no expires: uses the owner age cap.
+        Finished runs with no OWNER file expire after the unowned age.
+        --dry-run reports each candidate and the total bytes that would be
+        deleted. Configured extra roots are aged by the runs age limit and
+        stay a dry-run until runs.extra_roots_apply is true.
 
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
@@ -126,7 +130,7 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads  # noqa: E402
+from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads, run_owner  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
 # each edition's QUARTUS_ROOTDIR there. Local hosts (no hourly charge, the rented
@@ -157,13 +161,16 @@ _VENDOR_BLOCK: dict[str, str] = {}
 PROJECTS = "/data/projects/fes-quartus"
 RUNS_ROOT = Path(PROJECTS) / "runs"
 PRUNE_KEEP_LAST = 10
-PRUNE_MAX_AGE_SECONDS = 24 * 60 * 60
+PRUNE_MAX_AGE_SECONDS = run_owner.DEFAULT_UNOWNED_MAX_AGE_HOURS * 60 * 60
+PRUNE_OWNER_MAX_AGE_SECONDS = run_owner.DEFAULT_OWNER_MAX_AGE_HOURS * 60 * 60
 # A caller copies result/ itself after remote() returns, and nothing tells the
 # host when it is done. No prune touches a run this soon after its result.json.
 PRUNE_HANDOVER_SECONDS = 2 * 60 * 60
 PRUNE_ENV = "FES_QUARTUS_AUTO_PRUNE"
 PRUNE_KEEP_LAST_ENV = "FES_QUARTUS_PRUNE_KEEP_LAST"
 PRUNE_MAX_AGE_ENV = "FES_QUARTUS_PRUNE_MAX_AGE"
+PRUNE_OWNER_MAX_AGE_ENV = "FES_QUARTUS_PRUNE_OWNER_MAX_AGE"
+PRUNE_PROTECT_ENV = "FES_QUARTUS_PRUNE_PROTECT"
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30")
 
 # Run on the probed host, with the slot paths as arguments: which are held and
@@ -2120,7 +2127,7 @@ def _newest_mtime(root: Path) -> float | None:
 
 
 def _discover_live_paths() -> tuple[set[Path], bool] | None:
-    """Cwd and FES_QUARTUS_RUN_DIR of every readable process.
+    """Cwd, open files and FES_QUARTUS_RUN_DIR of every readable process.
 
     The bool is False when a lease holder could not be tied to a path.
     None when /proc itself cannot be listed.
@@ -2135,11 +2142,15 @@ def _discover_live_paths() -> tuple[set[Path], bool] | None:
         pid = int(entry)
         cwd = _proc_cwd(pid)
         named = _environ_value(pid, "FES_QUARTUS_RUN_DIR")
+        opened = run_owner.process_open_paths(pid)
         if cwd is not None:
             paths.add(cwd)
             seen.add(pid)
         if named:
             paths.add(Path(named))
+            seen.add(pid)
+        if opened:
+            paths.update(opened)
             seen.add(pid)
     try:
         slots = tuple(dict.fromkeys(
@@ -2215,7 +2226,9 @@ def _inside(path: Path, root: Path) -> bool:
 
 
 def _prune_extra_roots(specs: tuple[ExtraRoot, ...], *, runs_root: Path, now: float,
-                       dry_run: bool, pid_check, live_paths: set[Path] | None) -> list[dict]:
+                       dry_run: bool, pid_check, live_paths: set[Path] | None,
+                       owner_max_age: float | None = PRUNE_OWNER_MAX_AGE_SECONDS,
+                       protected: set[Path] | None = None) -> list[dict]:
     """Age configured build directories. One failure is logged and skipped."""
     if not specs:
         return []
@@ -2257,25 +2270,67 @@ def _prune_extra_roots(specs: tuple[ExtraRoot, ...], *, runs_root: Path, now: fl
             if blocked is not None:
                 report.append({"path": str(path), "action": "skip", "reason": blocked})
                 continue
-            if spec.max_age is None:
-                report.append({"path": str(path), "action": "skip", "reason": "no age cap"})
+            if protected:
+                try:
+                    resolved = path.resolve()
+                except OSError:
+                    report.append(_log_prune_skip(path, "path unreadable"))
+                    continue
+                if resolved in protected or any(resolved == item or item in resolved.parents
+                                                or resolved in item.parents for item in protected):
+                    report.append({"path": str(path), "action": "skip",
+                                   "reason": "referenced by a retained or baseline path"})
+                    continue
+            owner = run_owner.read_owner(path)
+            if isinstance(owner, str):
+                report.append({"path": str(path), "action": "skip", "reason": owner})
                 continue
             stamp = _newest_mtime(path)
             if stamp is None:
                 report.append(_log_prune_skip(path, "age unknown"))
                 continue
-            if now - stamp <= spec.max_age:
+            if owner is not None:
+                decision = run_owner.owner_decision(
+                    owner, finished_at=stamp, now=now, owner_max_age=owner_max_age)
+                if decision.keep:
+                    report.append({"path": str(path), "action": "skip", "reason": decision.reason})
+                    continue
+            elif spec.max_age is None:
+                report.append({"path": str(path), "action": "skip", "reason": "no age cap"})
                 continue
+            elif now - stamp <= spec.max_age:
+                continue
+            size = run_owner.tree_bytes(path)
             if dry_run or not spec.apply:
-                report.append({"path": str(path), "action": "would-delete"})
+                report.append({"path": str(path), "action": "would-delete", "bytes": size})
                 continue
             try:
                 _remove_tree(path, anchor, direct_child=direct_child)
             except Exception as error:
                 report.append(_log_prune_skip(path, f"{type(error).__name__}: {error}"))
                 continue
-            report.append({"path": str(path), "action": "delete"})
+            report.append({"path": str(path), "action": "delete", "bytes": size})
     return report
+
+
+def _protect_paths(runs_root: Path, extra: tuple[Path, ...] = ()) -> tuple[Path, ...]:
+    roots = list(run_owner.default_protect_roots(runs_root))
+    roots.extend(extra)
+    roots.extend(run_owner.protect_roots_from_env())
+    raw = os.environ.get(PRUNE_PROTECT_ENV, "")
+    for item in raw.split(":"):
+        text = item.strip()
+        if text:
+            roots.append(Path(text))
+    # Preserve order while dropping duplicates.
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for path in roots:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return tuple(unique)
 
 
 def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
@@ -2283,19 +2338,28 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
                slim: bool = False, now: float | None = None, lease_check=_run_holds_lease,
                pid_check=_pid_is_live, handover_age: float = PRUNE_HANDOVER_SECONDS,
                extra_roots: tuple[ExtraRoot, ...] = (),
-               live_paths: set[Path] | None = None) -> dict:
-    """Prune completed run directories. Retention keeps the newest N OR recent runs.
+               live_paths: set[Path] | None = None,
+               owner_max_age: float | None = PRUNE_OWNER_MAX_AGE_SECONDS,
+               protect_roots: tuple[Path, ...] | None = None) -> dict:
+    """Prune completed run directories.
 
-    A run that finished less than handover_age seconds ago is left intact,
-    whatever the retention limits, so its caller can still copy the results.
-    A lease held by another slot does not stop the pass. A run is skipped when
-    its own PID is live or unverifiable, or when that run holds a lease.
-    A delete or slim that fails is logged and that run is skipped.
+    Unowned finished runs are kept when they are among the newest keep_last
+    or younger than max_age. An OWNER file with a future expires: keeps the
+    run past those limits. An OWNER file with no expires: is kept until
+    owner_max_age and listed in owner_without_expiry. A run that finished
+    less than handover_age seconds ago is left intact, whatever the retention
+    limits, so its caller can still copy the results. A lease held by another
+    slot does not stop the pass. A run is skipped when its own PID is live or
+    unverifiable, when that run holds a lease, when a live process is using
+    it, or when a retained or baseline record names it. A delete or slim that
+    fails is logged and that run is skipped. OWNER-kept runs are not slimmed.
     """
-    if keep_last < 0 or (max_age is not None and max_age < 0):
+    if keep_last < 0 or (max_age is not None and max_age < 0) or (
+            owner_max_age is not None and owner_max_age < 0):
         raise ValueError("retention thresholds must be non-negative")
     completed: list[tuple[Path, float]] = []
     skipped: list[dict] = []
+    owner_without_expiry: list[dict] = []
     try:
         root, dirs = _safe_run_dirs(Path(runs_root))
     except OSError as error:
@@ -2319,15 +2383,27 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
     completed.sort(key=lambda item: (item[1], item[0].name), reverse=True)
     now = time.time() if now is None else now
     newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
+    proc_ok = True
+    extra_live_paths = live_paths
+    if live_paths is None:
+        discovered = _discover_live_paths()
+        if discovered is None:
+            proc_ok = False
+            live_paths = set()
+            extra_live_paths = None
+        else:
+            live_paths, live_known = discovered
+            extra_live_paths = live_paths if live_known else None
+    protect = _protect_paths(root) if protect_roots is None else tuple(protect_roots)
+    referenced, protect_error = run_owner.referenced_runs(root, [path for path, _ in completed], protect)
     kept, deleted, slimmed = [], [], []
+    deleted_bytes = 0
     for run_dir, stamp in completed:
         if now - stamp < handover_age:
             kept.append(str(run_dir))
             skipped.append({"path": str(run_dir), "action": "skip",
                             "reason": "finished recently; results may not be copied yet"})
             continue
-        recent = max_age is not None and now - stamp <= max_age
-        should_keep = run_dir in newest or recent
         pid_state = _run_pid_state(run_dir, pid_check)
         if pid_state != "idle":
             skipped.append({"path": str(run_dir), "action": "skip", "reason": f"run pid {pid_state}"})
@@ -2343,30 +2419,80 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
         if held:
             skipped.append({"path": str(run_dir), "action": "skip", "reason": "run holds Quartus lease"})
             continue
+        if not proc_ok:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "could not list live processes"})
+            continue
+        busy = None
+        for live in live_paths:
+            if _path_is_inside(run_dir, live):
+                busy = f"live path {live}"
+                break
+        if busy is not None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": busy})
+            continue
+        if protect_error is not None:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": protect_error})
+            continue
+        if run_dir in referenced:
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "referenced by a retained or baseline path"})
+            kept.append(str(run_dir))
+            continue
+        owner = run_owner.read_owner(run_dir)
+        owner_kept = False
+        if isinstance(owner, str):
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": owner})
+            continue
+        if owner is not None:
+            decision = run_owner.owner_decision(
+                owner, finished_at=stamp, now=now, owner_max_age=owner_max_age)
+            if decision.missing_expiry:
+                owner_without_expiry.append({
+                    "path": str(run_dir),
+                    "reason": decision.reason,
+                    "bytes": run_owner.tree_bytes(run_dir),
+                    "expires": owner.expires_raw,
+                })
+            should_keep = decision.keep
+            owner_kept = decision.keep
+        else:
+            recent = max_age is not None and now - stamp <= max_age
+            should_keep = run_dir in newest or recent
         try:
             if should_keep:
-                if slim and not dry_run:
+                if slim and not owner_kept and not dry_run:
                     count = _slim_run(run_dir)
                     slimmed.append({"path": str(run_dir), "action": "slim", "removed": count})
-                elif slim:
+                elif slim and not owner_kept:
                     slimmed.append({"path": str(run_dir), "action": "would-slim"})
                 kept.append(str(run_dir))
-            elif dry_run:
-                deleted.append({"path": str(run_dir), "action": "would-delete"})
             else:
-                _remove_run(run_dir, root)
-                deleted.append({"path": str(run_dir), "action": "delete"})
+                size = run_owner.tree_bytes(run_dir)
+                deleted_bytes += size
+                if dry_run:
+                    deleted.append({"path": str(run_dir), "action": "would-delete", "bytes": size})
+                else:
+                    _remove_run(run_dir, root)
+                    deleted.append({"path": str(run_dir), "action": "delete", "bytes": size})
         except Exception as error:
             skipped.append(_log_prune_skip(run_dir, f"{type(error).__name__}: {error}"))
     try:
+        extra_protected = set()
+        for item in referenced:
+            extra_protected.add(item)
         extra_report = _prune_extra_roots(
             extra_roots, runs_root=root, now=now, dry_run=dry_run, pid_check=pid_check,
-            live_paths=live_paths)
+            live_paths=extra_live_paths, owner_max_age=owner_max_age, protected=extra_protected)
     except Exception as error:
         extra_report = [_log_prune_skip(runs_root, f"extra roots: {type(error).__name__}: {error}")]
+    extra_bytes = sum(item.get("bytes", 0) for item in extra_report
+                      if item.get("action") in {"delete", "would-delete"})
     return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
-            "dry_run": dry_run, "kept": kept, "deleted": deleted, "slimmed": slimmed,
-            "skipped": skipped, "extra_roots": extra_report}
+            "owner_max_age_seconds": owner_max_age, "dry_run": dry_run, "kept": kept,
+            "deleted": deleted, "slimmed": slimmed, "skipped": skipped,
+            "extra_roots": extra_report, "owner_without_expiry": owner_without_expiry,
+            "deleted_bytes": deleted_bytes + extra_bytes}
 
 
 def _runs_table() -> tuple[Path | None, dict]:
@@ -2381,9 +2507,40 @@ def _runs_table() -> tuple[Path | None, dict]:
     return None, {}
 
 
-def _prune_settings() -> tuple[bool, int, float | None]:
+def _hours_setting(candidate: Path | None, options: dict, key: str,
+                  default_seconds: float | None) -> float | None:
+    if key not in options:
+        return default_seconds
+    age_hours = options[key]
+    if age_hours is None:
+        return None
+    if isinstance(age_hours, bool) or not isinstance(age_hours, (int, float)) or age_hours < 0:
+        where = f"{candidate} runs.{key}" if candidate is not None else f"runs.{key}"
+        raise ValueError(f"{where} must be non-negative")
+    return float(age_hours) * 3600
+
+
+def _protect_settings() -> tuple[Path, ...]:
+    candidate, options = _runs_table()
+    raw = options.get("protect", [])
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{candidate} runs.protect must be an array of absolute paths")
+    roots: list[Path] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.startswith("/") or "\x00" in item:
+            raise ValueError(f"{candidate} runs.protect entries must be absolute paths")
+        if any(part == ".." for part in Path(item).parts):
+            raise ValueError(f"{candidate} runs.protect must not contain ..")
+        roots.append(Path(item))
+    return tuple(roots)
+
+
+def _prune_settings() -> tuple[bool, int, float | None, float | None]:
     enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
     keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
+    owner_max_age = PRUNE_OWNER_MAX_AGE_SECONDS
     # Existing host pool TOML can add a [runs] section without changing pool semantics.
     candidate, options = _runs_table()
     if candidate is not None:
@@ -2395,6 +2552,7 @@ def _prune_settings() -> tuple[bool, int, float | None]:
                                       or age_hours < 0):
             raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
         max_age = None if age_hours is None else float(age_hours) * 3600
+        owner_max_age = _hours_setting(candidate, options, "owner_max_age_hours", owner_max_age)
         auto_prune = options.get("auto_prune", enabled)
         if not isinstance(auto_prune, bool):
             raise ValueError(f"{candidate} runs.auto_prune must be a boolean")
@@ -2403,9 +2561,11 @@ def _prune_settings() -> tuple[bool, int, float | None]:
         keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
     if PRUNE_MAX_AGE_ENV in os.environ:
         max_age = parse_age(os.environ[PRUNE_MAX_AGE_ENV])
+    if PRUNE_OWNER_MAX_AGE_ENV in os.environ:
+        owner_max_age = parse_age(os.environ[PRUNE_OWNER_MAX_AGE_ENV])
     if PRUNE_ENV in os.environ:
         enabled = os.environ[PRUNE_ENV].strip().lower() in {"1", "true", "yes", "on"}
-    return bool(enabled), keep_last, max_age
+    return bool(enabled), keep_last, max_age, owner_max_age
 
 
 def _extra_root_settings(default_max_age: float | None) -> tuple[ExtraRoot, ...]:
@@ -2460,7 +2620,7 @@ def parse_age(value: str) -> float | None:
 def auto_prune_best_effort() -> None:
     """Automatic cleanup is advisory: never change the job's exit status."""
     try:
-        enabled, keep_last, max_age = _prune_settings()
+        enabled, keep_last, max_age, owner_max_age = _prune_settings()
         if not enabled:
             return
         # This wrapper has finished the build and reaped every child. Mark the
@@ -2474,13 +2634,20 @@ def auto_prune_best_effort() -> None:
         except Exception as error:
             print(f"quartus_jobs: extra-root config ignored: {error}", file=sys.stderr, flush=True)
             extra = ()
+        try:
+            protect = _protect_settings()
+        except Exception as error:
+            print(f"quartus_jobs: protect config ignored: {error}", file=sys.stderr, flush=True)
+            protect = ()
         # This run, and any other that has just finished, is still inside the
         # hand-over window. A later pass slims it.
         result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True,
-                            extra_roots=extra)
+                            extra_roots=extra, owner_max_age=owner_max_age,
+                            protect_roots=_protect_paths(runs_root, protect))
         extra_removed = sum(1 for item in result["extra_roots"] if item["action"] == "delete")
         message = (f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
-                   f"{len(result['slimmed'])} kept run(s) slimmed")
+                   f"{len(result['slimmed'])} kept run(s) slimmed, "
+                   f"{run_owner.format_bytes(result['deleted_bytes'])}")
         if extra:
             message += f", {extra_removed} extra removed"
         print(message, file=sys.stderr, flush=True)
@@ -3353,7 +3520,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--keep-last", type=int, default=argparse.SUPPRESS,
                      help="keep this many newest completed runs (default: host [runs] config)")
     sub.add_argument("--max-age", type=parse_age, default=argparse.SUPPRESS,
-                     help="also keep runs newer than this age, e.g. 24h or 2d; use off to disable "
+                     help="keep unowned runs newer than this age, e.g. 6h or 2d; use off to disable "
+                          "(default: host [runs] config)")
+    sub.add_argument("--owner-max-age", type=parse_age, default=argparse.SUPPRESS,
+                     help="keep OWNER runs that have no expires: until this age; use off to disable "
                           "(default: host [runs] config)")
     sub.add_argument("--dry-run", action="store_true", help="report actions without changing files")
     sub.add_argument("--slim", action="store_true", help="remove intermediates from retained completed runs")
@@ -3425,31 +3595,46 @@ def main(argv: list[str] | None = None) -> int:
         auto_prune_best_effort()
         return code
     if args.action == "prune":
-        _enabled, keep_last, max_age = _prune_settings()
+        _enabled, keep_last, max_age, owner_max_age = _prune_settings()
         keep_last = getattr(args, "keep_last", keep_last)
         max_age = getattr(args, "max_age", max_age)
+        owner_max_age = getattr(args, "owner_max_age", owner_max_age)
         try:
             extra = _extra_root_settings(max_age)
         except Exception as error:
             print(f"quartus_jobs: extra-root config ignored: {error}", file=sys.stderr, flush=True)
             extra = ()
+        try:
+            protect = _protect_settings()
+        except Exception as error:
+            print(f"quartus_jobs: protect config ignored: {error}", file=sys.stderr, flush=True)
+            protect = ()
         result = prune_runs(args.runs_root, keep_last=keep_last, max_age=max_age,
-                            dry_run=args.dry_run, slim=args.slim, extra_roots=extra)
+                            dry_run=args.dry_run, slim=args.slim, extra_roots=extra,
+                            owner_max_age=owner_max_age,
+                            protect_roots=_protect_paths(args.runs_root, protect))
         if args.json:
             print(json.dumps(result, indent=2))
         else:
             extra_done = [item for item in result["extra_roots"]
                           if item["action"] in {"delete", "would-delete"}]
-            print(f"quartus_jobs: {len(result['deleted'])} removed, {len(result['kept'])} retained, "
+            verb = "would remove" if args.dry_run else "removed"
+            print(f"quartus_jobs: {len(result['deleted'])} {verb}, {len(result['kept'])} retained, "
                   f"{len(result['slimmed'])} slimmed, {len(result['skipped'])} skipped, "
-                  f"{len(extra_done)} extra")
+                  f"{len(extra_done)} extra, {run_owner.format_bytes(result['deleted_bytes'])}")
+            for entry in result["deleted"]:
+                size = run_owner.format_bytes(entry.get("bytes", 0))
+                print(f"quartus_jobs: {entry['action']} {entry['path']} ({size})")
+            for entry in result["owner_without_expiry"]:
+                print(f"quartus_jobs: OWNER without expires {entry['path']}: {entry['reason']}")
             for entry in result["skipped"]:
                 print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
             for entry in result["extra_roots"]:
                 if entry["action"] == "skip":
                     print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
                 elif entry["action"] in {"delete", "would-delete"}:
-                    print(f"quartus_jobs: extra {entry['action']} {entry['path']}")
+                    size = run_owner.format_bytes(entry.get("bytes", 0))
+                    print(f"quartus_jobs: extra {entry['action']} {entry['path']} ({size})")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=args.burst, needs_vendor=getattr(args, "needs_vendor", None),
