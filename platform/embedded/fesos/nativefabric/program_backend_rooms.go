@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hiddengames"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -198,6 +199,8 @@ type programGameFilter struct {
 	favoritesOnly bool
 	playedOnly    bool
 	byGame        bool
+	hiddenOn      string
+	showHidden    bool
 }
 
 func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
@@ -227,6 +230,8 @@ func parseProgramGameFilter(r *http.Request) (programGameFilter, string) {
 		favoritesOnly: queryParamTrue(values.Get("favorites_only")),
 		playedOnly:    queryParamTrue(values.Get("played_only")),
 		byGame:        strings.TrimSpace(values.Get("grouped")) == "game",
+		hiddenOn:      strings.TrimSpace(values.Get("hidden_on")),
+		showHidden:    queryParamTrue(values.Get("show_hidden")),
 	}
 	if f.collection == "" {
 		if f.favoritesOnly {
@@ -394,7 +399,36 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 
 	b.viewMu.RLock()
 	all := b.filterGamesLocked(f)
+	var entryByID map[string]ProgramEntry
+	var hides hiddengames.CoreHides
+	if f.hiddenOn != "" {
+		entryByID = make(map[string]ProgramEntry, len(b.entries))
+		for _, e := range b.entries {
+			entryByID[e.ID] = e
+		}
+		hides = hiddengames.ForCore(f.hiddenOn, b.hiddenChoicesLocked(f.hiddenOn))
+	}
 	b.viewMu.RUnlock()
+
+	var hiddenPtr *int
+	if f.hiddenOn != "" {
+		hiddenCount := 0
+		filtered := make([]hostclient.Game, 0, len(all))
+		for _, g := range all {
+			if e, ok := entryByID[g.ID]; ok {
+				if why := b.hiddenReasonForEntry(r.Context(), hides, e); why != "" {
+					hiddenCount++
+					if !f.showHidden {
+						continue
+					}
+					g.HiddenWhy = why
+				}
+			}
+			filtered = append(filtered, g)
+		}
+		all = filtered
+		hiddenPtr = &hiddenCount
+	}
 
 	letterOffsets := make(map[string]int, 27)
 	for i, g := range all {
@@ -427,6 +461,7 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 		Total:         total,
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
+		Hidden:        hiddenPtr,
 	})
 }
 
