@@ -21,7 +21,7 @@ This directory records lasting architectural and project-structure decisions for
 | [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted; native cores superseded by 0013 |
 | [0007](0007-core-release-is-a-signed-catalog-entry.md) | A Release Is a Signed Catalog Entry with a Readable Version | Accepted |
 | [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted; §1 superseded in part by 0016 |
-| [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted; experimental cores by 0017 |
+| [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted; amended by 0017 and 0021 |
 | [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted; experimental cores key by 0017 |
 | [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted; pins move by 0015 |
 | [0012](0012-os-images-follow-update-channels.md) | OS Images Follow Update Channels | Accepted |
@@ -33,3 +33,4 @@ This directory records lasting architectural and project-structure decisions for
 | [0018](0018-de25-dual-os-parity.md) | Maintain Dual-OS Parity on DE25-Nano (FesOS and Linux) | Accepted |
 | [0019](0019-shared-go-de25-runtime-and-flows.md) | Unify DE25 Runtime and Flows in Shared Pure Go | Accepted |
 | [0020](0020-de25-appcore-hybrid-execution.md) | Core-Allocatable DE25 App Cores and Tight-Coupled Hybrid Execution (`fes.appcore.v1`) | Accepted |
+| [0021](0021-channel-quality-bars.md) | Define Stable, Nightly, and Experimental by Machine Fidelity and Living-Room Polish Rather Than Fixed Release Lists | Accepted |

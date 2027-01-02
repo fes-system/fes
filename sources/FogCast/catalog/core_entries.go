@@ -549,8 +549,8 @@ func (s *Store) RetainedCoreEntry(ctx context.Context, gameID string) (bool, err
 	return retained != 0, nil
 }
 
-// RemoveCoreEntry removes the visible entry but retains the parent identity,
-// saved-cassette records and content-addressed data. Repeating removal for a
+// RemoveCoreEntry removes an entry, also a hidden generated one. It retains the
+// parent identity, saved-cassette records and content-addressed data. Repeating removal for a
 // retained identity succeeds, so callers can retry separate user-state cleanup.
 func (s *Store) RemoveCoreEntry(ctx context.Context, gameID string) error {
 	if protocol.ValidateGameID(gameID) != nil {
@@ -573,20 +573,15 @@ func (s *Store) RemoveCoreEntry(ctx context.Context, gameID string) error {
 	defer tx.Rollback()
 	var reason string
 	var coreID sql.NullString
-	var generated int
-	err = tx.QueryRowContext(ctx, `SELECT g.reason, e.core_id,
-		EXISTS(SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) FROM games g
+	err = tx.QueryRowContext(ctx, `SELECT g.reason, e.core_id FROM games g
 		LEFT JOIN core_entries e ON e.game_id = g.game_id
 		WHERE g.game_id = ? AND g.library_id = ? AND g.system = ? AND g.source_kind = ?`,
-		gameID, corePackageLibraryID, CorePlatform, SourceKindCorePackage).Scan(&reason, &coreID, &generated)
+		gameID, corePackageLibraryID, CorePlatform, SourceKindCorePackage).Scan(&reason, &coreID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrCoreEntryNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("find core entry removal: %w", err)
-	}
-	if generated != 0 {
-		return ErrCoreEntryNotFound
 	}
 	if !coreID.Valid {
 		if !strings.HasPrefix(reason, retainedCoreReason) {

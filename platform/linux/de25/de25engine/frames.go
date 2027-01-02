@@ -17,16 +17,7 @@ import (
 const frameBytes = cpuhdmi.OutWidth * cpuhdmi.OutHeight * 4
 const slotBytes = cpuhdmi.ScanoutSlotBytes
 
-type menuFrame struct {
-	Generation        uint64  `json:"generation"`
-	Slot              *int    `json:"slot,omitempty"`
-	Preparation       uint64  `json:"preparation,omitempty"`
-	Format            string  `json:"format,omitempty"`
-	Slots             int     `json:"slots,omitempty"`
-	SlotBytes         int     `json:"slot_bytes,omitempty"`
-	DisplayedSequence *uint64 `json:"displayed_sequence,omitempty"`
-	Underflows        uint64  `json:"underflows"`
-}
+func (e *Engine) hasDisplay() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.arcadeDisplay != nil }
 
 // Only the staging file is shared with the UI. Never grant the client
 // access to a DMA buffer which the presenter may be scanning out.
@@ -99,7 +90,7 @@ func (e *Engine) grantLocked(conn *net.UnixConn, resp Response) {
 		_ = e.frames.file.Close()
 	}
 	e.frames.file = file
-	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Format: "bgrx8888", Slots: 2, SlotBytes: slotBytes}
+	resp.MenuFrame = &MenuFrameReply{Generation: e.displayEpoch, Format: "bgrx8888", Slots: 2, SlotBytes: slotBytes}
 	data, err := json.Marshal(resp)
 	if err == nil {
 		_, _, _ = conn.WriteMsgUnix(append(data, '\n'), unix.UnixRights(fd), nil)
@@ -135,7 +126,7 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 	}()
 	e.frames.preparation++
 	slot := int(e.frames.sequence % 2)
-	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Slot: &slot, Preparation: e.frames.preparation}
+	resp.MenuFrame = &MenuFrameReply{Generation: e.displayEpoch, Slot: &slot, Preparation: e.frames.preparation}
 	e.mu.Unlock()
 	writeResponse(conn, resp)
 	line, prefix, err := reader.ReadLine()
@@ -167,7 +158,7 @@ func (e *Engine) handleFrame(conn net.Conn, reader *bufio.Reader, req Request) {
 	e.frames.sequence++
 	resp = e.snapshotLocked(nil)
 	seq := resp.MenuDisplay.DisplayedSequence
-	resp.MenuFrame = &menuFrame{Generation: e.displayEpoch, Slot: &slot, DisplayedSequence: &seq}
+	resp.MenuFrame = &MenuFrameReply{Generation: e.displayEpoch, Slot: &slot, DisplayedSequence: &seq}
 	writeResponse(conn, resp)
 }
 

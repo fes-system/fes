@@ -53,6 +53,34 @@ func TestHomePageTurnShowsTheNewTilesAtOnce(t *testing.T) {
 	}
 }
 
+// Down at the bottom row turns to the next page and Up at the top row back,
+// in the same column. Up on the first page still leaves the shelf.
+func TestHomeUpAndDownTurnThePage(t *testing.T) {
+	svc := &slowWindowServices{}
+	svc.setLibrary(1, pageOfGames("c", 10, 90)...)
+	r := pageTurnHome(t, svc)
+	r.Hover("cover:3")
+	for _, step := range []struct{ cmd, game, shown string }{
+		{"down", "c17", "1-10 of 90"},
+		{"down", "c22", "11-20 of 90"},
+		{"up", "c17", "1-10 of 90"},
+		{"up", "c12", "1-10 of 90"},
+	} {
+		r.Input(step.cmd)
+		stepHomeRetryFor(t, r, 1)
+		if got := r.Destination().Label; got != step.game || !frameHas(r.Frame(), step.shown) {
+			t.Fatalf("%s selects %q, want %q on %s:\n%s", step.cmd, got, step.game, step.shown, frameText(r.Frame()))
+		}
+	}
+	// The last page is the end.
+	r.Hover("cover:4")
+	for i := 0; i < 20; i++ {
+		r.Input("down")
+		stepHomeRetryFor(t, r, 3)
+	}
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "81-90 of 90") && r.Destination().Label == "c98" })
+}
+
 // A page whose games have not arrived shows blank tiles, never the page
 // before, and nothing on it can be started. Its games fill in when they come.
 func TestHomePageNotReadYetShowsBlankTiles(t *testing.T) {
