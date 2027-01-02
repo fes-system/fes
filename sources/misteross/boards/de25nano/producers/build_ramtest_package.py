@@ -8,13 +8,21 @@ import sys
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import ABI, Machine
+from boards.de25nano.producers.build_machine_package import ABI, Machine, SourceNotice
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 RECIPE = 'boards/de25nano/producers/build_ramtest_package.py'
+SOURCE_NOTICE = SourceNotice(
+    license='GPL-2.0-or-later',
+    summary=(
+        'FES DE25 RAM Tester RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).',
+        'Full GNU GPL version 2 text: image/licenses/fes.ramtest/COPYING at the source revision below.',
+    ),
+)
 MACHINE = Machine(
     recipe=RECIPE, directory='ramtest_managed', core_id='fes.ramtest', rom_id=None,
     name='RAM Tester', version='1.0.0', interfaces=(),
+    source_notice=SOURCE_NOTICE,
     descriptions={'sdram': 'DE25 128 MiB board SDRAM test; both LPDDR banks are not tested',
                   'sdram100c2': 'DE25 128 MiB board SDRAM test at 100 MHz, CAS 2; both LPDDR banks are not tested',
                   'sdram100c3': 'DE25 128 MiB board SDRAM test at 100 MHz, CAS 3; both LPDDR banks are not tested',

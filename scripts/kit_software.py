@@ -361,7 +361,7 @@ prefix=/work/build/software/sdk/host/bin/aarch64-buildroot-linux-gnu
         board_identity = "debugfs -R 'dump /etc/fes-board /work/build/software/base/etc/fes-board' /work/build/software/base.img\n"
     else:
         raise ValueError('unsupported software board')
-    capture_reader = '''"$prefix-gcc" -std=c11 -O2 -Wall -Wextra -Werror -pthread -static -s \\
+    capture_reader = '''"$prefix-gcc" -std=c11 -O2 -Wall -Wextra -Werror -pthread -s \\
  /work/build/software/capture/scripts/pc386_native_capture_reader.c \\
  -o /work/build/software/pc386-native-capture-reader
 '''

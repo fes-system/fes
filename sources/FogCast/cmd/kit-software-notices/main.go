@@ -70,8 +70,6 @@ var nestedNotices = []nestedNotice{
 // embedded data is first-party and not listed.
 var extraComponents = []component{
 	{name: "toml11 (compiled into mister-runtime)", files: []string{"../libmister-runtime/third_party/toml11/LICENSE"}},
-	{name: "GNU C Library 2.32 (statically linked into pc386-native-capture-reader)", files: []string{
-		"licenses/glibc-2.32/COPYING.LIB", "licenses/glibc-2.32/LICENSES"}},
 	{name: "MAME Neo Geo set table and decryption (compiled into fogcast-api)", files: []string{"third_party/mameneogeo/LICENSE"}},
 	{name: "SDL_GameControllerDB (embedded in fogcast-tenfoot)", files: []string{"ui/controller/gamecontrollerdb.LICENSE"}},
 	{name: "Press Start 2P font (embedded in fogcast-tenfoot)", files: []string{"ui/gfx/fonts/PressStart2P-OFL.txt"}},

@@ -8,11 +8,18 @@ import sys
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import Machine
+from boards.de25nano.producers.build_machine_package import Machine, SourceNotice
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 RECIPE = 'boards/de25nano/producers/build_core_pilot_package.py'
 ABI = 'cores/fes-common/generated/fes_core.vh'
+SOURCE_NOTICE = SourceNotice(
+    license='GPL-2.0-or-later',
+    summary=(
+        'FES DE25 Core Pilot RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).',
+        'Full GNU GPL version 2 text: image/licenses/fes.ramtest/COPYING at the source revision below.',
+    ),
+)
 
 MEDIA = {
     'slots': [
@@ -59,6 +66,7 @@ MACHINE = Machine(
     abi_major=2,
     abi_minor=0,
     media=MEDIA,
+    source_notice=SOURCE_NOTICE,
     interfaces=(
         ('fes.video.scanout', 1, 0),
         ('fes.video.overlay', 1, 0),

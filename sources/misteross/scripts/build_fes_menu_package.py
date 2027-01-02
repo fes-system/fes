@@ -78,6 +78,15 @@ def build_commands(build_id, tools, *, seed=5, gpu_device=0, env=None):
 def create_manifest(root, repository, revision, record):
     fields = json.loads(record)
     payload = Path(root)/OUTPUT/'core.rbf'
+    source_repo = 'https://github.com/fes-system/fes'
+    notice = '\n\n'.join((
+        'FES Menu Display RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).',
+        f'Corresponding source for this build: {source_repo}/tree/{revision}',
+        f'Download the exact source archive: {source_repo}/archive/{revision}.tar.gz',
+        f'Package build recipe: {source_repo}/blob/{revision}/sources/misteross/{RECIPE}',
+        f'Full GNU GPL version 2 text: {source_repo}/blob/{revision}/image/licenses/fes.ramtest/COPYING',
+        f'Full GNU GPL version 3 text: {source_repo}/blob/{revision}/LICENSE',
+    ))
     return encode_manifest({
         'format':2,
         'core':{'id':'fes.menu', 'name':'FES Menu Display', 'version':'1.0.0',
@@ -90,7 +99,9 @@ def create_manifest(root, repository, revision, record):
             ('fes.video.menu-blitter',1),('fes.audio.pcm-s16-stereo-48k',0))],
         'build':{'id':build_identity(record),'repository':repository,'revision':revision,
             'recipe_sha256':fields['recipe_sha256'],
-            'toolchain':'; '.join(f'{name} {identity}' for name,identity in sorted(fields['tools'].items()))}})
+            'toolchain':'; '.join(f'{name} {identity}' for name,identity in sorted(fields['tools'].items()))},
+        'source':{'license':'GPL-2.0-or-later','repository':source_repo,
+            'revision':revision,'notice':notice}})
 
 
 def _require_clean_source(root, *, identity_version=2):

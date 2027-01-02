@@ -383,6 +383,19 @@ def write_package(root: Path, rbf_path: Path, archive_path: Path, lock: QuartusL
             "recipe_sha256": recipe,
             "toolchain": f"quartus {lock.release}",
         },
+        "source": {
+            "license": "GPL-2.0-or-later",
+            "repository": "https://github.com/fes-system/fes",
+            "revision": revision,
+            "notice": "\n\n".join((
+                "FES RAM Tester RTL is licensed under GPL-2.0-or-later (recipients may choose GPL version 2 or a later version).",
+                f"Corresponding source for this build: https://github.com/fes-system/fes/tree/{revision}",
+                f"Download the exact source archive: https://github.com/fes-system/fes/archive/{revision}.tar.gz",
+                f"Package build recipe: https://github.com/fes-system/fes/blob/{revision}/sources/misteross/scripts/build_fes_ramtest_quartus.py",
+                f"Full GNU GPL version 2 text: https://github.com/fes-system/fes/blob/{revision}/image/licenses/fes.ramtest/COPYING",
+                f"Full GNU GPL version 3 text: https://github.com/fes-system/fes/blob/{revision}/LICENSE",
+            )),
+        },
     })
     archive_path.write_bytes(_archive_bytes(manifest, rbf))
     if read_package(archive_path).fields["build"]["id"] != BUILD_ID:

@@ -23,12 +23,30 @@ import sys
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import ABI, Machine
+from boards.de25nano.producers.build_machine_package import ABI, Machine, SourceNotice
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pcp5_package.py'
 SEED = 11
+SOURCE_NOTICE = SourceNotice(
+    license='GPL-3.0-only',
+    summary=(
+        'FES pcp5 RTL (P5 CPU and AT motherboard) follows the licence notices in its source files.',
+        'FES AT BIOS, Super VGA BIOS and FES Console glyphs are GPL-3.0-only.',
+    ),
+    licences=(
+        ('GNU GPL version 3', 'cores/fes-pc386/firmware/fes_at/COPYING'),
+    ),
+    inline_licences=(
+        ('opl2_fpga (LGPL-3.0-or-later)', 'cores/fes-pc386/vendor/opl2_fpga/COPYING.LESSER'),
+        ('KF8253 (MIT)', 'cores/fes-common/vendor/kf8253/LICENSE'),
+        ('KF8259 (MIT)', 'cores/fes-common/vendor/kf8259/LICENSE'),
+    ),
+    provenance_links=(
+        ('FES AT firmware, font generator and ROM lock', 'cores/fes-pc386/firmware/fes_at'),
+    ),
+)
 MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
@@ -38,7 +56,7 @@ MACHINE = Machine(
                           'Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES) + (
         ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
-    shell=(), abi_minor=1, gpu_router='OFF')
+    shell=(), abi_minor=1, gpu_router='OFF', source_notice=SOURCE_NOTICE)
 # One package: the seal plan names it by its core ID alone (fes.pcp5, the slug
 # de25_pc386_smoke.py requires), and --model selects the machine's one model.
 MODELS = ()

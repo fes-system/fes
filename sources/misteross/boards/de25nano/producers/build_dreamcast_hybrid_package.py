@@ -8,11 +8,18 @@ import sys
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from boards.de25nano.producers.build_machine_package import Machine
+from boards.de25nano.producers.build_machine_package import Machine, SourceNotice
 from boards.de25nano.producers.build_menu_package import execution_environment, execution_inputs  # noqa: F401
 
 RECIPE = 'boards/de25nano/producers/build_dreamcast_hybrid_package.py'
 ABI = 'cores/fes-common/generated/fes_core.vh'
+SOURCE_NOTICE = SourceNotice(
+    license='GPL-3.0-or-later',
+    summary=(
+        'FES DE25 Dreamcast Hybrid RTL and appcore software follow the licence notices in their source files (GPL-3.0-or-later overall; board wrapper GPL-2.0-or-later).',
+        'Full GNU GPL version 2 text: image/licenses/fes.ramtest/COPYING at the source revision below.',
+    ),
+)
 
 CPU_CONFIG = {
     'abi': 'fes.appcore.v1',
@@ -80,6 +87,7 @@ MACHINE = Machine(
     abi_minor=0,
     media=MEDIA,
     cpu=CPU_CONFIG,
+    source_notice=SOURCE_NOTICE,
     appcore_sources=(
         'cores/fes-common/cpu/sh4_appcore/sh4_interp.c',
         'cores/fes-common/cpu/sh4_appcore/sh4_jit_arm64.c',
