@@ -312,12 +312,12 @@ static uint32_t sample_maple_pad(const fes_routine_ctx_t *ctx) {
         if (s1 == s2) break;
     }
     uint32_t pad = 0u;
-    /* Gamepad D-pad / analog X / A button. */
+    /* Gamepad D-pad / analog X / A button (FesOS computerMaskFromControls). */
     if (ax < -8000) pad |= 1u;
     if (ax >  8000) pad |= 2u;
-    if (buttons & (1u << 14)) pad |= 1u; /* generic D-pad left */
-    if (buttons & (1u << 15)) pad |= 2u; /* generic D-pad right */
-    if (buttons & (1u << 2))  pad |= 4u; /* reset / re-serve */
+    if (buttons & (1u << 2)) pad |= 1u; /* ButtonDPadLeft */
+    if (buttons & (1u << 3)) pad |= 2u; /* ButtonDPadRight */
+    if (buttons & (1u << 4)) pad |= 4u; /* ButtonA: reset / re-serve */
     /* Keyboard HID usages: Left=0x50, Right=0x4F, A=0x04, D=0x07, R=0x15, G=0x0A, Space=0x2C. */
     for (int i = 2; i < 8; ++i) {
         uint8_t k = kbd[i];

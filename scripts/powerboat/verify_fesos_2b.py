@@ -1933,13 +1933,15 @@ class Runner:
             assert metrics["sq_ok"] == 1, f"dreamcast-hybrid sq check failed: {metrics}"
             assert metrics["ta_words"] in (465, 512), f"dreamcast-hybrid ta_words mismatch: {metrics}"
             assert metrics["err_code"] == 0, f"dreamcast-hybrid err_code != 0: {metrics}"
-            if metrics.get("game_frames", 0) > 0:
-                assert metrics2 is not None and metrics2["game_frames"] > metrics["game_frames"], (
-                    f"dreamcast-hybrid game did not advance: f1={metrics} f2={metrics2}"
-                )
-                assert metrics["vram_direct_ok"] == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
-                assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
-                metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
+            assert metrics.get("game_frames", 0) > 0, (
+                f"dreamcast-hybrid game did not start (game_frames == 0): {metrics}"
+            )
+            assert metrics2 is not None and metrics2.get("game_frames", 0) > metrics["game_frames"], (
+                f"dreamcast-hybrid game did not advance: f1={metrics} f2={metrics2}"
+            )
+            assert metrics.get("vram_direct_ok") == 1, f"dreamcast-hybrid vram_direct_ok != 1: {metrics}"
+            assert png1 and png2 and png1 != png2, "dreamcast-hybrid gameplay PNGs did not animate"
+            metrics = {**metrics2, "game_frames_f1": metrics["game_frames"], "animated": True}
             assert metrics["pres_frames"] > 0, f"dreamcast-hybrid pres_frames == 0: {metrics}"
             res["checks"]["dreamcast_hybrid"] = {
                 "package_id": dh_pkg_id,
