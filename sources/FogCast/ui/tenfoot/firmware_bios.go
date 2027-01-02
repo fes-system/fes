@@ -66,6 +66,9 @@ func (a *App) refreshBIOSFilesLocked() {
 	switch {
 	case a.nativeBIOS != nil:
 		read = a.nativeBIOS.BIOSFiles
+		if a.client != nil {
+			host = a.client
+		}
 	case a.kitHost && !a.nativeLocalOnly && a.client != nil:
 		read = a.client.BIOSFiles
 		host = a.client

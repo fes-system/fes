@@ -108,6 +108,7 @@ type ProgramBackend struct {
 	contentPage     ProgramContentPageProvider
 	networkShares   NetworkShareProvider
 	gamesPlaces     GamesPlacesProvider
+	biosFolders     BIOSFoldersProvider
 	smbPlaces       []string
 	smbPlaceStates  []hostclient.GamesPlace
 	hiddenSaveMu    sync.Mutex
@@ -555,6 +556,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.gamesPlacesRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.biosFoldersRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {
