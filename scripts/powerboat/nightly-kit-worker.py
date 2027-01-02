@@ -23,7 +23,6 @@ QUEUE = Path.home() / "lander-hilq"
 REPO = BASE / "fes-system"
 sys.path.insert(0, str(REPO / "scripts"))
 from core_dev_accept import candidate_arguments
-import native_core
 
 # Capture selection lives in the sibling de25_pool from this same checkout.
 _pool_spec = importlib.util.spec_from_file_location(
@@ -293,6 +292,9 @@ CORE_FILE_CHECKS = {"fes.pcxt-dos"}
 
 def stage_native_tree(native, output):
     """The tree a native family's package was built from, for checks that read the core's own files."""
+    # Imported here so that it comes from the frozen checkout: at load time REPO's
+    # clone, which may be at another revision, is still first on the path.
+    import native_core
     record = native_core.assemble(REPO, native["repo"], native["commit"], output)
     if (record["fes_ref"], record["assembled_commit"]) != (native["fes_ref"], native["assembled"]):
         raise ValueError("assembled family tree differs from the request")

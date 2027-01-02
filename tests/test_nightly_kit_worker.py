@@ -782,7 +782,7 @@ exit 3
         self.native_request(folder, build)
         self.set_status("CBL", "## KIT D25 FREE")
         record = {"fes_ref": "b" * 40, "assembled_commit": "f" * 40}
-        with patch.object(worker.native_core, "assemble", return_value=record) as assemble:
+        with patch("native_core.assemble", return_value=record) as assemble:
             _, error, _, _ = self.invoke()
             self.assertIsNone(error)
             tree = assemble.call_args.args[3]
@@ -791,7 +791,7 @@ exit 3
             env = self.driver_envs[0]
             self.assertEqual((env["FES_NIGHTLY_CORE_TREE"], env["FES_NIGHTLY_PACKAGE_REVISION"]), (str(tree), "f" * 40))
             self.assertFalse(tree.parent.exists())
-        with patch.object(worker.native_core, "assemble", return_value=dict(record, assembled_commit="e" * 40)), \
+        with patch("native_core.assemble", return_value=dict(record, assembled_commit="e" * 40)), \
                 self.assertRaisesRegex(ValueError, "differs from the request"):
             worker.stage_native_tree(self.request["native"], self.base / "tree")
 
