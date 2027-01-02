@@ -206,6 +206,9 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 	if err != nil {
 		return err
 	}
+	if len(boot.InitialPublicSave) > 0 && uint32(len(boot.InitialPublicSave)) != saveBytes {
+		return fmt.Errorf("ndsloader: title public save capacity mismatch: got %d want %d", len(boot.InitialPublicSave), saveBytes)
+	}
 	media := kind
 	if len(firmware) > 0 {
 		media |= cg.FesDe25NdsLoaderFirmwarePresent
@@ -215,6 +218,8 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 	if len(savedBackup) > 0 {
 		saveBuf = bytes.Clone(savedBackup)
 		origCopy = bytes.Clone(savedBackup)
+	} else if len(boot.InitialPublicSave) > 0 {
+		saveBuf = bytes.Clone(boot.InitialPublicSave)
 	} else {
 		saveBuf = bytes.Repeat([]byte{0xff}, int(saveBytes))
 	}
@@ -328,6 +333,16 @@ func (l *Loader) LoadImage(ctx context.Context, card io.ReaderAt, cardSize int64
 			if err := l.batch(func(io IO) error {
 				l.maybeKick()
 				return transferRegion(ctx, io, cg.FesDe25NdsLoaderCardBase+uint32(off), chunk[:aligned], verify)
+			}); err != nil {
+				return err
+			}
+		}
+		// Loading the cartridge header clears DSi memory. Stage extended
+		// programs and handoff records after that clear drains.
+		for _, region := range boot.Extended {
+			if err := l.batch(func(io IO) error {
+				l.maybeKick()
+				return transferRegion(ctx, io, cg.FesDe25NdsLoaderRamBase+region.Offset, region.Bytes, verify)
 			}); err != nil {
 				return err
 			}
