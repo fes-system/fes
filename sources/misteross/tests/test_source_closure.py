@@ -49,14 +49,6 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(any('/sim/' in root or root.endswith('/sim') for root in roots))
         self.assertFalse(any(root.startswith('cores/fes-common/sim') for root in roots))
 
-    def test_pcxt_quartus_captures_the_complete_core_and_board_inputs(self):
-        from scripts import build_fes_pcxt_quartus as producer
-        roots = producer.source_roots(ROOT)
-        for path in producer.board.input_paths(ROOT):
-            self.assertTrue(covered(str(path), roots), path)
-        self.assertIn('cores/fes-pcxt', roots)
-        self.assertIn(producer.RECIPE, roots)
-
     def test_manifest_rejects_unsorted_or_escaping_roots(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)/'manifest.json'

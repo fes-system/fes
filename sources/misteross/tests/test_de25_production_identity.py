@@ -135,31 +135,20 @@ class ProductionIdentityTests(unittest.TestCase):
                 self.assertNotEqual(json.loads(original)['identities']['record'], json.loads(changed)['identities']['record'])
                 verify_record_source_at_revision(root, changed)
 
-    def test_a_pcxt_producer_edit_moves_no_de25_identity(self):
+    def test_no_de10_producer_is_bound(self):
         # #2096: the DE25 producers took tree_digest from the PC/XT producer and
         # bound its import closure, so every PC/XT producer edit moved five DE25
         # BUILD_IDs. tree_digest now lives in quartus_tools.
-        pcxt = 'scripts/build_fes_pcxt_quartus.py'
         for producer in self.producers:
             with self.subTest(recipe=producer.RECIPE), tempfile.TemporaryDirectory() as temp:
-                directory = Path(temp)
-                root, captured = self.repository(producer, directory)
-                (root / pcxt).write_bytes((ROOT / pcxt).read_bytes())
-                self.commit(directory)
-                original = self.record(producer, root, captured)
-                inputs = verify_record_source_at_revision(root, original)['source_inputs']
-                self.assertNotIn(pcxt, inputs)
+                root, captured = self.repository(producer, Path(temp))
+                inputs = verify_record_source_at_revision(root, self.record(producer, root, captured))['source_inputs']
+                self.assertEqual([name for name in inputs if name.startswith('scripts/build_fes_')], [])
                 # tree_digest authenticates the tool installations, so its module is bound.
                 self.assertIn('scripts/quartus_tools.py', inputs)
-                (root / pcxt).write_bytes((ROOT / pcxt).read_bytes() + b'\n# Changed PC/XT producer.\n')
-                self.commit(directory)
-                changed = self.record(producer, root, captured)
-                self.assertEqual(build_identity(original), build_identity(changed))
-                for kind in ('design', 'toolchain'):
-                    self.assertEqual(json.loads(original)['identities'][kind], json.loads(changed)['identities'][kind])
 
     def test_sibling_producers_and_unrelated_generated_files_move_no_de25_identity(self):
-        sibling_producer = 'boards/de25nano/producers/build_pcxt_package.py'
+        sibling_producer = 'boards/de25nano/producers/build_ramtest_package.py'
         unrelated_generated = (
             'cores/fes-common/generated/computer-exchanges-1.1.json',
             'cores/fes-common/generated/fes_pcxt_isa.vh',

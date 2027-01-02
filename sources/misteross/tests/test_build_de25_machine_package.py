@@ -1,10 +1,10 @@
-"""DE25 PC/XT and pc386 producer identity, manifest and firmware binding.
+"""DE25 machine producers: the record, manifest and notice checks each machine's tests use.
 
 The temporary Git tree and payload below exercise source and manifest
 boundaries; they are deliberately unqualified and never stand in for a
-compiled package.
+compiled package. Each machine's own cases are tested beside that machine.
 """
-import hashlib
+import inspect
 import json
 from pathlib import Path
 import shutil
@@ -12,43 +12,29 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
-from unittest import mock
 
-from boards.de25nano.package.core_package import PackageError, encode_manifest, read_package, validate_rom_map
+from boards.de25nano.package.core_package import read_package
 from boards.de25nano.package.export_core_package import (
     build_identity, export_package, verify_record_source_at_revision)
 from boards.de25nano.producers import build_machine_package as shared
-from boards.de25nano.producers import build_pcxt_package as pcxt
-from boards.de25nano.producers import build_pc386_package as pc386
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/fes-system/fes'
 SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes.audio.pcm-s16-stereo-48k',
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
-CASES = (
-    (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
-     {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
-)
-PRODUCERS = (pcxt, pc386)
-# Machines whose guest memory is the HPS DDR window.
-WINDOW = (pcxt,)
-# The shared machine PLL's clock, or the machine's own; and the fes.computer
-# minor its endpoint answers.
-MACHINE_CLOCK = {pcxt: 100000000}
-ABI_MINOR = {pcxt: 1}
 
 
 class MachineProducerFixture(unittest.TestCase):
     """The real captured closure of cls.PRODUCERS, committed as a source module."""
-    PRODUCERS = PRODUCERS
+    PRODUCERS = ()
 
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='de25-machine-producer-test-')
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name) / 'sources/misteross'
-        # The real captured closure of both machines, laid out as a source module.
+        # The real captured closure of every machine, laid out as a source module.
         cls.captured = {}
         for producer in cls.PRODUCERS:
             spec = producer.MACHINE.selected_spec(ROOT, None)
@@ -182,369 +168,9 @@ def check_source_notice(test, producer, model, required_text):
 WINDOW_INTERFACES = {'fes.memory.hps-ddr', 'fes.fabric.de25-hps-window', 'fes.capture.de25-native'}
 
 
-class MachineProducerTests(MachineProducerFixture):
-    def test_record_binds_machine_model_memory_and_firmware_delivery(self):
-        identities = set()
-        for producer, model, size, core_id, rom_id, _ in CASES:
-            with self.subTest(core=producer.MACHINE.core_id, model=model):
-                identities.add(check_record(
-                    self, producer, model, size, core_id, rom_id,
-                    guest_memory='hps-window' if producer in WINDOW else 'board-sdram',
-                    machine_clock_hz=MACHINE_CLOCK[producer]))
-        self.assertEqual(len(identities), len(CASES))
-        with self.assertRaisesRegex(shared.BuildError, 'no model'):
-            self.record(pcxt, 'at')
-        changed = dict(self.captured[pcxt])
-        rtl = next(name for name in sorted(changed) if name.startswith('sources/misteross/cores/fes-pcxt/rtl/'))
-        changed[rtl] = b'changed'
-        with self.assertRaisesRegex(shared.BuildError, 'differs from canonical closure'):
-            pcxt.create_build_record(self.root, REPOSITORY, self.revision,
-                                     self.tools, self.execution, changed, model='xt')
-
-    def test_manifest_is_the_runtime_contract_and_the_map_patches_nothing(self):
-        for producer, model, size, core_id, rom_id, media in CASES:
-            with self.subTest(core=producer.MACHINE.core_id, model=model):
-                window = WINDOW_INTERFACES if producer in WINDOW else set()
-                # Only the native capture is optional for these machines.
-                check_manifest(self, producer, model, size, core_id, rom_id, media | window,
-                               {'fes.capture.de25-native'} & window, ABI_MINOR[producer])
-
-    def test_refuses_before_any_build(self):
-        for producer in PRODUCERS:
-            with mock.patch.object(producer.MACHINE, 'spec', side_effect=AssertionError('builder ran')):
-                with self.assertRaisesRegex(shared.BuildError, 'requires --vendor-archive'):
-                    producer.build(quartus_root='', vendor_archive=None)
-                with self.assertRaisesRegex(shared.BuildError, 'compile-only cannot select'):
-                    producer.build(quartus_root='', vendor_archive=Path('unopened.zip'), compile_only=True,
-                                   package_output=Path('packages'))
-
-    def test_export_seals_a_format3_upload_package_and_the_reader_rejects_other_rom_shapes(self):
-        work = self.root / 'build/export'
-        work.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root / 'build')
-        store = Path(tempfile.mkdtemp(prefix='de25-machine-store-'))
-        def discard():
-            # A published package is sealed read-only.
-            subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
-            shutil.rmtree(store)
-        self.addCleanup(discard)
-        record = self.record(pcxt, 'xt')
-        payload = work / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-        (work / 'build-inputs.json').write_bytes(record)
-        manifest = pcxt.manifest(record, payload)
-        mapping = work / 'rom-map.json'
-        mapping.write_bytes(pcxt.MACHINE.rom_map(record, payload))
-        directory = export_package(manifest, payload, store, rom_map=mapping,
-                                   rom_id=pcxt.MACHINE.rom_id, rom_role='firmware')
-        package = read_package(directory)
-        self.assertEqual(package.fields['format'], 3)
-        self.assertEqual(package.fields['rom'], {'id': 'pcxt-firmware', 'role': 'firmware', 'source_size': 73728,
-            'file': 'rom-map.json', 'size': len(mapping.read_bytes()),
-            'sha256': package.fields['rom']['sha256']})
-        self.assertEqual(package.rom_map_bytes, mapping.read_bytes())
-        self.assertEqual(package, read_package(directory.with_suffix('.fcore')))
-        fields = package.fields
-        good = json.loads(mapping.read_bytes())
-
-        def refused(**changes):
-            data = json.dumps({**good, **changes}, separators=(',', ':')).encode()
-            bound = {**fields, 'rom': {**fields['rom'], 'size': len(data),
-                                       'sha256': hashlib.sha256(data).hexdigest()}}
-            with self.assertRaises(PackageError):
-                validate_rom_map(data, bound)
-        refused(encoding='m10k-1024x10-v1')
-        refused(encoding='cpu-csr-v1')
-        refused(blocks=[])
-        refused(source_size=16384)
-        refused(device='5CSEBA6U23I7')
-        refused(base_sha256='0' * 64)
-        # Without the upload interface, or as a cartridge, a DE25 ROM package is refused.
-        for change in (lambda f: f['interfaces'].remove(next(
-                           i for i in f['interfaces'] if i['id'] == 'fes.fabric.firmware-upload')),
-                       lambda f: f['rom'].update(role='cartridge'),
-                       lambda f: next(i for i in f['interfaces']
-                                      if i['id'] == 'fes.fabric.firmware-upload').update(required=False)):
-            bad = json.loads(json.dumps(fields))
-            change(bad)
-            with self.assertRaises(PackageError):
-                encode_manifest(bad)
-
-    def test_pc386_record_and_manifest_name_the_window_and_the_linked_firmware(self):
-        from scripts import pc386_quartus as sealer
-        tools = {**self.tools, 'yosys': 'explicit fixture yosys'}
-        with self.assertRaisesRegex(shared.BuildError, 'controlled Quartus execution inputs'):
-            self.record(pc386, '486sx')  # the record names the front end's Yosys
-        record = self.record(pc386, '486sx', tools)
-        parameters = verify_record_source_at_revision(self.root, record)['parameters']
-        self.assertEqual(parameters['core_id'], 'fes.pc386')
-        self.assertNotIn('rom_id', parameters)
-        self.assertNotIn('firmware_delivery', parameters)
-        self.assertEqual((parameters['f2sdram_master_profile'], parameters['guest_memory'],
-                          parameters['window_contract']),
-                         ('scanout+window', 'hps-window', 'fes.fabric.de25-hps-window 1.0'))
-        self.assertEqual(parameters['f2sdram_data_width'], 128)
-        # The 486SX's own machine clock (pc386/model_clocks.py): C0 = 26 on the 3,133.333 MHz VCO.
-        self.assertEqual(parameters['machine_clock_hz'], 120512821)
-        spec = pc386.MACHINE.spec(ROOT)
-        self.assertEqual(json.loads(parameters['guest_rates'])['AUDIO_D'], 32640)
-        self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates('486sx'))
-        capture = json.loads(parameters['native_capture'])
-        self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
-        self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
-                         capture['CAPTURE_AUDIO_D'], 48000)
-        self.assertEqual(parameters['firmware_profile'], 'fes-at')
-        self.assertEqual(json.loads(parameters['firmware']), tomllib.loads((ROOT / spec.FES_BIOS_LOCK).read_text()))
-        self.assertIn(spec.FES_BIOS_LOCK, json.loads(record)['source_inputs'])
-        self.assertIs(parameters['x87_present'], False)
-        # The DE25 machine is the 486SX identity (pc386/build.py I486), set in the record.
-        self.assertEqual((parameters['model'], parameters['i486']), ('486sx', 1))
-        self.assertEqual(json.loads(record)['tools']['yosys'], 'explicit fixture yosys')
-        # The reviewed signoff bases and the handshake sources they cite are in the record.
-        from boards.de25nano.scanout import machine_findings
-        table = machine_findings.bases('fes.pc386')
-        self.assertEqual(set(machine_findings.sources(json.loads(record), table)), {*table.SOURCES, table.TABLE})
-        self.assertEqual(parameters['signoff_findings_review_policy'], machine_findings.POLICY)
-        work = self.root / 'build/pc386'
-        work.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root / 'build')
-        payload = work / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-        (work / 'build-inputs.json').write_bytes(record)
-        manifest = tomllib.loads(pc386.manifest(record, payload).decode())
-        self.assertEqual(manifest['format'], 2)
-        self.assertIn('FES AT BIOS and Super VGA BIOS', manifest['core']['description'])
-        self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': 1})
-        versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
-        self.assertIn('fes.media.pc-floppy', versions)
-        shared_interfaces = set(sealer.INTERFACES)
-        self.assertEqual(versions, {**{name: (1, 0) for name in shared_interfaces},
-                                    'fes.fabric.de25-ata-paged': (1, 0),
-                                    'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3),
-                                    'fes.capture.pc386-native': (1, 0),
-                                    'fes.fabric.pc386-serial': (1, 0),
-                                    'fes.fabric.pc386-net': (1, 0)})
-        self.assertEqual([i['id'] for i in manifest['interfaces'] if not i['required']],
-                         ['fes.capture.pc386-native', 'fes.fabric.pc386-serial', 'fes.fabric.pc386-net'])
-        # Format 2: no ROM map, and no ROM metadata.
-        store = Path(tempfile.mkdtemp(prefix='de25-pc386-store-'))
-        def discard():
-            subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
-            shutil.rmtree(store)
-        self.addCleanup(discard)
-        package = read_package(export_package(pc386.manifest(record, payload), payload, store))
-        self.assertEqual(package.fields['format'], 2)
-        source = package.fields['source']
-        self.assertEqual((source['license'], source['repository'], source['revision']),
-                         ('GPL-3.0-only', REPOSITORY, self.revision))
-        self.assertIn(f'{REPOSITORY}/tree/{self.revision}/sources/misteross/{pc386.FIRMWARE}',
-                      source['notice'])
-        self.assertIn(f'{REPOSITORY}/archive/{self.revision}.tar.gz', source['notice'])
-        self.assertLessEqual(len(json.dumps(source['notice'], ensure_ascii=False).encode('utf-8')) - 2, 16384)
-        for _, path in pc386.LICENCES:
-            self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{path}', source['notice'])
-        for _, path in pc386.INLINE_LICENCES:
-            self.assertIn((self.root / path).read_text(), source['notice'])
-        self.assertNotIn('rom', package.fields)
-        self.assertIsNone(package.rom_map_bytes)
-
-    def test_pc386_models_carry_their_own_machine_clocks(self):
-        """Two pc386 models with different clocks, from one spec and one producer: each record, each
-        board clock spec, PLL comment, parent digest and set of guest rates is its own model's."""
-        import copy
-
-        class TwoClocks(type(pc386.MACHINE)):
-            # A second model at the 61.437908 MHz clock (C0 = 51), standing in for #2194's 486dx, with
-            # the 486SX's IP and another parent digest: the record and clock spec are what this test
-            # checks, not a fit.
-            def spec(self, root):
-                module = super().spec(root)
-                module.MODELS = {**module.MODELS, 'clocktwin': None}
-                module.CLOCKS.MODEL_CLOCKS = {**module.CLOCKS.MODEL_CLOCKS, 'clocktwin': {
-                    **module.CLOCKS.MODEL_CLOCKS['486sx'], 'c0': 51, 'parent_sha256': 'f' * 64}}
-                return module
-
-        machine = copy.copy(pc386.MACHINE)
-        machine.__class__ = TwoClocks
-        machine.descriptions = {**pc386.MACHINE.descriptions, 'clocktwin': 'fixture'}
-        tools = {**self.tools, 'yosys': 'explicit fixture yosys'}
-        expected = {'486sx': (120512821, '120.512821', (13, 32640), '/26 '),
-                    'clocktwin': (61437908, '61.437908', (1, 1280), '/51 ')}
-        spec = machine.spec(ROOT)
-        board = spec.board
-        self.assertTrue(board.per_model_clocks(spec))
-        identities = {}
-        for model in ('clocktwin', '486sx', 'clocktwin'):
-            with self.subTest(model=model):
-                hz, mhz, audio, divider = expected[model]
-                record = machine.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
-                                                     self.captured[pc386], model=model)
-                parameters = json.loads(record)['parameters']
-                self.assertEqual((parameters['model'], parameters['machine_clock_hz']), (model, hz))
-                rates = json.loads(parameters['guest_rates'])
-                self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), audio)
-                self.assertEqual(spec.guest_rates(model), rates)
-                self.assertEqual(board.clocks(spec, model)[0], hz)
-                self.assertEqual(board.clocks(spec, model)[2]['gui_output_clock_frequency0'], mhz)
-                self.assertIn(divider, board.top_after(spec, model))
-                self.assertEqual(spec.model_clock(model)['parent_sha256'],
-                                 spec.CLOCKS.MODEL_CLOCKS[model]['parent_sha256'])
-                identities.setdefault(model, set()).add(build_identity(record))
-        # One identity per model, and the two models' identities differ.
-        self.assertEqual({model: len(ids) for model, ids in identities.items()}, {'486sx': 1, 'clocktwin': 1})
-        self.assertNotEqual(identities['486sx'], identities['clocktwin'])
-        # No model named is the first model (486dx); an unknown model has no clock.
-        self.assertEqual(board.clocks(spec)[0], 125333333)
-        with self.assertRaisesRegex(ValueError, 'no model'):
-            spec.model_clock('486dx2')
-        # A machine-wide clock spec beside model_clock is refused, not silently preferred.
-        spec.MACHINE_HZ = 1
-        with self.assertRaisesRegex(ValueError, 'both a per-model and a machine-wide'):
-            board.clocks(spec)
-
-    def test_pc386_486dx_record_names_its_cpu_x87_and_clock(self):
-        """The 486DX record carries the selected model clock, i486DX CPU and 387."""
-        tools = {**self.tools, 'yosys': 'explicit fixture yosys'}
-        spec = pc386.MACHINE.spec(ROOT)
-        clock = spec.model_clock('486dx')
-        records = {model: json.loads(pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
-                                                               self.captured[pc386], model=model))['parameters']
-                   for model in ('486sx', '486dx')}
-        dx = records['486dx']
-        self.assertTrue(dx['presenter_removed'])
-        self.assertNotIn('loaded_rearm_cycles', dx)
-        capture = json.loads(dx['native_capture'])
-        self.assertEqual(capture, spec.capture_parameters('486dx'))
-        self.assertEqual(capture['NATIVE_CAPTURE'], 1)
-        self.assertEqual(clock['clock'] * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
-        self.assertEqual((dx['model'], dx['machine_clock_hz'], dx['cpu'], dx['x87_present'], dx['i486']),
-                         ('486dx', clock['hz'], 'fes_i486dx_cpu', True, 1))
-        work = self.root / 'build/pc386-dx-manifest'
-        work.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
-        payload = work / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-        self.assertEqual(records['486dx']['firmware_profile'], 'fes-at')
-        dx_record = pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
-                                              self.captured[pc386], model='486dx')
-        (work / 'build-inputs.json').write_bytes(dx_record)
-        manifest = tomllib.loads(pc386.manifest(dx_record, payload).decode())
-        self.assertEqual([i for i in manifest['interfaces'] if not i['required']],
-                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False},
-                          {'id': 'fes.fabric.pc386-serial', 'major': 1, 'minor': 0, 'required': False},
-                          {'id': 'fes.fabric.pc386-net', 'major': 1, 'minor': 0, 'required': False}])
-        rates = json.loads(dx['guest_rates'])
-        audio = clock['audio']
-        self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), (audio.numerator, audio.denominator))
-        sx = records['486sx']
-        self.assertEqual((sx['model'], sx['x87_present'], 'cpu' in sx), ('486sx', False, False))
-        self.assertTrue(sx['minimal_scanout'])
-        self.assertNotIn('fifo_reset_sharing', sx)
-        self.assertTrue(dx['minimal_scanout'])
-        self.assertNotIn('fifo_reset_sharing', dx)
-        self.assertIn('sources/misteross/boards/de25nano/scanout/fes_de25_min_session_display.v',
-                      pc386.MACHINE.spec(ROOT).board.capture(spec))
-        self.assertIn('maximumPendingWriteTransactions 16',
-                      (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text())
-        for min_machine in (pcxt,):
-            rec = json.loads(self.record(min_machine, next(iter(min_machine.MACHINE.descriptions))))['parameters']
-            self.assertTrue(rec['minimal_scanout'])
-            self.assertNotIn('fifo_reset_sharing', rec)
-
-    def test_fitter_seed_reaches_the_record_and_the_qsf_and_seed_one_changes_nothing(self):
-        """--seed: the record carries it and the QSF's one SEED assignment takes it. Seed 1, the
-        default, leaves the record and the QSF byte-identical to a build that names no seed."""
-        tools = {**self.tools, 'yosys': 'explicit fixture yosys'}
-        record = lambda **kw: pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
-                                                       self.captured[pc386], model='486sx', **kw)
-        unset, one, three = record(), record(seed=1), record(seed=3)
-        self.assertEqual(unset, one)
-        self.assertEqual(json.loads(unset)['parameters']['seed'], 1)
-        self.assertEqual(json.loads(three)['parameters']['seed'], 3)
-        self.assertNotEqual(build_identity(unset), build_identity(three))
-        for bad in (0, -1, True, '2', 2 ** 31):
-            with self.subTest(seed=bad), self.assertRaises(shared.BuildError):
-                record(seed=bad)
-        spec = pc386.MACHINE.spec(ROOT)
-        qsf = 'set_global_assignment -name FAMILY "Agilex 5"\nset_global_assignment -name SEED 1\nx\n'
-        self.assertIs(spec.board.seeded_qsf(qsf, 1), qsf)
-        self.assertEqual(spec.board.seeded_qsf(qsf, 4), qsf.replace('SEED 1\n', 'SEED 4\n'))
-        with self.assertRaises(ValueError):
-            spec.board.seeded_qsf(qsf.replace('SEED 1', 'SEED 2'), 3)  # not the scanout's seed-1 line
-        with self.assertRaises(ValueError):
-            spec.board.seeded_qsf(qsf, 0)
-        # The CLI default is seed 1.
-        import inspect
+class MachineBuildTests(unittest.TestCase):
+    def test_the_default_fitter_seed_is_one(self):
         self.assertEqual(inspect.signature(shared.Machine.build).parameters['seed'].default, 1)
-
-    def test_a_two_argument_manifest_override_still_builds(self):
-        """Subclasses with a 2-arg manifest override (like Pc386Machine) must keep working in Machine.build()."""
-        work = self.root / 'build/two-argument-manifest'
-        work.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
-        payload = work / 'core.rbf'
-        payload.write_bytes(b'unqualified payload fixture')
-        pc386_record = self.record(pc386, '486sx', {**self.tools, 'yosys': 'explicit fixture yosys'})
-        pc386_manifest = tomllib.loads(pc386.MACHINE._build_manifest(pc386_record, payload, self.root).decode())
-        self.assertEqual(pc386_manifest['source']['license'], 'GPL-3.0-only')
-
-    def test_record_excludes_sibling_machine_producers_and_unrelated_generated_files(self):
-        """Each machine record binds its own recipe and shared helpers, not sibling producers or test fixtures."""
-        extras = {
-            'cores/fes-common/generated/computer-exchanges-1.1.json': (ROOT / 'cores/fes-common/generated/computer-exchanges-1.1.json').read_bytes(),
-            'cores/fes-common/generated/fes_pcxt_isa.vh': (ROOT / 'cores/fes-common/generated/fes_pcxt_isa.vh').read_bytes(),
-        }
-        with tempfile.TemporaryDirectory(prefix='de25-machine-isolation-') as temp:
-            isolated = Path(temp) / "sources/misteross"
-            shutil.copytree(self.root, isolated, dirs_exist_ok=True)
-            for name, content in extras.items():
-                path = isolated / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(content)
-            subprocess.run(['git', 'add', *extras], cwd=isolated, check=True)
-            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-                            'commit', '-qm', 'add unrelated generated files'], cwd=isolated, check=True)
-            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=isolated, text=True).strip()
-            all_recipes = {p.RECIPE for p in PRODUCERS}
-            for producer in PRODUCERS:
-                model = next(iter(producer.MACHINE.descriptions))
-                tools = {**self.tools, 'yosys': 'explicit fixture yosys'} if hasattr(producer.MACHINE.spec(ROOT), 'authenticate_front_end') else self.tools
-                with self.subTest(recipe=producer.RECIPE):
-                    record = producer.create_build_record(isolated, REPOSITORY, revision, tools, self.execution,
-                                                          self.captured[producer], model=model)
-                    inputs = verify_record_source_at_revision(isolated, record)['source_inputs']
-                    for required in (producer.RECIPE, shared.SHARED,
-                                     'boards/de25nano/producers/build_menu_package.py',
-                                     'boards/de25nano/producers/__init__.py'):
-                        self.assertIn(required, inputs)
-                    for sibling in all_recipes - {producer.RECIPE}:
-                        self.assertNotIn(sibling, inputs)
-                    self.assertNotIn('cores/fes-common/generated/computer-exchanges-1.1.json', inputs)
-                    if producer is not pcxt:
-                        self.assertNotIn('cores/fes-common/generated/fes_pcxt_isa.vh', inputs)
-
-    def test_pc386_and_pcp5_wire_stereo_audio_and_pc386_uses_fes_bios_descriptions(self):
-        from boards.de25nano.producers import build_pcp5_package as pcp5
-        pc386_spec = pc386.MACHINE.spec(ROOT)
-        pcp5_spec = pcp5.MACHINE.spec(ROOT)
-        self.assertTrue(pc386_spec.STEREO_AUDIO)
-        self.assertTrue(pcp5_spec.STEREO_AUDIO)
-        for stereo_spec, model in ((pc386_spec, '486sx'), (pc386_spec, '486dx'), (pcp5_spec, 'pcp5')):
-            top = stereo_spec.board.top_after(stereo_spec, model)
-            self.assertIn('wire [15:0] standard_audio_left, standard_audio_right;', top)
-            self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
-            self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
-            self.assertNotIn('standard_audio_sample', top)
-        check_mono_audio(self, pcxt, 'xt')
-        tcl = (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text()
-        self.assertIn('add_interface_port audio audio_left left Output 16', tcl)
-        self.assertIn('add_interface_port audio audio_right right Output 16', tcl)
-        self.assertNotIn('audio_sample', tcl)
-        for model, description in pc386.MACHINE.descriptions.items():
-            with self.subTest(model=model):
-                self.assertIn('the FES AT BIOS and Super VGA BIOS', description)
-                self.assertNotIn('Bochs BIOS', description)
-                self.assertNotIn('LGPL VGABios', description)
 
 
 if __name__ == '__main__':

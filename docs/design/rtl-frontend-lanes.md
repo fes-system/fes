@@ -89,7 +89,7 @@ record stays independently verifiable.
     `fes-evidence-v2`), so a v2 ID never equals a v1 ID. Moving a producer
     to v2 is a one-time design-ID migration.
 - **Membership rules for both v2 sets**, each a test
-  (`M/tests/test_input_identity_design_v2.py`):
+  (`M/tests/test_pc386_input_identity_design_v2.py`):
   - (a) no compiler reads the file. The sets are checked against the
     record's generated `classification.json` (the Yosys trace, the QSF
     declaration and the QSF inline). A compiler-read file given either

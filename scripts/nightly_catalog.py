@@ -518,7 +518,7 @@ def build_firmware(spec_path, spec, scratch):
     pins = scratch / "firmware-pins"
     pins.mkdir()
     recipes = {}
-    for native, entry in [*((None, entry) for entry in bundled_firmware.catalog_firmware(ROOT)),
+    for native, entry in [*((None, entry) for entry in bundled_firmware.family_firmware(ROOT)),
                           *family_firmware(pins)]:
         if entry["id"] in recipes:
             raise ValueError(f"two declarations of generated firmware {entry['id']}")
