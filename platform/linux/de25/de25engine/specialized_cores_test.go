@@ -159,9 +159,10 @@ func TestLoadDreamcastNDSAndModel3Validation(t *testing.T) {
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); resp.OK || resp.Error.Code != "busy" {
 		t.Fatalf("busy dc after load: got %+v", resp)
 	}
-	// StopDreamcast returns to idle.
-	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop_dreamcast"}); !resp.OK || resp.State != "idle" || resp.ActivePackage != nil || !sc.stopped {
-		t.Fatalf("stop_dreamcast failed: %+v", resp)
+	// Ordinary Protocol-2 stop must tear down a specialized session too.
+	sc.stopped = false
+	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "stop"}); !resp.OK || resp.State != "idle" || resp.ActivePackage != nil || !sc.stopped {
+		t.Fatalf("ordinary stop after load_dreamcast_core: resp=%+v stopped=%v", resp, sc.stopped)
 	}
 	if resp := eng.Handle(ctx, Request{Protocol: ProtocolVersion, Operation: "load_dreamcast_core", PackagePath: "/opt/dc", PackageID: pkgID, ImagePath: "/tmp/dc.img"}); !resp.OK || resp.Generation == nil || *resp.Generation != 2 || sc.dcFiles.ImagePath != "/tmp/dc.img" {
 		t.Fatalf("staged dc failed: resp=%+v files=%+v", resp, sc.dcFiles)

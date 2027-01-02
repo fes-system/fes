@@ -45,9 +45,10 @@ type Engine struct {
 	kbDrainRunning   bool
 	kbDrainCancel    context.CancelFunc
 	lastAnalog       [4][4]int8
-	lastError        *ErrorPayload
-	rebootRequired  bool
-	hasActiveBitmap bool
+	lastError         *ErrorPayload
+	rebootRequired    bool
+	hasActiveBitmap   bool
+	specializedActive bool
 }
 
 // New constructs and validates an Engine instance.
@@ -408,13 +409,22 @@ func (e *Engine) Stop(ctx context.Context) Response {
 	if e.rebootRequired {
 		return e.snapshotLocked(e.lastError)
 	}
-	if !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+	if !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
 	var stopErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			stopErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			stopErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
 	if e.shell != nil {
 		if err := e.shell.Quiesce(ctx); err != nil {
 			stopErr = fmt.Errorf("quiesce shell: %w", err)
@@ -459,13 +469,22 @@ func (e *Engine) Stop(ctx context.Context) Response {
 func (e *Engine) RecoverIdle(ctx context.Context) Response {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.rebootRequired && !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+	if !e.rebootRequired && !e.hasActiveBitmap && !e.specializedActive && e.shell == nil && e.activeOverlay == "" {
 		e.state = "idle"
 		e.execution = "none"
 		e.lastError = nil
 		return e.snapshotLocked(nil)
 	}
 	var recErr error
+	if e.specializedActive {
+		if e.cfg.SpecializedCores == nil {
+			recErr = errors.New("stop specialized core: backend unavailable")
+		} else if ep := e.cfg.SpecializedCores.StopDreamcast(ctx); ep != nil {
+			recErr = fmt.Errorf("stop specialized core: %s", ep.Message)
+		} else {
+			e.specializedActive = false
+		}
+	}
 	if e.shell != nil {
 		e.shell.StopDisc()
 		if err := e.shell.Quiesce(ctx); err != nil {

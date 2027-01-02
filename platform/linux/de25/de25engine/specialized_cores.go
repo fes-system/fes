@@ -91,6 +91,7 @@ func (e *Engine) publishSpecializedLoadLocked(expectedPkgID string, pkg *ActiveP
 	e.activeInterfaces = nil
 	e.mediaUnits = nil
 	e.hasActiveBitmap = true
+	e.specializedActive = true
 	e.generation++
 	e.state = "running_development"
 	e.execution = "development"
@@ -238,6 +239,7 @@ func (e *Engine) StopDreamcast(ctx context.Context) Response {
 		return e.snapshotLocked(errPayload)
 	}
 	e.hasActiveBitmap = false
+	e.specializedActive = false
 	e.activePackage = nil
 	e.activeCore = nil
 	e.activeInterfaces = nil
