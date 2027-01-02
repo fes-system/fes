@@ -381,7 +381,84 @@ PROCESSOR_SPREAD = (
     ('x87-result', r'fpu\|(?:rounding\|res\.slot\[[0-2]\]|normal\|(?:slot\[[0-2]\]|active\[3\]))' + X87_FIELD,
      'The destination index and short-pipeline valid bit select result forwarding and write-back.'),
 )
+# ad650ee84. TimeQuest binds these cells individually to outclk2 at
+# 8 ns. Keep one optional match per register, including the fitted pin
+# for mux copies. Other placements still require an independent review.
+PAIRED_PLACEMENT = (
+    ('paired-condition', 'Committed flags, saved condition and prediction control wrong-path suppression.', (
+        'processor|flags[0]',
+        'processor|flags[4]~RTMUX_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I59_dff',
+        'processor|flags[3]~RTMUXMERGE_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I63_dff',
+        'processor|fetch|check_cc[1]~RTMUX_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I58_dff',
+        'processor|flags[1]~RTMUX_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I56_dff',
+        'processor|fetch|check_cc[2]~RTMUX_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I61_dff',
+        'processor|fetch|check_cc[0]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X45_Y42_N0_I77_dff',
+        'processor|flags[5]~DUPLICATE_Duplicate',
+        'processor|fetch|expected',
+        'processor|fetch|check_cc[3]',
+        'processor|fetch|verifying',
+        'processor|flags[3]~DUPLICATE',
+        'processor|fetch|check_cc[2]~_Duplicate_1',
+        'processor|fetch|check_cc[1]~_Duplicate_2',
+    )),
+    ('paired-slot', 'The retimed slot valid bit gates issue after branch verification.', (
+        'processor|fetch|slot_valid~RTM_1_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I51_dff',
+        'processor|fetch|slot_valid~RTM_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I49_dff',
+        'processor|fetch|slot_valid~RTM_2_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I54_dff',
+        'processor|fetch|slot_valid~RTM_3_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I52_dff',
+        'processor|fetch|slot_valid~RTM_4_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I53_dff',
+    )),
+    ('checked-store', 'The memory guard prevents invalid cache access.', (
+        'processor|bad_memory~3xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y31_N0_I56_dff',
+    )),
+    ('byte-enable', 'The cache aligns the store mask and selects the bytes for split writes.', (
+        'processor|cache|shift_left_0~2_BLOCK_INPUT_MUX_PASSTHROUGH_X67_Y31_N0_I3_dff',
+        'processor|cache|shift_left_0~2_BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I3_dff',
+        'processor|cache|shift_left_0~4_BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I2_dff',
+        'processor|cache|strobe[36]~SCLR_dff',
+        'processor|cache|shift_left_0~1xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X62_Y31_N0_I23_dff',
+    )),
+    ('round-valid', 'Stage two qualifies the rounded x87 result.', (
+        'processor|fpu|rounding|valid[2]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X40_Y40_N0_I71_dff',
+        'processor|fpu|rounding|valid[2]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X44_Y41_N0_I73_dff',
+    )),
+    ('x87-input', 'This internal x87 input drives 8721 endpoints centred at (40, 36).', (
+        'processor|fpu|i5~C4_X40_Y40_N0_I5_dff',
+    )),
+    ('arithmetic', 'These x87 and normal arithmetic input cells share the endpoint centre at (41, 37).', (
+        'processor|fpu|reduce_or_13~4xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y45_N0_I18_dff',
+        'processor|fpu|reduce_or_13~4xsyn_7_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y45_N0_I23_dff',
+        'processor|fpu|reduce_or_16~0xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X32_Y45_N0_I45_dff',
+        'processor|fpu|normal|i23~2_R6_X27_Y45_N0_I16_dff',
+        'processor|fpu|normal|i23~2_BLOCK_INPUT_MUX_PASSTHROUGH_X26_Y45_N0_I51_dff',
+    )),
+    ('reduction', 'These internal reduction muxes each drive 8260 endpoints centred at (42, 36).', (
+        'processor|reduce_or_12~4_BLOCK_INPUT_MUX_PASSTHROUGH_X70_Y33_N0_I49_dff',
+        'processor|reduce_or_12~6_BLOCK_INPUT_MUX_PASSTHROUGH_X70_Y33_N0_I42_dff',
+        'processor|reduce_or_12~11xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X70_Y33_N0_I34_dff',
+    )),
+    ('status-read', 'The CPU requests ordered BAR reads through the registered link.', (
+        'processor|bar_read~R6_X67_Y35_N0_I18_dff',
+    )),
+    ('forward-type', 'The cache classifies the merged exponent and forwards its normal bit on a hit.', (
+        'processor|cache|bypass_type[4]',
+        'processor|cache|bypass_type[5]',
+        'processor|cache|bypass_type[3]',
+        'processor|cache|normal[0]~2xsyn_R6_X58_Y25_N0_I15_dff',
+        'processor|cache|normal[0]~3xsyn_R4_X56_Y25_N0_I19_dff',
+        'processor|cache|normal[0]~xsyn_R4_X56_Y25_N0_I15_dff',
+        'processor|cache|normal[0]~4xsyn_R6_X55_Y25_N0_I15_dff',
+        'processor|cache|normal[0]~5xsyn_C4_X55_Y21_N0_I32_dff',
+    )),
+    ('ack-copy', 'This copy distributes done after answer_sync[1]. Neither synchronizer stage qualifies.', (
+        'link|done~DUPLICATE_R6_X66_Y29_N0_I12_dff',
+    )),
+)
 BASES = (
+    *({'rule': 'TMC-20602', 'name': f'guest-{group}-{i}', 'count': 1, 'minimum': 0, 'sdc': (),
+       'qualifier': reason + ' This register remains timed on cpu_clk.',
+       'match': {0: GUEST + re.escape(node)}}
+      for group, reason, registers in PAIRED_PLACEMENT for i, node in enumerate(registers)),
     *(advisory('TMC-20602', 'guest-' + name, 0, prefix + pattern,
                reason + ' The register and its consumers stay timed on cpu_clk.')
       for prefix, groups in ((GUEST, HOST_SPREAD), (PROCESSOR, PROCESSOR_SPREAD))

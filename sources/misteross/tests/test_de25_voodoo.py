@@ -156,6 +156,17 @@ class ReplayFitTests(unittest.TestCase):
         for card in (["mem_fault"] * 2, ["mem_fault~DUPLICATE_1"], ["card|mem_fault"]):
             with self.assertRaises(machine_findings.BuildError):
                 review([sync], card=card)
+        paired = ["processor|fetch|verifying", "processor|flags[0]", "processor|cache|bypass_type[4]",
+                  "processor|fetch|slot_valid~RTM_BLOCK_INPUT_MUX_PASSTHROUGH_X57_Y42_N0_I49_dff",
+                  "link|done~DUPLICATE_R6_X66_Y29_N0_I12_dff"]
+        self.assertEqual(review([sync] + paired)[0]["violations"], 1 + len(paired))
+        for node in ("processor|fetch|verifying~DUPLICATE", "processor|cache|bypass_type[8]",
+                     paired[3].replace("I49_", "I48_"), paired[4].replace("done", "answer_sync[0]")):
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
+        for node in paired:
+            with self.assertRaises(machine_findings.BuildError):
+                review([sync, node, node])
         checked = ["header[13][0]~RTM_28_Duplicate_237", "header[14][0]~RTM_55",
                    "processor|fetch|insn.src_mem~RTM", "processor|fetch|insn.index[0]~_Duplicate_9",
                    "processor|fpu|i3431~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y43_N0_I7_dff"]
