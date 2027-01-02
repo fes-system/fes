@@ -101,7 +101,9 @@ type ProgramBackend struct {
 	catalog         []*ProgramInstall
 	catalogBytes    int
 	stagedError     error
-	c64Disks        *ProgramC64DiskSet
+	c64Disks          *ProgramC64DiskSet
+	amigaDisks        map[uint8]amigaInsertedDisk
+	amigaDiskSHACache map[string]string
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
 	networkShares   NetworkShareProvider
@@ -451,6 +453,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
+		b.describeAmigaDisk(v, pkg, wire)
 	}
 	if v.State == ProgramReady {
 		if desc, pkgID, _, gen, ok := b.service.prShellCoreStatus(); ok {
@@ -537,6 +540,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.c64DiskRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.amigaDiskRequest(r); handled {
 		return response, err
 	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
