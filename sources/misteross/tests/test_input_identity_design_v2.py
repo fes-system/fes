@@ -196,7 +196,9 @@ class ClassificationTest(unittest.TestCase):
                   *(f'cores/fes-common/sim/i386/{name}' for name in data['oracle_sources']),
                   *(name for name in data['suite_sources'] if name != 'scripts/yosys_netlist.py')}
         self.assertEqual(listed - ii.EVIDENCE_INPUTS, set())
-        for path in ii.EVIDENCE_INPUTS | ii.FIRMWARE_GENERATOR_INPUTS:
+        # Sealed packages still record the DDR model at the path it had before it moved.
+        moved = {'cores/fes-pc386/sim/pc386_ddr_model.h'}
+        for path in (ii.EVIDENCE_INPUTS | ii.FIRMWARE_GENERATOR_INPUTS) - moved:
             self.assertTrue((ROOT / path).is_file(), path)
 
 
