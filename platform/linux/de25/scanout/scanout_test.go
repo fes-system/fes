@@ -339,3 +339,54 @@ func TestOwnerGrantAndWindowLifecycle(t *testing.T) {
 		t.Fatalf("second owner.Close: %v", err)
 	}
 }
+
+type retiringOps struct {
+	fakeOps
+	drains     int
+	idleChecks int
+}
+
+func (f *retiringOps) Ioctl(fd int, req uintptr, arg unsafe.Pointer) (uintptr, error) {
+	switch req {
+	case IoctlOwnerReap:
+		f.drains++
+		if len(f.closed) != 0 {
+			return 0, unix.EBADF
+		}
+		if f.drains == 1 {
+			return 0, unix.EAGAIN
+		}
+	case IoctlOwnerIdle:
+		f.idleChecks++
+		if len(f.closed) != 1 || f.unmapped != 1 {
+			return 0, unix.EINVAL
+		}
+		if f.idleChecks == 1 {
+			return 0, unix.EBUSY
+		}
+	}
+	return f.fakeOps.Ioctl(fd, req, arg)
+}
+
+func TestMenuRetiresOwnerBeforeOverlayRemoval(t *testing.T) {
+	ops := &retiringOps{}
+	ops.stat = StatInfo{Mode: unix.S_IFCHR | 0o600}
+	owner, err := OpenOwnerWithOps("", ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := owner.AllocGrant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = grant.Map(4096); err != nil {
+		t.Fatal(err)
+	}
+	menu := &Menu{owner: owner, grant: grant}
+	if err = menu.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ops.drains != 2 || ops.idleChecks != 2 || len(ops.closed) != 2 {
+		t.Fatalf("drains=%d idle checks=%d closed=%v", ops.drains, ops.idleChecks, ops.closed)
+	}
+}

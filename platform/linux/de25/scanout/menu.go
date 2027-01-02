@@ -97,13 +97,36 @@ func (m *Menu) Submit(ctx context.Context, pixels []byte) error {
 	}
 }
 
-func (m *Menu) Close() error {
-	var err error
-	if m.grant != nil {
-		_, err = m.grant.Revoke()
-		err = errors.Join(err, m.grant.Close())
+// The owner retains a recovery reference even after the client FD is
+// closed. Finish the kernel's STOP/drain proof before changing overlays,
+// then wait for the last mapping and grant reference to disappear.
+func (o *Owner) retireScanout(g *Grant) error {
+	if g == nil {
+		return nil
 	}
-	return errors.Join(err, m.owner.Close())
+	err := errors.Join(waitDrain(o.Reap), g.Close())
+	if err != nil {
+		return err
+	}
+	return waitDrain(o.Idle)
+}
+
+func waitDrain(poll func() (bool, error)) error {
+	deadline := time.Now().Add(time.Second)
+
+	for {
+		done, err := poll()
+		if err != nil || done {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+func (m *Menu) Close() error {
+	return errors.Join(m.owner.retireScanout(m.grant), m.owner.Close())
 }
 
 // ScanoutState reads the currently latched hardware sequence.

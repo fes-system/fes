@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"time"
 	"unsafe"
@@ -164,6 +165,13 @@ func StartArcade(ctx context.Context, d *mistershell.Driver) (*Session, error) {
 			_ = s.Close()
 		}
 	}()
+	abi, err := owner.WindowABI()
+	if err != nil {
+		return nil, err
+	}
+	if abi != WindowVersion {
+		return nil, fmt.Errorf("scanout: window ABI %d, need %d", abi, WindowVersion)
+	}
 	s.window, err = owner.AllocWindow()
 	if err != nil {
 		return nil, err
@@ -205,11 +213,10 @@ func (s *Session) Close() error {
 		err = s.worker.Stop(nil)
 	}
 	if s.grant != nil {
-		_, revokeErr := s.grant.Revoke()
-		err = errors.Join(err, revokeErr, s.grant.Close())
+		err = errors.Join(err, s.owner.retireScanout(s.grant))
 	}
 	if s.window != nil {
-		err = errors.Join(err, s.window.Revoke(), s.window.Close())
+		err = errors.Join(err, waitDrain(s.owner.ReapWindow), s.window.Close())
 	}
 	return errors.Join(err, s.owner.Close())
 }

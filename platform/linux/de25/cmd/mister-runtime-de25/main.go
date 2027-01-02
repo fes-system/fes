@@ -78,7 +78,14 @@ func main() {
 				Timeout:  5 * time.Second,
 				MaxPolls: 1_000_000,
 			}
-			return mistershell.Open(openCtx, shellIO, limits, 12)
+			driver, err := mistershell.Open(openCtx, shellIO, limits, 12)
+			if err != nil {
+				// The launcher deliberately summarizes admission failures. Keep
+				// the failed hardware check in the local supervisor log.
+				fmt.Fprintf(os.Stderr, "MiSTer shell admission failed: %v\n", err)
+				return nil, err
+			}
+			return driver, nil
 		},
 		SkipBoardCheck: *skipBoard,
 	})
