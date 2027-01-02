@@ -113,6 +113,12 @@ class Pc386NightlySmokeTest(unittest.TestCase):
         self.assertEqual(result["package_id"], self.package.stem)
         self.assertTrue(FakeSmoke.instances[0].host.stopped)
 
+    def test_a_native_package_names_its_assembled_commit(self):
+        self.env["C_HEAD"] = "c" * 40
+        self.assertEqual(self.execute()[0], 1)
+        self.env["FES_NIGHTLY_PACKAGE_REVISION"] = self.head
+        self.assertEqual(self.execute()[0], 0)
+
     def test_check_talks_to_the_private_host_of_this_run(self):
         self.execute()
         self.assertEqual(FakeSmoke.instances[0].args.api, "http://127.0.0.1:50123")

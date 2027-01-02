@@ -7,6 +7,7 @@ package de25engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
@@ -152,50 +153,114 @@ type Inspection struct {
 
 // Response matches misterruntime.Protocol2Response on the wire.
 type Response struct {
-	RuntimeInstance  *string               `json:"runtime_instance"`
-	Protocol         int                   `json:"protocol"`
-	OK               bool                  `json:"ok"`
-	State            string                `json:"state"`
-	Execution        string                `json:"execution"`
-	System           *string               `json:"system"`
-	Core             *string               `json:"core"`
-	Error            *ErrorPayload         `json:"error"`
-	Version          string                `json:"version"`
-	Capabilities     Capabilities          `json:"capabilities"`
-	ActivePackage    *ActivePackage        `json:"active_package"`
-	Generation       *uint64               `json:"generation"`
-	InspectedPackage *Inspection           `json:"inspected_package"`
-	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
-	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
-	AudioCapture     *AudioCapture          `json:"audio_capture,omitempty"`
-	FrameCapture     *FrameCapture          `json:"frame_capture,omitempty"`
-	DisplayEDID      *DisplayEDID           `json:"display_edid,omitempty"`
+	RuntimeInstance  *string                     `json:"runtime_instance"`
+	Protocol         int                         `json:"protocol"`
+	OK               bool                        `json:"ok"`
+	State            string                      `json:"state"`
+	Execution        string                      `json:"execution"`
+	System           *string                     `json:"system"`
+	Core             *string                     `json:"core"`
+	Error            *ErrorPayload               `json:"error"`
+	Version          string                      `json:"version"`
+	Capabilities     Capabilities                `json:"capabilities"`
+	ActivePackage    *ActivePackage              `json:"active_package"`
+	Generation       *uint64                     `json:"generation"`
+	InspectedPackage *Inspection                 `json:"inspected_package"`
+	MenuDisplay      *MenuDisplay                `json:"menu_display,omitempty"`
+	CoreOptions      *[]protocol.CoreOption      `json:"core_options,omitempty"`
+	AudioCapture     *AudioCapture               `json:"audio_capture,omitempty"`
+	FrameCapture     *FrameCapture               `json:"frame_capture,omitempty"`
+	DisplayEDID      *DisplayEDID                `json:"display_edid,omitempty"`
+	CoreData         *CoreData                   `json:"core_data,omitempty"`
+	MediaData        *MediaDataInspection        `json:"media_data,omitempty"`
+	CaptureID        string                      `json:"capture_id,omitempty"`
+	CaptureState     string                      `json:"capture_state,omitempty"`
+	CaptureError     string                      `json:"capture_error,omitempty"`
+	CPUHDMI          *protocol.CpuHdmiStatus     `json:"cpu_hdmi,omitempty"`
+	HDMIPRShell      *protocol.HdmiPrShellStatus `json:"hdmi_pr_shell,omitempty"`
+	MenuFrame        *MenuFrameReply             `json:"menu_frame,omitempty"`
+}
+
+// MenuFrameReply matches the menu_frame envelope returned by menu_frame_begin
+// and menu_frame_commit (and checked by FogCast ui/menudisplay).
+type MenuFrameReply struct {
+	Generation        uint64  `json:"generation"`
+	Slot              *int    `json:"slot,omitempty"`
+	Preparation       uint64  `json:"preparation,omitempty"`
+	DisplayedSequence *uint64 `json:"displayed_sequence,omitempty"`
+	Underflows        uint64  `json:"underflows,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
 type Request struct {
-	Protocol           int    `json:"protocol"`
-	Operation          string `json:"operation"`
-	RBF                string `json:"rbf,omitempty"`
-	ProgrammingProfile string `json:"programming_profile,omitempty"`
-	PackagePath        string `json:"package_path,omitempty"`
-	PackageID          string `json:"package_id,omitempty"`
-	ExpectedPackageID  string `json:"expected_package_id,omitempty"`
-	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
-	Path               string `json:"path,omitempty"`
-	Size               int64  `json:"size,omitempty"`
-	Extension          string `json:"extension,omitempty"`
-	Port               uint8     `json:"port,omitempty"`
-	Buttons            uint16    `json:"buttons,omitempty"`
-	Axes               *[4]int16 `json:"axes,omitempty"`
-	Rows               [9]uint16 `json:"rows,omitempty"`
-	Open               bool      `json:"open,omitempty"`
-	Keypad             uint16    `json:"keypad,omitempty"`
-	ID                 uint      `json:"id,omitempty"`
-	Value              uint      `json:"value,omitempty"`
-	AfterSeq           uint32    `json:"after_seq,omitempty"`
-	Unit               uint8     `json:"unit,omitempty"`
-	Source             string    `json:"source,omitempty"`
+	Protocol           int             `json:"protocol"`
+	Operation          string          `json:"operation"`
+	RBF                string          `json:"rbf,omitempty"`
+	ProgrammingProfile string          `json:"programming_profile,omitempty"`
+	PackagePath        string          `json:"package_path,omitempty"`
+	PackageID          string          `json:"package_id,omitempty"`
+	ExpectedPackageID  string          `json:"expected_package_id,omitempty"`
+	ExpectedGeneration uint64          `json:"expected_generation,omitempty"`
+	Path               string          `json:"path,omitempty"`
+	Size               int64           `json:"size,omitempty"`
+	Extension          string          `json:"extension,omitempty"`
+	Port               uint16          `json:"port,omitempty"`
+	Buttons            uint16          `json:"buttons,omitempty"`
+	Axes               *[4]int16       `json:"axes,omitempty"`
+	Rows               [9]uint16       `json:"rows,omitempty"`
+	Open               bool            `json:"open,omitempty"`
+	Keypad             uint16          `json:"keypad,omitempty"`
+	ID                 uint            `json:"id,omitempty"`
+	Value              uint            `json:"value,omitempty"`
+	AfterSeq           uint32          `json:"after_seq,omitempty"`
+	Unit               uint8           `json:"unit,omitempty"`
+	Source             string          `json:"source,omitempty"`
+	RuntimeInstance    string          `json:"runtime_instance,omitempty"`
+	Matrix             *uint64         `json:"matrix,omitempty"`
+	DX                 *int64          `json:"dx,omitempty"`
+	DY                 *int64          `json:"dy,omitempty"`
+	X                  *int64          `json:"x,omitempty"`
+	Y                  *int64          `json:"y,omitempty"`
+	Down               *bool           `json:"down,omitempty"`
+	DataRoot           string          `json:"data_root,omitempty"`
+	CoreID             string          `json:"core_id,omitempty"`
+	GameID             string          `json:"game_id,omitempty"`
+	BaseMediaID        string          `json:"base_media_id,omitempty"`
+	ExpectedRevision   string          `json:"expected_revision,omitempty"`
+	PaddleSpeed        *int64          `json:"paddle_speed,omitempty"`
+	Machine            json.RawMessage `json:"machine,omitempty"`
+	PCXTMachine        json.RawMessage `json:"pcxt_machine,omitempty"`
+	MachineModel       json.RawMessage `json:"machine_model,omitempty"`
+	ImagePath          string          `json:"image_path,omitempty"`
+	BIOSPath           string          `json:"bios_path,omitempty"`
+	GDIPath            string          `json:"gdi_path,omitempty"`
+	FlashPath          string          `json:"flash_path,omitempty"`
+	SaveBytes          *int64          `json:"save_bytes,omitempty"`
+	FirmwarePath       string          `json:"firmware_path,omitempty"`
+	BIOS7Path          string          `json:"bios7_path,omitempty"`
+	BIOS9Path          string          `json:"bios9_path,omitempty"`
+	CaptureID          string          `json:"capture_id,omitempty"`
+	CoreGeneration     uint64          `json:"core_generation,omitempty"`
+	Address            string          `json:"address,omitempty"`
+	Ticket             string          `json:"ticket,omitempty"`
+	Scale              string          `json:"scale,omitempty"`
+	Mode               string          `json:"mode,omitempty"`
+	Stripes            *int64          `json:"stripes,omitempty"`
+	CRT                string          `json:"crt,omitempty"`
+	CPU                *int64          `json:"cpu,omitempty"`
+	Realtime           *bool           `json:"realtime,omitempty"`
+	PollUS             *int64          `json:"poll_us,omitempty"`
+	BundlePath         string          `json:"bundle_path,omitempty"`
+	Persona            string          `json:"persona,omitempty"`
+	RequiresHPSWindow  *bool           `json:"requires_hps_window,omitempty"`
+	ATADisk            json.RawMessage `json:"ata_disk,omitempty"`
+	Visible            *bool           `json:"visible,omitempty"`
+	Focus              string          `json:"focus,omitempty"`
+	FrameMapping       bool            `json:"frame_mapping,omitempty"`
+	Generation         uint64          `json:"generation,omitempty"`
+	Slot               *int64          `json:"slot,omitempty"`
+	PCMB64             string          `json:"pcm_b64,omitempty"`
+	RefreshHZ          *uint64         `json:"refresh_hz,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -236,9 +301,221 @@ type AudioCapturer interface {
 	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
 }
 
+// DreamcastLaunchFiles mirrors mister::DreamcastLaunchFiles (staged or local mode).
+type DreamcastLaunchFiles struct {
+	BIOSPath  string
+	GDIPath   string
+	FlashPath string
+	ImagePath string
+}
+
+// NDSLaunchFiles mirrors mister::NdsLaunchFiles.
+type NDSLaunchFiles struct {
+	ImagePath    string
+	SaveBytes    uint32
+	FirmwarePath string
+	BIOS7Path    string
+	BIOS9Path    string
+	DataRoot     string
+	GameID       string
+}
+
+// Model3LaunchFiles mirrors mister::Model3LaunchFiles.
+type Model3LaunchFiles struct {
+	ImagePath string
+	DataRoot  string
+	GameID    string
+}
+
+// SpecializedCoreBackend backs load_dreamcast_core, load_nds_core,
+// load_model3_core, dreamcast_framebuffer, and stop_dreamcast (ADR 0019 Stage 2b M12).
+type SpecializedCoreBackend interface {
+	LoadDreamcastCore(ctx context.Context, packagePath, packageID string, files DreamcastLaunchFiles) (*ActivePackage, *ErrorPayload)
+	LoadNDSCore(ctx context.Context, packagePath, packageID string, files NDSLaunchFiles) (*ActivePackage, *ErrorPayload)
+	LoadModel3Core(ctx context.Context, packagePath, packageID string, files Model3LaunchFiles) (*ActivePackage, *ErrorPayload)
+	CaptureDreamcastFrame(ctx context.Context, instanceID, packageID string, generation uint64) ([]byte, *ErrorPayload)
+	StopDreamcast(ctx context.Context) *ErrorPayload
+}
+
 // FrameCapturer captures one RGB24 frame for Protocol-2 capture_frame.
 type FrameCapturer interface {
 	CaptureFrame(ctx context.Context, source string) (FrameCapture, []byte, *ErrorPayload)
+}
+
+// ComputerInput abstracts FES computer keyboard-matrix and relative-mouse input.
+type ComputerInput interface {
+	SetKeyboardMatrix(ctx context.Context, matrix uint64) error
+	SendMouseRelative(ctx context.Context, dx, dy int16, buttons uint8) error
+}
+
+// NDSTouch abstracts DS stylus input delivery.
+type NDSTouch interface {
+	SetTouch(ctx context.Context, x, y uint16, down bool) error
+}
+
+// ZX81Tape abstracts ZX81 tape capture and acknowledgement.
+type ZX81Tape interface {
+	CaptureZX81Tape(ctx context.Context) ([]byte, error)
+	AcknowledgeZX81Tape(ctx context.Context) error
+}
+
+// MediaDataInspection matches Protocol-2 media_data on the wire.
+type MediaDataInspection struct {
+	State    string `json:"state"`
+	Revision string `json:"revision"`
+	Bytes    uint64 `json:"bytes"`
+	Changed  bool   `json:"changed"`
+}
+
+// PC386MachineSettings matches Protocol-2 machine settings for pc386 cores.
+type PC386MachineSettings struct {
+	Preset      uint16 `json:"preset"`
+	Frequency   uint16 `json:"frequency"`
+	CodeProfile uint16 `json:"code_profile"`
+	Turbo       uint16 `json:"turbo"`
+	SBBase      uint16 `json:"sb_base"`
+	SBIRQ       uint16 `json:"sb_irq"`
+	SBDMA       uint16 `json:"sb_dma"`
+	Gameport    uint16 `json:"gameport,omitempty"`
+}
+
+// PCXTMachineSettings matches Protocol-2 pcxt_machine settings.
+type PCXTMachineSettings struct {
+	VideoCard uint16 `json:"video_card"`
+	MonoTint  uint16 `json:"mono_tint"`
+}
+
+// MachineModelSettings matches Protocol-2 machine_model settings.
+type MachineModelSettings struct {
+	Model  uint16 `json:"model"`
+	Memory uint16 `json:"memory"`
+}
+
+// CoreData matches Protocol-2 core_data on the wire (AppendCoreData).
+type CoreData struct {
+	PackageID    string                `json:"package_id"`
+	CoreID       string                `json:"core_id"`
+	Layout       *Interface            `json:"layout"`
+	Mode         string                `json:"mode"`
+	Revision     string                `json:"revision"`
+	GameID       string                `json:"game_id,omitempty"`
+	PaddleSpeed  *uint16               `json:"paddle_speed,omitempty"`
+	BestRally    *uint32               `json:"best_rally,omitempty"`
+	Machine      *PC386MachineSettings `json:"machine,omitempty"`
+	PCXTMachine  *PCXTMachineSettings  `json:"pcxt_machine,omitempty"`
+	MachineModel *MachineModelSettings `json:"machine_model,omitempty"`
+}
+
+// MediaDataQuery identifies a persisted media record.
+type MediaDataQuery struct {
+	DataRoot    string
+	CoreID      string
+	GameID      string
+	BaseMediaID string
+	Unit        uint8
+}
+
+// CoreDataQuery identifies a persisted core-data record.
+type CoreDataQuery struct {
+	PackagePath string
+	PackageID   string
+	DataRoot    string
+	GameID      string
+}
+
+// CoreSettingsUpdate carries one validated update_core_settings payload.
+type CoreSettingsUpdate struct {
+	CoreDataQuery
+	ExpectedRevision string
+	PaddleSpeed      *uint16
+	Machine          *PC386MachineSettings
+	PCXTMachine      *PCXTMachineSettings
+	MachineModel     *MachineModelSettings
+}
+
+// MediaDataStore backs inspect_media_data, discard_media_data, and export_media_data.
+type MediaDataStore interface {
+	InspectMediaData(ctx context.Context, q MediaDataQuery) (MediaDataInspection, *ErrorPayload)
+	DiscardMediaData(ctx context.Context, q MediaDataQuery, expectedRevision string) (MediaDataInspection, *ErrorPayload)
+	ExportMediaData(ctx context.Context, q MediaDataQuery, expectedRevision, exportPath string) (MediaDataInspection, *ErrorPayload)
+}
+
+// CoreDataStore backs inspect_core_data and update_core_settings.
+type CoreDataStore interface {
+	InspectCoreData(ctx context.Context, q CoreDataQuery) (CoreData, *ErrorPayload)
+	UpdateCoreSettings(ctx context.Context, u CoreSettingsUpdate) (CoreData, *ErrorPayload)
+}
+
+// NativeCaptureRequest describes one validated native_capture_* RPC.
+type NativeCaptureRequest struct {
+	Action     string
+	CaptureID  string
+	PackageID  string
+	Generation uint64
+	Instance   string
+	Address    string
+	Port       uint16
+	Ticket     string
+}
+
+// CPUHDMIStartOptions carries validated cpu_hdmi_start parameters.
+type CPUHDMIStartOptions struct {
+	Scale    string
+	Mode     string
+	Stripes  uint32
+	CRT      string
+	CPU      int
+	HasCPU   bool
+	Realtime bool
+	PollUS   uint32
+}
+
+// HDMIPRShellRequest describes one validated hdmi_pr_shell_* RPC.
+type HDMIPRShellRequest struct {
+	Action            string
+	BundlePath        string
+	PackageID         string
+	Persona           string
+	FirmwarePath      string
+	RequiresHPSWindow bool
+	GameID            string
+	ATADisk           json.RawMessage
+}
+
+// NativeCaptureControl backs native_capture_{start,status,stop,abort}.
+type NativeCaptureControl interface {
+	HandleNativeCapture(ctx context.Context, req NativeCaptureRequest) (protocol.NativeCaptureResult, *ErrorPayload)
+}
+
+// CPUHDMIControl backs cpu_hdmi_{start,status,stop}.
+type CPUHDMIControl interface {
+	StartCPUHDMI(ctx context.Context, opts CPUHDMIStartOptions) (*protocol.CpuHdmiStatus, *ErrorPayload)
+	CPUHDMIStatus(ctx context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload)
+	StopCPUHDMI(ctx context.Context) (*protocol.CpuHdmiStatus, *ErrorPayload)
+}
+
+// HDMIPRShellControl backs hdmi_pr_shell_{status,start,switch,stop_to_idle,shutdown}.
+type HDMIPRShellControl interface {
+	HandleHDMIPRShell(ctx context.Context, req HDMIPRShellRequest) (*protocol.HdmiPrShellStatus, *ErrorPayload)
+}
+
+// MenuFramePreparation holds a prepared frame across menu_frame_begin and
+// menu_frame_commit on one Unix connection. Abort releases it if uncommitted.
+type MenuFramePreparation interface {
+	Reply() MenuFrameReply
+	Commit(ctx context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload)
+	Abort()
+}
+
+// MenuDisplayControl backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
+type MenuDisplayControl interface {
+	ConfigureMenu(ctx context.Context, packagePath, packageID string) *ErrorPayload
+	MenuFrameGrant(ctx context.Context, generation uint64, frameMapping bool) *ErrorPayload
+	MenuFrameBegin(ctx context.Context, generation uint64) (MenuFramePreparation, *ErrorPayload)
+	MenuFrameCommit(ctx context.Context, generation uint64, slot uint8) (MenuFrameReply, *ErrorPayload)
+	MenuAudio(ctx context.Context, pcm []int16) *ErrorPayload
+	SessionDisplay(ctx context.Context, packageID string, generation uint64, visible, launcherFocus bool) *ErrorPayload
+	DisplayRefresh(ctx context.Context, refreshHZ uint32) *ErrorPayload
 }
 
 // ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
@@ -274,6 +551,28 @@ type Config struct {
 	ReadEDID func(ctx context.Context) (DisplayEDID, error)
 	// SaveBackup persists core backup RAM read via ShellSession.ReadBackup on save_media.
 	SaveBackup func(ctx context.Context, coreID, packageID string, generation uint64, unit uint8, data []byte) (protocol.MediaUnitStatus, error)
+	// ComputerInput handles set_keyboard and send_mouse_relative when an FES computer core is active.
+	ComputerInput ComputerInput
+	// NDSTouch handles set_nds_touch when a DS core is active.
+	NDSTouch NDSTouch
+	// ZX81Tape handles capture_zx81_tape and acknowledge_zx81_tape when ZX81 tape save is active.
+	ZX81Tape ZX81Tape
+	// MediaData backs inspect_media_data, discard_media_data, and export_media_data.
+	MediaData MediaDataStore
+	// CoreData backs inspect_core_data and update_core_settings.
+	CoreData CoreDataStore
+	// SpecializedCores backs Dreamcast, NDS, and Model 3 Protocol-2 RPCs.
+	SpecializedCores SpecializedCoreBackend
+	// NativeCapture backs native_capture_{start,status,stop,abort}.
+	NativeCapture NativeCaptureControl
+	// CPUHDMI backs cpu_hdmi_{start,status,stop}.
+	CPUHDMI CPUHDMIControl
+	// HDMIPRShell backs hdmi_pr_shell_*.
+	HDMIPRShell HDMIPRShellControl
+	// MenuDisplay backs configure_menu, menu_frame_*, menu_audio, session_display, and display_refresh.
+	MenuDisplay MenuDisplayControl
+	// MenuFramePrepTimeout optionally overrides the default 5s menu_frame_begin/commit deadline.
+	MenuFramePrepTimeout time.Duration
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

@@ -784,7 +784,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 		s.Path = ""
 		s.Index = 0
 		s.Files = nil
-		s.Status = importedMediaStatus(media, disks[0].Name, "File imported. Review selections before adding the game.")
+		s.Status = importedMediaStatus(media, "File imported. Review selections before adding the game.")
 	})
 }
 func (a *App) createCoreLibraryGameLocked() {

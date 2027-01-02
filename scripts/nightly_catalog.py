@@ -456,18 +456,20 @@ def native_options(root):
 def family_options(scratch, natives=None):
     """Declarations of the native families (by default the pinned ones), copied from each repository into scratch.
 
-    The family's cores share the file in cores/fes-<family>, as an in-tree family's do.
+    Cores share the file in their family's or member's cores/fes-<name>, as in-tree cores do.
     """
     import native_core
     paths = {}
     for native in cores.natives() if natives is None else natives:
         work = Path(scratch) / native.family
         family = cores.check_native(native, work)
-        name = f"cores/fes-{native.family}/fes/options.json"
-        if name in family["files"]:
-            path = Path(scratch) / (native.family + "-options.json")
-            path.write_bytes(native_core.blob(work, native.commit, name))
-            paths.update(dict.fromkeys(family["cores"], path))
+        for core in family["cores"]:
+            directory = cores.core_family.core_name(core, family["names"])
+            name = f"cores/fes-{directory}/fes/options.json"
+            if name in family["files"]:
+                path = Path(scratch) / f"{native.family}-{directory}-options.json"
+                path.write_bytes(native_core.blob(work, native.commit, name))
+                paths[core] = path
     return paths
 
 
