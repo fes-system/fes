@@ -1008,6 +1008,186 @@ static bool test_real_holly_ta_auto_bin_multitile(CohRig &rig) {
     return true;
 }
 
+static bool test_holly_textured_translucent_and_display_regs(CohRig &rig) {
+    std::puts("[7/7] Holly 64-bit interleaved texture + translucent OPB + display regs + Holly IRQ ...");
+    sh4_state_t st;
+    init_sh4(&st, &rig);
+
+    const uint32_t fb_base     = 0x00200000u;
+    const uint32_t region_base = 0x00080000u;
+    const uint32_t ol_base     = 0x00000000u;
+    const uint32_t isp_base    = 0x00100000u;
+    const uint32_t tex0_off    = 0x00180000u; // 32x32 RGB565
+    const uint32_t tex1_off    = 0x00181000u; // 32x32 ARGB4444
+
+    auto put_vram = [&](uint32_t off, uint32_t val) {
+        std::memcpy(&rig.vram[off], &val, 4u);
+    };
+    auto put_vram_il64 = [&](uint32_t off, uint32_t val) {
+        // 64-bit interleaved VRAM bank translation matching fes_holly_vram_window.sv.
+        uint32_t boff = ((off & 4u) ? 0x00400000u : 0u) + ((off >> 3) << 2);
+        std::memcpy(&rig.vram[boff], &val, 4u);
+    };
+
+    std::memset(&rig.vram[ol_base], 0, 0x1000u);
+    std::memset(&rig.vram[fb_base], 0, 320u * 240u * 2u);
+
+    // Upload 32x32 RGB565 checkerboard (bright blue 0x001F / yellow 0xFFE0).
+    for (uint32_t y = 0; y < 32u; ++y) {
+        for (uint32_t x = 0; x < 32u; x += 2u) {
+            uint16_t c0 = ((x / 8u) ^ (y / 8u)) & 1u ? 0xFFE0u : 0x001Fu;
+            uint16_t c1 = (((x + 1u) / 8u) ^ (y / 8u)) & 1u ? 0xFFE0u : 0x001Fu;
+            uint32_t off = tex0_off + (y * 32u + x) * 2u;
+            put_vram_il64(off, (uint32_t)c0 | ((uint32_t)c1 << 16));
+        }
+    }
+    // Upload 32x32 ARGB4444 semi-transparent red (0x8F00, ~53% alpha).
+    for (uint32_t i = 0; i < 512u; ++i) {
+        put_vram_il64(tex1_off + i * 4u, 0x8F008F00u);
+    }
+
+    // Build 10x8 region array with BOTH opaque (list 0) and translucent (list 2) OPBs.
+    // Real Holly binner (fes_holly_bin.sv) groups initial OPB heads contiguously by list.
+    const uint32_t tr_ol_base = ol_base + (10u * 8u * 32u);
+    for (uint32_t ty = 0; ty < 8u; ++ty) {
+        for (uint32_t tx = 0; tx < 10u; ++tx) {
+            uint32_t idx = ty * 10u + tx;
+            uint32_t addr = region_base + idx * 20u;
+            uint32_t last = (ty == 7u && tx == 9u) ? 0x80000000u : 0u;
+            put_vram(addr + 0x00u, last | 0x20000000u | (ty << 8) | (tx << 2));
+            put_vram(addr + 0x04u, ol_base + idx * 32u);
+            put_vram(addr + 0x08u, 0x80000000u);
+            put_vram(addr + 0x0Cu, tr_ol_base + idx * 32u);
+            put_vram(addr + 0x10u, 0x80000000u);
+        }
+    }
+
+    // Trigger direct_flush (texture cache invalidate) through fes_sh4_bridge.
+    uint32_t v0 = rig.bus_read(0xA4000000u, 4u);
+    rig.bus_write(0xA4000000u, v0, 4u);
+
+    sh4_write32(&st, PVR_SOFTRESET, 0u);
+    for (int i = 0; i < 8; ++i) rig.tick();
+    sh4_write32(&st, PVR_TA_OL_BASE, ol_base);
+    sh4_write32(&st, PVR_TA_ISP_BASE, isp_base);
+    sh4_write32(&st, PVR_TA_OL_LIMIT, 0x0007FFFFu);
+    sh4_write32(&st, PVR_TA_ISP_LIMIT, 0x0017FFFFu);
+    sh4_write32(&st, PVR_TA_TILE_CLIP, (7u << 16) | 9u);
+    sh4_write32(&st, PVR_TA_ALLOC_CTRL, 0x00000101u); // Opaque + Translucent 32B OPBs
+    sh4_write32(&st, PVR_TA_NEXT_OPB_I, 0x00002000u);
+    sh4_write32(&st, PVR_PARAM_BASE, isp_base);
+    sh4_write32(&st, PVR_REGION_BASE, region_base);
+    sh4_write32(&st, PVR_FB_W_CTRL, 0x00000001u);
+    sh4_write32(&st, PVR_FB_W_LINESTR, 80u);
+    sh4_write32(&st, PVR_FB_X_CLIP, (319u << 16) | 0u);
+    sh4_write32(&st, PVR_FB_Y_CLIP, (239u << 16) | 0u);
+    sh4_write32(&st, PVR_ISP_BACKGND_D, sh4_f32_to_u32(0.0001f));
+    sh4_write32(&st, PVR_ISP_BACKGND_T, 0u);
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
+    sh4_write32(&st, SH4_MMIO_QACR1, 0x10u);
+    sh4_write32(&st, PVR_TA_LIST_INIT, 0x80000000u);
+    for (int i = 0; i < 12000; ++i) rig.tick();
+
+    auto emit_sq = [&](const uint32_t pkt[8], uint32_t slot) {
+        uint32_t sq_addr = SH4_SQ_BASE + ((slot & 1u) * 32u);
+        for (uint32_t w = 0; w < 8u; ++w) sh4_write32(&st, sq_addr + w * 4u, pkt[w]);
+        st.r[4] = sq_addr;
+        emit_u16(rig.ram, 0x1800u, op_pref(4));
+        st.pc = 0x8C001800u;
+        sh4_step_one(&st);
+    };
+
+    uint32_t slot = 0u;
+    const uint32_t tcw0 = 0x0C000000u | (tex0_off >> 3);
+    const uint32_t tcw1 = 0x14000000u | (tex1_off >> 3);
+    const uint32_t op_hdr[8] = {0x8084000Au, 0xC0000000u, 0x20800012u, tcw0, 0u, 0u, 0u, 0u};
+    const uint32_t op_v0[8]  = {0xE0000000u, sh4_f32_to_u32(16.0f), sh4_f32_to_u32(16.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(0.0f), sh4_f32_to_u32(0.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t op_v1[8]  = {0xE0000000u, sh4_f32_to_u32(80.0f), sh4_f32_to_u32(16.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(0.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t op_v2[8]  = {0xE0000000u, sh4_f32_to_u32(16.0f), sh4_f32_to_u32(80.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(0.0f), sh4_f32_to_u32(1.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t op_v3[8]  = {0xF0000000u, sh4_f32_to_u32(80.0f), sh4_f32_to_u32(80.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(1.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t eol[8]    = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    emit_sq(op_hdr, slot++); emit_sq(op_v0, slot++); emit_sq(op_v1, slot++);
+    emit_sq(op_v2, slot++);  emit_sq(op_v3, slot++); emit_sq(eol, slot++);
+
+    const uint32_t tr_hdr[8] = {0x8284000Au, 0xC0000000u, 0x94800012u, tcw1, 0u, 0u, 0u, 0u};
+    const uint32_t tr_v0[8]  = {0xE0000000u, sh4_f32_to_u32(48.0f), sh4_f32_to_u32(48.0f), sh4_f32_to_u32(2.0f), sh4_f32_to_u32(0.0f), sh4_f32_to_u32(0.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t tr_v1[8]  = {0xE0000000u, sh4_f32_to_u32(96.0f), sh4_f32_to_u32(48.0f), sh4_f32_to_u32(2.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(0.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t tr_v2[8]  = {0xE0000000u, sh4_f32_to_u32(48.0f), sh4_f32_to_u32(96.0f), sh4_f32_to_u32(2.0f), sh4_f32_to_u32(0.0f), sh4_f32_to_u32(1.0f), 0xFFFFFFFFu, 0u};
+    const uint32_t tr_v3[8]  = {0xF0000000u, sh4_f32_to_u32(96.0f), sh4_f32_to_u32(96.0f), sh4_f32_to_u32(2.0f), sh4_f32_to_u32(1.0f), sh4_f32_to_u32(1.0f), 0xFFFFFFFFu, 0u};
+    emit_sq(tr_hdr, slot++); emit_sq(tr_v0, slot++); emit_sq(tr_v1, slot++);
+    emit_sq(tr_v2, slot++);  emit_sq(tr_v3, slot++); emit_sq(eol, slot++);
+
+    (void)sh4_read32(&st, PVR_ID);
+    for (int i = 0; i < 40000; ++i) rig.tick();
+
+    const uint64_t rds0  = rig.dut.vram_rd_count;
+    const uint64_t done0 = rig.holly_frame_done_count;
+    sh4_write32(&st, PVR_FB_W_SOF1, fb_base);
+    sh4_write32(&st, PVR_STARTRENDER, 1u);
+
+    bool saw_done = false;
+    for (int i = 0; i < 1200000; ++i) {
+        rig.tick();
+        if (rig.holly_frame_done_count > done0) {
+            saw_done = true;
+            for (int j = 0; j < 256; ++j) rig.tick();
+            break;
+        }
+    }
+    if (!saw_done || rig.dut.holly_scene_fault) {
+        std::fprintf(stderr, "FAIL: [7/7] STARTRENDER saw_done=%d fault=%u\n",
+                     (int)saw_done, (unsigned)rig.dut.holly_scene_fault);
+        return false;
+    }
+
+    uint16_t px_op_a = 0, px_op_b = 0, px_blend = 0;
+    std::memcpy(&px_op_a,  &rig.vram[fb_base + (20u * 320u + 20u) * 2u], 2u);
+    std::memcpy(&px_op_b,  &rig.vram[fb_base + (20u * 320u + 36u) * 2u], 2u);
+    std::memcpy(&px_blend, &rig.vram[fb_base + (56u * 320u + 56u) * 2u], 2u);
+    const uint64_t rds = rig.dut.vram_rd_count - rds0;
+    std::printf("  tex_rds=%llu px_op=(0x%04x,0x%04x) px_blend=0x%04x\n",
+                (unsigned long long)rds, px_op_a, px_op_b, px_blend);
+    if (rds == 0u || px_op_a == 0u || px_op_b == 0u || px_op_a == px_op_b ||
+        px_blend == 0u || px_blend == px_op_a || px_blend == px_op_b) {
+        std::fprintf(stderr, "FAIL: [7/7] textured/translucent pixels unexpected\n");
+        return false;
+    }
+
+    // Verify display registers 0x78..0x80 via Holly PVR display block.
+    sh4_write32(&st, 0xA05F8044u, 0x00800005u);
+    sh4_write32(&st, 0xA05F805Cu, (1u << 20) | (479u << 10) | 319u);
+    sh4_write32(&st, 0xA05F8050u, fb_base);
+    sh4_write32(&st, 0xA05F80D0u, 0u);
+    for (int i = 0; i < 16; ++i) rig.tick();
+    if (rig.dut.pvr_fb_read_address != fb_base ||
+        rig.dut.pvr_fb_read_control != 0x00800005u ||
+        rig.dut.pvr_fb_read_size != ((1u << 20) | (479u << 10) | 319u)) {
+        std::fprintf(stderr, "FAIL: [7/7] display regs addr=0x%x ctrl=0x%x size=0x%x\n",
+                     (unsigned)rig.dut.pvr_fb_read_address,
+                     (unsigned)rig.dut.pvr_fb_read_control,
+                     (unsigned)rig.dut.pvr_fb_read_size);
+        return false;
+    }
+
+    // Verify holly_normal_event bit 12 (Maple DMA) latches ASIC_ISTNRM and triggers doorbell.
+    sh4_write32(&st, 0xA05F6930u, 1u << 12);
+    const uint32_t seq0 = rig.coh()->seq;
+    rig.dut.holly_normal_event = 1u << 12;
+    rig.tick();
+    rig.dut.holly_normal_event = 0u;
+    for (int i = 0; i < 64; ++i) rig.tick();
+    const uint32_t istnrm = sh4_read32(&st, 0xA05F6900u);
+    rig.wait_dma_idle();
+    const uint32_t seq1 = rig.coh()->seq;
+    if ((istnrm & (1u << 12)) == 0u || seq1 == seq0) {
+        std::fprintf(stderr, "FAIL: [7/7] holly_normal_event istnrm=0x%08x seq=%u->%u\n",
+                     istnrm, seq0, seq1);
+        return false;
+    }
+    std::printf("  PASS: textured+translucent blend, 640x480 disp regs, and Maple IRQ doorbell OK!\n");
+    return true;
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     CohRig rig;
@@ -1019,6 +1199,7 @@ int main(int argc, char **argv) {
     ok = test_appcore_lifecycle_and_counters(rig) && ok;
     ok = test_holly_startrender_to_vram_window(rig) && ok;
     ok = test_real_holly_ta_auto_bin_multitile(rig) && ok;
+    ok = test_holly_textured_translucent_and_display_regs(rig) && ok;
 
     if (rig.ace_attr_error || rig.bus_timeout_errors != 0u || rig.dut.holly_scene_fault) {
         std::fprintf(stderr, "FAIL: ace_attr_error=%d timeouts=%llu holly_fault=%u\n",
@@ -1028,7 +1209,7 @@ int main(int argc, char **argv) {
     }
 
     if (ok) {
-        std::printf("ALL 6/6 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY + VRAM WINDOW CO-SIM TESTS PASSED (ticks=%llu)\n",
+        std::printf("ALL 7/7 HYBRID DREAMCAST COHERENT ACE5-LITE HOLLY + VRAM WINDOW CO-SIM TESTS PASSED (ticks=%llu)\n",
                     (unsigned long long)rig.ticks);
         return 0;
     }

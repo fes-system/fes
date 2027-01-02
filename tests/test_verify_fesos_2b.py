@@ -1365,6 +1365,198 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 prof = v2b.select_kit_profile("NETDDEE96")
                 self.assertEqual(prof["uart_dev"], "/tmp/custom/usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0")
 
+    def test_decode_dc_hybrid_footer_png_rgb_rgba_all_filters_and_palette(self) -> None:
+        import struct
+        import zlib
+
+        def _chunk(ctype: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+        def _encode_footer_words() -> list[int]:
+            return [
+                0x44434859, 2, 1, 1, 1, 0,
+                2659565, 4147, 1542007, 465, 0x02325DA5, 120,
+                42, 100, 30, 1,
+                640, 480, 1, 12,
+            ]
+
+        def _filter_row(row: bytes, prev: bytes, ftype: int, bpp: int) -> bytes:
+            out = bytearray(len(row))
+            if ftype == 0:
+                out[:] = row
+            elif ftype == 1:
+                for i in range(len(row)):
+                    left = row[i - bpp] if i >= bpp else 0
+                    out[i] = (row[i] - left) & 0xFF
+            elif ftype == 2:
+                for i in range(len(row)):
+                    out[i] = (row[i] - prev[i]) & 0xFF
+            elif ftype == 3:
+                for i in range(len(row)):
+                    left = row[i - bpp] if i >= bpp else 0
+                    out[i] = (row[i] - ((left + prev[i]) >> 1)) & 0xFF
+            elif ftype == 4:
+                for i in range(len(row)):
+                    left = row[i - bpp] if i >= bpp else 0
+                    up = prev[i]
+                    ul = prev[i - bpp] if i >= bpp else 0
+                    out[i] = (row[i] - v2b._paeth_predictor(left, up, ul)) & 0xFF
+            return bytes([ftype]) + bytes(out)
+
+        def _build_png(w: int, h: int, color_type: int, bit_depth: int, rows: list[bytes], plte: bytes = b"") -> bytes:
+            bpp = 3 if color_type == 2 else (4 if color_type == 6 else 1)
+            raw = bytearray()
+            prev = bytes(len(rows[0]))
+            for y, row in enumerate(rows):
+                ftype = y % 5
+                raw.extend(_filter_row(row, prev, ftype, bpp))
+                prev = row
+            parts = [
+                v2b.PNG_SIGNATURE,
+                _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, bit_depth, color_type, 0, 0, 0)),
+            ]
+            if plte:
+                parts.append(_chunk(b"PLTE", plte))
+            parts.append(_chunk(b"IDAT", zlib.compress(bytes(raw), 1)))
+            parts.append(_chunk(b"IEND", b""))
+            return b"".join(parts)
+
+        words = _encode_footer_words()
+        w, h = 1280, 720
+
+        # Test RGB8 (color_type=2) and RGBA8 (color_type=6) across all 5 filters (719 % 5 == 4 -> Paeth).
+        for color_type, ch in ((2, 3), (6, 4)):
+            footer = bytearray(w * ch)
+            for k, val in enumerate(words):
+                p0 = (k * 2) * ch
+                p1 = (k * 2 + 1) * ch
+                footer[p0] = (val >> 24) & 0xFF
+                footer[p0 + 1] = (val >> 16) & 0xFF
+                footer[p0 + 2] = 0
+                footer[p1] = (val >> 8) & 0xFF
+                footer[p1 + 1] = 0
+                footer[p1 + 2] = val & 0xFF
+                if ch == 4:
+                    footer[p0 + 3] = 0xFF
+                    footer[p1 + 3] = 0xFF
+            filler = bytes(w * ch)
+            # Non-zero row before last row exercises Up / Average / Paeth filters on row 719.
+            prev_row = bytes(((i * 37) & 0xFF) for i in range(w * ch))
+            rows = [filler] * (h - 2) + [prev_row, bytes(footer)]
+            png_data = _build_png(w, h, color_type, 8, rows)
+            dec = v2b.decode_dc_hybrid_footer_png(png_data)
+            self.assertIsNotNone(dec)
+            self.assertEqual(dec["magic"], "0x44434859")
+            self.assertEqual(dec["status"], 2)
+            self.assertEqual(dec["ta_csum_got"], "0x02325da5")
+            self.assertEqual(dec["disp_w"], 640)
+            self.assertEqual(dec["disp_h"], 480)
+            self.assertEqual(dec["live_loads"], 1)
+            self.assertEqual(dec["live_frames"], 12)
+
+        # Test paletted PLTE (color_type=3) at 8-bit depth.
+        palette_list: list[tuple[int, int, int]] = [(0, 0, 0)]
+        color_to_idx: dict[tuple[int, int, int], int] = {(0, 0, 0): 0}
+        footer_idx = bytearray(w)
+        for k, val in enumerate(words):
+            for px_i, rgb in (
+                (k * 2, ((val >> 24) & 0xFF, (val >> 16) & 0xFF, 0)),
+                (k * 2 + 1, ((val >> 8) & 0xFF, 0, val & 0xFF)),
+            ):
+                if rgb not in color_to_idx:
+                    color_to_idx[rgb] = len(palette_list)
+                    palette_list.append(rgb)
+                footer_idx[px_i] = color_to_idx[rgb]
+        plte_bytes = b"".join(bytes(c) for c in palette_list)
+        pal_rows = [bytes(w)] * (h - 1) + [bytes(footer_idx)]
+        pal_png = _build_png(w, h, 3, 8, pal_rows, plte=plte_bytes)
+        dec_pal = v2b.decode_dc_hybrid_footer_png(pal_png)
+        self.assertIsNotNone(dec_pal)
+        self.assertEqual(dec_pal["disp_w"], 640)
+        self.assertEqual(dec_pal["live_frames"], 12)
+
+        # Test 4-bit paletted PLTE.
+        p4_list = [(0, 0, 0), (0x44, 0x43, 0), (0x48, 0, 0x59), (0x00, 0x00, 0)]
+        p4_bytes = b"".join(bytes(c) for c in p4_list)
+        p4_row = bytearray((w + 1) // 2)
+        p4_row[0] = (1 << 4) | 2  # px0=1 (0x4443), px1=2 (0x4859) -> magic 0x44434859
+        p4_png = _build_png(w, h, 3, 4, [bytes((w + 1) // 2)] * (h - 1) + [bytes(p4_row)], plte=p4_bytes)
+        dec_p4 = v2b.decode_dc_hybrid_footer_png(p4_png)
+        self.assertIsNotNone(dec_p4)
+        self.assertEqual(dec_p4["magic"], "0x44434859")
+        self.assertEqual(dec_p4["status"], 0)
+
+        # Invalid / truncated / non-PNG / wrong magic return None.
+        self.assertIsNone(v2b.extract_png_last_row_rgb24(b"not a png"))
+        self.assertIsNone(v2b.decode_dc_hybrid_footer_png(png_data[:100]))
+        bad_png = _build_png(w, h, 2, 8, [bytes(w * 3)] * h)
+        self.assertIsNone(v2b.decode_dc_hybrid_footer_png(bad_png))
+
+    def test_dev_reboot_timeout_propagates_without_uart_marker(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                orig_http = runner.http_req
+
+                def _timeout_reboot(base_url, tok, method, path, body=None, headers=None, timeout=30.0):
+                    if method == "POST" and path == "/v1/development/reboot":
+                        raise TimeoutError("timed out")
+                    return orig_http(base_url, tok, method, path, body=body, headers=headers, timeout=timeout)
+
+                runner.http_req = _timeout_reboot
+                try:
+                    with self.assertRaises(TimeoutError):
+                        runner.exercise_fesos_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+    def test_dev_reboot_timeout_confirmed_by_uart_marker(self) -> None:
+        pkg_id = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        srv, thread, token, _ = _mock_fesos_server(boot_next="")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / f"{pkg_id}.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                runner = v2b.Runner(tmp_path / "run", art, fcore, profile=v2b.select_kit_profile("TRWU8CBL"))
+                runner.uart = {"lock": threading.Lock(), "buf": bytearray(b"BOOT\n")}
+                orig_http = runner.http_req
+
+                def _timeout_reboot_with_uart(base_url, tok, method, path, body=None, headers=None, timeout=30.0):
+                    if method == "POST" and path == "/v1/development/reboot":
+                        with runner.uart["lock"]:
+                            runner.uart["buf"].extend(b"FES_NATIVE_DEV_HTTP_REBOOT\n")
+                        raise TimeoutError("timed out")
+                    return orig_http(base_url, tok, method, path, body=body, headers=headers, timeout=timeout)
+
+                runner.http_req = _timeout_reboot_with_uart
+                try:
+                    res = runner.exercise_fesos_http(f"http://127.0.0.1:{srv.server_port}", token, b"fcore", pkg_id)
+                    rb = res["checks"]["dev_reboot_linux"]
+                    self.assertEqual(rb["state"], "idle")
+                    self.assertTrue(rb["uart_confirmed"])
+                    self.assertIn("TimeoutError", rb["transport_note"])
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -223,4 +227,92 @@ func TestAppCoreMediaPollerStartStop(t *testing.T) {
 	// Also ensure clearAppCoreMedia handles nil context cleanly.
 	_ = context.Background()
 	p.clearAppCoreMedia()
+}
+
+func TestAppCoreMediaRemovableUnit0(t *testing.T) {
+	ep := &fakeCoreV2Endpoint{
+		caps: cg.FesCoreCapabilityVideoScanout | cg.FesCoreCapabilityStorageRemovable,
+		gpi:  cg.FesCoreSignature,
+	}
+	ep.build[0] = 1
+	limits := computer.Limits{Timeout: time.Second, MaxPolls: 16, Now: time.Now, Yield: func() {}}
+	v2, err := computer.OpenCoreV2(context.Background(), &coreV2BatchPort{ep: ep}, limits, computer.CoreV2Identity{
+		Minor:        0,
+		Capabilities: ep.caps,
+		Build:        ep.build,
+	})
+	if err != nil {
+		t.Fatalf("OpenCoreV2: %v", err)
+	}
+	if err := v2.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	p := &programService{
+		computer: &ComputerSession{port: &computerIO{coreV2: true, standardCore: true}, coreV2: v2},
+		limits:   limits,
+		view: ProgramServiceStatus{
+			State:      ProgramRunning,
+			Owner:      1,
+			Generation: 5,
+			Identity:   fabricmodel.PackageIdentity{ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		},
+	}
+	p.cpuHdmi.slotSess = &smp.SlotSession{}
+	p.cpuHdmi.mediaStopCh = make(chan struct{})
+	svc := &ProgramService{state: p}
+	psess := ProgramSession{p, 5}
+
+	// 64 KiB payload exceeds the 16 KiB FPGA core_mailbox window.
+	large := bytes.Repeat([]byte{0x7F, 'E', 'L', 'F'}, 16384)
+	if err := svc.SwapMedia(context.Background(), psess, 0, "", large); err != nil {
+		t.Fatalf("SwapMedia(unit 0, 64KiB) failed: %v", err)
+	}
+	if ep.mediaCommitted[0] {
+		t.Fatal("expected unit 0 removable SwapMedia to bypass FPGA core_mailbox")
+	}
+	if !p.mediaUnits[0].mounted || p.mediaUnits[0].bytes != len(large) || p.view.TapeBytes != len(large) {
+		t.Fatalf("unexpected unit 0 state after SwapMedia: unit=%+v tapeBytes=%d", p.mediaUnits[0], p.view.TapeBytes)
+	}
+
+	shared := make([]byte, 70000)
+	st, n := p.handleAppCoreMediaReq(appcore.MediaReq{
+		Unit:            appCoreMediaUnitLive,
+		Op:              appcore.MediaOpRead,
+		Len:             0,
+		SharedBufOffset: 0x410,
+	}, shared)
+	if st != 0 || int(n) != len(large) {
+		t.Fatalf("size probe 64KiB: got (%d, %d), want (0, %d)", st, n, len(large))
+	}
+
+	st, n = p.handleAppCoreMediaReq(appcore.MediaReq{
+		Unit:            appCoreMediaUnitLive,
+		Op:              appcore.MediaOpRead,
+		LBAOrOffset:     65532,
+		Len:             16,
+		SharedBufOffset: 0x500,
+	}, shared)
+	if st != 0 || n != 4 || !bytes.Equal(shared[0x500:0x504], large[65532:65536]) {
+		t.Fatalf("tail read 64KiB: got (%d, %d, %x)", st, n, shared[0x500:0x504])
+	}
+
+	if err := svc.EjectMedia(context.Background(), psess, 0); err != nil {
+		t.Fatalf("EjectMedia(unit 0) failed: %v", err)
+	}
+	if ep.mediaEjected[0] {
+		t.Fatal("expected unit 0 removable EjectMedia to bypass FPGA core_mailbox")
+	}
+	if p.mediaUnits[0].mounted || p.view.TapeBytes != 0 {
+		t.Fatalf("unexpected unit 0 state after EjectMedia: unit=%+v tapeBytes=%d", p.mediaUnits[0], p.view.TapeBytes)
+	}
+	st, n = p.handleAppCoreMediaReq(appcore.MediaReq{
+		Unit:            appCoreMediaUnitLive,
+		Op:              appcore.MediaOpRead,
+		Len:             4,
+		SharedBufOffset: 0x500,
+	}, shared)
+	if st != appCoreErrnoNoDev || n != 0 {
+		t.Fatalf("after eject: got (%d, %d), want (%d, 0)", st, n, appCoreErrnoNoDev)
+	}
 }
