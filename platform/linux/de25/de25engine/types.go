@@ -231,12 +231,29 @@ type Request struct {
 	Machine            json.RawMessage `json:"machine,omitempty"`
 	PCXTMachine        json.RawMessage `json:"pcxt_machine,omitempty"`
 	MachineModel       json.RawMessage `json:"machine_model,omitempty"`
+	Composition        json.RawMessage `json:"composition,omitempty"`
+	Expansions         json.RawMessage `json:"expansions,omitempty"`
+	ExpansionPath      string          `json:"expansion_path,omitempty"`
+	PayloadPath        string          `json:"payload_path,omitempty"`
+	Parts              json.RawMessage `json:"parts,omitempty"`
+	ProgrammedPath     string          `json:"programmed_path,omitempty"`
+	ProgrammedSHA256   string          `json:"programmed_sha256,omitempty"`
+	FirmwarePath       string          `json:"firmware_path,omitempty"`
+	ROMLink            json.RawMessage `json:"rom_link,omitempty"`
+	ROMLinks           json.RawMessage `json:"rom_links,omitempty"`
+	InitialMedia       json.RawMessage `json:"initial_media,omitempty"`
+	ATADisk            json.RawMessage `json:"ata_disk,omitempty"`
+	Floppies           json.RawMessage `json:"floppies,omitempty"`
+	CDImage            json.RawMessage `json:"cd_image,omitempty"`
+	MIDI               json.RawMessage `json:"midi,omitempty"`
+	Serial             json.RawMessage `json:"serial,omitempty"`
+	Net                json.RawMessage `json:"net,omitempty"`
+	WriteProtected     *bool           `json:"write_protected,omitempty"`
 	ImagePath          string          `json:"image_path,omitempty"`
 	BIOSPath           string          `json:"bios_path,omitempty"`
 	GDIPath            string          `json:"gdi_path,omitempty"`
 	FlashPath          string          `json:"flash_path,omitempty"`
 	SaveBytes          *int64          `json:"save_bytes,omitempty"`
-	FirmwarePath       string          `json:"firmware_path,omitempty"`
 	BIOS7Path          string          `json:"bios7_path,omitempty"`
 	BIOS9Path          string          `json:"bios9_path,omitempty"`
 	CaptureID          string          `json:"capture_id,omitempty"`
@@ -253,7 +270,6 @@ type Request struct {
 	BundlePath         string          `json:"bundle_path,omitempty"`
 	Persona            string          `json:"persona,omitempty"`
 	RequiresHPSWindow  *bool           `json:"requires_hps_window,omitempty"`
-	ATADisk            json.RawMessage `json:"ata_disk,omitempty"`
 	Visible            *bool           `json:"visible,omitempty"`
 	Focus              string          `json:"focus,omitempty"`
 	FrameMapping       bool            `json:"frame_mapping,omitempty"`
@@ -299,6 +315,56 @@ type ShellSession interface {
 // AudioCapturer captures 48 kHz stereo s16le chunks (satisfied by *audiotap.Tap).
 type AudioCapturer interface {
 	CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError)
+}
+
+// AdvancedLoaderRequest carries validated payloads for the 9 M13 loader/media RPCs.
+type AdvancedLoaderRequest struct {
+	Operation          string
+	PackagePath        string
+	PackageID          string
+	ExpectedPackageID  string
+	ExpectedGeneration uint64
+	Path               string
+	Size               uint32
+	Unit               uint8
+	BaseMediaID        string
+	WriteProtected     bool
+	DataRoot           string
+	GameID             string
+	FirmwarePath       string
+	ProgrammedPath     string
+	ProgrammedSHA256   string
+	ExpansionPath      string
+	PayloadPath        string
+	Composition        json.RawMessage
+	Expansions         json.RawMessage
+	Parts              json.RawMessage
+	ROMLink            json.RawMessage
+	ROMLinks           json.RawMessage
+	InitialMedia       json.RawMessage
+	ATADisk            json.RawMessage
+	Floppies           json.RawMessage
+	CDImage            json.RawMessage
+	MIDI               json.RawMessage
+	Serial             json.RawMessage
+	Net                json.RawMessage
+}
+
+// AdvancedLoadSession carries the active runtime ownership established by a
+// successful M13 core load so Engine publishes state atomically under e.mu.
+type AdvancedLoadSession struct {
+	ActivePackage    *ActivePackage
+	ActiveInterfaces []Interface
+	MediaUnits       []protocol.MediaUnitStatus
+	Shell            ShellSession
+	Overlay          string
+}
+
+// AdvancedLoaderBackend backs load_composed_core, load_rom_*, load_initialized_*,
+// load_library_core, and insert_library_media (ADR 0019 Stage 2b M13).
+type AdvancedLoaderBackend interface {
+	HandleAdvancedLoad(ctx context.Context, req AdvancedLoaderRequest) (*AdvancedLoadSession, *ErrorPayload)
+	InsertLibraryMedia(ctx context.Context, req AdvancedLoaderRequest) *ErrorPayload
 }
 
 // DreamcastLaunchFiles mirrors mister::DreamcastLaunchFiles (staged or local mode).
@@ -561,6 +627,8 @@ type Config struct {
 	MediaData MediaDataStore
 	// CoreData backs inspect_core_data and update_core_settings.
 	CoreData CoreDataStore
+	// AdvancedLoaders backs composed, ROM, initialized, and library loader RPCs.
+	AdvancedLoaders AdvancedLoaderBackend
 	// SpecializedCores backs Dreamcast, NDS, and Model 3 Protocol-2 RPCs.
 	SpecializedCores SpecializedCoreBackend
 	// NativeCapture backs native_capture_{start,status,stop,abort}.

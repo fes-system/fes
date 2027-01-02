@@ -255,6 +255,16 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.InspectCoreData(ctx, req)
 	case "update_core_settings":
 		return e.UpdateCoreSettings(ctx, req)
+	case "load_composed_core":
+		return e.LoadComposedCore(ctx, req)
+	case "load_rom_core", "load_rom_library_core", "load_rom_composed_core":
+		return e.LoadROMCore(ctx, req)
+	case "load_initialized_core", "load_initialized_library_core", "load_initialized_composed_core":
+		return e.LoadInitializedCore(ctx, req)
+	case "load_library_core":
+		return e.LoadLibraryCore(ctx, req)
+	case "insert_library_media":
+		return e.InsertLibraryMedia(ctx, req)
 	case "load_dreamcast_core":
 		return e.LoadDreamcastCore(ctx, req)
 	case "load_nds_core":
