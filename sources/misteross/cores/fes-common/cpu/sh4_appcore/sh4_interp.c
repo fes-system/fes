@@ -144,6 +144,7 @@ int sh4_try_take_irq(sh4_state_t *st) {
     uint32_t ev = st->pending_irq_event;
     st->pending_irq_level = 0u;
     st->pending_irq_event = 0u;
+    st->last_intevt = ev;
     sh4_raise_exception(st, SH4_VEC_INTERRUPT, ev);
     return 1;
 }
@@ -152,8 +153,21 @@ int sh4_try_take_irq(sh4_state_t *st) {
 /* Memory & Store Queue access                                         */
 /* ------------------------------------------------------------------ */
 
+static inline uint32_t sh4_ocram_offset(uint32_t addr) {
+    /* Support both contiguous 0x7C000000..0x7C001FFF and split-bank 0x7C000000/0x7C002000. */
+    return (addr & 0x2000u) ? (0x1000u | (addr & 0xFFFu)) : (addr & 0x1FFFu);
+}
+
+static inline int sh4_is_ocram(const sh4_state_t *st, uint32_t phys) {
+    /* Only P0..P3 physical 0x1C000000..0x1FFFFFFF (0x7C000000..0x7FFFFFFF); never P4 regs (0xFFxxxxxx). */
+    return (st->ccr & 0x20u) != 0u && phys < 0x20000000u && (phys & 0x1C000000u) == 0x1C000000u;
+}
+
 uint32_t sh4_read8(sh4_state_t *st, uint32_t addr) {
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        return st->ocram[sh4_ocram_offset(phys)];
+    }
     if (phys >= SH4_RAM_BASE && phys < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         return st->ram[phys - SH4_RAM_BASE];
     }
@@ -168,6 +182,9 @@ uint32_t sh4_read8(sh4_state_t *st, uint32_t addr) {
 
 uint32_t sh4_read16(sh4_state_t *st, uint32_t addr) {
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        return sh4_load_u16_le(st->ocram + (sh4_ocram_offset(phys) & ~1u));
+    }
     if (phys >= SH4_RAM_BASE && phys + 1u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         return sh4_load_u16_le(st->ram + (phys - SH4_RAM_BASE));
     }
@@ -184,13 +201,28 @@ uint32_t sh4_read32(sh4_state_t *st, uint32_t addr) {
     if (addr >= SH4_SQ_BASE && addr < SH4_SQ_END) {
         return st->sq[(addr >> 5) & 1u][(addr >> 2) & 7u];
     }
-    if (addr == SH4_MMIO_QACR0) {
-        return st->qacr0;
-    }
-    if (addr == SH4_MMIO_QACR1) {
-        return st->qacr1;
+    if (addr >= 0xFF000000u && addr <= 0xFF000044u) {
+        switch (addr) {
+        case 0xFF000000u: return st->pteh;
+        case 0xFF000004u: return st->ptel;
+        case 0xFF000008u: return st->ttb;
+        case 0xFF00000Cu: return st->tea;
+        case 0xFF000010u: return st->mmucr;
+        case 0xFF00001Cu: return st->ccr;
+        case 0xFF000020u: return st->tra;
+        case 0xFF000024u: return st->last_expevt;
+        case 0xFF000028u: return st->last_intevt;
+        case 0xFF000030u: return 0x040205C1u; /* SH7091 PVR */
+        case SH4_MMIO_QACR0: return st->qacr0;
+        case SH4_MMIO_QACR1: return st->qacr1;
+        case 0xFF000044u: return 0x00000100u; /* SH7091 PRR */
+        default: break;
+        }
     }
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        return sh4_load_u32_le(st->ocram + (sh4_ocram_offset(phys) & ~3u));
+    }
     if (phys >= SH4_RAM_BASE && phys + 3u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         return sh4_load_u32_le(st->ram + (phys - SH4_RAM_BASE));
     }
@@ -205,6 +237,10 @@ uint32_t sh4_read32(sh4_state_t *st, uint32_t addr) {
 
 void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        st->ocram[sh4_ocram_offset(phys)] = (uint8_t)(val & 0xFFu);
+        return;
+    }
     if (phys >= SH4_RAM_BASE && phys < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         st->ram[off] = (uint8_t)(val & 0xFFu);
@@ -218,6 +254,10 @@ void sh4_write8(sh4_state_t *st, uint32_t addr, uint32_t val) {
 
 void sh4_write16(sh4_state_t *st, uint32_t addr, uint32_t val) {
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        sh4_store_u16_le(st->ocram + (sh4_ocram_offset(phys) & ~1u), val);
+        return;
+    }
     if (phys >= SH4_RAM_BASE && phys + 1u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u16_le(st->ram + off, val);
@@ -234,15 +274,32 @@ void sh4_write32(sh4_state_t *st, uint32_t addr, uint32_t val) {
         st->sq[(addr >> 5) & 1u][(addr >> 2) & 7u] = val;
         return;
     }
-    if (addr == SH4_MMIO_QACR0) {
-        st->qacr0 = val & 0x1Cu;
-        return;
-    }
-    if (addr == SH4_MMIO_QACR1) {
-        st->qacr1 = val & 0x1Cu;
-        return;
+    if (addr >= 0xFF000000u && addr <= 0xFF000044u) {
+        switch (addr) {
+        case 0xFF000000u: st->pteh = val; return;
+        case 0xFF000004u: st->ptel = val; return;
+        case 0xFF000008u: st->ttb = val; return;
+        case 0xFF00000Cu: st->tea = val; return;
+        case 0xFF000010u: st->mmucr = val & ~0x04u; return; /* TI self-clears */
+        case 0xFF00001Cu:
+            if (val & 0x0808u) { /* CCR.ICI | CCR.OCI */
+                st->cache_flush_seq += 1u;
+            }
+            st->ccr = val & ~0x0808u; /* ICI/OCI self-clear */
+            return;
+        case 0xFF000020u: st->tra = val; return;
+        case 0xFF000024u: st->last_expevt = val; return;
+        case 0xFF000028u: st->last_intevt = val; return;
+        case SH4_MMIO_QACR0: st->qacr0 = val & 0x1Cu; return;
+        case SH4_MMIO_QACR1: st->qacr1 = val & 0x1Cu; return;
+        default: return;
+        }
     }
     uint32_t phys = sh4_virt_to_phys(addr);
+    if (sh4_is_ocram(st, phys)) {
+        sh4_store_u32_le(st->ocram + (sh4_ocram_offset(phys) & ~3u), val);
+        return;
+    }
     if (phys >= SH4_RAM_BASE && phys + 3u < (SH4_RAM_BASE + st->ram_size) && st->ram) {
         uint32_t off = phys - SH4_RAM_BASE;
         sh4_store_u32_le(st->ram + off, val);
@@ -262,8 +319,11 @@ void sh4_pref(sh4_state_t *st, uint32_t addr) {
     uint32_t qacr = bank ? st->qacr1 : st->qacr0;
     uint32_t dst = ((qacr & 0x1Cu) << 24) | (addr & 0x03FFFFE0u);
     const uint32_t *words = st->sq[bank];
+    /* Push only Holly TA polygon/YUV bursts (0x10xxxxxx / 0x12xxxxxx) to the
+     * coherent L3 ring; direct VRAM/LMMODE destinations go straight to sq_flush_cb. */
+    uint32_t is_ta = ((dst & 0x1E000000u) == 0x10000000u) && (((dst >> 24) & 1u) == 0u);
 
-    if (st->coherent) {
+    if (is_ta && st->coherent) {
         if (fes_sh4_sq_try_push(st->coherent, dst, words) != 0 && st->sq_flush_cb) {
             st->sq_flush_cb(st->bus_user, dst, words);
             uint32_t head = __atomic_load_n(&st->coherent->sq_head, __ATOMIC_RELAXED);
@@ -376,6 +436,43 @@ void sh4_ftrv(const uint32_t mtx[16], uint32_t vec[4]) {
 /* FPU opcode execution (0xF***)                                       */
 /* ------------------------------------------------------------------ */
 
+static inline double sh4_get_dr(const sh4_state_t *st, uint32_t reg) {
+    uint32_t idx = reg & 0xEu;
+    union { uint64_t u; double d; } v;
+    v.u = ((uint64_t)st->fr[idx] << 32) | (uint64_t)st->fr[idx + 1u];
+    return v.d;
+}
+
+static inline void sh4_set_dr(sh4_state_t *st, uint32_t reg, double val) {
+    uint32_t idx = reg & 0xEu;
+    union { uint64_t u; double d; } v;
+    v.d = val;
+    st->fr[idx]      = (uint32_t)(v.u >> 32);
+    st->fr[idx + 1u] = (uint32_t)v.u;
+}
+
+static double sh4_sqrtd(double x) {
+#if defined(__aarch64__)
+    double res;
+    __asm__("fsqrt %d0, %d1" : "=w"(res) : "w"(x));
+    return res;
+#else
+    if (x <= 0.0) {
+        if (x == 0.0) return x;
+        union { uint64_t u; double d; } nanv = { 0x7FF8000000000000ULL };
+        return nanv.d;
+    }
+    union { uint64_t u; double d; } v;
+    v.d = x;
+    v.u = 0x1FF7A3BEA91D9B1BULL + (v.u >> 1);
+    double g = v.d;
+    for (int i = 0; i < 6; ++i) {
+        g = 0.5 * (g + x / g);
+    }
+    return g;
+#endif
+}
+
 static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
     if (st->sr & SH4_SR_FD) {
         /* FPU-disabled is restartable: save the faulting instruction PC in SPC. */
@@ -386,29 +483,36 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
     uint32_t n = (op >> 8) & 0xFu;
     uint32_t m = (op >> 4) & 0xFu;
     uint32_t lo = op & 0xFu;
+    uint32_t pr = (st->fpscr & SH4_FPSCR_PR) != 0u;
 
     switch (lo) {
     case 0x0u: /* FADD */
-        st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) + sh4_u32_to_f32(st->fr[m]));
+        if (pr) sh4_set_dr(st, n, sh4_get_dr(st, n) + sh4_get_dr(st, m));
+        else    st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) + sh4_u32_to_f32(st->fr[m]));
         return SH4_STEP_OK;
     case 0x1u: /* FSUB */
-        st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) - sh4_u32_to_f32(st->fr[m]));
+        if (pr) sh4_set_dr(st, n, sh4_get_dr(st, n) - sh4_get_dr(st, m));
+        else    st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) - sh4_u32_to_f32(st->fr[m]));
         return SH4_STEP_OK;
     case 0x2u: /* FMUL */
-        st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) * sh4_u32_to_f32(st->fr[m]));
+        if (pr) sh4_set_dr(st, n, sh4_get_dr(st, n) * sh4_get_dr(st, m));
+        else    st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) * sh4_u32_to_f32(st->fr[m]));
         return SH4_STEP_OK;
     case 0x3u: /* FDIV */
-        st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) / sh4_u32_to_f32(st->fr[m]));
+        if (pr) sh4_set_dr(st, n, sh4_get_dr(st, n) / sh4_get_dr(st, m));
+        else    st->fr[n] = sh4_f32_to_u32(sh4_u32_to_f32(st->fr[n]) / sh4_u32_to_f32(st->fr[m]));
         return SH4_STEP_OK;
     case 0x4u: /* FCMP/EQ */
-        if (sh4_u32_to_f32(st->fr[n]) == sh4_u32_to_f32(st->fr[m])) {
+        if (pr ? (sh4_get_dr(st, n) == sh4_get_dr(st, m))
+               : (sh4_u32_to_f32(st->fr[n]) == sh4_u32_to_f32(st->fr[m]))) {
             st->sr |= SH4_SR_T;
         } else {
             st->sr &= ~SH4_SR_T;
         }
         return SH4_STEP_OK;
     case 0x5u: /* FCMP/GT */
-        if (sh4_u32_to_f32(st->fr[n]) > sh4_u32_to_f32(st->fr[m])) {
+        if (pr ? (sh4_get_dr(st, n) > sh4_get_dr(st, m))
+               : (sh4_u32_to_f32(st->fr[n]) > sh4_u32_to_f32(st->fr[m]))) {
             st->sr |= SH4_SR_T;
         } else {
             st->sr &= ~SH4_SR_T;
@@ -532,20 +636,23 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         switch (m) {
         case 0x0u: st->fr[n] = st->fpul; return SH4_STEP_OK; /* FSTS FPUL, FRn */
         case 0x1u: st->fpul = st->fr[n]; return SH4_STEP_OK; /* FLDS FRn, FPUL */
-        case 0x2u: /* FLOAT FPUL, FRn */
-            st->fr[n] = sh4_f32_to_u32((float)(int32_t)st->fpul);
+        case 0x2u: /* FLOAT FPUL, FRn/DRn */
+            if (pr) sh4_set_dr(st, n, (double)(int32_t)st->fpul);
+            else    st->fr[n] = sh4_f32_to_u32((float)(int32_t)st->fpul);
             return SH4_STEP_OK;
-        case 0x3u: /* FTRC FRn, FPUL */
-            st->fpul = (uint32_t)(int32_t)sh4_u32_to_f32(st->fr[n]);
+        case 0x3u: /* FTRC FRn/DRn, FPUL */
+            st->fpul = pr ? (uint32_t)(int32_t)sh4_get_dr(st, n)
+                          : (uint32_t)(int32_t)sh4_u32_to_f32(st->fr[n]);
             return SH4_STEP_OK;
         case 0x4u: /* FNEG */
-            st->fr[n] ^= 0x80000000u;
+            st->fr[pr ? (n & 0xEu) : n] ^= 0x80000000u;
             return SH4_STEP_OK;
         case 0x5u: /* FABS */
-            st->fr[n] &= 0x7FFFFFFFu;
+            st->fr[pr ? (n & 0xEu) : n] &= 0x7FFFFFFFu;
             return SH4_STEP_OK;
         case 0x6u: /* FSQRT */
-            st->fr[n] = sh4_f32_to_u32(sh4_sqrtf(sh4_u32_to_f32(st->fr[n])));
+            if (pr) sh4_set_dr(st, n, sh4_sqrtd(sh4_get_dr(st, n)));
+            else    st->fr[n] = sh4_f32_to_u32(sh4_sqrtf(sh4_u32_to_f32(st->fr[n])));
             return SH4_STEP_OK;
         case 0x7u: /* FSRRA */
             st->fr[n] = sh4_f32_to_u32(sh4_fsrra(sh4_u32_to_f32(st->fr[n])));
@@ -555,6 +662,12 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             return SH4_STEP_OK;
         case 0x9u: /* FLDI1 */
             st->fr[n] = 0x3F800000u;
+            return SH4_STEP_OK;
+        case 0xAu: /* FCNVSD FPUL, DRn */
+            sh4_set_dr(st, n, (double)sh4_u32_to_f32(st->fpul));
+            return SH4_STEP_OK;
+        case 0xBu: /* FCNVDS DRn, FPUL */
+            st->fpul = sh4_f32_to_u32((float)sh4_get_dr(st, n));
             return SH4_STEP_OK;
         case 0xEu: { /* FIPR FVm, FVn */
             uint32_t vn = (n & 0xCu);
@@ -578,6 +691,10 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
             }
             if (n == 0x3u) { /* FSCHG */
                 st->fpscr ^= SH4_FPSCR_SZ;
+                return SH4_STEP_OK;
+            }
+            if (n == 0x7u) { /* FPRCHG */
+                st->fpscr ^= SH4_FPSCR_PR;
                 return SH4_STEP_OK;
             }
             if (n == 0xBu) { /* FRCHG */
@@ -685,6 +802,7 @@ int sh4_step_one(sh4_state_t *st) {
             case 0x0u: st->sr &= ~SH4_SR_T; break; /* CLRT */
             case 0x1u: st->sr |= SH4_SR_T; break;  /* SETT */
             case 0x2u: st->macl = 0u; st->mach = 0u; break; /* CLRMAC */
+            case 0x3u: break; /* LDTLB (no-op) */
             case 0x4u: st->sr &= ~SH4_SR_S; break; /* CLRS */
             case 0x5u: st->sr |= SH4_SR_S; break;  /* SETS */
             default: rc = SH4_STEP_UNHANDLED; break;
@@ -734,6 +852,21 @@ int sh4_step_one(sh4_state_t *st) {
         case 0xCu: st->r[n] = sh4_sign_ext8(sh4_read8(st, st->r[0] + st->r[m])); break;
         case 0xDu: st->r[n] = sh4_sign_ext16(sh4_read16(st, st->r[0] + st->r[m])); break;
         case 0xEu: st->r[n] = sh4_read32(st, st->r[0] + st->r[m]); break;
+        case 0xFu: { /* MAC.L @Rm+, @Rn+ */
+            int64_t a = (int64_t)(int32_t)sh4_read32(st, st->r[m]);
+            st->r[m] += 4u;
+            int64_t b = (int64_t)(int32_t)sh4_read32(st, st->r[n]);
+            st->r[n] += 4u;
+            int64_t acc = (int64_t)(((uint64_t)st->mach << 32) | (uint64_t)st->macl);
+            acc += a * b;
+            if (st->sr & SH4_SR_S) {
+                if (acc > 0x00007FFFFFFFFFFFLL) acc = 0x00007FFFFFFFFFFFLL;
+                else if (acc < -0x0000800000000000LL) acc = -0x0000800000000000LL;
+            }
+            st->mach = (uint32_t)((uint64_t)acc >> 32);
+            st->macl = (uint32_t)(uint64_t)acc;
+            break;
+        }
         default: rc = SH4_STEP_UNHANDLED; break;
         }
         break;
@@ -830,6 +963,15 @@ int sh4_step_one(sh4_state_t *st) {
             else st->sr &= ~SH4_SR_T;
             break;
         }
+        case 0xBu: { /* SUBV */
+            int32_t d = (int32_t)st->r[n];
+            int32_t s = (int32_t)st->r[m];
+            int32_t r = (int32_t)((uint32_t)d - (uint32_t)s);
+            st->r[n] = (uint32_t)r;
+            if (((d ^ s) & (d ^ r)) < 0) st->sr |= SH4_SR_T;
+            else st->sr &= ~SH4_SR_T;
+            break;
+        }
         case 0xCu: st->r[n] += st->r[m]; break;
         case 0xDu: { /* DMULS.L */
             int64_t p = (int64_t)(int32_t)st->r[n] * (int64_t)(int32_t)st->r[m];
@@ -844,6 +986,15 @@ int sh4_step_one(sh4_state_t *st) {
             uint32_t res = tmp1 + c;
             st->r[n] = res;
             if (tmp1 < tmp0 || res < tmp1) st->sr |= SH4_SR_T;
+            else st->sr &= ~SH4_SR_T;
+            break;
+        }
+        case 0xFu: { /* ADDV */
+            int32_t d = (int32_t)st->r[n];
+            int32_t s = (int32_t)st->r[m];
+            int32_t r = (int32_t)((uint32_t)d + (uint32_t)s);
+            st->r[n] = (uint32_t)r;
+            if (((~(d ^ s)) & (d ^ r)) < 0) st->sr |= SH4_SR_T;
             else st->sr &= ~SH4_SR_T;
             break;
         }
@@ -933,8 +1084,50 @@ int sh4_step_one(sh4_state_t *st) {
         case 0x62u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->fpscr); break;
         case 0x0Eu + 0x30u: st->ssr = st->r[n]; break; /* 0x3E LDC Rn, SSR */
         case 0x4Eu: st->spc = st->r[n]; break; /* LDC Rn, SPC */
+        case 0xFAu: st->dbr = st->r[n]; break; /* LDC Rn, DBR */
+        case 0x32u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->sgr); break; /* STC.L SGR, @-Rn */
+        case 0xF2u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->dbr); break; /* STC.L DBR, @-Rn */
+        case 0xF6u: st->dbr = sh4_read32(st, st->r[n]); st->r[n] += 4u; break; /* LDC.L @Rn+, DBR */
+        case 0x03u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->sr); break;  /* STC.L SR, @-Rn */
+        case 0x13u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->gbr); break; /* STC.L GBR, @-Rn */
+        case 0x23u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->vbr); break; /* STC.L VBR, @-Rn */
+        case 0x33u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->ssr); break; /* STC.L SSR, @-Rn */
+        case 0x43u: st->r[n] -= 4u; sh4_write32(st, st->r[n], st->spc); break; /* STC.L SPC, @-Rn */
+        case 0x07u: { uint32_t v = sh4_read32(st, st->r[n]); st->r[n] += 4u; sh4_set_sr(st, v); break; } /* LDC.L @Rn+, SR */
+        case 0x17u: st->gbr = sh4_read32(st, st->r[n]); st->r[n] += 4u; break; /* LDC.L @Rn+, GBR */
+        case 0x27u: st->vbr = sh4_read32(st, st->r[n]); st->r[n] += 4u; break; /* LDC.L @Rn+, VBR */
+        case 0x37u: st->ssr = sh4_read32(st, st->r[n]); st->r[n] += 4u; break; /* LDC.L @Rn+, SSR */
+        case 0x47u: st->spc = sh4_read32(st, st->r[n]); st->r[n] += 4u; break; /* LDC.L @Rn+, SPC */
         default:
-            if (lo == 0xCu) { /* SHAD */
+            if (lo == 0xFu) { /* MAC.W @Rm+, @Rn+ */
+                int32_t a = (int32_t)(int16_t)sh4_read16(st, st->r[m]);
+                st->r[m] += 2u;
+                int32_t b = (int32_t)(int16_t)sh4_read16(st, st->r[n]);
+                st->r[n] += 2u;
+                if (st->sr & SH4_SR_S) {
+                    int64_t acc = (int64_t)(int32_t)st->macl + (int64_t)a * (int64_t)b;
+                    if (acc > 0x7FFFFFFFLL) {
+                        st->macl = 0x7FFFFFFFu;
+                        st->mach |= 1u;
+                    } else if (acc < -0x80000000LL) {
+                        st->macl = 0x80000000u;
+                        st->mach |= 1u;
+                    } else {
+                        st->macl = (uint32_t)(int32_t)acc;
+                    }
+                } else {
+                    int64_t acc = (int64_t)(((uint64_t)st->mach << 32) | (uint64_t)st->macl);
+                    acc += (int64_t)a * (int64_t)b;
+                    st->mach = (uint32_t)((uint64_t)acc >> 32);
+                    st->macl = (uint32_t)(uint64_t)acc;
+                }
+            } else if (lo == 0x3u && m >= 0x8u) { /* STC.L Rm_BANK, @-Rn */
+                st->r[n] -= 4u;
+                sh4_write32(st, st->r[n], st->r_bank[m - 8u]);
+            } else if (lo == 0x7u && m >= 0x8u) { /* LDC.L @Rn+, Rm_BANK */
+                st->r_bank[m - 8u] = sh4_read32(st, st->r[n]);
+                st->r[n] += 4u;
+            } else if (lo == 0xCu) { /* SHAD */
                 int32_t s = (int32_t)st->r[m];
                 if (s >= 0) st->r[n] <<= (s & 31);
                 else if ((s & 31) == 0) st->r[n] = (st->r[n] & 0x80000000u) ? 0xFFFFFFFFu : 0u;
@@ -1038,6 +1231,7 @@ int sh4_step_one(sh4_state_t *st) {
         case 0x1u: sh4_write16(st, st->gbr + ((op & 0xFFu) << 1), st->r[0]); break;
         case 0x2u: sh4_write32(st, st->gbr + ((op & 0xFFu) << 2), st->r[0]); break;
         case 0x3u: /* TRAPA #imm */
+            st->tra = (uint32_t)(op & 0xFFu) << 2;
             sh4_raise_exception(st, SH4_VEC_GENERAL, SH4_EXPEVT_TRAPA);
             break;
         case 0x4u: st->r[0] = sh4_sign_ext8(sh4_read8(st, st->gbr + (op & 0xFFu))); break;
@@ -1050,6 +1244,26 @@ int sh4_step_one(sh4_state_t *st) {
         case 0x9u: st->r[0] &= (op & 0xFFu); break;
         case 0xAu: st->r[0] ^= (op & 0xFFu); break;
         case 0xBu: st->r[0] |= (op & 0xFFu); break;
+        case 0xCu: { /* TST.B #imm, @(R0, GBR) */
+            uint32_t v = sh4_read8(st, st->gbr + st->r[0]);
+            if ((v & (op & 0xFFu)) == 0u) st->sr |= SH4_SR_T; else st->sr &= ~SH4_SR_T;
+            break;
+        }
+        case 0xDu: { /* AND.B #imm, @(R0, GBR) */
+            uint32_t a = st->gbr + st->r[0];
+            sh4_write8(st, a, sh4_read8(st, a) & (op & 0xFFu));
+            break;
+        }
+        case 0xEu: { /* XOR.B #imm, @(R0, GBR) */
+            uint32_t a = st->gbr + st->r[0];
+            sh4_write8(st, a, sh4_read8(st, a) ^ (op & 0xFFu));
+            break;
+        }
+        case 0xFu: { /* OR.B #imm, @(R0, GBR) */
+            uint32_t a = st->gbr + st->r[0];
+            sh4_write8(st, a, sh4_read8(st, a) | (op & 0xFFu));
+            break;
+        }
         default: rc = SH4_STEP_UNHANDLED; break;
         }
         break;

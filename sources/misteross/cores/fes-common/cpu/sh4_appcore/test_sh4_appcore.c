@@ -310,6 +310,7 @@ static void test_sq_coherent_ring(uint8_t *ram) {
     st.ram = ram;
     st.ram_size = SH4_RAM_SIZE;
     st.coherent = coh;
+    st.write_cb = mock_write;
     st.sq_flush_cb = mock_sq_flush;
     st.bus_user = &mb;
     sh4_reset(&st);
@@ -460,6 +461,169 @@ static void test_appcore_cosim_lifecycle(uint8_t *ram) {
     free(coh);
 }
 
+static void test_kos_isa_ocram_p4_and_double_fpu(uint8_t *ram) {
+    sh4_state_t st;
+    mock_bus_t mb;
+    fes_sh4_coherent_t *coh = (fes_sh4_coherent_t *)calloc(1u, sizeof(*coh));
+    CHECK(coh != NULL);
+    coh->magic = FES_SH4_COHERENT_MAGIC;
+    coh->version = FES_SH4_COHERENT_VERSION;
+    memset(&mb, 0, sizeof(mb));
+    memset(&st, 0, sizeof(st));
+    st.ram = ram;
+    st.ram_size = SH4_RAM_SIZE;
+    st.coherent = coh;
+    st.write_cb = mock_write;
+    st.sq_flush_cb = mock_sq_flush;
+    st.bus_user = &mb;
+    sh4_reset(&st);
+    sh4_set_sr(&st, SH4_SR_MD);
+
+    /* P4 registers: PVR, PRR, CCR.ICI self-clearing + cache_flush_seq bump. */
+    CHECK(sh4_read32(&st, 0xFF000030u) == 0x040205C1u);
+    CHECK(sh4_read32(&st, 0xFF000044u) == 0x00000100u);
+    uint32_t seq0 = st.cache_flush_seq;
+    sh4_write32(&st, 0xFF00001Cu, 0x0821u); /* CCR.ICI | CCR.ORA | CCR.ICE */
+    CHECK(st.cache_flush_seq == seq0 + 1u);
+    CHECK((sh4_read32(&st, 0xFF00001Cu) & 0x0800u) == 0u);
+    CHECK((sh4_read32(&st, 0xFF00001Cu) & 0x0020u) != 0u);
+
+    /* OCRAM: both contiguous 0x7C001000 and split-bank 0x7C002000 when CCR.ORA=1. */
+    sh4_write32(&st, 0x7C000100u, 0xCAFEBABEu);
+    CHECK(sh4_read32(&st, 0x7C000100u) == 0xCAFEBABEu);
+    sh4_write16(&st, 0x7C001004u, 0x1234u);
+    CHECK(sh4_read16(&st, 0x7C001004u) == 0x1234u);
+    sh4_write8(&st, 0x7C002008u, 0x5Au);
+    CHECK(sh4_read8(&st, 0x7C002008u) == 0x5Au);
+    CHECK(sh4_read8(&st, 0x7C001008u) == 0x5Au);
+    /* P4 on-chip peripherals (e.g. SCIF 0xFFE8000C) must NOT be shadowed by OCRAM when CCR.ORA=1. */
+    sh4_write8(&st, 0xFFE8000Cu, 'K');
+    CHECK(mb.last_write_addr == 0xFFE8000Cu && mb.last_write_val == 'K');
+
+    /* TRAPA sets TRA = imm << 2; IRQ sets last_intevt. */
+    st.vbr = 0x8C000000u;
+    st.pc = 0x8C050000u;
+    put_op(ram, st.pc, 0xC325u); /* TRAPA #0x25 */
+    sh4_step_one(&st);
+    CHECK(st.tra == (0x25u << 2));
+    CHECK(st.last_expevt == SH4_EXPEVT_TRAPA);
+    sh4_set_sr(&st, SH4_SR_MD);
+    st.pending_irq_level = 6u;
+    st.pending_irq_event = 0x320u;
+    CHECK(sh4_try_take_irq(&st) == 1);
+    CHECK(st.last_intevt == 0x320u);
+
+    /* MAC.L, MAC.W, ADDV, SUBV. */
+    sh4_set_sr(&st, SH4_SR_MD);
+    st.mach = 0u; st.macl = 0u;
+    sh4_write32(&st, 0x8C051000u, 3u);
+    sh4_write32(&st, 0x8C051010u, 7u);
+    st.r[1] = 0x8C051000u; st.r[2] = 0x8C051010u;
+    st.pc = 0x8C050100u;
+    put_op(ram, st.pc, 0x021Fu); /* MAC.L @R1+, @R2+ */
+    sh4_step_one(&st);
+    CHECK(st.macl == 21u && st.mach == 0u && st.r[1] == 0x8C051004u && st.r[2] == 0x8C051014u);
+    sh4_write16(&st, 0x8C051004u, (uint16_t)-4);
+    sh4_write16(&st, 0x8C051014u, 5u);
+    put_op(ram, st.pc, 0x421Fu); /* MAC.W @R1+, @R2+ */
+    sh4_step_one(&st);
+    CHECK(st.macl == 1u && st.mach == 0u);
+    st.r[3] = 0x7FFFFFFFu; st.r[4] = 1u;
+    put_op(ram, st.pc, 0x334Fu); /* ADDV R4, R3 -> overflow */
+    sh4_step_one(&st);
+    CHECK((st.sr & SH4_SR_T) != 0u);
+    st.r[3] = 0x80000000u; st.r[4] = 1u;
+    put_op(ram, st.pc, 0x334Bu); /* SUBV R4, R3 -> overflow */
+    sh4_step_one(&st);
+    CHECK((st.sr & SH4_SR_T) != 0u);
+
+    /* STC.L/LDC.L (SR, GBR, DBR, SGR), LDTLB, GBR byte RMW ops. */
+    st.r[15] = 0x8C052000u;
+    st.dbr = 0xDEADBEEFu;
+    st.sgr = 0x12345678u;
+    st.gbr = 0x8C052100u;
+    put_op(ram, st.pc, 0x4FF2u); /* STC.L DBR, @-R15 */
+    sh4_step_one(&st);
+    st.dbr = 0u;
+    put_op(ram, st.pc, 0x4FF6u); /* LDC.L @R15+, DBR */
+    sh4_step_one(&st);
+    CHECK(st.dbr == 0xDEADBEEFu);
+    put_op(ram, st.pc, 0x4F32u); /* STC.L SGR, @-R15 */
+    sh4_step_one(&st);
+    CHECK(sh4_read32(&st, st.r[15]) == 0x12345678u);
+    put_op(ram, st.pc, 0x0038u); /* LDTLB */
+    CHECK(sh4_step_one(&st) == SH4_STEP_OK);
+    sh4_write8(&st, 0x8C052104u, 0x0Fu);
+    st.r[0] = 4u;
+    put_op(ram, st.pc, 0xCF30u); /* OR.B #0x30, @(R0, GBR) */
+    sh4_step_one(&st);
+    CHECK(sh4_read8(&st, 0x8C052104u) == 0x3Fu);
+    put_op(ram, st.pc, 0xCD0Fu); /* AND.B #0x0F, @(R0, GBR) */
+    sh4_step_one(&st);
+    CHECK(sh4_read8(&st, 0x8C052104u) == 0x0Fu);
+    put_op(ram, st.pc, 0xCE05u); /* XOR.B #0x05, @(R0, GBR) */
+    sh4_step_one(&st);
+    CHECK(sh4_read8(&st, 0x8C052104u) == 0x0Au);
+    put_op(ram, st.pc, 0xCC01u); /* TST.B #0x01, @(R0, GBR) -> T=1 */
+    sh4_step_one(&st);
+    CHECK((st.sr & SH4_SR_T) != 0u);
+
+    /* FPRCHG + double-precision FADD/FMUL/FCNVSD/FCNVDS/FSQRT. */
+    put_op(ram, st.pc, 0xF7FDu); /* FPRCHG */
+    sh4_step_one(&st);
+    CHECK((st.fpscr & SH4_FPSCR_PR) != 0u);
+    st.fpul = sh4_f32_to_u32(9.0f);
+    put_op(ram, st.pc, 0xF0ADu); /* FCNVSD FPUL, DR0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF06Du); /* FSQRT DR0 -> 3.0 */
+    sh4_step_one(&st);
+    st.fpul = sh4_f32_to_u32(4.0f);
+    put_op(ram, st.pc, 0xF2ADu); /* FCNVSD FPUL, DR2 -> 4.0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF020u); /* FADD DR2, DR0 -> 7.0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF022u); /* FMUL DR2, DR0 -> 28.0 */
+    sh4_step_one(&st);
+    put_op(ram, st.pc, 0xF0BDu); /* FCNVDS DR0, FPUL -> 28.0f */
+    sh4_step_one(&st);
+    CHECK_NEAR(sh4_u32_to_f32(st.fpul), 28.0f, 1e-5f);
+
+    /* sh4_pref to non-TA destination (QACR0=0x10, addr=0xE1000000 -> 0x11000000) calls sq_flush_cb without pushing to coh->sq_ring. */
+    sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
+    sh4_write32(&st, 0xE1000000u, 0x11223344u);
+    sh4_pref(&st, 0xE1000000u);
+    CHECK(coh->sq_head == 0u);
+    CHECK(mb.sq_flush_calls == 1u);
+    CHECK(mb.last_sq_dst == 0x11000000u);
+
+    /* JIT flushes on CCR.ICI cache_flush_seq bump and compiles single-precision FMOV FRm, FRn. */
+    uint64_t sbytes = sh4_jit_scratch_bytes(SH4_RAM_SIZE);
+    uint8_t *scratch = (uint8_t *)calloc(1u, (size_t)sbytes);
+    uint8_t *jit_buf = (uint8_t *)calloc(1u, 65536u);
+    CHECK(scratch != NULL && jit_buf != NULL);
+    fes_cosim_session_t sess;
+    fes_cosim_init_session(&sess, _fes_appcore_exp_g_sh4_vt.vtable, FES_SLOT_PERF0, 200000000u,
+                           scratch, sbytes, NULL, 0u, ram, SH4_RAM_SIZE, NULL, 0u);
+    fes_cosim_configure_jit(&sess, jit_buf, jit_buf, 65536u);
+    sh4_jit_ctx_t jctx;
+    CHECK(sh4_jit_init(&jctx, &sess.ctx, &st, scratch, sbytes) == 0);
+    sh4_set_fpscr(&st, SH4_FPSCR_RESET);
+    uint32_t out_words[SH4_JIT_MAX_EMIT_WORDS];
+    uint32_t fmov_insns = 0u;
+    put_op(ram, 0x8C053000u, 0xF21Cu); /* FMOV FR1, FR2 */
+    CHECK(sh4_jit_compile_words(&st, 0x8C053000u, out_words, SH4_JIT_MAX_EMIT_WORDS, &fmov_insns) > 0u);
+    CHECK(fmov_insns == 1u);
+    st.pc = 0x8C053000u;
+    CHECK(sh4_jit_lookup_or_compile(&jctx, &st) != NULL);
+    uint32_t flushes0 = jctx.cache_flushes;
+    sh4_write32(&st, 0xFF00001Cu, 0x0800u); /* CCR.ICI */
+    CHECK(sh4_jit_lookup_or_compile(&jctx, &st) != NULL);
+    CHECK(jctx.cache_flushes == flushes0 + 1u);
+    free(jit_buf);
+    free(scratch);
+    free(coh);
+}
+
 int main(void) {
     uint8_t *ram = (uint8_t *)calloc(1u, SH4_RAM_SIZE);
     CHECK(ram != NULL);
@@ -470,6 +634,7 @@ int main(void) {
     test_sq_coherent_ring(ram);
     test_a64_jit_encoder_and_cache(ram);
     test_appcore_cosim_lifecycle(ram);
+    test_kos_isa_ocram_p4_and_double_fpu(ram);
 
     free(ram);
     printf("sh4_appcore: PASS\n");
