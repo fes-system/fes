@@ -112,7 +112,7 @@ def _authenticate_assembly(top, source, recipe, urls):
             not isinstance(record.get("commit"), str) or not HEX40.fullmatch(record["commit"]) or
             not contract["fes_ref"] or record.get("fes_ref") != contract["fes_ref"] or
             not isinstance(record.get("files"), list) or declaration not in record["files"] or producer not in record["files"] or
-            (recipe.board == "de25-nano" and (not contract["de25"] or contract["de25"]["producer"] != producer)) or
+            (recipe.board == "de25-nano" and contract["de25"].get(recipe.core_id, {}).get("producer") != producer) or
             [(row.get("producer_script"), row.get("producer_module")) for row in contract["recipes"]
              if (row["core_id"], row.get("board", DEFAULT_BOARD)) == (recipe.core_id, recipe.board)]
             != [(producer, recipe.producer_module)]):

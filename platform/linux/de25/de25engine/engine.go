@@ -244,6 +244,16 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.EjectMedia(ctx, req)
 	case "save_media":
 		return e.SaveMedia(ctx, req)
+	case "inspect_media_data":
+		return e.InspectMediaData(ctx, req)
+	case "discard_media_data":
+		return e.DiscardMediaData(ctx, req)
+	case "export_media_data":
+		return e.ExportMediaData(ctx, req)
+	case "inspect_core_data":
+		return e.InspectCoreData(ctx, req)
+	case "update_core_settings":
+		return e.UpdateCoreSettings(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}

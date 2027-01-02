@@ -28,7 +28,8 @@ local function family() return systems.family(selected_core) end
 -- The family the view opened on. Its model row and title stay put when a
 -- model from another family (a port) is chosen.
 local opened = family()
-local function model_name(row) return row.model or row.mark or row.label or row.id end
+-- The mark is for tiles and tabs: it may be made up from the core's id.
+local function model_name(row) return row.model or row.label or row.id end
 
 -- The model row: the family's models, then other installed cores of the
 -- same systems (a port of the machine from another family), native first.
@@ -272,7 +273,7 @@ lst.tabs = function()
         out[#out + 1] = {id = v.id .. "#" .. m.value, core = v, name = lst.short_name(m.label, v), model = m}
       end
     else
-      out[#out + 1] = {id = v.id, core = v, name = model_name(v)}
+      out[#out + 1] = {id = v.id, core = v, name = v.model or v.mark}
     end
   end
   lst.tabs_for, lst.tabs_list = list, out
@@ -1818,7 +1819,7 @@ local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (not menu and (focus == "start" or focus == "power" or focus == "hard_disk" or focus == "folders" or focus == "stop" or focus == "resume")) and focus or ""
+  local at = not menu and lst.panel_ids[focus] and focus or ""
   return table.concat({
     selected_core, lst.model_choice[selected_core] or 0, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
@@ -1905,6 +1906,7 @@ local function refresh()
   if top.sig ~= ts then build(top, ts, top_rows) end
   present()
   remember_scene()
+  lst.keep_cursor()
 end
 
 local warm_px, warm_at
@@ -2404,6 +2406,7 @@ function on_activate(id)
 end
 
 -- The left column, top to bottom.
+lst.panel_ids = {stop = true, resume = true, hard_disk = true, folders = true, power = true, start = true}
 local function left_ids()
   local out = {}
   for _, id in ipairs({"stop", "resume", "hard_disk", "folders", "power", "start"}) do
@@ -2415,6 +2418,13 @@ end
 local function to_left()
   local left = left_ids()
   if #left > 0 then set_focus(left[#left]) end
+end
+-- keep_cursor moves the cursor off a panel button that has gone: to the
+-- games once the hard disk is there, else to the panel's main button. A list
+-- or a machine still being read may bring the button back.
+lst.keep_cursor = function()
+  if not library_loaded or hardware_unavailable or not lst.panel_ids[focus] or has_control(focus) then return end
+  if focus == "hard_disk" and game_count() > 0 then set_focus("game") else to_left() end
 end
 local function index_of(list, id)
   for i, v in ipairs(list) do if v == id then return i end end
