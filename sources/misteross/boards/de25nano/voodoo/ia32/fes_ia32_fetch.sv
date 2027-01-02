@@ -11,7 +11,7 @@ module fes_ia32_fetch (
     input logic [5:0] flags,
     output logic second_move, second_branch,
     output logic [2:0] move_src, move_dst,
-    input logic [31:0] target,
+    input logic [31:0] target, return_pc,
     output logic valid,
     output logic [31:0] pc, successor,
     output fes_ia32_pkg::decoded_t insn, preview,
@@ -174,7 +174,8 @@ module fes_ia32_fetch (
             top <= top + 1'b1;
         end else if (accept && insn.op == RET) top <= top - 1'b1;
     end
-    wire return_miss = insn.op == RET && target != probing;
+    // Check the registered stack result before the generic target mux.
+    wire return_miss = insn.op == RET && return_pc != probing;
     // Only a conditional branch can retire without taking its
     // predicted jump. Jcc has no memory or multi-cycle form. Avoid
     // gating the fetch address with every instruction's retire logic.
@@ -339,6 +340,7 @@ module fes_ia32_fetch (
     always_ff @(posedge clk) if (!reset && accept) begin
         if (predicted) assert (active && (insn.op == RET || (insn.immediate &&
             (insn.op == JCC || insn.op == JMP || insn.op == CALL))));
+        if (insn.op == RET) assert (jump && target == return_pc);
         if (predicted && jump && !return_miss) assert (target == probing);
         if (!predicted && !(second_branch && pair_taken)) assert (successor == probing);
         if (second_branch) assert (comparison(insn.op) && !jump);

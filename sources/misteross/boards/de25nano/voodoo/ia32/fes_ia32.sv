@@ -88,6 +88,7 @@ module fes_ia32 (
         if (entry_op.immediate && (entry_op.op == JCC || entry_op.op == JMP || entry_op.op == CALL))
             cache_op.literal = pc + {28'd0,entry_op.len} + entry_op.literal;
     end
+    logic [63:0] loaded;
     logic [15:0] following;
     logic [2:0] move_src, move_dst;
     logic second_move, second_branch;
@@ -95,7 +96,8 @@ module fes_ia32 (
     fes_ia32_fetch fetch (
         .following,.code_limit(text_hi),.flags,.second_move,.second_branch,.move_src,.move_dst,
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
-        .jump,.accept(retire),.issuing(state == ISSUE),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
+        .jump,.accept(retire),.issuing(state == ISSUE),.target,.return_pc(loaded[31:0]),
+        .valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -106,7 +108,7 @@ module fes_ia32 (
     );
     logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
-    logic [63:0] wdata, rdata, loaded;
+    logic [63:0] wdata, rdata;
     width_t size;
     logic [7:0] error;
     fes_ia32_cache cache (

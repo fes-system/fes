@@ -17,11 +17,11 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
         '6d82b3e5332b8303837293c45b881ad261a959b0dddb784623c1a59dba2d7bcb',
     'boards/de25nano/voodoo/ia32/fes_ia32.sv':
-        'f4461e3567c04541ea97ee941859719dd03e6912fbfdfd2679e607650e545a57',
+        '69fb4cd7dcd0157b5e0c8f671a91b6c82f538c593f49c2698d059f8ead7ea01c',
     'boards/de25nano/voodoo/ia32/fes_ia32_cache.sv':
         '4e4068b72d5bc48a82fb7bf7e9cf45bb5beaedb8d769548425375c0adb573554',
     'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
-        '6823357110cabbb660bcee6367a6b45d52f7ef07135d9759c51147f2cc3a6e31',
+        'd7d7f3b3869e6778bea48d2f4b9ecf1d02074eccfbc84e71d3df622be509ec33',
     'boards/de25nano/voodoo/ia32/fes_ia32_float.sv':
         '79231cc8faf7167d80deb02d24e6ab07accd9a9a4257b95c8ca30ce06d1c98d2',
     'boards/de25nano/voodoo/ia32/fes_ia32_real53.sv':
