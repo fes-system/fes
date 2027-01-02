@@ -1232,6 +1232,13 @@ func (s *ProgramService) launchWithRetainer(
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
 	}
+	var activeDesc corepackage.Descriptor
+	if selection != nil {
+		activeDesc = selection.Inspection().Descriptor
+	}
+	if c := p.computer.Computer(); c != nil {
+		c.SetAtariStTracks(corepackage.DeclaresAtariStTracks(activeDesc))
+	}
 	standardSharedResumed := false
 	if plan.state.program != nil && plan.state.program.standardCore && p.store.Shared() {
 		if err := p.store.Resume(); err != nil {
@@ -1281,10 +1288,6 @@ func (s *ProgramService) launchWithRetainer(
 		sum := sha256.Sum256(program.disk)
 		view.DiskSHA256, view.DiskBytes = hex.EncodeToString(sum[:]), len(program.disk)
 	}
-	var activeDesc corepackage.Descriptor
-	if selection != nil {
-		activeDesc = selection.Inspection().Descriptor
-	}
 	var romLink *corepackage.ROMLinkIdentity
 	if selection != nil && selection.Linked() != nil && selection.Linked().Receipt().ROMLink != nil {
 		cp := *selection.Linked().Receipt().ROMLink
@@ -1302,7 +1305,6 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
-		c.SetAtariStTracks(corepackage.DeclaresAtariStTracks(activeDesc))
 		p.capabilities = c.Capabilities()
 		p.coreV2Active = false
 		p.coreV2Capabilities = 0
