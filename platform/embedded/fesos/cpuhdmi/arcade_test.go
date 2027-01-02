@@ -64,3 +64,27 @@ func TestArcadeTurnPresentation(t *testing.T) {
 		}
 	}
 }
+
+// A fast core may wrap the capture ring while the CPU scales a private
+// copy. Invalidate the source at every scanout clean, before publication.
+type recyclingArcadeBackend struct{ *fakeWorkerBackend }
+
+func (b recyclingArcadeBackend) CleanScanoutRange(int, uintptr) {
+	b.capTrailers[0][trailerMagicWord].Store(0)
+}
+
+func TestArcadeTurnSurvivesSlotReuseDuringScale(t *testing.T) {
+	b := newFakeWorkerBackend(t)
+	w := NewWorker(nil, recyclingArcadeBackend{b})
+	w.SetArcadeTurn(3)
+	cfg := DefaultConfig()
+	cfg.Mode = ModeBeam
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop(context.Background())
+	publishFakeSlot(b, 0, 25, 3, 2, FormatBGRX8888, func(pixels []uint32) {
+		pixels[2] = 0xff0000
+	})
+	waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == 25 }, "rotated snapshot after capture slot reuse")
+}

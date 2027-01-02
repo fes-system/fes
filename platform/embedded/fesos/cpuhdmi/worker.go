@@ -357,6 +357,22 @@ func (w *Worker) SetSlotSession(sess *smp.SlotSession) {
 	w.mu.Unlock()
 }
 
+// Check the capture trailer after the last read from the FPGA-owned slot.
+// Once pixels have been copied, the producer is free to reuse that slot.
+func (w *Worker) slotReused(frame capturedFrame, overlayOnlyRefresh bool) bool {
+	curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+	curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+	if curSeq == frame.sequence && fmtOK && curFmt == frame.format {
+		return false
+	}
+	if !overlayOnlyRefresh {
+		w.mu.Lock()
+		w.status.SlotRaces++
+		w.mu.Unlock()
+	}
+	return true
+}
+
 // SetArcadeTurn changes the game image only. Publish the layout and the
 // turn together so a running session never uses the previous game's mask.
 func (w *Worker) SetArcadeTurn(turn uint8) {
@@ -975,8 +991,16 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			lastInterlaced = false
 		}
 
-		if rotation > 1 && !direct {
-			if !arcade.orient(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal, rotation) {
+		rotated := rotation > 1 && !direct
+		if rotated {
+			if !arcade.snapshot(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal) {
+				failureMessage = "cpuhdmi: invalid arcade capture"
+				break
+			}
+			if w.slotReused(frame, overlayOnlyRefresh) {
+				continue
+			}
+			if !arcade.orient(scaleW, scaleH, rotation) {
 				failureMessage = "cpuhdmi: invalid arcade picture"
 				break
 			}
@@ -1001,14 +1025,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
 			w.backend.WriteFence()
 
-			curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
-			curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-			if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
-				if !overlayOnlyRefresh {
-					w.mu.Lock()
-					w.status.SlotRaces++
-					w.mu.Unlock()
-				}
+			if !rotated && w.slotReused(frame, overlayOnlyRefresh) {
 				continue
 			}
 

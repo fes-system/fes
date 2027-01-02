@@ -22,10 +22,18 @@ type arcadePicture struct {
 	width, height int
 }
 
-func (p *arcadePicture) orient(src uintptr, stride uint64, width, height int, format CaptureFormat, palette *[256]uint32, turn uint8) bool {
-	if turn < 2 || turn > 4 || width < 1 || height < 1 || width > smp.CpuHdmiMaxSrcWidth || height > smp.CpuHdmiMaxSrcHeight {
+func (p *arcadePicture) snapshot(src uintptr, stride uint64, width, height int, format CaptureFormat, palette *[256]uint32) bool {
+	if width < 1 || height < 1 || width > smp.CpuHdmiMaxSrcWidth || height > smp.CpuHdmiMaxSrcHeight {
 		return false
 	}
+	n := width * height
+	if cap(p.input) < n {
+		p.input = make([]uint32, n)
+	}
+	return decodeStridedCapture(src, stride, format, width, height, palette, p.input[:n])
+}
+
+func (p *arcadePicture) orient(width, height int, turn uint8) bool {
 	w, h := width, height
 	if turn != 4 {
 		w, h = height, width
@@ -34,15 +42,9 @@ func (p *arcadePicture) orient(src uintptr, stride uint64, width, height int, fo
 		return false
 	}
 	n := width * height
-	if cap(p.input) < n {
-		p.input = make([]uint32, n)
-	}
 	if cap(p.output) < n {
 		p.output = make([]uint32, n)
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&p.output[0]), uintptr(n)*4)
-	}
-	if !decodeStridedCapture(src, stride, format, width, height, palette, p.input[:n]) {
-		return false
 	}
 	// A complete output row is contiguous even for quarter turns.
 	for y := 0; y < h; y++ {
