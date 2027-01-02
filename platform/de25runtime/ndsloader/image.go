@@ -3,6 +3,9 @@
 package ndsloader
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -42,11 +45,19 @@ type touchAxis struct {
 	pixel1, pixel2 int
 }
 
+// ExtendedRegion is a DSi memory span staged after the cartridge header clear.
+type ExtendedRegion struct {
+	Offset uint32
+	Bytes  []byte
+}
+
 // BootImage holds the direct-entry RAM/BIOS staging buffer and calibrated ADC tables.
 type BootImage struct {
-	RAM  []byte
-	ADCX [Width]uint16
-	ADCY [Height]uint16
+	RAM               []byte
+	Extended          []ExtendedRegion
+	InitialPublicSave []byte
+	ADCX              [Width]uint16
+	ADCY              [Height]uint16
 }
 
 func readWord(data []byte, at int) uint32 {
@@ -331,5 +342,206 @@ func BuildBootImage(card io.ReaderAt, size int64, firmware, bios7, bios9 []byte)
 			return nil, err
 		}
 	}
+	if rom[0x12] == 2 || (rom[0x12] == 3 && (rom[0x1c]&1) != 0) {
+		if size < 4096 {
+			return nil, errors.New("ndsloader: short DSi cartridge header")
+		}
+		var dsiHeader [4096]byte
+		if err := readExactAt(card, 0, dsiHeader[:]); err != nil {
+			return nil, err
+		}
+		if err := img.prepareTWL(dsiHeader[:], uint64(size), card, chipID); err != nil {
+			return nil, err
+		}
+	}
 	return img, nil
+}
+
+// twlOffset maps a DSi extended main RAM or MBK-mapped new WRAM address to its
+// stopped-loader RAM window offset, matching twl_offset in de25_nds_image.hpp.
+func twlOffset(h []byte, addr uint32, arm7 bool) (uint32, error) {
+	if (addr >> 24) == 2 {
+		off := addr & 0xffffff
+		if off < 0x400000 {
+			return off, nil
+		}
+		return 0x1000000 | off, nil
+	}
+	if (addr >> 24) != 3 {
+		return 0, errors.New("ndsloader: unsupported DSi program destination")
+	}
+	var arm7Bit uint32
+	if arm7 {
+		arm7Bit = 1
+	}
+	for bank := uint32(0); bank < 3; bank++ {
+		shift := uint32(15)
+		regShift := uint32(3)
+		winBase := 0x194
+		first := 4
+		slotCount := uint32(8)
+		pageMask := uint32(0x3ff)
+		if bank == 0 {
+			shift = 16
+			regShift = 4
+			first = 0
+			slotCount = 4
+			pageMask = 0x1ff
+		} else if bank == 2 {
+			first = 12
+		}
+		if arm7 {
+			winBase = 0x1a0
+		}
+		window := readWord(h, winBase+int(4*bank))
+		page := (addr & 0xffffff) >> shift
+		if page < ((window&0xfff)>>regShift) || page >= ((window>>(16+regShift))&pageMask) {
+			continue
+		}
+		mode := (window >> 12) & 3
+		var mask uint32
+		if bank != 0 {
+			mask = (uint32(1) << mode) - 1
+		} else if mode >= 2 {
+			mask = (uint32(1) << (mode - 1)) - 1
+		}
+		ownerMask := uint32(3)
+		slotShiftMask := uint32(7)
+		if bank == 0 {
+			ownerMask = 1
+			slotShiftMask = 3
+		}
+		for slot := uint32(0); slot < slotCount; slot++ {
+			v := uint32(h[0x180+first+int(slot)])
+			if (v&0x80) != 0 && (v&ownerMask) == arm7Bit && ((v>>2)&slotShiftMask) == (page&mask) {
+				return 0x440000 + (bank << 18) + (slot << shift) + (addr & ((uint32(1) << shift) - 1)), nil
+			}
+		}
+		return 0, errors.New("ndsloader: DSi program in unmapped WRAM slot")
+	}
+	return 0, errors.New("ndsloader: DSi program outside mapped new WRAM")
+}
+
+// prepareTWL validates and stages DSi ARM9i/ARM7i sections, MBK registers,
+// bootstrap stubs, and handoff records, matching prepare_twl in de25_nds_image.hpp.
+func (b *BootImage) prepareTWL(h []byte, size uint64, card io.ReaderAt, chipID uint32) error {
+	const (
+		testTitleMagic = "FES-CTR-TITLE-01"
+		testTitleKey   = "FES-CTR-TEST-001"
+		publicSaveSize = 65536
+		maxKeyedBytes  = 16 << 20
+	)
+	testTitle := h[0x12] == 3 &&
+		readWord(h, 0x234) == 0x30004 &&
+		readWord(h, 0x230) == 0x4b465345 &&
+		bytes.Equal(h[0x380:0x390], []byte(testTitleMagic))
+	if (h[0x1c]&2) != 0 && !testTitle {
+		return errors.New("ndsloader: DSi cartridge requires protected program sections")
+	}
+	var publicSaveOffset uint32
+	if testTitle {
+		if h[0x1c] != 3 || readWord(h, 0x238) != publicSaveSize || readWord(h, 0x23c) != 0 {
+			return errors.New("ndsloader: invalid test title save or section flags")
+		}
+		publicSaveOffset = readWord(h, 0x3b0)
+		if publicSaveOffset < 4096 || uint64(publicSaveOffset)+publicSaveSize != size {
+			return errors.New("ndsloader: invalid initial public save extent")
+		}
+		b.InitialPublicSave = make([]byte, publicSaveSize)
+		if err := readExactAt(card, int64(publicSaveOffset), b.InitialPublicSave); err != nil {
+			return err
+		}
+	}
+	type span struct{ start, end uint32 }
+	occupied := []span{{0x3ff800, 0x400000}, {0x1ffc000, 0x2000000}}
+	for _, field := range []int{0x20, 0x30} {
+		start, end, err := programRange(h, size, field, field == 0x30)
+		if err != nil {
+			return err
+		}
+		occupied = append(occupied, span{uint32(start), uint32(end)})
+		dest := readWord(h, field+8)
+		if (dest>>24) == 2 && dest >= 0x02400000 {
+			return errors.New("ndsloader: DSi base program outside low main RAM")
+		}
+	}
+	for _, field := range []int{0x1c0, 0x1d0} {
+		at := readWord(h, field)
+		dest := readWord(h, field+8)
+		n := readWord(h, field+12)
+		if testTitle && n == 0 {
+			return errors.New("ndsloader: missing encrypted title section")
+		}
+		if (h[0x1c]&1) == 0 || n == 0 {
+			continue
+		}
+		if at < 4096 || uint64(at) > size || uint64(n) > size-uint64(at) || (dest&3) != 0 || (n&3) != 0 || uint64(dest)+uint64(n) > 0x04000000 {
+			return errors.New("ndsloader: bad DSi program extent")
+		}
+		var plaintext []byte
+		sectionStart := at
+		if testTitle {
+			if n > maxKeyedBytes || uint64(at)+uint64(n) > uint64(publicSaveOffset) {
+				return errors.New("ndsloader: invalid encrypted section extent")
+			}
+			plaintext = make([]byte, n)
+			if err := readExactAt(card, int64(at), plaintext); err != nil {
+				return err
+			}
+			block, err := aes.NewCipher([]byte(testTitleKey))
+			if err != nil {
+				return err
+			}
+			ivOff := 0x390
+			if field == 0x1d0 {
+				ivOff = 0x3a0
+			}
+			cipher.NewCTR(block, h[ivOff:ivOff+16]).XORKeyStream(plaintext, plaintext)
+		}
+		for n > 0 {
+			off, err := twlOffset(h, dest, field == 0x1d0)
+			if err != nil {
+				return err
+			}
+			count := 0x8000 - (dest & 0x7fff)
+			if count > n {
+				count = n
+			}
+			for _, r := range occupied {
+				if off+count > r.start && r.end > off {
+					return errors.New("ndsloader: overlapping DSi program")
+				}
+			}
+			occupied = append(occupied, span{off, off + count})
+			var dst []byte
+			if off < 0x400000 {
+				dst = b.RAM[off : off+count]
+			} else {
+				dst = make([]byte, count)
+				b.Extended = append(b.Extended, ExtendedRegion{Offset: off, Bytes: dst})
+			}
+			if testTitle {
+				copy(dst, plaintext[at-sectionStart:at-sectionStart+count])
+			} else {
+				if err := readExactAt(card, int64(at), dst); err != nil {
+					return err
+				}
+			}
+			n -= count
+			dest += count
+			at += count
+		}
+	}
+	copy(b.RAM[0x3ff900:0x3ff900+len(twl9)], twl9[:])
+	copy(b.RAM[0x3ffa00:0x3ffa00+len(twl7)], twl7[:])
+	copy(b.RAM[0x3ffb00:0x3ffb00+48], h[0x180:0x180+48])
+	records := make([]byte, 0x4000)
+	copy(records[0:4096], h[:4096])
+	copy(records[0x2000:0x2000+4096], h[:4096])
+	copy(records[0x3a80:0x3a80+0x160], h[:0x160])
+	copy(records[0x3e00:0x3e00+0x160], h[:0x160])
+	storeWord(records, 0x3c00, chipID, 15)
+	storeWord(records, 0x3c40, 1, 3)
+	b.Extended = append(b.Extended, ExtendedRegion{Offset: 0x1ffc000, Bytes: records})
+	return nil
 }
