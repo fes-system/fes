@@ -97,7 +97,7 @@ It takes about 8 minutes on Powerboat. The suite passed with:
 [`latency_bench.asm`](../../../sources/misteross/cores/fes-common/sim/i386/latency_bench.asm)
 is in the governor bench's form. It has one loop per row of the latency
 table that Phase 4 changes.
-[`test_fes_i386_latency.py`](../../../sources/misteross/scripts/test_fes_i386_latency.py)
+[`pc386_latency_bench.py`](../../../sources/misteross/scripts/pc386_latency_bench.py)
 runs it on the RTL alone under `max`, as `lockstep_tb`'s governor mode does,
 with port 0 at its fixed latency. The RTL alone is deterministic, so each loop
 must take exactly its expected clocks. A slice that changes them updates
